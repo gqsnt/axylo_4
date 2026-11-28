@@ -353,6 +353,20 @@ function absoluteArcFor(radius: number) {
   return absoluteArc;
 }
 
+// Each record holds a coordinate followed by a space. The last byte is its digit count
+// including any decimal point. Copying eight bytes also copies padding, overwritten by y or the arc.
+let denseNumbers: DataView | undefined;
+function tenthsTable(): DataView {
+  const bytes = new Uint8Array(8 * 10000);
+  for (let value = 0; value < 10000; value++) {
+    const start = value * 8;
+    const end = writeFixed(bytes, start, value * 10);
+    bytes[end] = 32;
+    bytes[start + 7] = end - start;
+  }
+  return new DataView(bytes.buffer);
+}
+
 function denseCircles(xy: Float32Array, radius: number): string | null {
   const arc = denseArc?.radius === radius ? denseArc : denseArc = packCircle(radius);
   const { length, words } = arc;
@@ -361,13 +375,7 @@ function denseCircles(xy: Float32Array, radius: number): string | null {
   // Each signed coordinate fits seven characters in this range. The final word can overrun by seven bytes.
   const b = ensureBuf((xy.length >> 1) * (16 + length) + 7);
   const view = viewOf(b);
-  const decimals = decimalWords ??= decimalTable();
-  const write = (pos: number, prefix: number, tenths: number): number => {
-    const cents = tenths * 10;
-    if (tenths >= 0 && tenths < 10000) return writePackedCents(view, decimals, pos, prefix, cents);
-    b[pos++] = prefix;
-    return writeFixed(b, pos, cents);
-  };
+  const numbers = denseNumbers ??= tenthsTable();
   const radiusTenths = radius * 10;
   let pos = 0;
   const len = xy.length - 1;
@@ -379,8 +387,18 @@ function denseCircles(xy: Float32Array, radius: number): string | null {
     }
     const cx = x >= 0 ? (x * 10 + 0.5) | 0 : Math.round(x * 10);
     const cy = y >= 0 ? (y * 10 + 0.5) | 0 : Math.round(y * 10);
-    pos = write(pos, 77, cx + radiusTenths);
-    pos = write(pos, 32, cy);
+    const start = cx + radiusTenths;
+    b[pos++] = 77;
+    if (start >= 0 && start < 10000 && cy >= 0 && cy < 10000) {
+      view.setFloat64(pos, numbers.getFloat64(start * 8, true), true);
+      pos += numbers.getUint8(start * 8 + 7) + 1;
+      view.setFloat64(pos, numbers.getFloat64(cy * 8, true), true);
+      pos += numbers.getUint8(cy * 8 + 7);
+    } else {
+      pos = writeFixed(b, pos, start * 10);
+      b[pos++] = 32;
+      pos = writeFixed(b, pos, cy * 10);
+    }
     view.setFloat64(pos, first);
     view.setFloat64(pos + 8, second);
     view.setFloat64(pos + 16, third);
@@ -639,59 +657,111 @@ export const svgPoints: SvgMark<PointMark> = (_c, n, mark, bindings) => {
   paint(n, 'fill', paintOf(mark.fill, bindings));
 };
 
-// Each byte stores eight unit tiles. Uint16 loads span a byte boundary even when
-// a witness or its bounding box straddles the last bit of a byte.
+let circleMasks: Uint32Array | undefined;
+
+function phaseMasks(): Uint32Array {
+  const distance = new Float64Array(8 * 5);
+  for (let phase = 0; phase < 8; phase++) {
+    const low = phase / 8, high = (phase + 1) / 8;
+    // Enclose every source centre in this bin and both SVG spellings: nearest tenth,
+    // or at most half a hundredth away on the absolute-arc fallback.
+    const first = Math.min(low - 0.005, Math.round(low * 10) / 10);
+    const last = Math.max(high + 0.005, Math.round(high * 10) / 10);
+    for (let tile = 0; tile < 5; tile++) {
+      distance[phase * 5 + tile] = Math.max(last - (tile - 2), tile - 1 - first) ** 2;
+    }
+  }
+  // A word holds four rows of eight tiles. Any shifted 5×5 witness touches at most
+  // four words. Cache the split so the hot loop can paint them with aligned loads and stores.
+  const masks = new Uint32Array(64 * 32 * 4);
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 64; x++) {
+    const offset = (y * 64 + x) * 4;
+    for (let dy = 0; dy < 5; dy++) for (let dx = 0; dx < 5; dx++) {
+      if (distance[(x & 7) * 5 + dx]! + distance[(y & 7) * 5 + dy]! > 9) continue;
+      const col = (x >> 3) + dx, row = (y >> 3) + dy;
+      masks[offset + (row >> 2) * 2 + (col >> 3)]! |= 1 << ((row & 3) * 8 + (col & 7));
+    }
+  }
+  return masks;
+}
+
+// Erode the tile map into a map of fully witnessed 7×7 boxes. Intersections at
+// distances 1, 2, 3 grow a run from one to two, four, then seven tiles on each axis.
+function coveredBoxes(tiles: Uint32Array, stride: number): void {
+  for (let step = 1; step <= 3; step++) {
+    const shift = step * 8;
+    for (let i = 0; i < tiles.length - stride; i++) {
+      tiles[i]! &= (tiles[i]! >>> shift) | (tiles[i + stride]! << (32 - shift));
+    }
+  }
+  for (let step = 1; step <= 3; step++) {
+    // Keep the four byte lanes separate when carrying bits from the word to the right.
+    const within = (255 >>> step) * 0x01010101;
+    for (let i = 0; i < tiles.length - 1; i++) {
+      tiles[i]! &= ((tiles[i]! >>> step) & within) | ((tiles[i + 1]! << (8 - step)) & ~within);
+    }
+  }
+}
+
 function coveredCircles(xy: Float32Array, clip: Rect): Float32Array {
   const left = Math.floor(clip.x), top = Math.floor(clip.y);
   const width = Math.ceil(clip.x + clip.width - left), height = Math.ceil(clip.y + clip.height - top);
   if (!(width > 8 && height > 8 && width * height <= 4_000_000 && Math.abs(left) + width + Math.abs(top) + height < 2 ** 24)) return xy;
-  const stride = (width >> 3) + 2;
-  const tiles = new DataView(new ArrayBuffer(stride * height));
-  const keep = new Uint8Array(xy.length / 2);
+  const stride = Math.ceil(width / 8) + 1;
+  const tiles = new Uint32Array(stride * (Math.ceil(height / 4) + 1));
+  const masks = circleMasks ??= phaseMasks();
+  const count = xy.length >> 1;
+  const retained = new Float32Array(count * 2);
+  // The second half holds proof addresses until compaction. At point i the output
+  // ends at or before 2*i+2, so it cannot overwrite the next address at count+i+1.
+  const boxes = new Uint32Array(retained.buffer, count * 4, count);
+  const minX = clip.x + 4, maxX = clip.x + clip.width - 4;
+  const minY = clip.y + 4, maxY = clip.y + clip.height - 4;
   let interior = 0;
-  // The farthest tile corner includes half a tile, half an eighth-pixel bin
-  // and half the SVG encoder's tenth-pixel rounding step on each axis.
-  const masks = new Uint8Array(64 * 5);
-  const far = (tile: number, phase: number) => Math.abs(tile - 1.5 - (phase + 0.5) / 8) + 0.6125;
-  for (let q = 0; q < 64; q++) {
-    for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
-      if (far(c, q & 7) ** 2 + far(r, q >> 3) ** 2 <= 9) masks[q * 5 + r]! |= 1 << c;
-    }
-  }
-  // Spread the first witnesses across x-sorted input. Every centre is visited once.
-  for (let pass = 0; pass < 17; pass++) for (let i = pass; i < keep.length; i += 17) {
-    const x = xy[i * 2]! - left, y = xy[i * 2 + 1]! - top;
-    if (!(x >= 4 && x < width - 4 && y >= 4 && y < height - 4)) {
-      keep[i] = 1;
+  // Spread the first witnesses across x-sorted input. Seed uncovered centres first,
+  // then let any circle contributing a new tile serve as a witness.
+  for (let pass = 0; pass < 17; pass++) for (let i = pass; i < boxes.length; i += 17) {
+    const x = xy[i * 2]!, y = xy[i * 2 + 1]!;
+    if (!(x >= minX && x < maxX && y >= minY && y < maxY)) {
       continue;
     }
     interior++;
-    const col = (x | 0) - 2, shift = col & 7;
-    const q = (((x * 8) & 7) + ((y * 8) & 7) * 8) * 5;
-    let row = ((y | 0) - 2) * stride + (col >> 3);
-    for (let r = 0; r < 5; r++, row += stride) {
-      const before = tiles.getUint16(row, true), mask = masks[q + r]! << shift;
-      if ((before & mask) !== mask) {
-        keep[i] = 1;
-        tiles.setUint16(row, before | mask, true);
-      }
+    // Floor before translating: adding a large integer origin can erase a fraction near zero.
+    const col = (x < 0 ? Math.floor(x * 8) : (x * 8) | 0) - (left + 2) * 8;
+    const row = (y < 0 ? Math.floor(y * 8) : (y * 8) | 0) - (top + 2) * 8;
+    const bx = (col >> 3) - 1, by = (row >> 3) - 1;
+    const box = (((by >> 2) * stride + (bx >> 3)) << 5) + (by & 3) * 8 + (bx & 7);
+    boxes[i] = box + 1;
+    if (pass < 6) {
+      const cx = (col >> 3) + 2, cy = (row >> 3) + 2;
+      if (tiles[(cy >> 2) * stride + (cx >> 3)]! & (1 << ((cy & 3) * 8 + (cx & 7)))) continue;
+    }
+    const word = (row >> 5) * stride + (col >> 6);
+    const phase = ((row & 31) * 64 + (col & 63)) * 4;
+    const upperLeft = masks[phase]!, upperRight = masks[phase + 1]!;
+    const lowerLeft = masks[phase + 2]!, lowerRight = masks[phase + 3]!;
+    const lower = word + stride;
+    const a = tiles[word]!, b = tiles[word + 1]!, c = tiles[lower]!, d = tiles[lower + 1]!;
+    if ((upperLeft & ~a) | (upperRight & ~b) | (lowerLeft & ~c) | (lowerRight & ~d)) {
+      // A coincident run can use its first centre as a witness. Later copies remain
+      // eligible for the exact duplicate check, even when visited in an earlier pass.
+      if (i > 0 && x === xy[i * 2 - 2] && y === xy[i * 2 - 1]) continue;
+      boxes[i] = 0;
+      tiles[word] = a | upperLeft;
+      tiles[word + 1] = b | upperRight;
+      tiles[lower] = c | lowerLeft;
+      tiles[lower + 1] = d | lowerRight;
     }
   }
   if (interior <= 2000) return xy;
-  const retained = new Float32Array(xy.length);
+  coveredBoxes(tiles, stride);
   let out = 0;
-  for (let i = 0; i < keep.length; i++) {
-    const x = xy[2 * i]!, y = xy[2 * i + 1]!;
-    if (!keep[i] && interior > 2000) {
-      const col = Math.floor(x - left) - 3;
-      let row = (Math.floor(y - top) - 3) * stride + (col >> 3);
-      const mask = 127 << (col & 7);
-      let covered = mask;
-      for (let r = 0; r < 7; r++, row += stride) covered &= tiles.getUint16(row, true);
-      if (covered === mask || x === retained[out - 2] && y === retained[out - 1]) {
-        interior--;
-        continue;
-      }
+  for (let i = 0; i < boxes.length; i++) {
+    const x = xy[i * 2]!, y = xy[i * 2 + 1]!;
+    const box = boxes[i]! - 1;
+    if (box >= 0 && interior > 2000 && ((tiles[box >>> 5]! & (1 << box)) || x === retained[out - 2] && y === retained[out - 1])) {
+      interior--;
+      continue;
     }
     retained[out++] = x;
     retained[out++] = y;

@@ -173,8 +173,7 @@ export function addLine(
   if (markers.length) points.push(pointMark(series, cue, buildPoints(markers, input)));
 }
 
-export function scatterProject(scale: XY['x'], fallback: typeof position) {
-  const exact = exactProjection(scale);
+export function scatterProject(scale: XY['x'], fallback: typeof position, exact = exactProjection(scale)) {
   return (value: number) => {
     if (exact) {
       const fraction = (value - exact.start) / exact.span;
@@ -186,13 +185,25 @@ export function scatterProject(scale: XY['x'], fallback: typeof position) {
 
 export function scatterPoints(view: ScatterView, projection: XY): PointMark[] {
   const result: PointMark[] = [];
-  const mapX = scatterProject(projection.x, position), mapY = scatterProject(projection.y, position);
+  const ax = exactProjection(projection.x), ay = exactProjection(projection.y);
+  const mapX = scatterProject(projection.x, position, ax), mapY = scatterProject(projection.y, position, ay);
   for (let i = 0; i < view.frame.series.length; i++) {
     if (!view.visible[i]) continue;
     const { x, y } = view.frame.series[i]!;
     const { start, end } = view.visiblePoints[i]!;
     const xy = new Float32Array(2 * (end - start));
     for (let j = start, out = 0; j < end; j++) {
+      if (ax && ay) {
+        // Keep the common interior run in doubles until each Float32 store. The scale owns
+        // its exact endpoints and its extrapolation behaviour, including overflow handling.
+        for (; j < end; j++) {
+          const fx = (x[j]! - ax.start) / ax.span, fy = (y[j]! - ay.start) / ay.span;
+          if (!(fx > 0 && fx < 1 && fy > 0 && fy < 1)) break;
+          xy[out++] = ax.origin + fx * ax.extent;
+          xy[out++] = ay.origin + fy * ay.extent;
+        }
+        if (j === end) break;
+      }
       xy[out++] = mapX(x[j]!);
       xy[out++] = mapY(y[j]!);
     }
