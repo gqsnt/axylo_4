@@ -22,7 +22,7 @@ import type { DataEnvironment, FrameVersion } from '../../data/normalize';
 import type { Table } from '../../data/table';
 import type { AlignedViewState } from '../../view';
 import {
-  binOf, DEFAULT_BINS, makeDomain, validBins, type ColorScheme, type ScaleDomain,
+  binOf, sequentialBin, DEFAULT_BINS, makeDomain, validBins, type ColorScheme, type ScaleDomain,
 } from '../color-scale';
 
 export type HeatmapDiagnosticCode = 'AX182' | 'AX183' | 'AX184' | 'AX185' | 'AX186';
@@ -405,10 +405,12 @@ function typedFloat(column: ArrayLike<unknown> | undefined): boolean {
 
 class Categories {
   readonly index = new Map<string, number>();
+  readonly keys: string[];
   readonly fixed: boolean;
   private lastKey?: string;
   private lastIndex = -1;
   constructor(given: readonly string[] | null) {
+    this.keys = given ? [...given] : [];
     this.fixed = given !== null;
     if (given) for (const key of given) this.index.set(key, this.index.size);
   }
@@ -419,16 +421,16 @@ class Categories {
     if (found === undefined && !this.fixed) {
       found = this.index.size;
       this.index.set(key, found);
+      this.keys.push(key);
     }
     this.lastKey = key;
     return this.lastIndex = found ?? -1;
   }
 }
 
-function readField(table: Table, field: string): (i: number) => unknown {
-  // Only borrow an own data property. Accessor columns and row sources retain their per-read behavior.
-  const column: ArrayLike<unknown> | undefined = table.columns ? Object.getOwnPropertyDescriptor(table.columns, field)?.value : undefined;
-  return column ? i => column[i] : i => table.read(i, field);
+function ownColumn(table: Table, field: string): ArrayLike<unknown> | undefined {
+  // Accessors and row sources must keep their per-read behavior.
+  return table.columns ? Object.getOwnPropertyDescriptor(table.columns, field)?.value : undefined;
 }
 
 interface Samples { count: number; rows: number[] }
@@ -450,27 +452,43 @@ export function normalizeHeatmap(
   const n = resolved.valid ? table.length : 0;
   const xs = new Categories(meta.xCategories);
   const ys = new Categories(meta.yCategories);
-  const colOf = new Int32Array(n);
-  const rowOf = new Int32Array(n);
+  // Store the source start, matrix row and first column of each contiguous stretch.
+  // Its end is the next source start, even for an unplaced stretch (row -1).
+  let spans = new Int32Array(Math.min(64, n) * 3), used = 0;
   const unplaced = samples();
   const outside = samples();
-  const readX = readField(table, meta.xField), readY = readField(table, meta.yField);
+  const xColumn = ownColumn(table, meta.xField), yColumn = ownColumn(table, meta.yField);
+  let row = -1, nextCol = 0;
   for (let i = 0; i < n; i++) {
-    const xk = keyText(readX(i));
-    const yk = keyText(readY(i));
+    const xk = keyText(xColumn ? xColumn[i] : table.read(i, meta.xField));
+    const yk = keyText(yColumn ? yColumn[i] : table.read(i, meta.yField));
+    if (row >= 0 && yk === ys.keys[row] && xk === xs.keys[nextCol]) {
+      nextCol++;
+      continue;
+    }
+    let r = -1, c = -1;
     if (xk === null || yk === null) {
-      colOf[i] = -1;
       note(unplaced, table.rowIndex(i));
-      continue;
+    } else {
+      c = xs.at(xk);
+      r = ys.at(yk);
+      if (c < 0 || r < 0) {
+        note(outside, table.rowIndex(i));
+        r = -1;
+      }
     }
-    const c = xs.at(xk), r = ys.at(yk);
-    if (c < 0 || r < 0) {
-      colOf[i] = -1;
-      note(outside, table.rowIndex(i));
-      continue;
+    if (!used || r !== row || (r >= 0 && c !== nextCol)) {
+      if (used === spans.length) {
+        const grown = new Int32Array(Math.min(2 * used, n * 3));
+        grown.set(spans);
+        spans = grown;
+      }
+      spans[used++] = i;
+      spans[used++] = r;
+      spans[used++] = c;
     }
-    colOf[i] = c;
-    rowOf[i] = r;
+    row = r;
+    nextCol = c + 1;
   }
   const cols = xs.index.size, rows = ys.index.size;
   const total = rows * cols;
@@ -492,36 +510,39 @@ export function normalizeHeatmap(
   const notFinite = samples();
   const column = table.columns?.[meta.valueField];
   const typed = typedFloat(column);
-  const readValue = readField(table, meta.valueField);
+  const valueColumn = ownColumn(table, meta.valueField);
   let min = Infinity, max = -Infinity, valueCount = 0, invalidCount = 0;
-  for (let i = 0; i < n; i++) {
-    const c = colOf[i]!;
-    if (c < 0) continue;
-    const cell = rowOf[i]! * cols + c;
-    const sourceRow = table.rowIndex(i);
-    if (source[cell]! >= 0) {
-      note(duplicate, sourceRow);
-      let d = duplicates.get(cell);
-      if (!d) duplicates.set(cell, d = { count: 0, values: [] });
-      d.count++;
-      if (d.values.length < DUPLICATES_SHOWN) d.values.push(readValue(i));
-      continue;
-    }
-    source[cell] = sourceRow;
-    const v = readValue(i);
-    if (typeof v === 'number' && Number.isFinite(v)) {
-      values[cell] = v;
-      state[cell] = SLOT_VALUE;
-      valueCount++;
-      if (v < min) min = v;
-      if (v > max) max = v;
-    } else if (v === null || v === undefined || v === '' || (typed && v !== v)) {
-      // Missing: an explicit null, an absent value, or NaN in a typed column (the contract's SLOT_NULL).
-    } else {
-      state[cell] = SLOT_INVALID;
-      invalidCount++;
-      invalid.set(cell, invalidText(v));
-      note(notFinite, sourceRow);
+  for (let span = 0; span < used; span += 3) {
+    const row = spans[span + 1]!;
+    if (row < 0) continue;
+    const end = span + 3 < used ? spans[span + 3]! : n;
+    let cell = row * cols + spans[span + 2]!;
+    for (let i = spans[span]!; i < end; i++, cell++) {
+      const sourceRow = table.rowIndex(i);
+      if (source[cell]! >= 0) {
+        note(duplicate, sourceRow);
+        let d = duplicates.get(cell);
+        if (!d) duplicates.set(cell, d = { count: 0, values: [] });
+        d.count++;
+        if (d.values.length < DUPLICATES_SHOWN) d.values.push(valueColumn ? valueColumn[i] : table.read(i, meta.valueField));
+        continue;
+      }
+      source[cell] = sourceRow;
+      const v = valueColumn ? valueColumn[i] : table.read(i, meta.valueField);
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        values[cell] = v;
+        state[cell] = SLOT_VALUE;
+        valueCount++;
+        if (v < min) min = v;
+        if (v > max) max = v;
+      } else if (v === null || v === undefined || v === '' || (typed && v !== v)) {
+        // Missing: an explicit null, an absent value, or NaN in a typed column (the contract's SLOT_NULL).
+      } else {
+        state[cell] = SLOT_INVALID;
+        invalidCount++;
+        invalid.set(cell, invalidText(v));
+        note(notFinite, sourceRow);
+      }
     }
   }
   if (duplicate.count) {
@@ -556,7 +577,7 @@ export function normalizeHeatmap(
         + 'every cell takes an end color. Exact values are unchanged.',
     }));
   }
-  return buildFrame(meta, version, table, rows, cols, values, state, source, [...xs.index.keys()], [...ys.index.keys()],
+  return buildFrame(meta, version, table, rows, cols, values, state, source, xs.keys, ys.keys,
     hasValues ? min : NaN, hasValues ? max : NaN, valueCount, total - valueCount - invalidCount, invalidCount, domain, hasValues && limits !== null, invalid,
     duplicates, resolved.values[0]?.unit ?? null);
 }
@@ -571,12 +592,20 @@ function buildFrame(
   const total = rows * cols;
   const bin = new Uint8Array(total);
   const positions = new Float64Array(total);
-  for (let i = 0; i < total; i++) {
-    positions[i] = i;
-    if (state[i] === SLOT_VALUE) bin[i] = domain ? binOf(domain, values[i]!) : NO_BIN;
-    else {
-      values[i] = NaN;
-      bin[i] = NO_BIN;
+  if (domain?.scheme === 'sequential' && valueCount === total) {
+    const { lo, hi, bins } = domain;
+    for (let i = 0; i < total; i++) {
+      positions[i] = i;
+      bin[i] = sequentialBin(values[i]!, lo, hi, bins);
+    }
+  } else {
+    for (let i = 0; i < total; i++) {
+      positions[i] = i;
+      if (state[i] === SLOT_VALUE) bin[i] = domain ? binOf(domain, values[i]!) : NO_BIN;
+      else {
+        values[i] = NaN;
+        bin[i] = NO_BIN;
+      }
     }
   }
   const series: Series = {

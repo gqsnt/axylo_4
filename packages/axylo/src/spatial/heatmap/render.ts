@@ -137,7 +137,59 @@ function num(v: number): string {
   return Math.floor(c / 100) + fractions[c % 100]!;
 }
 
+function writeCents(buf: Uint8Array, pos: number, value: number): number {
+  const whole = (value / 100) | 0;
+  if (whole >= 1000) buf[pos++] = 48 + ((whole / 1000) | 0);
+  if (whole >= 100) buf[pos++] = 48 + ((whole / 100) | 0) % 10;
+  if (whole >= 10) buf[pos++] = 48 + ((whole / 10) | 0) % 10;
+  buf[pos++] = 48 + whole % 10;
+  const frac = value % 100;
+  if (frac) {
+    buf[pos++] = 46;
+    buf[pos++] = 48 + ((frac / 10) | 0);
+    if (frac % 10) buf[pos++] = 48 + frac % 10;
+  }
+  return pos;
+}
+
+let decoder: TextDecoder | undefined;
+function filledPath(xywh: Float32Array): string {
+  // Each rectangle has seven delimiters and five numbers of at most seven bytes.
+  const chunk = 512;
+  const buf = new Uint8Array(Math.min(chunk, Math.ceil(xywh.length / 4)) * 42);
+  let d = '';
+  for (let first = 0; first < xywh.length; first += chunk * 4) {
+    let pos = 0;
+    const end = Math.min(first + chunk * 4, xywh.length);
+    for (let i = first; i < end; i += 4) {
+      const x = Math.round(xywh[i]! * 100), y = Math.round(xywh[i + 1]! * 100);
+      const w = Math.round(xywh[i + 2]! * 100), h = Math.round(xywh[i + 3]! * 100);
+      if (!(x >= 0 && x < 1e6 && y >= 0 && y < 1e6 && w >= 0 && w < 1e6 && h >= 0 && h < 1e6)) {
+        return stringPath(xywh);
+      }
+      buf[pos++] = 77;
+      pos = writeCents(buf, pos, x);
+      buf[pos++] = 32;
+      pos = writeCents(buf, pos, y);
+      buf[pos++] = 104;
+      pos = writeCents(buf, pos, w);
+      buf[pos++] = 118;
+      pos = writeCents(buf, pos, h);
+      buf[pos++] = 104;
+      buf[pos++] = 45;
+      pos = writeCents(buf, pos, w);
+      buf[pos++] = 122;
+    }
+    d += (decoder ??= new TextDecoder()).decode(buf.subarray(0, pos));
+  }
+  return d;
+}
+
 function boxPaths(xywh: Float32Array, crossed?: boolean): string {
+  return crossed === undefined && xywh.length >= 48 ? filledPath(xywh) : stringPath(xywh, crossed);
+}
+
+function stringPath(xywh: Float32Array, crossed?: boolean): string {
   let d = '', w = '', h = '', tail = '';
   let width = NaN, height = NaN;
   for (let i = 0; i < xywh.length; i += 4) {
