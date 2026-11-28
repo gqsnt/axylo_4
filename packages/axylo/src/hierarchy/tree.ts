@@ -258,15 +258,27 @@ function readNested(data: unknown, rootLabel: string, cols: Columns, sink: Diagn
     const index = cols.add(parent, label, '', row, kids && kids.length ? undefined : n.value);
     owns.push(own);
     if (own !== null) seen.set(own, (seen.get(own) ?? 0) + 1);
-    const self = isObject(node) ? node : null;
+    // Only a node with children can be met again on the active ancestry path.
+    const self = kids?.length ? n : null;
     path.push(self);
     if (self) active.add(self);
     if (kids) for (let k = kids.length - 1; k >= 0; k--) push(kids[k], index);
   }
   if (cyclic.length) sink.add(createHierarchyDiagnostic('AX191', 'omitted', { rows: cyclic, count: cyclic.length, field: 'children' }));
 
-  // Pass 2: ids in pre-order, a parent's before its children's. Children grouped by parent in typed arrays.
   const count = cols.count;
+  const first = synthetic ? 1 : 0;
+  // With a unique explicit id on every real node, there are no generated paths to reserve
+  // or sibling collisions to order. Escaping is injective, including for slashes and '#'.
+  if (seen.size === count - first && !seen.has('')) {
+    if (synthetic) cols.idKind[0] = ID_SYNTHETIC;
+    for (let i = first; i < count; i++) {
+      cols.ids[i] = escapeId(owns[i]!);
+      cols.idKind[i] = ID_EXPLICIT;
+    }
+    return synthetic;
+  }
+  // Pass 2: ids in pre-order, a parent's before its children's. Children grouped by parent in typed arrays.
   const ids = cols.ids;
   const start = new Int32Array(count + 1);
   for (let i = 1; i < count; i++) start[cols.parent[i]! + 1]!++;

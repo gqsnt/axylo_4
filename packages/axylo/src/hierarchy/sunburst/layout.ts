@@ -4,6 +4,7 @@
  * o'clock (the donut convention: x = cx + sin(a)·r, y = cy − cos(a)·r). Every depth gets a ring of the same
  * thickness, so radii grow with depth. The last child of a parent ends exactly where the parent ends. Pure.
  */
+import { pathNumber } from '../draw';
 import { childAt, childCount, ratio, subtreeEnd, type HierarchyModel } from '../tree';
 
 /** 2π as a literal: an expression over `Math` would be kept by a bundler that ignores purity annotations. */
@@ -84,26 +85,30 @@ export function pickSunburst(m: HierarchyModel, g: SunburstGeometry, px: number,
   }
 }
 
+function pathPoint(cx: number, cy: number, r: number, sin: number, cos: number): string {
+  return pathNumber(cx + sin * r) + ',' + pathNumber(cy - cos * r);
+}
+
 /** SVG path of an annular sector; a full turn is drawn as two halves (an arc command cannot close on itself). */
 export function sectorPath(cx: number, cy: number, r0: number, r1: number, a0: number, a1: number): string {
   const span = a1 - a0;
   if (!(span > 0) || !(r1 > r0)) return '';
-  const f = (v: number) => Math.round(v * 100) / 100;
-  if (span >= TURN - 1e-9) {
-    const mid = a0 + Math.PI;
-    const [ox0, oy0] = polar(cx, cy, a0, r1), [ox1, oy1] = polar(cx, cy, mid, r1);
-    let d = `M${f(ox0)},${f(oy0)}A${f(r1)},${f(r1)} 0 1 1 ${f(ox1)},${f(oy1)}A${f(r1)},${f(r1)} 0 1 1 ${f(ox0)},${f(oy0)}Z`;
-    if (r0 > 0) {
-      const [ix0, iy0] = polar(cx, cy, a0, r0), [ix1, iy1] = polar(cx, cy, mid, r0);
-      d += `M${f(ix0)},${f(iy0)}A${f(r0)},${f(r0)} 0 1 0 ${f(ix1)},${f(iy1)}A${f(r0)},${f(r0)} 0 1 0 ${f(ix0)},${f(iy0)}Z`;
-    }
-    return d;
-  }
+  const full = span >= TURN - 1e-9;
+  const to = full ? a0 + Math.PI : a1;
+  const sin0 = Math.sin(a0), cos0 = Math.cos(a0), sin1 = Math.sin(to), cos1 = Math.cos(to);
+  const outer = pathNumber(r1), inner = pathNumber(r0);
   const large = span > Math.PI ? 1 : 0;
-  const [ox0, oy0] = polar(cx, cy, a0, r1), [ox1, oy1] = polar(cx, cy, a1, r1);
-  if (r0 <= 0) return `M${f(cx)},${f(cy)}L${f(ox0)},${f(oy0)}A${f(r1)},${f(r1)} 0 ${large} 1 ${f(ox1)},${f(oy1)}Z`;
-  const [ix1, iy1] = polar(cx, cy, a1, r0), [ix0, iy0] = polar(cx, cy, a0, r0);
-  return `M${f(ox0)},${f(oy0)}A${f(r1)},${f(r1)} 0 ${large} 1 ${f(ox1)},${f(oy1)}L${f(ix1)},${f(iy1)}A${f(r0)},${f(r0)} 0 ${large} 0 ${f(ix0)},${f(iy0)}Z`;
+  const outArc = `A${outer},${outer} 0 ${large} 1 `;
+  const inArc = `A${inner},${inner} 0 ${large} 0 `;
+  const out0 = pathPoint(cx, cy, r1, sin0, cos0), out1 = pathPoint(cx, cy, r1, sin1, cos1);
+  if (!full && r0 <= 0) return `M${pathNumber(cx)},${pathNumber(cy)}L${out0}${outArc}${out1}Z`;
+  const d = 'M' + out0 + outArc + out1;
+  if (full && r0 <= 0) return d + outArc + out0 + 'Z';
+  const in0 = pathPoint(cx, cy, r0, sin0, cos0), in1 = pathPoint(cx, cy, r0, sin1, cos1);
+  // Opposite winding keeps the hole in a full ring, including within a compound path.
+  return full
+    ? d + outArc + out0 + 'ZM' + in0 + inArc + in1 + inArc + in0 + 'Z'
+    : d + 'L' + in1 + inArc + in0 + 'Z';
 }
 
 /** Whether a point lies in the annular sector [r0, r1] × [a0, a1]. */

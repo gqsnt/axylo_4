@@ -27,12 +27,18 @@ const AXIS = 'var(--axylo-axis, var(--axylo-h-axis))';
 const GRID = 'var(--axylo-grid, var(--axylo-h-grid))';
 
 export function hierarchyCss(): string {
-  return `@layer axylo{.axylo-hierarchy{${tokens(LIGHT, LIGHT_TEXT)}}
+  // A compound path paints intersecting strokes once. Expose separator opacity as a resize of
+  // an already-clipped element, including for CSS-only theme changes. Without typed color
+  // queries, any author background conservatively uses separate strokes (its color is no length).
+  return `@property --axylo-h-edge-alpha{syntax:"<color>";inherits:true;initial-value:transparent}
+@layer axylo{.axylo-hierarchy{--axylo-h-edge-alpha:rgb(from ${BG} 0 0 0 / alpha);${tokens(LIGHT, LIGHT_TEXT)}}
 @media (prefers-color-scheme:dark){.axylo-hierarchy{${tokens(DARK, DARK_TEXT)}}}
 @media (forced-colors:active){.axylo-hierarchy{--axylo-forced-series:CanvasText;--axylo-h-bg:Canvas;--axylo-h-text:CanvasText;--axylo-h-muted:GrayText;--axylo-h-axis:CanvasText;--axylo-h-grid:GrayText;--axylo-h-focus:Highlight}}
 .axylo-hierarchy{position:relative;display:flex;flex-direction:column;box-sizing:border-box;height:100%;min-width:0;margin:0;padding:4px;color:${TEXT};background:${BG};font-family:var(--axylo-font-family, inherit)}
 .axylo-hierarchy [hidden]{display:none !important}
 .axylo-h-sr{position:absolute !important;width:1px !important;height:1px !important;margin:-1px !important;padding:0 !important;border:0 !important;overflow:hidden !important;clip-path:inset(50%) !important;white-space:nowrap !important}
+.axylo-h-paint-probe{min-width:var(--axylo-background,2px)}
+@container style(--axylo-h-edge-alpha:rgb(from black 0 0 0 / alpha)){.axylo-h-paint-probe{min-width:2px}}
 .axylo-h-header{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;margin:0 0 4px}
 .axylo-h-title{margin:0;font-size:max(12px, 1.125em);font-weight:600}
 .axylo-h-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:0 4px;margin:0;padding:0;list-style:none;font-size:max(12px, 0.875em)}
