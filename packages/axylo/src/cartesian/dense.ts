@@ -15,7 +15,7 @@
  */
 import { SLOT_NO_ROW, SLOT_VALUE, type IndexRange, type Rect, type Series, type XScale } from '../core/contracts';
 
-import { denseSlots, seriesSlots, WINDOW_SIZE } from '../data/store-statistics';
+import { denseSlots, fullStatistics, seriesSlots, WINDOW_SIZE } from '../data/store-statistics';
 import { COORDINATE_LIMIT } from '../scene/geometry';
 
 /** On sorted finite inputs between low and high, interpolation follows the committed map
@@ -37,47 +37,71 @@ export function mixedSlots(s: Series) {
   return slot && denseSlots.has(slot) ? null : slot;
 }
 
-let windows: WeakMap<Series, Float64Array | null> | undefined;
-
-/** Defer the index until the same immutable series is visited again. Each zoom
- * populates only complete windows. A new revision can share y with different slots. */
-export function seriesWindows(s: Series, lookupOnly = false) {
-  const cache = windows ??= new WeakMap();
-  let indexes = cache.get(s);
-  if (lookupOnly) return indexes;
-  if (indexes === undefined) cache.set(s, null);
-  else if (!indexes) cache.set(s, indexes = new Float64Array(2 * Math.floor(s.y.length / WINDOW_SIZE)).fill(-2));
-  return indexes;
+interface WindowIndex {
+  readonly blocks: Uint16Array;
+  range?: { start: number; end: number; min: number; max: number };
 }
 
-export function extremaIndexes(y: Values, slot: Uint8Array | null, start: number, end: number, seed = -1, blocks?: Float64Array | null): readonly [number, number] {
+let windows: WeakMap<Series, WindowIndex> | undefined;
+
+export function seriesWindows(s: Series) {
+  const cache = windows ??= new WeakMap();
+  let index = cache.get(s);
+  if (!index) {
+    index = { blocks: new Uint16Array(2 * Math.floor(s.y.length / WINDOW_SIZE)) };
+    cache.set(s, index);
+  }
+  return index;
+}
+
+/** An index belongs to a series revision, including its slot mask. Complete windows store
+ * one-based offsets of their first extrema. Zero is unvisited and WINDOW_SIZE + 1 is empty. */
+export function recordWindow(blocks: Uint16Array, start: number, min: number, max: number) {
+  const pair = 2 * start / WINDOW_SIZE;
+  blocks[pair] = min < 0 ? WINDOW_SIZE + 1 : min - start + 1;
+  blocks[pair + 1] = max < 0 ? WINDOW_SIZE + 1 : max - start + 1;
+}
+
+function extremaIndexes(y: Values, slot: Uint8Array | null, start: number, end: number, seed = -1, blocks?: Uint16Array): readonly [number, number] {
   let min = seed, max = seed;
+  let lowest = y[min] ?? Infinity, highest = y[max] ?? -Infinity;
   for (let i = start; i < end;) {
     const stop = blocks ? Math.min(end, i + WINDOW_SIZE - i % WINDOW_SIZE) : end;
-    const cache = stop - i === WINDOW_SIZE ? blocks : null, pair = 2 * i / WINDOW_SIZE;
+    const cache = stop - i === WINDOW_SIZE ? blocks : undefined;
+    const pair = 2 * i / WINDOW_SIZE;
     let a = -1, b = -1;
-    if (cache && cache[pair] !== -2) {
-      a = cache[pair]!;
-      b = cache[pair + 1]!;
+    if (cache && cache[pair]) {
+      if (cache[pair] !== WINDOW_SIZE + 1) a = i + cache[pair]! - 1;
+      if (cache[pair + 1] !== WINDOW_SIZE + 1) b = i + cache[pair + 1]! - 1;
     } else {
       let low = Infinity, high = -Infinity;
       for (let j = i; j < stop; j++) {
         if (slot && slot[j] !== SLOT_VALUE) continue;
-        const value = y[j]!;
-        if (value < low) { low = value; a = j; }
-        if (value > high) { high = value; b = j; }
+        const v = y[j]!;
+        if (v < low) { a = j; low = v; }
+        if (v > high) { b = j; high = v; }
       }
-      if (cache) {
-        // -2 marks an uncomputed window, -1 an empty one.
-        cache[pair] = a;
-        cache[pair + 1] = b;
-      }
+      if (cache) recordWindow(cache, i, a, b);
     }
-    if (y[a]! < (y[min] ?? Infinity)) min = a;
-    if (y[b]! > (y[max] ?? -Infinity)) max = b;
+    if (a >= 0 && y[a]! < lowest) { min = a; lowest = y[a]!; }
+    if (b >= 0 && y[b]! > highest) { max = b; highest = y[b]!; }
     i = stop;
   }
   return [min, max];
+}
+
+/** The reader and its value axis ask for the same raw bounds, including the first zero on ties. */
+export function seriesExtrema(s: Series, start: number, end: number) {
+  const { y } = s;
+  const full = start === 0 && end === y.length && fullStatistics.get(s);
+  if (full) return full.ordered;
+  const index = end - start >= 2 * WINDOW_SIZE ? seriesWindows(s) : undefined;
+  const range = index?.range;
+  if (range && range.start === start && range.end === end) return range;
+  const [a, b] = extremaIndexes(y, mixedSlots(s), start, end, -1, index?.blocks);
+  const result = { start, end, min: y[a] ?? Infinity, max: y[b] ?? -Infinity };
+  if (index) index.range = result;
+  return result;
 }
 
 /** The source slots a drawing keeps. */
@@ -144,7 +168,7 @@ export function keep(
   }
   const dense = drawable > limit;
   const jump = monotone && dense && continuous;
-  const blocks = jump && series ? seriesWindows(series) : null;
+  const blocks = jump && series && end - start >= 2 * WINDOW_SIZE ? seriesWindows(series).blocks : undefined;
   const columnAt = (i: number) => Math.floor(xAt(i) * ratio);
   const out = new Slots(Math.max(4, Math.min(drawable, limit + 8)));
   const ends = new Slots(), isolated = new Slots(0);

@@ -18,7 +18,7 @@ import { boundaryPixel, clamp, position, rule, seriesPaint, token } from '../sce
 import { Slots, bandOf, columnLimit, keep, lastDrawnValue, linearPixels, mixedSlots, pointsOf, safeRatio } from './dense';
 import { cartesianStacks, type CartesianStack } from './stacks';
 import { axisScaleOf } from './scale-ref';
-import { buildBarSlotLayout, slotBandwidth, xSlotPixel } from './bar-geom';
+import { buildBarSlotLayout, xSlotPixel } from './bar-geom';
 import { buildCartesianAnnotationMarks } from './annotations';
 import { repeatsIn, repeatsOf, visitRepeats } from './repeats';
 import type { CartesianMeta, CartesianStateRef } from './meta';
@@ -42,27 +42,6 @@ const barMark = (series: number, data: Float32Array, used: number): RectMark =>
 
 function writeSeg(buf: Float32Array, at: number, x1: number, y1: number, x2: number, y2: number): number {
   buf[at++] = x1; buf[at++] = y1; buf[at++] = x2; buf[at++] = y2; buf[at++] = NaN; buf[at++] = NaN;
-  return at;
-}
-
-/** Equal values in an independent lane have identical Float32 y, width and height.
- * Cache the writer's exact fields. A collision simply replaces that entry. */
-function writeIndependentBars(out: Float32Array, xs: Float64Array, ys: Series['y'], { start, end }: IndexRange,
-  xPixel: (value: number) => number, width: number, write: (i: number, out: Float32Array, at: number) => boolean) {
-  const keys = new Float64Array(256).fill(NaN), boxes = new Float32Array(4 * keys.length);
-  const half = width / 2;
-  let at = 0;
-  for (let i = start; i < end; i++) {
-    const value = ys[i]!, key = value & 255, box = 4 * key;
-    if (keys[key] !== value) {
-      if (!write(i, boxes, box)) continue;
-      keys[key] = value;
-    }
-    out[at++] = xPixel(xs[i]!) - half + 0;
-    out[at++] = boxes[box + 1]!;
-    out[at++] = width;
-    out[at++] = boxes[box + 3]!;
-  }
   return at;
 }
 
@@ -279,16 +258,10 @@ export function buildCartesianScene(
   if (barSeries.length) {
     const barLayout = buildBarSlotLayout(view, projection, plot, meta, barSeries);
     for (const sIdx of barSeries) {
-      const { baseline, write } = barLayout(sIdx)!;
-      barBaselines[sIdx] = baseline;
-      const buf = new Float32Array(slotCount * 4);
-      let written = 0;
-      const s = frame.series[sIdx]!;
-      if (projectX && slotCount >= 512 && barSeries.length === 1 && baseline !== null && !mixedSlots(s)) {
-        const width = slotBandwidth(xScale, xs, start, end, plot.width);
-        written = writeIndependentBars(buf, xs, s.y, visibleSlots, projectX, width, write);
-      } else for (let i = start; i < end; i++) if (write(i, buf, written)) written += 4;
-      if (written) marks.push(barMark(sIdx, buf, written));
+      const geometry = barLayout(sIdx)!;
+      barBaselines[sIdx] = geometry.baseline;
+      const boxes = geometry.rectangles();
+      if (boxes.length) marks.push(barMark(sIdx, boxes, boxes.length));
     }
   }
   marks.push(...boxRects, ...boxStrokes, ...violins);

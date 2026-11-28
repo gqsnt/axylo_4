@@ -9,13 +9,12 @@ import {
 } from '../core/contracts';
 import { createNumberTickLabeler, type NumberFormatOption } from '../format';
 import { report } from '../diagnostics/registry';
-import { fullStatistics } from '../data/store-statistics';
 import { valueDomain } from '../scale/domain';
 import { linearTickCandidates, type TickLabeler } from '../scale/linear';
 import {
   isValidLogBase, isValidLogDomain, logTickCandidates, niceLogDomain, type Span,
 } from '../scale/log';
-import { extremaIndexes, mixedSlots, seriesWindows } from './dense';
+import { mixedSlots, seriesExtrema } from './dense';
 import { reportCartesian } from './diagnostics';
 import { repeatsOf, visitRepeats } from './repeats';
 import type { CartesianAxisSpec, CartesianMeta, CartesianSeriesSpec } from './meta';
@@ -45,7 +44,7 @@ const hasBaseline = (spec: CartesianSeriesSpec) => spec.mark === 'bar' || spec.m
 
 /** Linear extrema keep the first observation on a tie, including its zero sign. */
 function extremaInRange(
-  series: readonly Series[], { start, end }: IndexRange, meta: CartesianMeta, log: boolean, whole: boolean,
+  series: readonly Series[], { start, end }: IndexRange, meta: CartesianMeta, log: boolean,
 ): [number, number] | null {
   let min = Infinity, max = -Infinity;
   const stacked: { y: Series['y']; slot: Uint8Array | null }[] = [];
@@ -63,15 +62,7 @@ function extremaInRange(
     }
     const repeats = log ? repeatsOf(s) : null;
     if (!repeats) {
-      const full = whole ? fullStatistics.get(s) : undefined;
-      let low: number, high: number;
-      if (full) ({ min: low, max: high } = full.ordered);
-      else {
-        const { y } = s;
-        const [a, b] = extremaIndexes(y, slot, start, end, -1, end - start >= 512 ? seriesWindows(s, whole) : null);
-        low = y[a] ?? Infinity;
-        high = y[b] ?? -Infinity;
-      }
+      const { min: low, max: high } = seriesExtrema(s, start, end);
       if (log && high <= 0) continue;
       if (!log || (low > 0 && high < Infinity)) {
         include(low, high);
@@ -134,7 +125,7 @@ export function computeAxisDomain(
 
   const log = axis.scale === 'log';
   const full = { start: 0, end: frame.length };
-  const extrema = (series: Series[], range = full) => extremaInRange(series, range, meta, log, range.start === 0 && range.end === frame.length);
+  const extrema = (series: Series[], range = full) => extremaInRange(series, range, meta, log);
   const withReferences = ([min, max]: Span): [number, number] => {
     for (const ref of references) {
       if (ref.axis !== 'y' || (ref.axisId ?? meta.leftAxisId) !== axis.id) continue;

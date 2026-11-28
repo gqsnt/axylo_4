@@ -14,6 +14,7 @@ import { fill, fillChartSummary, fillSeriesSummary } from '../messages';
 import { seriesNotDrawnSentence, type ReaderParts } from '../reader';
 import { alignedTable, withUnit, type ReaderLabels } from '../reader/table';
 import { annotationSummarySentences } from './annotations';
+import { mixedSlots, seriesExtrema } from './dense';
 import { formatAxisValue, type CartesianStateRef } from './meta';
 import { cartesianStacks } from './stacks';
 import { repeatsOf, valuesText, visitRepeats } from './repeats';
@@ -144,7 +145,8 @@ export function createCartesianReader(stateRef: CartesianStateRef): ReaderParts 
           if (v < min) { min = v; minIdx = idx; }
           if (v > max) { max = v; maxIdx = idx; }
         };
-        for (const idx of isCompound ? parts : [k]) {
+        if (!isCompound) ({ min, max } = seriesExtrema(rep, start, end));
+        else for (const idx of parts) {
           const s = physical.frame.series[idx];
           if (!s) continue;
           for (let i = start; i < end; i++) if (s.slot[i] === SLOT_VALUE && (!rows || rows[i] === SLOT_VALUE)) include(s.y[i]!, idx);
@@ -152,7 +154,7 @@ export function createCartesianReader(stateRef: CartesianStateRef): ReaderParts 
         // A scatter's repeated rows are read as its slot's own row is.
         const more = isCompound ? null : repeatsOf(rep);
         for (let i = start; more && i < end; i++) visitRepeats(more, i, v => include(v, k));
-        for (let i = end - 1, at = rows ?? rep.slot; i >= start && last < 0; i--) if (at[i] === SLOT_VALUE || visitRepeats(more, i)) last = i;
+        for (let i = end - 1, at = rows ?? mixedSlots(rep); i >= start && last < 0; i--) if (!at || at[i] === SLOT_VALUE || visitRepeats(more, i)) last = i;
         if (isCompound && mark.kind === 'boxplot') {
           const medIdx = partIndex(mark, physical, k, 'median');
           const medRow = physical.frame.series[medIdx]?.row ?? null;
