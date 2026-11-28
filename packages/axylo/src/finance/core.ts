@@ -9,6 +9,7 @@ import {
 } from '../core/contracts';
 import type { Composition } from '../core/composition';
 import { sameValue } from '../core/options';
+import { seriesSlots } from '../data/series';
 import { normalizeAligned, type DataEnvironment, type FrameVersion } from '../data/normalize';
 import { resolveOptions, type ChartType, type ResolvedOptions } from '../data/options';
 import type { NumberFormatOption } from '../format';
@@ -134,29 +135,31 @@ function slotFlagsOf(frame: AlignedFrame, meta: FinanceMeta): {
   let ohlcCount = 0;
   let volCount = 0;
   if (!open || !high || !low || !close) return { flags, ohlcRows, ohlcCount, volRows, volCount };
+  // A dense normalized series has implicit value slots. Keep the columns local so validation
+  // neither materializes those slots nor looks them up again for each candle.
+  const openSlots = seriesSlots(open), highSlots = seriesSlots(high);
+  const lowSlots = seriesSlots(low), closeSlots = seriesSlots(close);
+  const volumeSlots = volume && seriesSlots(volume);
+  const opens = open.y, highs = high.y, lows = low.y, closes = close.y, volumes = volume?.y;
   for (let i = 0; i < frame.length; i++) {
-    const oOk = open.slot[i] === SLOT_VALUE && Number.isFinite(open.y[i]!);
-    const hOk = high.slot[i] === SLOT_VALUE && Number.isFinite(high.y[i]!);
-    const lOk = low.slot[i] === SLOT_VALUE && Number.isFinite(low.y[i]!);
-    const cOk = close.slot[i] === SLOT_VALUE && Number.isFinite(close.y[i]!);
-    if (!oOk || !hOk || !lOk || !cOk) {
-      flags[i] = (flags[i]! | FLAG_INCOMPLETE_OHLC);
-    } else {
-      const o = open.y[i]!, h = high.y[i]!, l = low.y[i]!, c = close.y[i]!;
-      if (h < Math.max(o, c) || l > Math.min(o, c)) {
-        flags[i] = (flags[i]! | FLAG_INVALID_OHLC);
-        ohlcCount++;
-        if (ohlcRows.length < 10) {
-          const srcRow = open.row ? open.row[i]! : i;
-          if (srcRow >= 0) ohlcRows.push(srcRow);
-        }
+    const o = opens[i]!, h = highs[i]!, l = lows[i]!, c = closes[i]!;
+    if ((openSlots && openSlots[i] !== SLOT_VALUE) || (highSlots && highSlots[i] !== SLOT_VALUE) ||
+        (lowSlots && lowSlots[i] !== SLOT_VALUE) || (closeSlots && closeSlots[i] !== SLOT_VALUE) ||
+        !Number.isFinite(o) || !Number.isFinite(h) || !Number.isFinite(l) || !Number.isFinite(c)) {
+      flags[i] = FLAG_INCOMPLETE_OHLC;
+    } else if (h < Math.max(o, c) || l > Math.min(o, c)) {
+      flags[i] = FLAG_INVALID_OHLC;
+      ohlcCount++;
+      if (ohlcRows.length < 10) {
+        const srcRow = open.row ? open.row[i]! : i;
+        if (srcRow >= 0) ohlcRows.push(srcRow);
       }
     }
-    if (volume && volume.slot[i] === SLOT_VALUE && Number.isFinite(volume.y[i]!) && volume.y[i]! < 0) {
-      flags[i] = (flags[i]! | FLAG_INVALID_VOLUME);
+    if (volumes && (!volumeSlots || volumeSlots[i] === SLOT_VALUE) && volumes[i]! < 0 && Number.isFinite(volumes[i]!)) {
+      flags[i]! |= FLAG_INVALID_VOLUME;
       volCount++;
       if (volRows.length < 10) {
-        const srcRow = volume.row ? volume.row[i]! : i;
+        const srcRow = volume?.row ? volume.row[i]! : i;
         if (srcRow >= 0) volRows.push(srcRow);
       }
     }

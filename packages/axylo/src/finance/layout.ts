@@ -13,6 +13,7 @@ import {
 } from '../core/contracts';
 import { alignedLayout, layoutInput, type AxisContext } from '../core/axes';
 import type { LayoutStage } from '../core/composition';
+import { seriesSlots } from '../data/series';
 import { createDiagnostic } from '../diagnostics/registry';
 import { createNumberTickLabeler } from '../format';
 import { computeLayout } from '../layout';
@@ -136,18 +137,20 @@ export function candleData(view: Aligned, meta: FinanceMeta, xScale: XScale, lef
   // Folded in the function, not a module constant: `a | b` at the top level is an expression a bundler keeps
   // when side-effect hints are ignored, so a bare import of axylo/finance would not bundle to nothing.
   const candle = (i: number) => (flags[i]! & (FLAG_INVALID_OHLC | FLAG_INCOMPLETE_OHLC)) === 0;
-  const drawableVolume = (i: number) => vol !== null && candle(i) && (flags[i]! & FLAG_INVALID_VOLUME) === 0 &&
-    vol.slot[i] === SLOT_VALUE && vol.y[i]! >= 0 && Number.isFinite(vol.y[i]!);
+  const values = vol?.y ?? null;
+  const slots = vol && seriesSlots(vol);
+  const drawableVolume = (i: number) => values !== null && candle(i) && (flags[i]! & FLAG_INVALID_VOLUME) === 0 &&
+    (!slots || slots[i] === SLOT_VALUE) && values[i]! >= 0 && Number.isFinite(values[i]!);
   if (end - start > denseThreshold(width)) {
     const x = xScale.type === 'band' ? (i: number) => xScale.center(i) : (i: number) => position(xScale, xs[i]!);
     const bins = aggregateOhlcv({
-      open: open.y, high: high.y, low: low.y, close: close.y, volume: vol ? vol.y : null, candle, drawableVolume, x,
+      open: open.y, high: high.y, low: low.y, close: close.y, volume: values, candle, drawableVolume, x,
     }, start, end, left, width);
     return { bins, volumeMax: bins.maxVolume };
   }
   let volumeMax = 0;
-  if (vol) for (let i = start; i < end; i++) {
-    if (drawableVolume(i) && vol.y[i]! > volumeMax) volumeMax = vol.y[i]!;
+  if (values) for (let i = start; i < end; i++) {
+    if (drawableVolume(i) && values[i]! > volumeMax) volumeMax = values[i]!;
   }
   return { bins: null, volumeMax };
 }
