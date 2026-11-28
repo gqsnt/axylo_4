@@ -72,12 +72,12 @@ export function normalizeCartesian(
         });
       }
     }
-    return {
-      ...s,
+    // Keep the fresh normalized series and its full statistics and lazy slots together.
+    return Object.assign(s, {
       drawable,
       axisId: spec.axisId,
       axisIndex: spec.axisIndex,
-    };
+    });
   });
 
   // A violin grid is malformed where readViolin marked it (2), or where its outline is empty and the data had

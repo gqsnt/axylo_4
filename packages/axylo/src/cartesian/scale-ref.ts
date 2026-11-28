@@ -10,3 +10,6 @@ export function axisScaleOf(projection: Projection, axisIndex = 0): ContinuousSc
   const p = projection as Exclude<Projection, { kind: 'ring' }>;
   return p.yAxes?.[axisIndex] ?? (p.kind === 'xy' ? p.y : p.value);
 }
+
+export const sameSpan = (a: readonly [number, number], b: readonly [number, number]) =>
+  Object.is(a[0], b[0]) && Object.is(a[1], b[1]);

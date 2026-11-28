@@ -21,7 +21,7 @@ import { Delivery, diagnosticKey, StrictError } from '../core/delivery';
 import { mergeOptions, noteFor, prepare, type HierarchyType, type Prepared, type RawOptions } from './core';
 import { installHierarchyStyles } from './styles';
 import { EXPORT, register, type ExportSeam } from '../export/contract';
-import { svg, type Driver, type Measure, type Rendered } from './draw';
+import { clearMarks, svg, type Driver, type Measure, type Rendered } from './draw';
 import { activate, activates, isHierarchyKey, navigate } from './nav';
 import { nodeSentence, type NodeText } from './reader';
 import { childAt, childCount, indexOfId, isBranch, isPositive, pathOf, restoreIndex, within, type HierarchyModel } from './tree';
@@ -237,7 +237,7 @@ export function openHierarchyChart<Options>(driver: Driver, target: string | HTM
   const crumbList = el(doc, 'ol', { class: 'axylo-h-crumbs' });
   nav.appendChild(crumbList);
   const summary = el(doc, 'p', { id: `${id}-summary`, class: HIDDEN });
-  const instructions = el(doc, 'p', { id: `${id}-keys`, class: HIDDEN });
+  const instructions = el(doc, 'p', { id: `${id}-keys`, class: HIDDEN + ' axylo-h-paint-probe' });
   const plot = el(doc, 'div', { class: 'axylo-h-plot', id: `${id}-plot` });
   const svgRoot = svg(doc, 'svg', { class: 'axylo-h-svg', 'aria-hidden': 'true', focusable: 'false' });
   const marks = svg(doc, 'g', { class: 'axylo-hierarchy-marks' });
@@ -274,6 +274,9 @@ export function openHierarchyChart<Options>(driver: Driver, target: string | HTM
   let tableOpen = false;
   let tablePage = 0;
   let rendered: Rendered | null = null;
+  let drawnWidth = -1, drawnHeight = -1;
+  const needsSeparateStrokes = (): boolean =>
+    (win !== null && typeof win.ResizeObserver !== 'function') || instructions.clientWidth === 1;
   /** The state `rendered` was drawn for: picking answers for that model and root only. */
   let renderedFor: Prepared | null = null;
   let renderedRoot = -1;
@@ -473,15 +476,23 @@ export function openHierarchyChart<Options>(driver: Driver, target: string | HTM
     const c = committed!;
     const m = c.model;
     const { width, height } = size();
+    drawnWidth = width;
+    drawnHeight = height;
+    const emptyView = isEmpty();
+    // Read the plot size and, for dense geometry, its separator probe before writing either layer.
+    rendered = !emptyView && width > 0 && height > 0
+      ? driver.render({ doc, model: m, root, width, height, marks, labels, measure, lineHeight: 14, needsSeparateStrokes })
+      : null;
+    if (!rendered) {
+      clearMarks(marks);
+      labels.replaceChildren();
+    }
     svgRoot.setAttribute('width', String(width));
     svgRoot.setAttribute('height', String(height));
     svgRoot.setAttribute('viewBox', `0 0 ${width} ${height}`);
-    marks.replaceChildren();
-    labels.replaceChildren();
     renderedFor = c;
     renderedRoot = root;
-    if (isEmpty()) {
-      rendered = null;
+    if (emptyView) {
       empty.hidden = false;
       empty.removeAttribute('aria-hidden');
       empty.textContent = c.messages.empty;
@@ -509,9 +520,6 @@ export function openHierarchyChart<Options>(driver: Driver, target: string | HTM
     }
     if (!plot.contains(item)) plot.insertBefore(item, empty);
     plot.setAttribute('aria-activedescendant', item.id);
-    rendered = width > 0 && height > 0
-      ? driver.render({ doc, model: m, root, width, height, marks, labels, measure, lineHeight: 14 })
-      : null;
     figure.setAttribute('data-labelled', String(rendered?.labelled ?? 0));
   }
 
@@ -708,15 +716,14 @@ export function openHierarchyChart<Options>(driver: Driver, target: string | HTM
   for (const [target, name, listener] of wiring) target.addEventListener(name, listener);
   let observer: ResizeObserver | null = null;
   if (win && typeof win.ResizeObserver === 'function') {
-    let last = '';
     observer = new win.ResizeObserver(() => {
-      const s = size();
-      const key = `${s.width}x${s.height}`;
-      if (key === last || destroyed) return;
-      last = key;
-      run(() => change(PLOT | OVERLAY));
+      if (destroyed) return;
+      const { width, height } = size();
+      if (width === drawnWidth && height === drawnHeight) rendered?.syncStrokes?.();
+      else run(() => change(PLOT | OVERLAY));
     });
     observer.observe(plot);
+    observer.observe(instructions);
   }
 
   /** A handle read that runs author code (a formatter) is redone when that code changed the chart. */
@@ -839,7 +846,13 @@ export function openHierarchyChart<Options>(driver: Driver, target: string | HTM
   const seam: ExportSeam = Object.freeze({
     get table() { return shown && shown.raw.table !== false ? shown.reader.table : null; },
     get figure() { return shown && figure; },
-    get plot() { return shown && !painting && !dirty && shown === committed ? svgRoot : null; },
+    get plot() {
+      if (!shown || painting || dirty || shown !== committed) return null;
+      // A same-stack CSS change can precede resize delivery. Only the committed marks need
+      // their stroke representation refreshed; entering a chart transaction could notify authors.
+      rendered?.syncStrokes?.();
+      return shown && shown === committed && !dirty ? svgRoot : null;
+    },
   });
   Object.defineProperty(handle, EXPORT, { value: seam });
   const unregister = register(seam, figure);

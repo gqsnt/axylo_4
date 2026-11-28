@@ -65,12 +65,11 @@ export function layoutTreemap(m: HierarchyModel, root: number, rect: TreemapRect
     if (share.length < n) share = new Float64Array(n);
     for (let c = 0; c < k; c++) { const child = childAt(m, p, c); order[c] = child; const s = ratio(m, child, p) ?? 0; share[child] = s; total += s; }
     // Largest first; ties keep the caller's order, so the same input always gives the same tiles.
-    const sorted = Array.from(order.subarray(0, k)).sort((a, b) => share[b]! - share[a]! || a - b);
+    order.subarray(0, k).sort((a, b) => share[b]! - share[a]! || a - b);
     const full = iw * ih;
     let positive = 0;
     for (let c = 0; c < k; c++) {
-      order[c] = sorted[c]!;
-      area[c] = total > 0 ? (share[sorted[c]!]! / total) * full : 0;
+      area[c] = total > 0 ? (share[order[c]!]! / total) * full : 0;
       if (area[c]! > 0) positive = c + 1;
     }
     // Children with nothing to show get an empty tile at the inner corner: present, never overlapping.

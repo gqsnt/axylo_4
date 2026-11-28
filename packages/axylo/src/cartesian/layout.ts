@@ -24,7 +24,7 @@ import {
 import { bandScale, bandTickCandidates, linearScale, linearTickCandidates, timeScale, timeTickCandidates } from '../scale';
 import { logScale, type Span } from '../scale/log';
 import { withUnit } from '../reader/table';
-import { axisScaleOf } from './scale-ref';
+import { axisScaleOf, sameSpan } from './scale-ref';
 import { axisTickCandidates, createTickFailureTracker, type TickFailureTracker } from './axes';
 import { layoutCartesianAnnotations } from './annotations';
 import { createCartesianDiagnostic } from './diagnostics';
@@ -172,6 +172,7 @@ export function computeCartesianLayoutDetailed(
   ctx: AxisContext,
   stateRef: CartesianStateRef,
   forceCollapseRight = false,
+  previousAxes?: readonly ContinuousScale[],
 ): CartesianLayoutComputation {
   const { width, height } = size;
   const xFailures = createTickFailureTracker();
@@ -188,7 +189,13 @@ export function computeCartesianLayoutDetailed(
   const makeProjection = (plot: Rect): Projection => {
     const x = buildXScale(view, [plot.x, plot.x + plot.width], hasBars);
     const up: Span = [plot.y + plot.height, plot.y];
-    const yAxes = meta.axes.map((axis, i) => buildValueScale(axis, domains[i] ?? view.yDomain, up));
+    const yAxes = meta.axes.map((axis, i) => {
+      const prior = previousAxes?.[i], domain = domains[i] ?? view.yDomain;
+      // An x zoom can keep the exact vertical projection, including the rounding of its endpoints.
+      if (prior?.type === 'linear' && axis.scale === 'linear' &&
+          sameSpan(prior.domain, domain) && sameSpan(prior.range, up)) return prior;
+      return buildValueScale(axis, domain, up);
+    });
     return { kind: 'xy', x, y: yAxes[0]!, yAxes };
   };
 
@@ -218,7 +225,7 @@ export function computeCartesianLayoutDetailed(
   // Spec L9 before L8: when the right gutter is what leaves no readable plot, the chart drops the secondary
   // axis (AX175) and keeps a plot; only a chart that is too small without it shows the L8 fallback.
   const tooSmall = (): CartesianLayoutComputation => showRightAxis
-    ? computeCartesianLayoutDetailed(view, size, textInput, ctx, stateRef, true)
+    ? computeCartesianLayoutDetailed(view, size, textInput, ctx, stateRef, true, previousAxes)
     : { layout: { width, height, kind: 'too-small' }, collapsedRightAxis, xFailures, yFailures };
 
   const leftDomain = domains[0] ?? view.yDomain;
@@ -315,7 +322,7 @@ export function computeCartesianLayoutDetailed(
         (grow && nextLeft <= left && nextRight <= right && nextBottom <= bottom)) {
       // Spec L9: threshold applies to the fitted plot width (not raw container width).
       if (showRightAxis && plot.width < DUAL_AXIS_MIN_WIDTH - 1e-7) {
-        return computeCartesianLayoutDetailed(view, size, textInput, ctx, stateRef, true);
+        return computeCartesianLayoutDetailed(view, size, textInput, ctx, stateRef, true, previousAxes);
       }
       meta.collapsedRightAxis = collapsedRightAxis;
       const base = plot.y + plot.height + clearance;
@@ -405,7 +412,9 @@ export function createCartesianLayoutStage(stateRef: CartesianStateRef): LayoutS
     },
     compute(view, size, text, ctx) {
       // A 'line' composition (cartesian.ts) builds aligned views only: no donut or scatter view reaches here.
-      const res = computeCartesianLayoutDetailed(view as AlignedView, size, text, ctx, stateRef);
+      const prior = lastLayout?.kind === 'plot' || lastLayout?.kind === 'compact' ? lastLayout.projection : null;
+      const res = computeCartesianLayoutDetailed(view as AlignedView, size, text, ctx, stateRef, false,
+        prior?.kind === 'xy' ? prior.yAxes : undefined);
       lastResult = res;
       lastLayout = res.layout;
       stateRef.meta.collapsedRightAxis = res.layout.kind === 'plot' && Boolean(stateRef.meta.axes[1]) && res.layout.yTicksRight === undefined;

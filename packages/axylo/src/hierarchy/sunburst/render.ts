@@ -1,5 +1,5 @@
 /** Sunburst drawing: rings of sectors with background separators, fitted labels, the center disc and outlines. */
-import { fitLabel, label, nodeFill, paint, round, svg, TOKENS, type Driver, type RenderContext, type Rendered } from '../draw';
+import { renderMarks, familySlot, fitLabel, flushPaths, label, paint, seriesPaint, svg, TOKENS, type Driver, type RenderContext, type Rendered } from '../draw';
 import { subtreeEnd } from '../tree';
 import { inSector, layoutSunburst, pickSunburst, polar, sectorPath, TURN } from './layout';
 
@@ -14,44 +14,63 @@ export const SUNBURST_DRIVER: Driver = {
     const cx = ctx.width / 2, cy = ctx.height / 2;
     const g = layoutSunburst(m, root, cx, cy, radius);
     const end = subtreeEnd(m, root);
-    let labelled = 0;
-    const lh = ctx.lineHeight;
-    for (let i = root; i < end; i++) {
-      const a0 = g.a0[i]!, a1 = g.a1[i]!, r0 = g.r0[i]!, r1 = g.r1[i]!;
-      if (!(a1 > a0)) continue;
-      const d = sectorPath(cx, cy, r0, r1, a0, a1);
-      if (!d) continue;
-      const path = svg(doc, 'path', { d, 'data-node': i });
-      paint(path, 'fill', i === root ? TOKENS.background : nodeFill(m, i));
-      if (i !== root && m.depth[i]! - m.depth[root]! > 1) {
-        // Deeper rings of one family are lighter, so a ring boundary reads without the separator alone.
-        paint(path, 'fill-opacity', String(Math.max(0.55, 1 - 0.15 * (m.depth[i]! - m.depth[root]! - 1))));
-      }
-      paint(path, 'stroke', i === root ? TOKENS.muted : TOKENS.background);
+    const sector = (path: SVGPathElement, slot: number, depth: number): void => {
+      paint(path, 'fill', depth === 0 ? TOKENS.background : seriesPaint(slot));
+      if (depth > 1) paint(path, 'fill-opacity', String(Math.max(0.55, 1 - 0.15 * (depth - 1))));
+      paint(path, 'stroke', depth === 0 ? TOKENS.muted : TOKENS.background);
       paint(path, 'stroke-width', `${SEPARATOR}px`);
       paint(path, 'stroke-linejoin', 'round');
       ctx.marks.appendChild(path);
-      if (i === root) {
-        const half = Math.sqrt(Math.max(0, r1 * r1 - (lh / 2) * (lh / 2)));
-        const text = fitLabel(m.labels[i]!, ctx.measure, width => width <= 2 * half - 8);
-        if (text) { label(ctx, text, cx, cy, 'middle', 600); labelled++; }
-        continue;
-      }
-      if (r1 - r0 < lh + 2) continue;
-      const mid = (a0 + a1) / 2, rm = (r0 + r1) / 2;
-      const [lx, ly] = polar(cx, cy, mid, rm);
-      // A horizontal label fits when all four corners and edge midpoints of its box stay inside the sector.
-      const fits = (width: number): boolean => {
-        const hw = width / 2 + 2, hh = lh / 2;
-        for (const [px, py] of [[lx - hw, ly - hh], [lx + hw, ly - hh], [lx - hw, ly + hh], [lx + hw, ly + hh], [lx, ly - hh], [lx, ly + hh], [lx - hw, ly], [lx + hw, ly]] as const) {
-          if (!inSector(cx, cy, r0 + 1, r1 - 1, a0, a1, px, py)) return false;
+    };
+    const append = (bin: number, d: string) => sector(svg(doc, 'path', { d }), bin % 8, 1 + Math.floor(bin / 8));
+    const lh = ctx.lineHeight;
+    let labelled = 0;
+    function draw(paths: string[] | null, withLabels: boolean): void {
+      let slot = familySlot(m, root);
+      for (let i = root; i < end; i++) {
+        if (m.parent[i] === 0) slot = m.sibling[i]! % 8;
+        const a0 = g.a0[i]!, a1 = g.a1[i]!, r0 = g.r0[i]!, r1 = g.r1[i]!;
+        const d = sectorPath(cx, cy, r0, r1, a0, a1);
+        if (!d) continue;
+        const depth = m.depth[i]! - m.depth[root]!;
+        // A nearly full turn is painted as a full ring. Keep it in source order with the
+        // sliver that it overlaps. The center also has a different fill and stroke.
+        const span = a1 - a0;
+        if (paths && depth && !(span >= TURN - 1e-9 && (a0 !== 0 || a1 !== TURN))) {
+          const bin = Math.min(depth - 1, 3) * 8 + slot;
+          paths[bin] = (paths[bin] ?? '') + d;
+        } else {
+          if (paths) flushPaths(ctx, paths, append);
+          sector(svg(doc, 'path', { d, 'data-node': i }), slot, depth);
         }
-        return true;
-      };
-      const text = fitLabel(m.labels[i]!, ctx.measure, fits);
-      if (text) { label(ctx, text, lx, ly, 'middle'); labelled++; }
+        if (!withLabels) continue;
+        if (i === root) {
+          const half = Math.sqrt(Math.max(0, r1 * r1 - (lh / 2) * (lh / 2)));
+          const text = fitLabel(m.labels[i]!, ctx.measure, width => width <= 2 * half - 8);
+          if (text) { label(ctx, text, cx, cy, 'middle', 600); labelled++; }
+          continue;
+        }
+        // Even a zero-advance glyph needs 4 px of horizontal padding. The outer arc bounds the
+        // sector's width across its bisector; the padded label projects at least min(4, lh) onto it.
+        if (r1 - r0 < lh + 2 || (a1 - a0) * r1 < Math.min(4, lh)) continue;
+        const mid = (a0 + a1) / 2, rm = (r0 + r1) / 2;
+        const [lx, ly] = polar(cx, cy, mid, rm);
+        // A horizontal label fits when all four corners and edge midpoints of its box stay inside the sector.
+        const inside = (x: number, y: number): boolean => inSector(cx, cy, r0 + 1, r1 - 1, a0, a1, x, y);
+        const top = ly - lh / 2, bottom = ly + lh / 2;
+        if (!inside(lx, top) || !inside(lx, bottom)) continue;
+        const text = fitLabel(m.labels[i]!, ctx.measure, width => {
+          const hw = width / 2 + 2, left = lx - hw, right = lx + hw;
+          return inside(left, top) && inside(right, top) && inside(left, bottom) &&
+            inside(right, bottom) && inside(left, ly) && inside(right, ly);
+        });
+        if (text) { label(ctx, text, lx, ly, 'middle'); labelled++; }
+      }
+      if (paths) flushPaths(ctx, paths, append);
     }
+    const syncStrokes = renderMarks(ctx, root, end, i => g.a1[i]! > g.a0[i]! && g.r1[i]! > g.r0[i]!, draw);
     return {
+      syncStrokes,
       labelled,
       pick: (px, py) => pickSunburst(m, g, px, py),
       anchor(node) {

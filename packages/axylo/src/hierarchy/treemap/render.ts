@@ -1,6 +1,6 @@
 /** Treemap drawing: tiles, branch headers, fitted labels and outlines over the squarified layout. */
-import { fitLabel, label, nodeFill, paint, round, seriesPaint, svg, TOKENS, type Driver, type RenderContext, type Rendered } from '../draw';
-import { childCount, isPositive, subtreeEnd } from '../tree';
+import { renderMarks, familySlot, fitLabel, flushPaths, label, paint, pathNumber, round, seriesPaint, svg, TOKENS, type Driver, type RenderContext, type Rendered } from '../draw';
+import { childAt, childCount, isPositive, subtreeEnd } from '../tree';
 import { layoutTreemap, pickTreemap } from './layout';
 
 const PAD = 4;
@@ -14,32 +14,64 @@ export const TREEMAP_DRIVER: Driver = {
     const header = Math.ceil(ctx.lineHeight + 4);
     const g = layoutTreemap(m, root, { x: 0, y: 0, width: ctx.width, height: ctx.height }, { header, padding: 2 });
     const end = subtreeEnd(m, root);
+    const first = childCount(m, root) > 0 || !isPositive(m, root) ? root + 1 : root;
+    const tile = (element: SVGElement, branch: boolean, slot: number): void => {
+      paint(element, 'fill', branch ? TOKENS.background : seriesPaint(slot));
+      paint(element, 'stroke', branch ? TOKENS.muted : TOKENS.background);
+      paint(element, 'stroke-width', `${SEPARATOR}px`);
+      // The SVG export retains presentation attributes when it strips inline styles.
+      element.setAttribute('vector-effect', 'non-scaling-stroke');
+      paint(element, 'vector-effect', 'non-scaling-stroke');
+      ctx.marks.appendChild(element);
+    };
+    const append = (slot: number, d: string) => tile(svg(doc, 'path', { d }), false, slot);
     let labelled = 0;
-    for (let i = root; i < end; i++) {
-      const branch = childCount(m, i) > 0;
-      // The root's area is its children's; only a root that is itself a leaf (a one-node tree) is a tile,
-      // and only when it has a positive value to show.
-      if (i === root && (branch || !isPositive(m, i))) continue;
-      const x = g.x[i]!, y = g.y[i]!, w = g.w[i]!, h = g.h[i]!;
-      if (!(w > 0 && h > 0)) continue;
-      const rect = svg(doc, 'rect', { x: round(x), y: round(y), width: round(w), height: round(h), 'data-node': i });
-      // Branches are drawn as their header strip on the background; their area is their children's.
-      paint(rect, 'fill', branch ? TOKENS.background : i === root && root === 0 ? seriesPaint(0) : nodeFill(m, i));
-      paint(rect, 'stroke', branch ? TOKENS.muted : TOKENS.background);
-      paint(rect, 'stroke-width', `${SEPARATOR}px`);
-      paint(rect, 'vector-effect', 'non-scaling-stroke');
-      ctx.marks.appendChild(rect);
-      if (branch) {
-        const head = g.header[i]!;
-        if (head <= 0) continue;
-        const text = fitLabel(m.labels[i]!, ctx.measure, width => width <= w - 2 * PAD);
-        if (text) { label(ctx, text, x + PAD, y + head / 2, 'start', 600); labelled++; }
-      } else if (h >= ctx.lineHeight + 2 * PAD && w >= 2 * PAD + 8) {
-        const text = fitLabel(m.labels[i]!, ctx.measure, width => width <= w - 2 * PAD);
-        if (text) { label(ctx, text, x + PAD, y + PAD + ctx.lineHeight / 2, 'start'); labelled++; }
+    function draw(paths: string[] | null, withLabels: boolean): void {
+      // Leaves strictly inset in a family of leaves cannot touch any later branch's paint.
+      // These families can share palette paths across the whole view.
+      const insetPaths: string[] = [];
+      let insetEnd = 0;
+      let slot = familySlot(m, root);
+      for (let i = first; i < end; i++) {
+        if (m.parent[i] === 0) slot = m.sibling[i]! % 8;
+        const x = g.x[i]!, y = g.y[i]!, w = g.w[i]!, h = g.h[i]!;
+        if (!(w > 0 && h > 0)) continue;
+        const children = childCount(m, i);
+        const branch = children > 0;
+        if (paths && !branch) {
+          const rw = pathNumber(w), rh = pathNumber(h);
+          // A zero-width <rect> paints nothing. A degenerate closed path would still paint its stroke.
+          const bins = i < insetEnd ? insetPaths : paths;
+          if (rw !== '0' && rh !== '0') bins[slot] = (bins[slot] ?? '') + `M${pathNumber(x)},${pathNumber(y)}h${rw}v${rh}h-${rw}Z`;
+        } else {
+          // The branch paints its whole box below its children, including when their inset is zero.
+          if (paths) {
+            flushPaths(ctx, paths, append);
+            const last = childAt(m, i, children - 1);
+            if (g.header[i]! > SEPARATOR && g.inner[i * 4]! - x > SEPARATOR &&
+                last === i + children && !childCount(m, last)) insetEnd = last + 1;
+          }
+          tile(svg(doc, 'rect', { x: round(x), y: round(y), width: round(w), height: round(h), 'data-node': i }), branch, slot);
+        }
+        if (!withLabels) continue;
+        if (branch) {
+          const head = g.header[i]!;
+          if (head <= 0) continue;
+          const text = fitLabel(m.labels[i]!, ctx.measure, width => width <= w - 2 * PAD);
+          if (text) { label(ctx, text, x + PAD, y + head / 2, 'start', 600); labelled++; }
+        } else if (h >= ctx.lineHeight + 2 * PAD && w >= 2 * PAD + 8) {
+          const text = fitLabel(m.labels[i]!, ctx.measure, width => width <= w - 2 * PAD);
+          if (text) { label(ctx, text, x + PAD, y + PAD + ctx.lineHeight / 2, 'start'); labelled++; }
+        }
+      }
+      if (paths) {
+        flushPaths(ctx, paths, append);
+        flushPaths(ctx, insetPaths, append);
       }
     }
+    const syncStrokes = renderMarks(ctx, first, end, i => round(g.w[i]!) > 0 && round(g.h[i]!) > 0, draw);
     return {
+      syncStrokes,
       labelled,
       pick: (px, py) => pickTreemap(m, g, px, py),
       anchor(node) {
