@@ -146,6 +146,64 @@ export interface BubbleGeometry {
   readonly plot: Rect;
 }
 
+/** Small buckets sort in place; bound the work of a heavily tied bucket. */
+export function sortRun(
+  order: Uint32Array,
+  lo: number,
+  hi: number,
+  compare: (a: number, b: number) => number,
+): void {
+  if (hi - lo > 32) {
+    order.subarray(lo, hi).sort(compare);
+  } else
+    for (let j = lo + 1; j < hi; j++) {
+      const item = order[j]!;
+      let h = j;
+      while (h > lo && compare(item, order[h - 1]!) < 0) {
+        order[h] = order[h - 1]!;
+        h--;
+      }
+      order[h] = item;
+    }
+}
+
+/** Replace bucket lengths by starting offsets for a packed index. */
+export function offsets(counts: Uint32Array): void {
+  let end = 0;
+  for (let i = 0; i < counts.length; i++) {
+    const start = end;
+    end += counts[i]!;
+    counts[i] = start;
+  }
+}
+
+function painterOrder(
+  r: Float64Array,
+  row: Int32Array,
+  series: Uint16Array,
+  k: number,
+  reach: number,
+): Uint32Array {
+  const order = new Uint32Array(k);
+  // Bucket on radius first. The bucket number is monotone; only the small
+  // equal-bucket runs need exact comparisons (including source-row ties).
+  const compare = (a: number, b: number) =>
+    r[b]! - r[a]! || row[a]! - row[b]! || series[a]! - series[b]!;
+  const slots = Math.max(1, k >>> 1);
+  const heads = new Uint32Array(slots);
+  const bucket = (i: number) =>
+    slots - 1 - Math.min(slots - 1, Math.floor((r[i]! / reach) * slots));
+  for (let i = 0; i < k; i++) heads[bucket(i)]!++;
+  offsets(heads);
+  for (let i = 0; i < k; i++) order[heads[bucket(i)]!++] = i;
+  let start = 0;
+  for (let c = 0; c < slots; c++) {
+    sortRun(order, start, heads[c]!, compare);
+    start = heads[c]!;
+  }
+  return order;
+}
+
 let geometries: WeakMap<Layout, WeakMap<ScatterView, BubbleGeometry>> | undefined;
 
 export function bubbleGeometry(view: ScatterView, layout: Layout, meta: BubbleMeta): BubbleGeometry | null {
@@ -167,12 +225,13 @@ export function bubbleGeometry(view: ScatterView, layout: Layout, meta: BubbleMe
   const series = new Uint16Array(n), index = new Uint32Array(n), row = new Int32Array(n);
   const plot = layout.plot;
   let k = 0, reach = 0;
-  frame.series.forEach((s, si) => {
-    if (!view.visible[si] || !s.drawable) return;
+  for (let si = 0; si < frame.series.length; si++) {
+    const s = frame.series[si]!;
+    if (!view.visible[si] || !s.drawable) continue;
     const { start, end } = view.visiblePoints[si]!;
     const sizes = channel.values[si]!;
     for (let i = start; i < end; i++) {
-      const radius = (radiusOf(sizes[i]!, channel.max, meta.minRadius, meta.maxRadius));
+      const radius = radiusOf(sizes[i]!, channel.max, meta.minRadius, meta.maxRadius);
       if (Number.isNaN(radius)) continue;
       const px = scatterPosition(projection.x, s.x[i]!), py = scatterPosition(projection.y, s.y[i]!);
       // Only bubbles whose centre is on the plot are drawn and picked, as scatter points are (lookup anchor).
@@ -182,10 +241,8 @@ export function bubbleGeometry(view: ScatterView, layout: Layout, meta: BubbleMe
       if (drawn > reach) reach = drawn;
       k++;
     }
-  });
-  const order = new Uint32Array(k);
-  for (let i = 0; i < k; i++) order[i] = i;
-  order.sort((a, b) => (r[b]! - r[a]!) || (row[a]! - row[b]!) || (series[a]! - series[b]!));
+  }
+  const order = painterOrder(r, row, series, k, reach);
   const rank = new Int32Array(k);
   for (let o = 0; o < k; o++) rank[order[o]!] = o;
   const geometry: BubbleGeometry = {
