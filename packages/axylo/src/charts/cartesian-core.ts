@@ -9,6 +9,7 @@ export interface Extent {
   min: number;
   max: number;
   count: number;
+  sorted?: boolean;
 }
 
 /** Finite min/max of a column; non-finite values are gaps and counted in `count` as skipped. */
@@ -16,13 +17,21 @@ export function scanExtent(
   values: ArrayLike<number>,
   order: Uint32Array | null,
   out: Extent,
+  x?: ArrayLike<number>,
 ): Extent {
+  let sorted = true,
+    last = -Infinity;
   let min = Infinity,
     max = -Infinity,
     bad = 0;
   for (let i = 0; i < values.length; i++) {
+    if (x && sorted) {
+      const xv = x[i]!;
+      sorted = xv > last && xv < Infinity;
+      last = xv;
+    }
     const v = values[order ? order[i]! : i]!;
-    if (v === v && v !== Infinity && v !== -Infinity) {
+    if (Number.isFinite(v)) {
       if (v < min) min = v;
       if (v > max) max = v;
     } else bad++;
@@ -30,6 +39,7 @@ export function scanExtent(
   out.min = min;
   out.max = max;
   out.count = bad;
+  if (x) out.sorted = sorted;
   return out;
 }
 
@@ -37,12 +47,16 @@ export function scanExtent(
  * Checks that x is finite and strictly increasing. Returns null when it already is (zero copy), a sort order
  * when it is shuffled, or false when it holds a duplicate or non-finite value, which cannot be placed.
  */
-export function xOrder(x: ArrayLike<number>, sink: DiagnosticSink): Uint32Array | null | false {
+export function xOrder(
+  x: ArrayLike<number>,
+  sink?: DiagnosticSink,
+  n = x.length,
+): Uint32Array | null | false {
   let sorted = true;
-  for (let i = 0; i < x.length; i++) {
+  for (let i = 0; i < n; i++) {
     const v = x[i]!;
     if (!Number.isFinite(v)) {
-      sink.report(
+      sink?.report(
         __DEV__
           ? {
               code: "AX103",
@@ -58,12 +72,13 @@ export function xOrder(x: ArrayLike<number>, sink: DiagnosticSink): Uint32Array 
     if (i > 0 && v <= x[i - 1]!) sorted = false;
   }
   if (sorted) return null;
-  const order = new Uint32Array(x.length);
+  if (!sink) return false;
+  const order = new Uint32Array(n);
   for (let i = 0; i < order.length; i++) order[i] = i;
   order.sort((a, b) => x[a]! - x[b]!);
   for (let i = 1; i < order.length; i++)
     if (x[order[i]!] === x[order[i - 1]!]) {
-      sink.report(
+      sink?.report(
         __DEV__
           ? {
               code: "AX108",
@@ -127,6 +142,55 @@ export interface Plot {
   height: number;
 }
 
+const blockSize = 32;
+
+export function indexLine(y: ArrayLike<number>, n: number) {
+  const size = Math.ceil(n / blockSize);
+  const minY = new Float64Array(size),
+    maxY = new Float64Array(size),
+    // Every usable block starts with a finite sample at offset zero.
+    first = new Uint8Array(size),
+    min = new Uint8Array(size),
+    max = new Uint8Array(size),
+    last = new Uint8Array(size),
+    gap = new Uint8Array(size);
+  for (let i = 0; i < n; i++) {
+    const b = i >>> 5,
+      off = i & 31,
+      v = y[i]!;
+    if (!off) {
+      minY[b] = Infinity;
+      maxY[b] = -Infinity;
+    }
+    last[b] = off;
+    if (!Number.isFinite(v)) gap[b] = 1;
+    else {
+      if (v < minY[b]!) {
+        minY[b] = v;
+        min[b] = off;
+      }
+      if (v > maxY[b]!) {
+        maxY[b] = v;
+        max[b] = off;
+      }
+    }
+  }
+  return [minY, maxY, min, max, last, gap, first] as const;
+}
+
+interface LineCache {
+  indices?: ReturnType<typeof indexLine>[] | null;
+}
+
+function coordinate(v: number): string {
+  const t = Math.round(v * 10),
+    digit = t % 10;
+  // Exact for signed 32-bit tenths, including sub-unit negatives and negative zero.
+  return t === (t | 0) && digit
+    ? (t < 0 && t > -10 ? "-" : "") + ((t / 10) | 0) + "." + Math.abs(digit)
+    : String(t / 10);
+}
+
 /**
  * Encodes one series as path data in pixel space. Non-finite y starts a new `M` subpath. When a gap-free run
  * has more points than twice the plot width, each pixel column keeps its first, min, max and last point in
@@ -142,26 +206,13 @@ export function encodeLinePath(
   y0: number,
   y1: number,
   plot: Plot,
+  cache?: LineCache,
+  series = 0,
 ): string {
-  if (!n) return "";
   // Witnesses are held as ranks in draw order (not source indices) so shuffled x still emits them left to right.
-  const at = (k: number): number => (order ? order[k]! : k);
-  // Binary-search the visible sorted-X ranks [lo, hi) for [x0, x1].
-  let lo = 0,
-    hi = n;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (x[at(mid)]! < x0) lo = mid + 1;
-    else hi = mid;
-  }
-  const visLo = lo;
-  hi = n;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (x[at(mid)]! <= x1) lo = mid + 1;
-    else hi = mid;
-  }
-  const visHi = lo;
+  const xAt = (k: number): number => x[order?.[k] ?? k]!;
+  const visLo = lowerBound(n, x0, xAt),
+    visHi = lowerBound(n, x1, xAt, true, visLo);
   // All points strictly to one side of [x0, x1] cannot cross the viewport.
   if (visHi === 0 || visLo === n) return "";
   // Include immediate edge neighbors to preserve boundary crossings and NaN gaps at the edges.
@@ -171,72 +222,97 @@ export function encodeLinePath(
     plotBottom = plot.top + plot.height;
   const kx = plot.width / (x1 - x0),
     ky = plot.height / (y1 - y0);
+  const projectX = (v: number): number => plotLeft + (v - x0) * kx;
   const decimate = end - start > 2 * plot.width;
+  const step = !order && kx > 0;
+  const indexed = cache && step && n >= 4096;
   let d = "",
-    pen = false;
+    pen = "M";
   let col = NaN,
+    nextBucketX = -Infinity,
     fI = -1,
     mnI = -1,
     mxI = -1,
     lI = -1,
     mnV = Infinity,
     mxV = -Infinity;
-  const put = (i: number): void => {
-    d +=
-      (pen ? "L" : "M") +
-      Math.round((plotLeft + (x[i]! - x0) * kx) * 10) / 10 +
-      "," +
-      Math.round((plotBottom - (y[i]! - y0) * ky) * 10) / 10;
-    pen = true;
+  const put = (rank: number): void => {
+    const i = order?.[rank] ?? rank;
+    d += pen + coordinate(projectX(x[i]!)) + "," + coordinate(plotBottom - (y[i]! - y0) * ky);
+    pen = "L";
   };
   const flush = (): void => {
     if (fI < 0) return;
-    let a = fI,
-      b = mnI,
-      c = mxI;
-    if (b > c) {
-      const t = b;
-      b = c;
-      c = t;
-    }
-    put(order ? order[a]! : a);
-    if (b !== a) put(order ? order[b]! : b);
-    if (c !== b && c !== a) put(order ? order[c]! : c);
-    if (lI !== c && lI !== b && lI !== a) put(order ? order[lI]! : lI);
+    const b = Math.min(mnI, mxI),
+      c = Math.max(mnI, mxI);
+    put(fI);
+    if (b > fI) put(b);
+    if (c > b) put(c);
+    if (lI > c) put(lI);
     fI = -1;
   };
   for (let k = start; k < end; k++) {
     const i = order ? order[k]! : k;
-    const v = y[i]!;
-    if (!(v === v && v !== Infinity && v !== -Infinity)) {
-      if (decimate) flush();
-      pen = false;
+    let v = y[i]!;
+    if (!Number.isFinite(v)) {
+      flush();
+      pen = "M";
       col = NaN;
+      nextBucketX = -Infinity;
       continue;
     }
     if (!decimate) {
-      put(i);
+      put(k);
       continue;
     }
-    const c = Math.floor(plotLeft + (x[i]! - x0) * kx);
-    if (c !== col) {
-      flush();
-      col = c;
-      fI = mnI = mxI = lI = k;
-      mnV = mxV = v;
-      continue;
+    const xv = x[i]!;
+    if (!(xv < nextBucketX)) {
+      const c = Math.floor(projectX(xv));
+      if (c !== col) {
+        flush();
+        col = c;
+        if (step) {
+          // Validate a lower bound with the same monotone forward projection used for buckets.
+          const bound = x0 + (c + 0.999999 - plotLeft) / kx;
+          nextBucketX = projectX(bound) < c + 1 ? bound : -Infinity;
+        }
+        fI = mnI = mxI = k;
+        mnV = mxV = v;
+      }
+    }
+    let hi = v,
+      loAt = k,
+      hiAt = k;
+    if (
+      indexed &&
+      !(k & 31) &&
+      k + blockSize <= end &&
+      col === Math.floor(projectX(x[k + blockSize - 1]!))
+    ) {
+      const b = k >>> 5;
+      const [minY, maxY, min, max, last, gap] = ((cache.indices ??= [])[series] ??= indexLine(
+        y,
+        n,
+      ));
+      if (!gap[b]) {
+        v = minY[b]!;
+        hi = maxY[b]!;
+        loAt += min[b]!;
+        hiAt += max[b]!;
+        k += last[b]!;
+      }
     }
     if (v < mnV) {
       mnV = v;
-      mnI = k;
+      mnI = loAt;
     }
-    if (v > mxV) {
-      mxV = v;
-      mxI = k;
+    if (hi > mxV) {
+      mxV = hi;
+      mxI = hiAt;
     }
     lI = k;
   }
-  if (decimate) flush();
+  flush();
   return d;
 }
 
@@ -273,32 +349,52 @@ const set = (el: Element, name: string, value: string): void => {
   if (el.getAttribute(name) !== value) el.setAttribute(name, value);
 };
 
-/** Writes x tick labels (and optional title) into the x axis group, reusing text nodes. Exported for the stream fast path. */
+function writeAxis(
+  group: Element,
+  axis: FrameAxis,
+  domain: Domain,
+  plot: Plot,
+  horizontal: boolean,
+  yDescending?: boolean,
+): string {
+  const { left, top, width, height } = plot;
+  const bottom = top + height;
+  let grid = "",
+    n = 0;
+  function write(position: number, title: boolean, value?: number): void {
+    const el = child(group, "text", n++);
+    if (title) set(el, "class", "axylo-axis-title");
+    else if (el.hasAttribute("class")) el.removeAttribute("class");
+    if (!horizontal) {
+      if (title) set(el, "transform", `rotate(-90 12 ${position})`);
+      else {
+        if (el.hasAttribute("transform")) el.removeAttribute("transform");
+        grid += `M${left},${position}h${width}`;
+      }
+    }
+    set(el, "x", String(horizontal ? position : title ? 12 : left - 6));
+    set(el, "y", String(horizontal ? bottom + (title ? 27 : 16) : title ? position : position + 4));
+    set(el, "text-anchor", horizontal || title ? "middle" : "end");
+    const label = title ? axis.label! : axis.format(value!);
+    if (el.textContent !== label) el.textContent = label;
+  }
+  const start = horizontal ? left : yDescending ? top : bottom;
+  const size = horizontal ? width : yDescending ? height : -height;
+  for (const t of axis.ticks)
+    if (!(t < domain[0] || t > domain[1]))
+      write(Math.round(project(t, domain, start, size) * 10) / 10, false, t);
+  if (axis.label)
+    write(Math.round((horizontal ? left + width / 2 : top + height / 2) * 10) / 10, true);
+  trim(group, n);
+  return grid;
+}
+
+/** Writes x tick labels (and optional title) into the x axis group, reusing text nodes. */
 export function renderXTicks(
   group: Element,
   spec: Pick<FrameSpec, "plot" | "x" | "xDomain">,
 ): void {
-  const { plot, x, xDomain } = spec;
-  let n = 0;
-  for (const t of x.ticks) {
-    if (t < xDomain[0] || t > xDomain[1]) continue;
-    const el = child(group, "text", n++);
-    if (el.hasAttribute("class")) el.removeAttribute("class");
-    set(el, "x", String(Math.round(project(t, xDomain, plot.left, plot.width) * 10) / 10));
-    set(el, "y", String(plot.top + plot.height + 16));
-    set(el, "text-anchor", "middle");
-    const s = x.format(t);
-    if (el.textContent !== s) el.textContent = s;
-  }
-  if (x.label) {
-    const el = child(group, "text", n++);
-    set(el, "class", "axylo-axis-title");
-    set(el, "x", String(Math.round((plot.left + plot.width / 2) * 10) / 10));
-    set(el, "y", String(plot.top + plot.height + 27));
-    set(el, "text-anchor", "middle");
-    if (el.textContent !== x.label) el.textContent = x.label;
-  }
-  trim(group, n);
+  writeAxis(group, spec.x, spec.xDomain, spec.plot, true);
 }
 
 /**
@@ -320,40 +416,7 @@ export function renderCartesianFrame(svg: SVGSVGElement, spec: FrameSpec): void 
   const yg = child(svg, "g", 3, "axylo-axis axylo-y");
   const sg = child(svg, "g", 4, "axylo-series");
   set(sg, "clip-path", `url(#${clip.id})`);
-  let gd = "",
-    n = 0;
-  for (const t of y.ticks) {
-    if (t < yDomain[0] || t > yDomain[1]) continue;
-    const py =
-      Math.round(
-        project(
-          t,
-          yDomain,
-          spec.yDescending ? plot.top : plot.top + plot.height,
-          spec.yDescending ? plot.height : -plot.height,
-        ) * 10,
-      ) / 10;
-    gd += `M${plot.left},${py}h${plot.width}`;
-    const el = child(yg, "text", n++);
-    if (el.hasAttribute("class")) el.removeAttribute("class");
-    if (el.hasAttribute("transform")) el.removeAttribute("transform");
-    set(el, "x", String(plot.left - 6));
-    set(el, "y", String(py + 4));
-    set(el, "text-anchor", "end");
-    const s = y.format(t);
-    if (el.textContent !== s) el.textContent = s;
-  }
-  if (y.label) {
-    const el = child(yg, "text", n++);
-    const cy = Math.round((plot.top + plot.height / 2) * 10) / 10;
-    set(el, "class", "axylo-axis-title");
-    set(el, "x", "12");
-    set(el, "y", String(cy));
-    set(el, "text-anchor", "middle");
-    set(el, "transform", `rotate(-90 12 ${cy})`);
-    if (el.textContent !== y.label) el.textContent = y.label;
-  }
-  trim(yg, n);
+  const gd = writeAxis(yg, y, yDomain, plot, false, spec.yDescending);
   const gp = child(grid, "path", 0);
   set(gp, "d", gd);
   set(gp, "stroke", "currentColor");
@@ -391,13 +454,7 @@ export function createAlignedLookup(
     hit(px: number, py: number): LookupHit | null {
       if (!n) return null;
       const target = xDomain[0] + (px - plot.left) / kx;
-      let lo = 0,
-        hi = n - 1;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (at(mid) < target) lo = mid + 1;
-        else hi = mid;
-      }
+      let lo = lowerBound(n - 1, target, at);
       if (lo > 0 && target - at(lo - 1) < at(lo) - target) lo--;
       const i = order ? order[lo]! : lo;
       let best = -1,
@@ -446,12 +503,18 @@ export function domainOf(min: number, max: number, nice = true): Domain {
   return [min, max];
 }
 
-export function lowerBound(length: number, value: number, at: (index: number) => number): number {
-  let lo = 0,
-    hi = length;
+export function lowerBound(
+  length: number,
+  value: number,
+  at: (index: number) => number,
+  upper = false,
+  lo = 0,
+): number {
+  let hi = length;
   while (lo < hi) {
     const mid = lo + Math.floor((hi - lo) / 2);
-    if (at(mid) < value) lo = mid + 1;
+    const sample = at(mid);
+    if (upper ? sample <= value : sample < value) lo = mid + 1;
     else hi = mid;
   }
   return lo;

@@ -92,20 +92,39 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
       ? v < 0
         ? (bad(sink, "AX120", field, i, __DEV__ ? "Chord flows cannot be negative." : "") ?? false)
         : true
-      : (bad(sink, "AX103", field, i, __DEV__ ? "Chord flows must be finite numbers." : "") ?? false);
+      : (bad(sink, "AX103", field, i, __DEV__ ? "Chord flows must be finite numbers." : "") ??
+        false);
   // Matrix and link-list input are exclusive: mixing them or giving neither is ambiguous, so reject rather than guess.
-  if (!!options.matrix === !!options.links || (options.matrix && !Array.isArray(options.matrix)) || (options.links && !Array.isArray(options.links)))
-    return bad(sink, "AX100", "matrix", -1, __DEV__ ? "A chord diagram takes either a matrix or a link list, not both." : "");
+  if (
+    !!options.matrix === !!options.links ||
+    (options.matrix && !Array.isArray(options.matrix)) ||
+    (options.links && !Array.isArray(options.links))
+  )
+    return bad(
+      sink,
+      "AX100",
+      "matrix",
+      -1,
+      __DEV__ ? "A chord diagram takes either a matrix or a link list, not both." : "",
+    );
   if (options.matrix) {
     const rows = options.matrix,
       n = rows.length;
-    for (let i = 0; i < n; i++) (labels.push(options.labels?.[i] ?? `Group ${i + 1}`), colors.push(options.colors?.[i]));
+    for (let i = 0; i < n; i++)
+      (labels.push(options.labels?.[i] ?? `Group ${i + 1}`), colors.push(options.colors?.[i]));
     if (options.labels && options.labels.length !== n)
-      return bad(sink, "AX100", "labels", -1, __DEV__ ? "The chord matrix needs one label per row." : "");
+      return bad(
+        sink,
+        "AX100",
+        "labels",
+        -1,
+        __DEV__ ? "The chord matrix needs one label per row." : "",
+      );
     flow = new Float64Array(n * n);
     for (let i = 0; i < n; i++) {
       const row = rows[i]!;
-      if (row.length !== n) return bad(sink, "AX100", "matrix", i, __DEV__ ? "The chord matrix must be square." : "");
+      if (row.length !== n)
+        return bad(sink, "AX100", "matrix", i, __DEV__ ? "The chord matrix must be square." : "");
       for (let j = 0; j < n; j++) {
         if (!check(row[j]!, "matrix", i * n + j)) return null;
         flow[i * n + j] = row[j]!;
@@ -125,14 +144,25 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
     else for (const l of links) (add(String(l.source)), add(String(l.target)));
     const n = labels.length;
     const resolve = (ref: string | number): number =>
-      given && typeof ref === "number" ? (Number.isInteger(ref) && ref >= 0 && ref < n ? ref : -1) : (ids.get(String(ref)) ?? -1);
+      given && typeof ref === "number"
+        ? Number.isInteger(ref) && ref >= 0 && ref < n
+          ? ref
+          : -1
+        : (ids.get(String(ref)) ?? -1);
     flow = new Float64Array(n * n);
     for (let i = 0; i < links.length; i++) {
       const l = links[i]!;
       if (!check(l.value, "links", i)) return null;
       const s = resolve(l.source),
         t = resolve(l.target);
-      if (s < 0 || t < 0) return bad(sink, "AX199", "links", i, __DEV__ ? "A chord link names a group that does not exist." : "");
+      if (s < 0 || t < 0)
+        return bad(
+          sink,
+          "AX199",
+          "links",
+          i,
+          __DEV__ ? "A chord link names a group that does not exist." : "",
+        );
       flow[s * n + t] = flow[s * n + t]! + l.value;
     }
   }
@@ -154,14 +184,25 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
       size[j] = size[j]! + w;
       total += v;
     }
-  if (!Number.isFinite(total)) return bad(sink, "AX103", "matrix", -1, __DEV__ ? "The total chord flow overflows." : "");
-  if (!(total > 0)) return bad(sink, "AX120", "matrix", -1, __DEV__ ? "A chord diagram needs a positive total flow." : "");
+  if (!Number.isFinite(total))
+    return bad(sink, "AX103", "matrix", -1, __DEV__ ? "The total chord flow overflows." : "");
+  if (!(total > 0))
+    return bad(
+      sink,
+      "AX120",
+      "matrix",
+      -1,
+      __DEV__ ? "A chord diagram needs a positive total flow." : "",
+    );
   let arcTotal = 0;
   for (let i = 0; i < n; i++) arcTotal += size[i]!;
   // Each unordered pair is indexed once so allocation stays O(n²) on dense matrices.
   const pairIndex = new Int32Array(n * n).fill(-1);
   const pairList: number[] = [];
-  for (let i = 0; i < n; i++) for (let j = i; j < n; j++) if (flow[i * n + j]! + flow[j * n + i]! > 0) ((pairIndex[i * n + j] = pairList.length / 2), pairList.push(i, j));
+  for (let i = 0; i < n; i++)
+    for (let j = i; j < n; j++)
+      if (flow[i * n + j]! + flow[j * n + i]! > 0)
+        ((pairIndex[i * n + j] = pairList.length / 2), pairList.push(i, j));
   const pairs = Int32Array.from(pairList),
     count = pairs.length / 2;
   const padInput = options.padAngle ?? 0.04;
@@ -176,23 +217,24 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
     let sub = at;
     // Sub-arcs run in order of the other group, so the partition is contiguous and conserves the group's flow.
     for (let j = 0; j < n; j++) {
-      const lo = Math.min(i, j),
-        hi = Math.max(i, j),
-        raw = i === j ? flow[i * n + i]! : flow[i * n + j]! + flow[j * n + i]!,
-        w = (i === j ? 2 * (raw / peak) : raw / peak);
-      // Test the raw flow: a tiny pair may normalize to zero yet still owns a (zero-width) span.
-      if (!(raw > 0)) continue;
-      const c = pairIndex[lo * n + hi]!;
+      const c = pairIndex[i <= j ? i * n + j : j * n + i]!;
+      // A tiny pair may normalize to zero yet still owns a (zero-width) span.
+      if (c < 0) continue;
+      const w =
+        i === j ? 2 * (flow[i * n + i]! / peak) : (flow[i * n + j]! + flow[j * n + i]!) / peak;
       if (i === j) {
         // Self-flow gets distinct contiguous source and target spans.
         const mid = sub + (w / 2 / arcTotal) * span,
           end = sub + (w / arcTotal) * span;
-        ((chordAngle[c * 4] = sub), (chordAngle[c * 4 + 1] = mid), (chordAngle[c * 4 + 2] = mid), (chordAngle[c * 4 + 3] = end));
+        ((chordAngle[c * 4] = sub),
+          (chordAngle[c * 4 + 1] = mid),
+          (chordAngle[c * 4 + 2] = mid),
+          (chordAngle[c * 4 + 3] = end));
         ((sub = end), (last = c * 4 + 3));
         continue;
       }
       const end = sub + (w / arcTotal) * span;
-      const slot = i === lo ? 0 : 2;
+      const slot = i < j ? 0 : 2;
       chordAngle[c * 4 + slot] = sub;
       chordAngle[c * 4 + slot + 1] = end;
       ((sub = end), (last = c * 4 + slot + 1));
@@ -224,11 +266,24 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
   };
 }
 
-export function chordRibbonPath(cx: number, cy: number, r: number, s0: number, s1: number, t0: number, t1: number): string {
-  const c = { x: cx, y: cy },
-    p = (a: number): string => polarPoint(c, r, a).join(",");
-  const arc = (a: number, b: number): string => `A${r},${r} 0 ${+(b - a > Math.PI)} 1 ${p(b)}`;
-  return `M${p(s0)}${arc(s0, s1)}Q${cx},${cy} ${p(t0)}${arc(t0, t1)}Q${cx},${cy} ${p(s0)}Z`;
+function ribbonPoint(cx: number, cy: number, r: number, angle: number): string {
+  return `${cx + Math.sin(angle) * r},${cy - Math.cos(angle) * r}`;
+}
+
+export function chordRibbonPath(
+  cx: number,
+  cy: number,
+  r: number,
+  s0: number,
+  s1: number,
+  t0: number,
+  t1: number,
+): string {
+  // Match the ring's full-precision endpoints so small spans stay distinct.
+  const start = ribbonPoint(cx, cy, r, s0),
+    centre = `${cx},${cy}`,
+    radius = `${r},${r}`;
+  return `M${start}A${radius} 0 ${+(s1 - s0 > Math.PI)} 1 ${ribbonPoint(cx, cy, r, s1)}Q${centre} ${ribbonPoint(cx, cy, r, t0)}A${radius} 0 ${+(t1 - t0 > Math.PI)} 1 ${ribbonPoint(cx, cy, r, t1)}Q${centre} ${start}Z`;
 }
 
 export function chordRender(s: ChordState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {

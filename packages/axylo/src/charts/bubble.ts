@@ -8,8 +8,8 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
-import type { TableDriver } from "../shell/runtime.js";
-import type { ChartDriver, DiagnosticSink } from "../shell/contracts.js";
+import { internalsOf, type TableDriver } from "../shell/runtime.js";
+import type { ChartDriver, DiagnosticSink, RenderEnv } from "../shell/contracts.js";
 import { color, nameOf, navigateIndex, noHit, pageOf, report, svgChild } from "./basic-core.js";
 import {
   axes,
@@ -44,10 +44,8 @@ export interface BubblePoint {
 }
 interface Series extends BubbleSeries {
   readonly name: string;
-  readonly color: string;
-  readonly opacity: number;
-  // Hex alpha folded into opacity, with an opaque RGB paint, for batched source-over math.
   readonly paint: string;
+  readonly literal: boolean;
   readonly alpha: number;
 }
 interface BubbleState {
@@ -63,6 +61,8 @@ interface BubbleState {
   readonly omitted: number;
   readonly maxRadius: number;
   plot: Plot | null;
+  bits?: Uint8Array;
+  keys?: Float64Array;
 }
 
 function prepare(
@@ -74,6 +74,9 @@ function prepare(
     xmax = -Infinity,
     ymin = Infinity,
     ymax = -Infinity;
+  let sorted = true,
+    lastX = -Infinity,
+    lastY = -Infinity;
   let total = 0,
     bad = 0,
     first = -1,
@@ -82,8 +85,7 @@ function prepare(
     negative = 0,
     firstNegative = "",
     firstNegativeIndex = 0,
-    maxSize = 0,
-    sized = 0;
+    maxSize = 0;
   const series: Series[] = [];
   for (let s = 0; s < options.series.length; s++) {
     const entry = options.series[s]!;
@@ -92,7 +94,7 @@ function prepare(
       report(
         sink,
         { code: "AX100", severity: "error", field: `series[${s}]` },
-        "The x, y and size columns must have the same length.",
+        __DEV__ ? "The x, y and size columns must have the same length." : "",
       );
       return { ok: false };
     }
@@ -101,19 +103,24 @@ function prepare(
       report(
         sink,
         { code: "AX150", severity: "warning", field: `series[${s}]` },
-        "Use an opacity between zero and one.",
+        __DEV__ ? "Use an opacity between zero and one." : "",
       );
     }
-    const paint = entry.color ?? color(s),
-      clamped = Number.isFinite(opacity) ? Math.max(0, Math.min(1, opacity)) : 1;
-    const [rgb, hexAlpha] = splitAlpha(paint);
+    const paint = entry.color ?? color(s);
+    let alpha = Number.isFinite(opacity) ? Math.max(0, Math.min(1, opacity)) : 1;
+    // Only literal hex has a fixed alpha at the mark. CSS paints stay live.
+    const hex = /^#(?:[\da-f]{3,4}|[\da-f]{6}(?:[\da-f]{2})?)$/i.exec(paint.trim())?.[0];
+    let rgb = paint;
+    if (hex?.length === 5 || hex?.length === 9) {
+      rgb = hex.slice(0, hex.length === 5 ? 4 : 7);
+      alpha *= parseInt(hex.slice(rgb.length), 16) / (hex.length === 5 ? 15 : 255);
+    }
     series.push({
       ...entry,
       name: nameOf(entry.name, s),
-      color: paint,
-      opacity: clamped,
       paint: rgb,
-      alpha: clamped * hexAlpha,
+      literal: !!hex,
+      alpha,
     });
     for (let i = 0; i < x.length; i++) {
       const a = x[i]!,
@@ -135,12 +142,14 @@ function prepare(
         bad++;
         continue;
       }
+      if (a < lastX || (a === lastX && b < lastY)) sorted = false;
+      lastX = a;
+      lastY = b;
       xmin = Math.min(xmin, a);
       xmax = Math.max(xmax, a);
       ymin = Math.min(ymin, b);
       ymax = Math.max(ymax, b);
       maxSize = Math.max(maxSize, z);
-      sized++;
       total++;
     }
   }
@@ -148,7 +157,7 @@ function prepare(
     report(
       sink,
       { code: "AX103", severity: "warning", field, index: first, count: bad },
-      "Points with a non-finite coordinate are omitted.",
+      __DEV__ ? "Points with a non-finite coordinate are omitted." : "",
     );
   if (negative)
     report(
@@ -160,31 +169,33 @@ function prepare(
         index: firstNegativeIndex,
         count: negative,
       },
-      `${negative} bubbles have a negative or non-finite size and are not drawn.`,
+      __DEV__ ? `${negative} bubbles have a negative or non-finite size and are not drawn.` : "",
     );
-  if (sized && maxSize === 0)
+  if (total && maxSize === 0)
     report(
       sink,
       { code: "AX188", severity: "warning" },
-      "Every bubble size is zero; check that the size field is the one intended.",
+      __DEV__ ? "Every bubble size is zero; check that the size field is the one intended." : "",
     );
-  if (sized > 10_000)
+  if (total > 10_000)
     report(
       sink,
-      { code: "AX189", severity: "hint", count: sized },
-      "More than 10,000 bubbles cover each other; consider aggregating, filtering or a heatmap.",
+      { code: "AX189", severity: "hint", count: total },
+      __DEV__
+        ? "More than 10,000 bubbles cover each other; consider aggregating, filtering or a heatmap."
+        : "",
     );
   if (series.length > 8)
     report(
       sink,
       { code: "AX130", severity: "warning", count: series.length },
-      "The chart has more than eight series.",
+      __DEV__ ? "The chart has more than eight series." : "",
     );
   if (total > 50_000)
     report(
       sink,
       { code: "AX133", severity: "hint", count: total },
-      "Drawing more than 50,000 points may be slow.",
+      __DEV__ ? "Drawing more than 50,000 points may be slow." : "",
     );
   if (options.strict && (bad || negative || invalidStyle || series.length > 8))
     return { ok: false };
@@ -205,16 +216,14 @@ function prepare(
       n++;
     }
   }
-  let sorted = true;
-  const compare = (a: number, b: number): number => {
-    const A = series[seriesAt[a]!]!,
-      B = series[seriesAt[b]!]!;
-    const i = rowAt[a]!,
-      j = rowAt[b]!;
-    return A.x[i]! - B.x[j]! || A.y[i]! - B.y[j]! || a - b;
-  };
-  for (let i = 1; i < total && sorted; i++) sorted = compare(i - 1, i) <= 0;
-  if (!sorted) order.sort(compare);
+  if (!sorted)
+    order.sort((a, b) => {
+      const A = series[seriesAt[a]!]!,
+        B = series[seriesAt[b]!]!;
+      const i = rowAt[a]!,
+        j = rowAt[b]!;
+      return A.x[i]! - B.x[j]! || A.y[i]! - B.y[j]! || a - b;
+    });
   return {
     ok: true,
     dirty: 31,
@@ -230,7 +239,7 @@ function prepare(
       yDomain: options.yDomain ?? domainOf(ymin, ymax),
       maxSize,
       omitted: bad + negative,
-      maxRadius: options.maxRadius && options.maxRadius > 0 ? options.maxRadius : 24,
+      maxRadius: Math.max(0, options.maxRadius ?? 24) || 24,
     },
   };
 }
@@ -246,24 +255,161 @@ function pointOf(s: BubbleState, rank: number): BubblePoint {
 export function bubbleRadius(size: number, maxSize: number, maxRadius: number): number {
   return maxSize > 0 ? maxRadius * Math.sqrt(size / maxSize) : 0;
 }
-const round = (v: number): number => Math.round(v * 100) / 100;
-function disk(x: number, y: number, radius: number, arc: string): string {
-  return `M${round(x - radius)},${y}${arc}${round(2 * radius)},0${arc}${-round(2 * radius)},0Z`;
+const round = (v: number): number => (Math.abs(v) < 1e14 ? Math.round(v * 100) / 100 : v);
+function disk(left: number, y: number, r: number): string {
+  const arc = `a${r},${r} 0 1 0 `,
+    diameter = 2 * r;
+  return `M${left},${y}${arc}${diameter},0${arc}${-diameter},0Z`;
 }
 
-// #RGBA / #RRGGBBAA carry alpha the batched groups must compose; other paints pass through.
-function splitAlpha(paint: string): [string, number] {
-  const hex = /^#([\da-f]{3}|[\da-f]{6})([\da-f]{1,2})$/i.exec(paint);
-  if (!hex || (hex[1]!.length === 3) !== (hex[2]!.length === 1)) return [paint, 1];
-  const a = hex[2]!.length === 1 ? hex[2]! + hex[2]! : hex[2]!;
-  return ["#" + hex[1]!, parseInt(a, 16) / 255];
+function mark(
+  group: Element,
+  tag: "path" | "circle",
+  geometry: Record<string, string | number>,
+  paint: string,
+  alpha: number,
+  ring: boolean,
+): void {
+  svgChild(group, tag, {
+    ...geometry,
+    class: "axylo-point",
+    fill: ring ? "none" : paint,
+    stroke: ring ? paint : "none",
+    [ring ? "stroke-opacity" : "fill-opacity"]: alpha,
+  });
 }
 
-// Culling coincident marks is exact only for paint confirmed opaque at the mark. Only a whole
-// literal opaque hex is: a var() resolves at the SVG element, where a host ancestor may override
-// it with a translucent value that the shell's theme root never sees, so variables keep every mark.
-const opaquePaint = (paint: string): boolean =>
-  /^#(?:[\da-f]{3}f?|[\da-f]{6}(?:ff)?)$/i.test(paint.trim());
+function visible(plot: Plot, x: number, y: number, extent: number): boolean {
+  return (
+    Number.isFinite(x + y + extent) &&
+    x + extent >= plot.left &&
+    x - extent <= plot.left + plot.width &&
+    y + extent >= plot.top &&
+    y - extent <= plot.top + plot.height
+  );
+}
+
+function dense(s: BubbleState, plot: Plot, group: Element, { width, height }: RenderEnv): boolean {
+  const ratio = group.ownerDocument.defaultView?.devicePixelRatio || 1;
+  const stride = Math.ceil(width * ratio) + 1,
+    rows = Math.ceil(height * ratio) + 1;
+  const bytes = Math.ceil((stride * rows) / 8);
+  const ring = s.maxSize === 0;
+  const bottom = plot.top + plot.height;
+  const cellSize = ring ? 6 : 2 * s.maxRadius + 2;
+  let heavy = false;
+  for (const item of s.series) {
+    const { paint, alpha, literal } = item;
+    if (!alpha) continue;
+    const opaque = literal && alpha === 1;
+    const emit = (d: string, effective = alpha): void => {
+      heavy ||= d.length >= 65_536;
+      mark(group, "path", { d }, paint, effective, ring);
+    };
+    let used = 0;
+    let wide: Map<string, number> | undefined;
+    const pixels = opaque && bytes <= 2 ** 18;
+    if (pixels) {
+      const used = 4 * bytes;
+      if ((s.bits?.length ?? 0) < used) s.bits = new Uint8Array(used);
+      else s.bits!.fill(0);
+    }
+    // A radius owns its plane so unequal disks never suppress one another.
+    const radii: number[] = [];
+    const parts: string[] = [];
+    for (let i = 0; i < item.x.length; i++) {
+      const size = item.size[i]!;
+      if (!Number.isFinite(size) || size < 0) continue;
+      const r = bubbleRadius(size, s.maxSize, s.maxRadius);
+      if (!r && !ring) continue;
+      let x = project(item.x[i]!, s.xDomain, plot.left, plot.width);
+      let y = project(item.y[i]!, s.yDomain, bottom, -plot.height);
+      if (!visible(plot, x, y, r || 2.5)) continue;
+      const radius = round(r || 2);
+      let fresh = false;
+      if (opaque) {
+        const px = Math.round(x * ratio),
+          py = Math.round(y * ratio);
+        if (Number.isFinite(px + py)) {
+          x = px / ratio;
+          y = py / ratio;
+        }
+        if (pixels && px >= 0 && px < stride && py >= 0 && py < rows) {
+          let plane = radii.indexOf(radius);
+          if (plane < 0 && radii.length < 4) plane = radii.push(radius) - 1;
+          if (plane >= 0) {
+            const pixel = py * stride + px;
+            const index = plane * bytes + (pixel >> 3);
+            const bit = 1 << (pixel & 7);
+            if (s.bits![index]! & bit) continue;
+            s.bits![index] = s.bits![index]! | bit;
+            fresh = true;
+          }
+        }
+      }
+      const left = round(round(x) - radius);
+      y = round(y);
+      if (fresh) {
+        parts[0] = (parts[0] ?? "") + disk(left, y, radius);
+        continue;
+      }
+      const col = Math.round(left * 100) + 524288;
+      const row = Math.round(y * 100) + 524288;
+      // Two signed 20-bit coordinates and an unsigned 13-bit radius fit exactly in a double.
+      if (col >= 0 && col < 1048576 && row >= 0 && row < 1048576 && radius < 81.92) {
+        const key = (row * 1048576 + col) * 8192 + Math.round(radius * 100);
+        if (!s.keys || s.keys.length < item.x.length) s.keys = new Float64Array(item.x.length);
+        s.keys[used++] = key;
+      } else {
+        wide ??= new Map();
+        const d = disk(left, y, radius);
+        wide.set(d, (wide.get(d) ?? 0) + 1);
+      }
+    }
+
+    let row: number | undefined;
+    const layers: number[] = [];
+    const blend = literal && !opaque;
+    const add = (d: string, count: number, layer: number): void => {
+      if (blend) {
+        if (count > 1 || layer < 0) emit(d.repeat(count), -Math.expm1(count * Math.log1p(-alpha)));
+        else parts[layer] = (parts[layer] ?? "") + d;
+      } else {
+        // Each layer holds one of every distinct geometry, as in the baseline.
+        for (let i = 0; i < (opaque ? 1 : count); i++) parts[i] = (parts[i] ?? "") + d;
+      }
+    };
+    if (used) {
+      const sorted = s.keys!.subarray(0, used).sort();
+      for (let i = 0; i < used;) {
+        const key = sorted[i]!;
+        let j = i + 1;
+        while (sorted[j] === key) j++;
+        const pos = Math.floor(key / 8192);
+        const left = ((pos & 1048575) - 524288) / 100;
+        const y = (((pos / 1048576) | 0) - 524288) / 100;
+        let layer = 0;
+        if (blend && j === i + 1) {
+          // Numeric keys sort by y. Recycle the counters each time we enter a new cell row.
+          const cy = Math.floor(y / cellSize);
+          if (cy !== row) {
+            row = cy;
+            layers.length = 0;
+          }
+          const cx = Math.floor((left + 524288 / 100) / cellSize);
+          const depth = layers[cx] ?? 0;
+          layers[cx] = depth + 1;
+          layer = 4 * depth + (cx & 1) + 2 * (cy & 1);
+        }
+        add(disk(left, y, (key & 8191) / 100), j - i, layer);
+        i = j;
+      }
+    }
+    wide?.forEach((count, d) => add(d, count, -1));
+    parts.forEach((d) => emit(d));
+  }
+  return heavy;
+}
 
 export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> = {
   cssTheme: true,
@@ -273,107 +419,27 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env));
     if (!plot) {
-      report(s.sink, { code: "AX142", severity: "hint" }, "The plot is too small to draw.");
+      report(
+        s.sink,
+        { code: "AX142", severity: "hint" },
+        __DEV__ ? "The plot is too small to draw." : "",
+      );
       return;
     }
     const group = axes(svg, env, plot, s.options, s.sink, s.xDomain, s.yDomain) as SVGGElement;
-    const batched = s.order.length > 1_000;
-    const ratio = svg.ownerDocument.defaultView?.devicePixelRatio || 1;
-    const paths = s.series.map((): string[] => []);
-    const occupancy = s.series.map(() => new Map<string, number>());
-    let heavy = false;
-    // Hex paints were split into opaque RGB plus a known alpha; anything else unconfirmed has an
-    // unknown alpha, so its coincident copies go to separate paths that source-over composite.
-    const known = s.series.map((item) => opaquePaint(item.paint));
-    for (let rank = 0; rank < s.order.length; rank++) {
-      const at = s.order[rank]!,
-        series = s.seriesAt[at]!,
-        i = s.rowAt[at]!;
-      const item = s.series[series]!;
-      let x = project(item.x[i]!, s.xDomain, plot.left, plot.width);
-      let y = project(item.y[i]!, s.yDomain, plot.top + plot.height, -plot.height);
-      const r = bubbleRadius(item.size[i]!, s.maxSize, s.maxRadius);
-      if (
-        !Number.isFinite(x + y) ||
-        x + r < plot.left ||
-        x - r > plot.left + plot.width ||
-        y + r < plot.top ||
-        y - r > plot.top + plot.height ||
-        item.alpha === 0 ||
-        (r === 0 && s.maxSize > 0)
-      )
-        continue;
-      if (!batched) {
-        svgChild(group, "circle", {
-          class: "axylo-point",
-          cx: x,
-          cy: y,
-          r: r || 2,
-          fill: r ? item.color : "none",
-          stroke: r ? "none" : item.color,
-          "fill-opacity": item.opacity,
-          "stroke-opacity": item.opacity,
-        });
-        continue;
-      }
-      const cells = occupancy[series]!;
-      const radius = r ? round(r) : 2;
-      if (item.alpha >= 1 && known[series]) {
-        // Quantize before culling so every removed disk has identical rendered geometry.
-        x = Math.round(x * ratio) / ratio;
-        y = Math.round(y * ratio) / ratio;
-        const key = `${x},${y},${round(r)}`;
-        if (cells.has(key)) continue;
-        cells.set(key, 0);
-      }
-      const sub = disk(round(x), round(y), radius, `a${radius},${radius} 0 1 0 `);
-      // Translucent disks: count identical rendered geometry so the second pass can give each
-      // repeat group its cumulative source-over alpha (a compound fill only paints a union).
-      const key = r ? sub : "o" + sub;
-      cells.set(key, (cells.get(key) ?? 0) + 1);
-      paths[series]!.push(key);
+    if (s.order.length > 1_000) {
+      group.style.willChange = dense(s, plot, group, env) ? "transform" : "";
+      return;
     }
-    paths.forEach((keys, series) => {
-      const { paint: color, alpha } = s.series[series]!;
-      const cells = occupancy[series]!;
-      // At most 2 × 256 paths per series: fill and hollow ring, by quantized effective alpha.
-      const groups = new Map<number, [string, number]>();
-      const copies = new Map<string, number>();
-      for (const key of keys) {
-        const count = cells.get(key)!;
-        // Later copies still emit their subpath; they share the group's single fill.
-        const ring = key[0] === "o";
-        let effective = alpha,
-          bucket: number;
-        if (known[series]) {
-          if (alpha < 1 && count > 1) effective = -Math.expm1(count * Math.log1p(-alpha));
-          bucket = (ring ? 512 : 0) + Math.round(effective * 255);
-        } else {
-          // The n-th copy of a geometry joins layer n; layers never hold two identical disks.
-          const n = copies.get(key) ?? 0;
-          copies.set(key, n + 1);
-          bucket = 1024 + 2 * n + (ring ? 1 : 0);
-        }
-        const group = groups.get(bucket);
-        if (group) group[0] += ring ? key.slice(1) : key;
-        else groups.set(bucket, [ring ? key.slice(1) : key, effective]);
-      }
-      groups.forEach(([d, effective], bucket) => {
-        heavy ||= d.length >= 65_536;
-        const ring = bucket < 1024 ? bucket >= 512 : (bucket & 1) === 1;
-        // Disks that only partly overlap within one bucket still paint their union once; only
-        // identical rendered geometry composes exactly (remaining visual approximation).
-        svgChild(group, "path", {
-          class: "axylo-point",
-          d,
-          fill: ring ? "none" : color,
-          stroke: ring ? color : "none",
-          "fill-opacity": effective,
-          "stroke-opacity": effective,
-        });
-      });
-    });
-    group.style.willChange = heavy ? "transform" : "";
+    for (const at of s.order) {
+      const item = s.series[s.seriesAt[at]!]!,
+        i = s.rowAt[at]!;
+      const x = project(item.x[i]!, s.xDomain, plot.left, plot.width);
+      const y = project(item.y[i]!, s.yDomain, plot.top + plot.height, -plot.height);
+      const r = bubbleRadius(item.size[i]!, s.maxSize, s.maxRadius);
+      if (!item.alpha || (!r && s.maxSize) || !visible(plot, x, y, r || 2.5)) continue;
+      mark(group, "circle", { cx: x, cy: y, r: r || 2 }, item.paint, item.alpha, !r);
+    }
   },
   summary: (s) =>
     `${s.options.label ?? "Bubble chart"}: ${s.order.length} bubbles, ${s.series.length} series` +
@@ -407,7 +473,7 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
     };
   },
   navigate: (s, index, key) => navigateIndex(s.order.length, index, key),
-  table: (s, page, size, raw?: NumberText) =>
+  table: (s, page, size, raw: NumberText = numberText) =>
     // Pages raw source rows (invalid ones included) straight from the borrowed columns.
     pageOf(
       ["Series", "X", "Y", "Size"],
@@ -418,17 +484,14 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
         let at = 0;
         while (i >= s.series[at]!.x.length) i -= s.series[at++]!.x.length;
         const item = s.series[at]!;
-        return [
-          item.name,
-          (raw ?? numberText)(item.x[i]!),
-          (raw ?? numberText)(item.y[i]!),
-          (raw ?? numberText)(item.size[i]!),
-        ];
+        return [item.name, raw(item.x[i]!), raw(item.y[i]!), raw(item.size[i]!)];
       },
     ),
   createLookup(s) {
     const plot = s.plot;
     if (!plot) return { hit: noHit };
+    const inside = (x: number, y: number): boolean =>
+      x >= plot.left && x <= plot.left + plot.width && y >= plot.top && y <= plot.top + plot.height;
     const radius = 24;
     const cells = new Map<string, number>();
     const next = new Int32Array(s.order.length);
@@ -444,15 +507,7 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
       if (item.alpha === 0 || (item.size[row] === 0 && s.maxSize > 0)) continue;
       const px = project(x, s.xDomain, plot.left, plot.width);
       const py = project(y, s.yDomain, plot.top + plot.height, -plot.height);
-      if (
-        !(
-          px >= plot.left &&
-          px <= plot.left + plot.width &&
-          py >= plot.top &&
-          py <= plot.top + plot.height
-        )
-      )
-        continue;
+      if (!inside(px, py)) continue;
       const key = `${Math.floor(px / radius)},${Math.floor(py / radius)}`;
       xs[rank] = px;
       ys[rank] = py;
@@ -461,13 +516,7 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
     }
     return {
       hit(x, y) {
-        if (
-          x < plot.left ||
-          x > plot.left + plot.width ||
-          y < plot.top ||
-          y > plot.top + plot.height
-        )
-          return null;
+        if (!inside(x, y)) return null;
         const cx = Math.floor(x / radius),
           cy = Math.floor(y / radius);
         let best = -1,
@@ -518,5 +567,11 @@ export function bubble(
   options: BubbleOptions,
   extra?: Omit<MountOptions<BubbleOptions, readonly BubbleFeature[] | undefined>, "options">,
 ): ShellChart<BubbleOptions, BubblePoint> {
-  return mount(element, bubbleDriver, { ...extra, options });
+  const chart = mount(element, bubbleDriver, { ...extra, options });
+  const inner = internalsOf(chart);
+  inner?.onDestroy(() => {
+    const state = inner.state() as BubbleState;
+    state.bits = state.keys = undefined;
+  });
+  return chart;
 }

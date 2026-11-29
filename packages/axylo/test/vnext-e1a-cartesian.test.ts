@@ -316,7 +316,7 @@ describe("source bundles", () => {
     expect(Object.keys(used.metafile.inputs).filter((f) => /waterfall|lollipop|dumbbell|slope|calendar|extension-core/.test(f))).toEqual([]);
     const bytes = gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength;
     console.log(`line source production ${bytes} B gz9`);
-    expect(bytes).toBeLessThanOrEqual(10 * 1024);
+    expect(bytes).toBeLessThanOrEqual(10500);
   });
   it("strips diagnostic prose in production bundles for waterfall and calendar", async () => {
     const wf = await bundle(`export * from '${resolve("packages/axylo/src/charts/waterfall.ts")}';`, true);

@@ -19,6 +19,7 @@ import {
   createAlignedLookup,
   encodeLinePath,
   formatNumber,
+  indexLine,
   linearTicks,
   niceDomain,
   renderCartesianFrame,
@@ -86,6 +87,7 @@ export interface LineState {
   readonly gaps: number;
   plot: Plot | null;
   spec: LineFrame | null;
+  indices?: ReturnType<typeof indexLine>[] | null;
 }
 
 const isFinitePair = (d: readonly [number, number] | undefined): d is readonly [number, number] =>
@@ -156,19 +158,19 @@ function prepare(
         failed = true;
       }
     if (failed) return { ok: false };
-    const ord = xOrder(x, sink);
-    if (ord === false) return { ok: false };
-    order = ord;
-    const ext: Extent = { min: 0, max: 0, count: 0 };
+    const ext: Extent = { min: Infinity, max: -Infinity, count: 0 };
     ymin = Infinity;
     ymax = -Infinity;
     gaps = 0;
-    for (const s of series) {
-      scanExtent(s.values, null, ext);
+    for (let s = 0; s < series.length; s++) {
+      scanExtent(series[s]!.values, null, ext, s === 0 ? x : undefined);
       ymin = Math.min(ymin, ext.min);
       ymax = Math.max(ymax, ext.max);
       gaps += ext.count;
     }
+    const ord = ext.sorted ? null : xOrder(x, sink);
+    if (ord === false) return { ok: false };
+    order = ord;
   }
   if (gaps) {
     sink.report(
@@ -214,100 +216,96 @@ function prepare(
       gaps,
       plot: sameData ? prev.plot : null,
       spec: sameData ? prev.spec : null,
+      indices: sameData
+        ? prev.indices
+        : prev?.indices === null && (x as Float64Array).buffer === (prev.x as Float64Array).buffer
+          ? null
+          : undefined,
     },
   };
 }
 
-function safeTicks(
-  fn: ((min: number, max: number, count: number) => readonly number[]) | undefined,
-  min: number,
-  max: number,
-  count: number,
-  sink: DiagnosticSink,
-): readonly number[] {
-  if (!fn) return linearTicks(min, max, count);
-  try {
-    return fn(min, max, count);
-  } catch {
-    sink.report(
-      __DEV__
-        ? {
-            code: "AX199",
-            severity: "warning",
-            field: "xAxis.ticks",
-            message: "xAxis.ticks threw an error; falling back to default linear ticks.",
-          }
-        : { code: "AX199", severity: "warning", field: "xAxis.ticks" },
-    );
-    return linearTicks(min, max, count);
-  }
-}
-
-function safeFormat(
-  fn: ((v: number) => string) | undefined,
-  fallback: (v: number) => string,
-  sink: DiagnosticSink,
-  field: string,
-): (v: number) => string {
-  if (!fn) return fallback;
-  let reported = false;
-  return (v: number): string => {
-    try {
-      return String(fn(v));
-    } catch {
-      if (!reported) {
-        reported = true;
-        sink.report(
-          __DEV__
-            ? {
-                code: "AX160",
-                severity: "warning",
-                field,
-                message: `${field} threw an error; falling back to default formatting.`,
-              }
-            : { code: "AX160", severity: "warning", field },
-        );
-      }
-      return fallback(v);
-    }
-  };
-}
-
-function xAxis(state: LineState, plot: Plot, format: (v: number) => string): FrameAxis {
-  const axis = state.options.xAxis;
-  const [lo, hi] = state.xDomain;
+function xTicks(state: LineState, plot: Plot, [lo, hi] = state.xDomain): readonly number[] {
   const count = Math.max(2, Math.floor(plot.width / 80));
-  return {
-    ticks: safeTicks(axis?.ticks, lo, hi, count, state.sink),
-    format: safeFormat(axis?.format, format, state.sink, "xAxis.format"),
-    label: axis?.label,
-  };
+  const custom = state.options.xAxis?.ticks;
+  if (custom) {
+    try {
+      return custom(lo, hi, count);
+    } catch {
+      const diagnostic = { code: "AX199", severity: "warning", field: "xAxis.ticks" } as const;
+      state.sink.report(
+        __DEV__
+          ? {
+              ...diagnostic,
+              message: "xAxis.ticks threw an error; falling back to default linear ticks.",
+            }
+          : diagnostic,
+      );
+    }
+  }
+  return linearTicks(lo, hi, count);
 }
 
-function frame(state: LineState, plot: Plot, locale: string): LineFrame {
-  const { options, sink, xDomain, yDomain } = state;
-  const fmt = (v: number): string => formatNumber(v, locale);
-  const yCount = Math.max(2, Math.floor(plot.height / 40));
+function axis(state: LineState, plot: Plot, locale: string, horizontal: boolean): FrameAxis {
+  const opts = horizontal ? state.options.xAxis : state.options.yAxis;
+  const ticks = horizontal
+    ? xTicks(state, plot)
+    : linearTicks(...state.yDomain, Math.max(2, Math.floor(plot.height / 40)));
+  const custom = opts?.format;
+  let reported = false;
   return {
-    plot,
-    xDomain,
-    yDomain,
-    x: xAxis(state, plot, fmt),
-    y: {
-      ticks: linearTicks(yDomain[0], yDomain[1], yCount),
-      format: safeFormat(options.yAxis?.format, fmt, sink, "yAxis.format"),
-      label: options.yAxis?.label,
+    ticks,
+    format(v) {
+      if (custom) {
+        try {
+          return String(custom(v));
+        } catch {
+          if (!reported) {
+            reported = true;
+            const field = horizontal ? "xAxis.format" : "yAxis.format";
+            const diagnostic = { code: "AX160", severity: "warning", field } as const;
+            state.sink.report(
+              __DEV__
+                ? {
+                    ...diagnostic,
+                    message: `${field} threw an error; falling back to default formatting.`,
+                  }
+                : diagnostic,
+            );
+          }
+        }
+      }
+      return formatNumber(v, locale);
     },
-    colors: state.colors,
+    label: opts?.label,
   };
 }
 
 function linePaths(state: LineState, plot: Plot): string[] {
-  const [x0, x1] = state.xDomain,
-    [y0, y1] = state.yDomain;
-  return state.ys.map((y) =>
-    encodeLinePath(state.x, y, state.order, state.n, x0, x1, y0, y1, plot),
+  // A fallback stream prepare owns fresh snapshots and takes the same cold path as any replacement.
+  const cache = state.spec && state.indices !== null ? state : undefined;
+  return state.ys.map((y, s) =>
+    encodeLinePath(
+      state.x,
+      y,
+      state.order,
+      state.n,
+      ...state.xDomain,
+      ...state.yDomain,
+      plot,
+      cache,
+      s,
+    ),
   );
+}
+
+function repaintPaths(state: LineState, plot: Plot, series: Element): void {
+  linePaths(state, plot).forEach((path, i) => series.children[i]!.setAttribute("d", path));
+}
+
+function repaintX(state: LineState, xg: Element, spec: LineFrame): void {
+  state.spec = spec;
+  renderXTicks(xg, spec);
 }
 
 const at = (state: LineState, k: number): number => (state.order ? state.order[k]! : k);
@@ -333,7 +331,7 @@ function readPoint(state: LineState, index: number): KeyboardReading<LinePoint> 
 // feature that rebuilds options (zoom) reads the columns a fast patch committed from here instead.
 const accepted = new WeakMap<Element, LineState>();
 // Fast-patched deltas acknowledged by patchFast, so stream can distinguish synchronous fast commit from queued.
-const acceptedDeltas = new WeakMap<LineStreamDelta, true>();
+const acceptedDeltas = new WeakSet<LineStreamDelta>();
 
 /** Internal: true if patchFast synchronously adopted this delta. */
 export function deltaAccepted(delta: LineStreamDelta): boolean {
@@ -378,20 +376,18 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       while (svg.lastElementChild) svg.lastElementChild.remove();
       return;
     }
-    const prevPlot = state.plot,
-      prevSpec = state.spec;
+    const prevSpec = state.spec;
     const xg = svg.children[2],
       sg = svg.children[4];
     // Fast X-only update (zoom / pan): keep clipPath, grid, and Y axis untouched.
     if (
       dirty === 1 &&
-      prevPlot &&
       prevSpec &&
       xg &&
       sg &&
       sg.children.length === state.ys.length &&
-      prevPlot.width === plot.width &&
-      prevPlot.height === plot.height &&
+      prevSpec.plot.width === plot.width &&
+      prevSpec.plot.height === plot.height &&
       prevSpec.yDomain[0] === state.yDomain[0] &&
       prevSpec.yDomain[1] === state.yDomain[1] &&
       prevSpec.y.label === state.options.yAxis?.label &&
@@ -399,21 +395,25 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       prevSpec.colors.length === state.colors.length &&
       prevSpec.colors.every((c, i) => c === state.colors[i])
     ) {
-      const paths = linePaths(state, prevPlot);
-      for (let s = 0; s < paths.length; s++) sg.children[s]!.setAttribute("d", paths[s]!);
-      const fmt = (v: number): string => formatNumber(v, env.locale);
-      const nextSpec: LineFrame = {
+      repaintPaths(state, prevSpec.plot, sg);
+      repaintX(state, xg, {
         ...prevSpec,
         xDomain: state.xDomain,
-        x: xAxis(state, prevPlot, fmt),
-      };
-      state.spec = nextSpec;
-      renderXTicks(xg, nextSpec);
+        x: axis(state, prevSpec.plot, env.locale, true),
+      });
       return;
     }
     svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
     state.plot = plot;
-    const spec = frame(state, plot, env.locale);
+    const { xDomain, yDomain, colors } = state;
+    const spec = {
+      plot,
+      xDomain,
+      yDomain,
+      colors,
+      x: axis(state, plot, env.locale, true),
+      y: axis(state, plot, env.locale, false),
+    };
     const paths = linePaths(state, plot);
     state.spec = spec;
     renderCartesianFrame(svg, { ...spec, paths });
@@ -501,10 +501,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     const dx = delta.x,
       n = delta.count;
     if (dx.length < n || dx[0] !== delta.xMin || dx[n - 1] !== delta.xMax) return false;
-    for (let i = 0; i < n; i++) {
-      const v = dx[i]!;
-      if (!Number.isFinite(v) || (i > 0 && !(v > dx[i - 1]!))) return false;
-    }
+    if (xOrder(dx, undefined, n) !== null) return false;
     const [ylo, yhi] = state.yDomain;
     for (const y of delta.series) {
       if (y.length < n) return false;
@@ -521,37 +518,20 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       (delta.xMax > delta.xMin
         ? ([delta.xMin, delta.xMax] as const)
         : ([delta.xMin - 1, delta.xMin + 1] as const));
-    const xChanged = xDomain[0] !== spec.xDomain[0] || xDomain[1] !== spec.xDomain[1];
-    let nextSpec = spec;
-    if (xChanged) {
-      const xCount = Math.max(2, Math.floor(plot.width / 80));
-      nextSpec = {
-        ...spec,
-        xDomain,
-        x: {
-          ...spec.x,
-          ticks: safeTicks(state.options.xAxis?.ticks, xDomain[0], xDomain[1], xCount, state.sink),
-        },
-      };
-    }
-    state.x = delta.x;
+    const nextSpec =
+      xDomain[0] === spec.xDomain[0] && xDomain[1] === spec.xDomain[1]
+        ? spec
+        : { ...spec, xDomain, x: { ...spec.x, ticks: xTicks(state, plot, xDomain) } };
+    state.x = dx;
+    state.indices = null;
     state.ys = delta.series as Float64Array[];
     state.order = null;
-    state.n = delta.count;
+    state.n = n;
     state.xDomain = xDomain;
-    const [y0, y1] = state.yDomain;
-    for (let s = 0; s < state.ys.length; s++) {
-      series.children[s]!.setAttribute(
-        "d",
-        encodeLinePath(state.x, state.ys[s]!, null, state.n, xDomain[0], xDomain[1], y0, y1, plot),
-      );
-    }
-    if (xChanged) {
-      state.spec = nextSpec;
-      renderXTicks(xg, nextSpec);
-    }
+    repaintPaths(state, plot, series);
+    if (nextSpec !== spec) repaintX(state, xg, nextSpec);
     // Marks the delta as consumed so a stream knows its bank is now borrowed by the chart.
-    acceptedDeltas.set(delta, true);
+    acceptedDeltas.add(delta);
     accepted.set(svg, state);
     return true;
   },

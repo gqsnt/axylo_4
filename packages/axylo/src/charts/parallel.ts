@@ -14,7 +14,7 @@ import { mount } from "../shell/index.js";
 import { clearSvg, color, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
 import { formatExact } from "../format/fast.js";
 import type { Plot } from "./cartesian-core.js";
-import { reportGaps, round } from "./extension-core.js";
+import { reportGaps } from "./extension-core.js";
 
 export interface ParallelDimension {
   readonly key?: string;
@@ -79,20 +79,41 @@ const valueText = (s: ParallelState, d: ParallelDimension, v: number): string =>
     } catch {
       // A throwing formatter must not break rendering or the readout; warn once per state and fall back.
       if (!s.warned)
-        report(s.sink, { code: "AX160", severity: "warning", field: "format" }, __DEV__ ? "A dimension formatter threw. Default formatting is used." : "");
+        report(
+          s.sink,
+          { code: "AX160", severity: "warning", field: "format" },
+          __DEV__ ? "A dimension formatter threw. Default formatting is used." : "",
+        );
       s.warned = true;
     }
   return formatExact(v, s.options.locale);
 };
 
+const round = (v: number): number => (Math.abs(v) < 1e14 ? Math.round(v * 100) / 100 : v);
+const tenth = (v: number): number => (Math.abs(v) < 1e15 ? Math.round(v * 10) / 10 : v);
+
 /** Screen x of display position p. */
-export const axisX = (plot: Plot, m: number, p: number): number => round(plot.left + (p * plot.width) / (m - 1));
+export const axisX = (plot: Plot, m: number, p: number): number => {
+  const offset = p * plot.width;
+  return round(
+    plot.left + (Number.isFinite(offset) ? offset / (m - 1) : (p / (m - 1)) * plot.width),
+  );
+};
 /** Screen y of v on dimension d, clamped to the plot so out-of-domain values sit on the axis end. */
 const axisY = (s: ParallelState, plot: Plot, d: number, v: number): number => {
   const lo = s.domains[2 * d]!,
     hi = s.domains[2 * d + 1]!;
-  let t = hi > lo ? (v - lo) / (hi - lo) : 0.5;
-  t = Math.min(1, Math.max(0, t));
+  const span = hi - lo;
+  let t =
+    hi === lo
+      ? 0.5
+      : v <= lo
+        ? 0
+        : v >= hi
+          ? 1
+          : span === Infinity
+            ? (v / 2 - lo / 2) / (hi / 2 - lo / 2)
+            : (v - lo) / span;
   if (s.dims[d]!.invert) t = 1 - t;
   return round(plot.top + plot.height * (1 - t));
 };
@@ -102,10 +123,14 @@ export const valueAt = (s: ParallelState, plot: Plot, d: number, y: number): num
     hi = s.domains[2 * d + 1]!;
   let t = 1 - (y - plot.top) / plot.height;
   if (s.dims[d]!.invert) t = 1 - t;
-  return lo + t * (hi - lo);
+  return hi - lo === Infinity ? (1 - t) * lo + t * hi : lo + t * (hi - lo);
 };
 
-function filter(dims: readonly ParallelDimension[], rows: number, brushes: ParallelOptions["brushes"]): Uint32Array {
+function filter(
+  dims: readonly ParallelDimension[],
+  rows: number,
+  brushes: ParallelOptions["brushes"],
+): Uint32Array {
   const keys: number[] = [],
     lows: number[] = [],
     highs: number[] = [];
@@ -129,26 +154,96 @@ function filter(dims: readonly ParallelDimension[], rows: number, brushes: Paral
   return out.subarray(0, n);
 }
 
+// Partition only the finite prefix. Moving both cursors on ties keeps duplicate-heavy columns progressing.
+function medianOf(values: Float64Array, count: number): number {
+  const mid = Math.floor(count / 2);
+  let lo = 0,
+    hi = count - 1;
+  while (lo < hi) {
+    let i = lo,
+      j = hi;
+    const a = values[lo]!,
+      b = values[Math.floor((lo + hi) / 2)]!,
+      c = values[hi]!;
+    const pivot = a < b ? (b < c ? b : Math.max(a, c)) : a < c ? a : Math.max(b, c);
+    while (i <= j) {
+      while (values[i]! < pivot) i++;
+      while (values[j]! > pivot) j--;
+      if (i <= j) {
+        const v = values[i]!;
+        values[i++] = values[j]!;
+        values[j--] = v;
+      }
+    }
+    if (mid <= j) hi = j;
+    else if (mid >= i) lo = i;
+    else break;
+  }
+  const upper = values[mid]!;
+  if (count % 2) return upper;
+  let lower = values[0]!;
+  for (let i = 1; i < mid; i++) lower = Math.max(lower, values[i]!);
+  const sum = lower + upper;
+  return Number.isFinite(sum) ? sum / 2 : lower / 2 + upper / 2;
+}
+
+function projectionSlope(s: ParallelState, plot: Plot, d: number): number {
+  return (
+    (s.dims[d]!.invert ? plot.height : -plot.height) / (s.domains[2 * d + 1]! - s.domains[2 * d]!)
+  );
+}
+
+function sampledY(
+  s: ParallelState,
+  plot: Plot,
+  d: number,
+  v: number,
+  scale: number,
+  base: number,
+  bottom: number,
+): number {
+  // A domain wider than Number.MAX_VALUE or a slope that overflows needs normalized interpolation.
+  return tenth(
+    scale !== 0 && Number.isFinite(scale)
+      ? Math.min(bottom, Math.max(plot.top, base + (v - s.domains[d * 2]!) * scale))
+      : axisY(s, plot, d, v),
+  );
+}
+
 export const parallelDriver: TableDriver<ParallelOptions, ParallelState, ParallelPoint> = {
   cssTheme: true,
   kind: "parallel",
   prepare(options, sink, previous) {
     const dims = options.dimensions;
     const m = dims?.length ?? 0;
-    if (m < 2) return fail(sink, "dimensions", __DEV__ ? "A parallel coordinates chart needs at least two dimensions." : "");
+    if (m < 2)
+      return fail(
+        sink,
+        "dimensions",
+        __DEV__ ? "A parallel coordinates chart needs at least two dimensions." : "",
+      );
     const rows = dims[0]!.values.length;
     for (let d = 1; d < m; d++)
       if (dims[d]!.values.length !== rows)
-        return fail(sink, "values", __DEV__ ? `Dimension ${d + 1} has ${dims[d]!.values.length} values; dimension 1 has ${rows}.` : "");
+        return fail(
+          sink,
+          "values",
+          __DEV__
+            ? `Dimension ${d + 1} has ${dims[d]!.values.length} values; dimension 1 has ${rows}.`
+            : "",
+        );
     const maxLines = options.maxLines ?? DEFAULT_MAX;
-    if (!(Number.isInteger(maxLines) && maxLines > 0)) return fail(sink, "maxLines", __DEV__ ? "maxLines must be a positive integer." : "");
+    if (!(Number.isInteger(maxLines) && maxLines > 0))
+      return fail(sink, "maxLines", __DEV__ ? "maxLines must be a positive integer." : "");
     const order = new Uint32Array(m);
     if (options.order) {
       const seen = new Uint8Array(m);
-      if (options.order.length !== m) return fail(sink, "order", __DEV__ ? "order must list every dimension index once." : "");
+      if (options.order.length !== m)
+        return fail(sink, "order", __DEV__ ? "order must list every dimension index once." : "");
       for (let p = 0; p < m; p++) {
         const d = options.order[p]!;
-        if (!(Number.isInteger(d) && d >= 0 && d < m) || seen[d]) return fail(sink, "order", __DEV__ ? "order must list every dimension index once." : "");
+        if (!(Number.isInteger(d) && d >= 0 && d < m) || seen[d])
+          return fail(sink, "order", __DEV__ ? "order must list every dimension index once." : "");
         seen[d] = 1;
         order[p] = d;
       }
@@ -156,11 +251,25 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
     for (const k in options.brushes) {
       const d = +k,
         b = options.brushes[d];
-      if (!(Number.isInteger(d) && d >= 0 && d < m) || !b || !Number.isFinite(b[0]) || !Number.isFinite(b[1]))
-        return fail(sink, "brushes", __DEV__ ? "A brush needs a dimension index and two finite numbers." : "");
+      if (
+        !(Number.isInteger(d) && d >= 0 && d < m) ||
+        !b ||
+        !Number.isFinite(b[0]) ||
+        !Number.isFinite(b[1])
+      )
+        return fail(
+          sink,
+          "brushes",
+          __DEV__ ? "A brush needs a dimension index and two finite numbers." : "",
+        );
     }
     const groupsIn = options.groups;
-    if (groupsIn && groupsIn.length !== rows) return fail(sink, "groups", __DEV__ ? `groups has ${groupsIn.length} entries; there are ${rows} rows.` : "");
+    if (groupsIn && groupsIn.length !== rows)
+      return fail(
+        sink,
+        "groups",
+        __DEV__ ? `groups has ${groupsIn.length} entries; there are ${rows} rows.` : "",
+      );
     // Interaction-only updates (brush, order, maxLines) keep the same columns: reuse domains and groups, scan nothing.
     const same = previous && previous.dims === dims && previous.options.groups === groupsIn;
     let domains: Float64Array, group: Uint32Array;
@@ -175,13 +284,16 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
         let lo = Infinity,
           hi = -Infinity;
         const given = one.domain;
-        if (given && Number.isFinite(given[0]) && Number.isFinite(given[1]) && given[0] <= given[1]) [lo, hi] = given;
+        if (given && Number.isFinite(given[0]) && Number.isFinite(given[1]) && given[0] <= given[1])
+          [lo, hi] = given;
         else {
           if (given)
             report(
               sink,
               { code: "AX100", severity: "error", field: "domain" },
-              __DEV__ ? "A dimension domain must be two finite numbers with min <= max; the data extent is used instead." : "",
+              __DEV__
+                ? "A dimension domain must be two finite numbers with min <= max; the data extent is used instead."
+                : "",
             );
           // Infinite values are gaps on screen, so they must not stretch the axis to an unusable scale.
           for (let r = 0; r < rows; r++) {
@@ -190,8 +302,8 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
             if (v > hi && v < Infinity) hi = v;
           }
         }
-        if (!(lo <= hi)) (lo = 0), (hi = 1);
-        else if (lo === hi) (lo -= 1), (hi += 1);
+        if (!(lo <= hi)) ((lo = 0), (hi = 1));
+        else if (lo === hi) ((lo -= 1), (hi += 1));
         domains[2 * d] = lo;
         domains[2 * d + 1] = hi;
       }
@@ -210,7 +322,19 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
     return {
       ok: true,
       dirty: 31,
-      state: { options, sink, dims, rows, domains, group, order, active, maxLines, plot: null, drawn: active },
+      state: {
+        options,
+        sink,
+        dims,
+        rows,
+        domains,
+        group,
+        order,
+        active,
+        maxLines,
+        plot: null,
+        drawn: active,
+      },
     };
   },
   measureAndRender(s, env, svg, dirty) {
@@ -221,7 +345,11 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
     if (!(plot.width > 1 && plot.height > 1) || !Number.isFinite(env.width + env.height)) {
       s.plot = null;
       s.drawn = new Uint32Array(0);
-      report(s.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
+      report(
+        s.sink,
+        { code: "AX142", severity: "hint" },
+        __DEV__ ? "The plot is too small to draw." : "",
+      );
       return;
     }
     svg.setAttribute("viewBox", `0 0 ${env.width} ${env.height}`);
@@ -229,16 +357,45 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       { active, order } = s;
     const g = svgChild(svg, "g", { class: "axylo-parallel" });
     const bottom = plot.top + plot.height;
+    const dense = active.length > s.maxLines;
+    const values = Array.from(order, (d) => s.dims[d]!.values);
+    const screenX = new Float64Array(m);
+    const prefixX: string[] = [];
+    const scaleY = new Float64Array(m),
+      baseY = new Float64Array(m);
     for (let p = 0; p < m; p++) {
       const d = order[p]!,
         one = s.dims[d]!,
         x = axisX(plot, m, p);
-      svgChild(g, "line", { class: "axylo-axis", x1: x, y1: plot.top, x2: x, y2: bottom, stroke: "currentColor", "data-dimension": d });
-      svgChild(g, "text", { class: "axylo-label axylo-header", x, y: plot.top - 14, "text-anchor": "middle" }).textContent = one.label;
+      screenX[p] = x;
+      prefixX.push(`${dense ? tenth(x) : x},`);
+      svgChild(g, "line", {
+        class: "axylo-axis",
+        x1: x,
+        y1: plot.top,
+        x2: x,
+        y2: bottom,
+        stroke: "currentColor",
+        "data-dimension": d,
+      });
+      svgChild(g, "text", {
+        class: "axylo-label axylo-header",
+        x,
+        y: plot.top - 14,
+        "text-anchor": "middle",
+      }).textContent = one.label;
       const lo = s.domains[2 * d]!,
         hi = s.domains[2 * d + 1]!;
-      for (const v of [lo, (lo + hi) / 2, hi])
-        svgChild(g, "text", { class: "axylo-tick", x: x + 4, y: axisY(s, plot, d, v), "dominant-baseline": "central" }).textContent = valueText(s, one, v);
+      const sum = lo + hi;
+      scaleY[p] = projectionSlope(s, plot, d);
+      baseY[p] = one.invert ? plot.top : bottom;
+      for (const v of [lo, Number.isFinite(sum) ? sum / 2 : lo / 2 + hi / 2, hi])
+        svgChild(g, "text", {
+          class: "axylo-tick",
+          x: x + 4,
+          y: axisY(s, plot, d, v),
+          "dominant-baseline": "central",
+        }).textContent = valueText(s, one, v);
       const b = s.options.brushes?.[d];
       if (b) {
         const y0 = axisY(s, plot, d, b[0]),
@@ -255,7 +412,6 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
         });
       }
     }
-    const dense = active.length > s.maxLines;
     let drawn = active;
     if (dense) {
       // Honest LOD: per adjacent pair, a band from the min to the max of every active row with both ends finite
@@ -266,64 +422,109 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       const left = new Float64Array(active.length),
         right = new Float64Array(active.length);
       for (let p = 0; p + 1 < m; p++) {
-        const a = s.dims[order[p]!]!.values,
-          b = s.dims[order[p + 1]!]!.values;
-        let n = 0;
+        const a = values[p]!,
+          b = values[p + 1]!;
+        let n = 0,
+          minL = Infinity,
+          maxL = -Infinity,
+          minR = Infinity,
+          maxR = -Infinity;
         for (let i = 0; i < active.length; i++) {
           const r = active[i]!,
             u = a[r]!,
             v = b[r]!;
-          if (Number.isFinite(u) && Number.isFinite(v)) (left[n] = u), (right[n++] = v);
+          if (!Number.isFinite(u) || !Number.isFinite(v)) continue;
+          left[n] = u;
+          right[n++] = v;
+          minL = Math.min(minL, u);
+          maxL = Math.max(maxL, u);
+          minR = Math.min(minR, v);
+          maxR = Math.max(maxR, v);
         }
         if (!n) continue;
-        const l = left.subarray(0, n).sort(),
-          rr = right.subarray(0, n).sort();
-        const x0 = axisX(plot, m, p),
-          x1 = axisX(plot, m, p + 1),
+        const x0 = screenX[p]!,
+          x1 = screenX[p + 1]!,
           dl = order[p]!,
           dr = order[p + 1]!;
         // Inverted axes flip which data end is on top; ordering by screen y keeps the band a convex trapezoid.
-        const la = axisY(s, plot, dl, l[0]!),
-          lb = axisY(s, plot, dl, l[n - 1]!),
-          ra = axisY(s, plot, dr, rr[0]!),
-          rb = axisY(s, plot, dr, rr[n - 1]!);
+        const la = axisY(s, plot, dl, minL),
+          lb = axisY(s, plot, dl, maxL);
+        const ra = axisY(s, plot, dr, minR),
+          rb = axisY(s, plot, dr, maxR);
         band += `M${x0},${Math.max(la, lb)}L${x1},${Math.max(ra, rb)}L${x1},${Math.min(ra, rb)}L${x0},${Math.min(la, lb)}Z`;
-        const mid = (z: Float64Array): number => (n & 1 ? z[n >> 1]! : (z[n / 2 - 1]! + z[n / 2]!) / 2);
-        median += `M${x0},${axisY(s, plot, dl, mid(l))}L${x1},${axisY(s, plot, dr, mid(rr))}`;
+        median += `M${x0},${axisY(s, plot, dl, medianOf(left, n))}L${x1},${axisY(s, plot, dr, medianOf(right, n))}`;
       }
-      svgChild(g, "path", { class: "axylo-band axylo-area", d: band, fill: color(0), "fill-opacity": 0.2, stroke: "none" });
-      if (median) svgChild(g, "path", { class: "axylo-median", d: median, fill: "none", stroke: "currentColor", "stroke-width": 2 });
+      svgChild(g, "path", {
+        class: "axylo-band axylo-area",
+        d: band,
+        fill: color(0),
+        "fill-opacity": 0.2,
+        stroke: "none",
+      });
+      if (median)
+        svgChild(g, "path", {
+          class: "axylo-median",
+          d: median,
+          fill: "none",
+          stroke: "currentColor",
+          "stroke-width": 2,
+        });
       drawn = new Uint32Array(s.maxLines);
-      for (let i = 0; i < s.maxLines; i++) drawn[i] = active[Math.floor((i * active.length) / s.maxLines)]!;
+      for (let i = 0; i < s.maxLines; i++)
+        drawn[i] = active[Math.floor((i * active.length) / s.maxLines)]!;
       report(
         s.sink,
         { code: "AX132", severity: "hint", count: active.length - drawn.length },
-        __DEV__ ? "More rows than maxLines: a min-max band and median per axis pair are drawn with a sample of lines; the table lists every row." : "",
+        __DEV__
+          ? "More rows than maxLines: a min-max band and median per axis pair are drawn with a sample of lines; the table lists every row."
+          : "",
       );
     }
     s.drawn = drawn;
     // One path per group (or palette bucket when dense) keeps DOM nodes bounded even with unique row groups.
+    const buckets: (string | undefined)[] = dense ? new Array(8) : [];
+    const paintOrder: number[] = [];
     const paths = new Map<number, string>();
     for (let i = 0; i < drawn.length; i++) {
       const r = drawn[i]!,
-        key = dense ? s.group[r]! % 8 : s.group[r]!;
-      let d = paths.get(key) ?? "",
-        pen = false;
+        key = s.group[r]!;
+      const bucket = key % 8;
+      let d = dense ? buckets[bucket] : paths.get(key);
+      if (d === undefined) {
+        d = "";
+        if (dense) paintOrder.push(bucket);
+      }
+      let pen = false;
       for (let p = 0; p < m; p++) {
-        const dim = order[p]!,
-          v = s.dims[dim]!.values[r]!;
+        const v = values[p]![r]!;
         if (!Number.isFinite(v)) {
           pen = false;
           continue;
         }
-        d += `${pen ? "L" : "M"}${axisX(plot, m, p)},${axisY(s, plot, dim, v)}`;
+        const dim = order[p]!;
+        const y = dense
+          ? sampledY(s, plot, dim, v, scaleY[p]!, baseY[p]!, bottom)
+          : axisY(s, plot, dim, v);
+        d += (pen ? "L" : "M") + prefixX[p]! + y;
         pen = true;
       }
-      paths.set(key, d);
+      if (dense) buckets[bucket] = d;
+      else paths.set(key, d);
     }
-    for (const [k, d] of paths)
+    const stroke = (k: number, d: string): void => {
       if (d)
-        svgChild(g, "path", { class: "axylo-line", d, fill: "none", stroke: color(k), "stroke-opacity": dense ? 0.3 : 0.7, "stroke-width": 1.5, "data-group": k });
+        svgChild(g, "path", {
+          class: "axylo-line",
+          d,
+          fill: "none",
+          stroke: color(k),
+          "stroke-opacity": dense ? 0.3 : 0.7,
+          "stroke-width": 1.5,
+          "data-group": k,
+        });
+    };
+    if (dense) for (const k of paintOrder) stroke(k, buckets[k]!);
+    else for (const [k, d] of paths) stroke(k, d);
   },
   summary(s) {
     const m = s.dims.length,
@@ -343,7 +544,13 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       d = s.order[p]!,
       one = s.dims[d]!,
       v = one.values[row]!;
-    const point: ParallelPoint = { row, name: rowName(s, row), dimensionIndex: d, dimension: one.label, value: Number.isFinite(v) ? v : null };
+    const point: ParallelPoint = {
+      row,
+      name: rowName(s, row),
+      dimensionIndex: d,
+      dimension: one.label,
+      value: Number.isFinite(v) ? v : null,
+    };
     return { index, point, text: `${point.name}, ${one.label}: ${valueText(s, one, v)}` };
   },
   // Index = active position × dimensions + display position, so Left/Right change the index (and announce) on the same row.
@@ -354,7 +561,8 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
     if (index < 0 || index >= n * m) return navigateIndex(n, -1, key) * m;
     const i = Math.floor(index / m),
       p = index - i * m;
-    if (key === "ArrowLeft" || key === "ArrowRight") return i * m + Math.max(0, Math.min(m - 1, p + (key === "ArrowLeft" ? -1 : 1)));
+    if (key === "ArrowLeft" || key === "ArrowRight")
+      return i * m + Math.max(0, Math.min(m - 1, p + (key === "ArrowLeft" ? -1 : 1)));
     return navigateIndex(n, i, key) * m + p;
   },
   table: (s, page, size, raw?: NumberText) =>
@@ -365,7 +573,12 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       size,
       (i) => {
         const r = s.active[i]!;
-        return [rowName(s, r), ...Array.from(s.order, (d) => (raw ? raw(s.dims[d]!.values[r]!) : valueText(s, s.dims[d]!, s.dims[d]!.values[r]!)))];
+        return [
+          rowName(s, r),
+          ...Array.from(s.order, (d) =>
+            raw ? raw(s.dims[d]!.values[r]!) : valueText(s, s.dims[d]!, s.dims[d]!.values[r]!),
+          ),
+        ];
       },
     ),
   createLookup(s): LookupIndex {
@@ -373,36 +586,56 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       m = s.dims.length,
       drawn = s.drawn;
     if (!plot || !drawn.length) return { hit: noHit };
-    const TOL = 6;
+    const TOL = 6,
+      dense = s.active.length > s.maxLines,
+      bottom = plot.top + plot.height;
     return {
       // Euclidean distance to each drawn segment whose x-span (plus tolerance) holds the pointer, so a pointer at an
       // axis tests the segments on both sides. Gaps (a non-finite end) draw nothing and cannot be hit; only drawn
       // (sampled in dense mode) lines are candidates. Ties keep the lower row, then the left segment.
       hit(x, y) {
-        if (x < plot.left || x > plot.left + plot.width || y < plot.top || y > plot.top + plot.height) return null;
+        if (
+          x < plot.left ||
+          x > plot.left + plot.width ||
+          y < plot.top ||
+          y > plot.top + plot.height
+        )
+          return null;
         let best = -1,
           bestD = TOL,
           bestNear = 0;
         for (let p = 0; p + 1 < m; p++) {
-          const x0 = axisX(plot, m, p),
-            x1 = axisX(plot, m, p + 1);
+          const xa = axisX(plot, m, p),
+            xb = axisX(plot, m, p + 1);
+          const x0 = dense ? tenth(xa) : xa,
+            x1 = dense ? tenth(xb) : xb;
           if (x < x0 - TOL || x > x1 + TOL) continue;
           const dl = s.order[p]!,
             dr = s.order[p + 1]!,
             a = s.dims[dl]!.values,
             b = s.dims[dr]!.values,
             dx = x1 - x0;
+          const leftSlope = projectionSlope(s, plot, dl),
+            rightSlope = projectionSlope(s, plot, dr);
+          const leftBase = s.dims[dl]!.invert ? plot.top : bottom,
+            rightBase = s.dims[dr]!.invert ? plot.top : bottom;
           for (let i = 0; i < drawn.length; i++) {
             const r = drawn[i]!,
               u = a[r]!,
               v = b[r]!;
             if (!Number.isFinite(u) || !Number.isFinite(v)) continue;
-            const y0 = axisY(s, plot, dl, u),
-              dy = axisY(s, plot, dr, v) - y0,
-              t = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy))),
-              dist = Math.hypot(x0 + dx * t - x, y0 + dy * t - y);
+            const y0 = dense
+              ? sampledY(s, plot, dl, u, leftSlope, leftBase, bottom)
+              : axisY(s, plot, dl, u);
+            const y1 = dense
+              ? sampledY(s, plot, dr, v, rightSlope, rightBase, bottom)
+              : axisY(s, plot, dr, v);
+            const dy = y1 - y0,
+              d2 = dx * dx + dy * dy;
+            const t = d2 === 0 ? 0 : Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / d2));
+            const dist = Math.hypot(x0 + dx * t - x, y0 + dy * t - y);
             if (dist < bestD || (dist === bestD && (best < 0 || r < drawn[best]!)))
-              (bestD = dist), (best = i), (bestNear = t < 0.5 ? p : p + 1);
+              ((bestD = dist), (best = i), (bestNear = t < 0.5 ? p : p + 1));
           }
         }
         if (best < 0) return null;

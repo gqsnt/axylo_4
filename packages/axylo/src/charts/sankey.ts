@@ -177,7 +177,13 @@ const nodeValue = (s: SankeyState, v: number): number => Math.max(s.inflow[v]!, 
 /** Pure layout in plot units: fills node boxes and ribbon endpoints; returns false when the plot is unusable. */
 const LABEL_GAP = 12;
 
-export function sankeyLayout(s: SankeyState, x0: number, y0: number, W: number, H: number): boolean {
+export function sankeyLayout(
+  s: SankeyState,
+  x0: number,
+  y0: number,
+  W: number,
+  H: number,
+): boolean {
   const n = s.labels.length,
     m = s.weight.length;
   const C = s.columns;
@@ -187,42 +193,48 @@ export function sankeyLayout(s: SankeyState, x0: number, y0: number, W: number, 
   if (!(W > 0 && H > 0) || !n) return false;
   const sums = new Float64Array(C),
     sizes = new Int32Array(C);
-  for (let v = 0; v < n; v++) (sums[s.column[v]!] = sums[s.column[v]!]! + nodeValue(s, v), sizes[s.column[v]!] = sizes[s.column[v]!]! + 1);
+  for (let v = 0; v < n; v++)
+    ((sums[s.column[v]!] = sums[s.column[v]!]! + nodeValue(s, v)),
+      (sizes[s.column[v]!] = sizes[s.column[v]!]! + 1));
   // Normalize by the largest column first so subnormal or huge totals cannot overflow the pixel scale.
   let peak = 0;
   for (let c = 0; c < C; c++) peak = Math.max(peak, sums[c]!);
   if (!(peak > 0)) return false;
   let ky = Infinity;
-  for (let c = 0; c < C; c++) if (sums[c]! > 0) {
-    const room = H - (sizes[c]! - 1) * pad;
-    // Padding alone exhausting the column would collapse every ribbon: report it as too small instead.
-    if (!(room > 0)) return false;
-    ky = Math.min(ky, room / (sums[c]! / peak));
-  }
+  for (let c = 0; c < C; c++)
+    if (sums[c]! > 0) {
+      const room = H - (sizes[c]! - 1) * pad;
+      // Padding alone exhausting the column would collapse every ribbon: report it as too small instead.
+      if (!(room > 0)) return false;
+      ky = Math.min(ky, room / (sums[c]! / peak));
+    }
   if (!Number.isFinite(ky)) return false;
   const k = ky,
     px = (w: number): number => (w / peak) * k;
   const box = new Float64Array(n * 4),
-    y = new Float64Array(n);
+    y = new Float64Array(n),
+    tall = new Float64Array(n);
+  const byColumn: number[][] = Array.from({ length: C }, () => []);
   const step = C > 1 ? (W - nw) / (C - 1) : 0;
   const at = new Float64Array(C);
   for (let v = 0; v < n; v++) {
     const c = s.column[v]!;
     y[v] = at[c]!;
-    at[c] = at[c]! + px(nodeValue(s, v)) + pad;
+    tall[v] = px(nodeValue(s, v));
+    at[c] = at[c]! + tall[v]! + pad;
+    byColumn[c]!.push(v);
     box[v * 4] = x0 + c * step;
     box[v * 4 + 2] = x0 + c * step + nw;
   }
-  const byColumn: number[][] = Array.from({ length: C }, () => []);
-  for (let v = 0; v < n; v++) byColumn[s.column[v]!]!.push(v);
+  const byY = (a: number, b: number): number => y[a]! - y[b]! || a - b;
   const settle = (list: number[]): void => {
-    list.sort((a, b) => y[a]! - y[b]! || a - b);
+    list.sort(byY);
     let top = 0;
-    for (const v of list) ((y[v] = Math.max(y[v]!, top)), (top = y[v]! + px(nodeValue(s, v)) + pad));
+    for (const v of list) ((y[v] = Math.max(y[v]!, top)), (top = y[v]! + tall[v]! + pad));
     let bottom = H;
     for (let k = list.length - 1; k >= 0; k--) {
       const v = list[k]!,
-        h = px(nodeValue(s, v));
+        h = tall[v]!;
       y[v] = Math.max(0, Math.min(y[v]!, bottom - h));
       bottom = y[v]! - pad;
     }
@@ -230,38 +242,47 @@ export function sankeyLayout(s: SankeyState, x0: number, y0: number, W: number, 
   // Barycentre relaxation: each node moves to the flow-weighted centre of its neighbours, columns swept both ways.
   const iterations = Math.min(64, Math.max(0, Math.floor(s.options.iterations ?? 16)));
   const centre = new Float64Array(n),
-    mass = new Float64Array(n);
+    mass = new Float64Array(n),
+    middle = new Float64Array(n);
+  // Each sweep uses the same incident mass. Sum it in link order to keep the original rounding.
+  for (let i = 0; i < m; i++) {
+    mass[s.source[i]!]! += s.weight[i]!;
+    mass[s.target[i]!]! += s.weight[i]!;
+  }
   for (let it = 0; it < iterations; it++) {
     centre.fill(0);
-    mass.fill(0);
+    for (let v = 0; v < n; v++) middle[v] = y[v]! + tall[v]! / 2;
     for (let i = 0; i < m; i++) {
       const a = s.source[i]!,
         b = s.target[i]!,
         w = s.weight[i]!;
-      const ca = y[a]! + px(nodeValue(s, a)) / 2,
-        cb = y[b]! + px(nodeValue(s, b)) / 2;
-      centre[a] = centre[a]! + cb * w;
-      mass[a] = mass[a]! + w;
-      centre[b] = centre[b]! + ca * w;
-      mass[b] = mass[b]! + w;
+      centre[a]! += middle[b]! * w;
+      centre[b]! += middle[a]! * w;
     }
-    for (let v = 0; v < n; v++) if (mass[v]! > 0) y[v] = centre[v]! / mass[v]! - px(nodeValue(s, v)) / 2;
+    for (let v = 0; v < n; v++) if (mass[v]! > 0) y[v] = centre[v]! / mass[v]! - tall[v]! / 2;
     for (const list of byColumn) settle(list);
   }
   if (!iterations) for (const list of byColumn) settle(list);
-  for (let v = 0; v < n; v++) ((box[v * 4 + 1] = y0 + y[v]!), (box[v * 4 + 3] = y0 + y[v]! + px(nodeValue(s, v))));
+  for (let v = 0; v < n; v++)
+    ((box[v * 4 + 1] = y0 + y[v]!), (box[v * 4 + 3] = y0 + y[v]! + tall[v]!));
   // Ribbons stack along each node in the vertical order of the far end, so they cross as little as possible.
   const ribbon = new Float64Array(m * 5);
   const outs = Array.from({ length: n }, (): number[] => []),
     ins = Array.from({ length: n }, (): number[] => []);
-  for (let i = 0; i < m; i++) (outs[s.source[i]!]!.push(i), ins[s.target[i]!]!.push(i));
+  for (let i = 0; i < m; i++) {
+    outs[s.source[i]!]!.push(i);
+    ins[s.target[i]!]!.push(i);
+    ribbon[i * 5 + 4] = px(s.weight[i]!);
+  }
   for (let v = 0; v < n; v++) {
     outs[v]!.sort((a, b) => y[s.target[a]!]! - y[s.target[b]!]! || a - b);
     ins[v]!.sort((a, b) => y[s.source[a]!]! - y[s.source[b]!]! || a - b);
     let o = box[v * 4 + 1]!,
       p = o;
-    for (const i of outs[v]!) ((ribbon[i * 5] = box[v * 4 + 2]!), (ribbon[i * 5 + 1] = o), (ribbon[i * 5 + 4] = px(s.weight[i]!)), (o += px(s.weight[i]!)));
-    for (const i of ins[v]!) ((ribbon[i * 5 + 2] = box[v * 4]!), (ribbon[i * 5 + 3] = p), (p += px(s.weight[i]!)));
+    for (const i of outs[v]!)
+      ((ribbon[i * 5] = box[v * 4 + 2]!), (ribbon[i * 5 + 1] = o), (o += ribbon[i * 5 + 4]!));
+    for (const i of ins[v]!)
+      ((ribbon[i * 5 + 2] = box[v * 4]!), (ribbon[i * 5 + 3] = p), (p += ribbon[i * 5 + 4]!));
   }
   s.nodeBox = box;
   s.ribbon = ribbon;
@@ -284,8 +305,11 @@ export function ribbonTop(xs: number, ys: number, xt: number, yt: number, x: num
 }
 
 export function ribbonPath(xs: number, ys: number, xt: number, yt: number, t: number): string {
-  const xm = (xs + xt) / 2;
-  return `M${xs},${ys}C${xm},${ys} ${xm},${yt} ${xt},${yt}L${xt},${yt + t}C${xm},${yt + t} ${xm},${ys + t} ${xs},${ys + t}Z`;
+  // Keep full precision at shared endpoints, including ribbons thinner than a pixel.
+  const xm = (xs + xt) / 2,
+    sb = ys + t,
+    tb = yt + t;
+  return `M${xs},${ys}C${xm},${ys} ${xm},${yt} ${xt},${yt}L${xt},${tb}C${xm},${tb} ${xm},${sb} ${xs},${sb}Z`;
 }
 
 const BG = "var(--axylo-background, var(--axylo-default-background, #fff))";
