@@ -147,15 +147,21 @@ export async function chartState(page: Page, selector: string): Promise<ChartSta
     if (!root) return { figures: 0, marks: 0, other: 0, errorState: false, text: '' };
     let marks = 0;
     let other = 0;
-    for (const el of Array.from(root.querySelectorAll<SVGGraphicsElement>('.axylo-scene path, .axylo-scene rect, .axylo-scene circle, .axylo-scene line, .axylo-scene polyline'))) {
+    // vNext marks carry a chart mark class (axylo-point, axylo-slice, axylo-line, ...) or sit in the
+    // clipped axylo-series group; axes, grid, focus rings, notes and empty states are not data ink.
+    const mark = /^axylo-(?:line|area|band|bar|bin|point|scatter|boxplot|violin|cartesian-marker|slice|arc|tile|cell|heatmap|candle-up|candle-down|wick|volume(?:-up|-down)?)$/;
+    const chrome = '.axylo-axis, .axylo-grid, .axylo-cartesian-focus, .axylo-note, .axylo-empty, .axylo-axis-title, clipPath, defs';
+    for (const el of Array.from(root.querySelectorAll<SVGGraphicsElement>('svg path, svg rect, svg circle, svg line, svg polyline, svg polygon'))) {
       const geometry = el.tagName.toLowerCase() === 'path'
         ? (el.getAttribute('d') ?? '').trim().length > 1
         : (() => { const b = el.getBBox(); return b.width > 0 || b.height > 0; })();
-      if (!geometry) continue;
-      let painted: Element | null = el;
-      let color = '';
-      while (painted && painted !== root && !color) { color = (painted as SVGElement).style?.getPropertyValue('color') ?? ''; painted = painted.parentElement; }
-      if (color.includes('--axylo-series-')) marks++;
+      if (!geometry || el.closest(chrome)) { other++; continue; }
+      const classed = Array.from(el.classList).some((c) => mark.test(c)) || !!el.closest('.axylo-series');
+      const paint = `${el.getAttribute('fill') ?? ''} ${el.getAttribute('stroke') ?? ''}`;
+      // A painted mark has a visible fill or stroke: a series token, a literal colour or a system colour.
+      const painted = /--axylo-series-|#[\da-f]{3,8}\b|rgb|hsl|CanvasText|Highlight/i.test(paint) ||
+        (getComputedStyle(el).fill !== 'none' && getComputedStyle(el).fillOpacity !== '0');
+      if (classed && painted) marks++;
       else other++;
     }
     for (const canvas of Array.from(root.querySelectorAll('canvas'))) {

@@ -107,7 +107,12 @@ export function mountChart<Options, State, Point, Delta>(
   let queued: { delta: Delta; next: () => Options }[] = [];
   const cleanups: (() => void)[] = [];
 
-  const { figure, summary, stage, svg, live } = createSkeleton(doc, driver.kind, driver.summary(state));
+  const figureLabel = (o: Options): string => {
+    const label = (o as { label?: unknown } | null | undefined)?.label;
+    return typeof label === 'string' && label.trim() ? label : driver.kind;
+  };
+  let currentLabel = figureLabel(mountOptions.options);
+  const { figure, summary, stage, svg, live } = createSkeleton(doc, currentLabel, driver.summary(state));
 
   let resolveReady!: () => void;
   let rejectReady!: (error: unknown) => void;
@@ -137,7 +142,11 @@ export function mountChart<Options, State, Point, Delta>(
         if (mask & ~DIRTY_FOCUS) lookup = null;
         driver.measureAndRender(state, { width, height, theme: tokens!, locale: doc.documentElement.lang || 'en' }, svg, mask);
       }
-      if (mask & DIRTY_DATA) setSummary(driver.summary(state));
+      if (mask & DIRTY_DATA) {
+        const nextLabel = figureLabel(options);
+        if (nextLabel !== currentLabel) { currentLabel = nextLabel; figure.setAttribute('aria-label', nextLabel); }
+        setSummary(driver.summary(state));
+      }
       // An open table follows accepted data, so it never describes a state the chart no longer draws.
       if (table && mask & (DIRTY_DATA | DIRTY_TABLE)) showTable(table.page);
       if (!painted) {

@@ -17,17 +17,18 @@ after(() => { removeArtifact(path.join(dir, 'a')); fs.rmSync(dir, { recursive: t
 test('an artifact is sealed: its own directory, read-only, every file hashed, the source recorded at build time', () => {
   const m = readArtifact(art.dir);
   assert.equal(m.id, 'a');
-  for (const f of ['index.html', 'page.js', 'adapters/axylo-svg.js', 'axylo/axylo.iife.min.js', 'axylo/axylo.iife.min.js.map', 'axylo/axylo.bench.iife.min.js', 'axylo/axylo.bench.iife.min.js.map', 'axylo/axylo.iife.js.map']) assert.ok(m.files[f]?.sha256, f);
+  for (const f of ['index.html', 'page.js', 'adapters/axylo-svg.js', 'axylo/axylo.iife.min.js', 'axylo/axylo.iife.min.js.map', 'axylo/axylo.iife.js', 'axylo/axylo.iife.js.map', 'axylo/style.css', 'axylo/capabilities.json']) assert.ok(m.files[f]?.sha256, f);
   // Decision 0002 removed Canvas marks from new artifacts. Old artifact manifests are untouched.
   assert.equal(m.adapters['axylo-canvas'], undefined);
   assert.equal(m.files['adapters/axylo-canvas.js'], undefined);
-  // Two production builds: the shipped recipe (no hook) and the instrumented one (__BENCH__ true); they differ.
+  // vNext sources never read __BENCH__, so no instrumented copy is built (it would be the release bytes renamed).
   assert.equal(m.source.recipe.release.__BENCH__, 'false');
-  assert.equal(m.source.recipe.instrumented.__BENCH__, 'true');
-  assert.notEqual(m.files['axylo/axylo.iife.min.js'].sha256, m.files['axylo/axylo.bench.iife.min.js'].sha256);
+  assert.match(m.source.recipe.instrumented, /^not built/);
+  assert.equal(m.files['axylo/axylo.bench.iife.min.js'], undefined);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(art.dir, 'axylo/capabilities.json'), 'utf8')), { canvasMarks: false, instrumented: false, vnext: true });
   assert.throws(() => fs.writeFileSync(path.join(art.dir, 'page.js'), 'x'), /EACCES|EPERM/);
   assert.match(m.source.head, /^[0-9a-f]{40}$|not available/);
-  assert.ok(Object.keys(m.source.axyloInputs).some(p => p.endsWith('core/chart.ts')));
+  assert.ok(Object.keys(m.source.axyloInputs).some(p => p.endsWith('shell/index.ts')));
   assert.match(m.source.shippedOptions, /^identical/, 'the source map must not change the measured JavaScript');
   assert.equal(m.source.root, REPO);
 });

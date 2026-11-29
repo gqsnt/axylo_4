@@ -150,8 +150,8 @@ ${forced}
   .axylo-body, .axylo-stage { display: flex; }
   .axylo-stage, .axylo-plot { position: relative; }
   .axylo-stage { flex-direction: column; }
-  .axylo-plot::before { content: ""; display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 160px; max-height: 480px; }
-  .axylo-compact .axylo-plot::before { aspect-ratio: auto; min-height: 0; max-height: none; height: 32px; }
+  .axylo-stage::before, .axylo-plot::before { content: ""; display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 160px; max-height: 480px; }
+  .axylo-compact .axylo-stage::before, .axylo-compact .axylo-plot::before { aspect-ratio: auto; min-height: 0; max-height: none; height: 32px; }
   .axylo-message {
     position: absolute; inset: 0; margin: 0; padding: 8px; box-sizing: border-box;
     display: flex; align-items: center; justify-content: center; text-align: center;

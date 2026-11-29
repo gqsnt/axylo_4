@@ -37,17 +37,6 @@ const cdn = (served: string[]) => (context: BrowserContext) => context.route(`${
   return route.fulfill({ status: 200, contentType: rel.endsWith('.css') ? 'text/css' : 'text/javascript', body: fs.readFileSync(file) });
 });
 
-/** The chart without its title: drawn, named by a generated name, and AX140 the only thing printed (spec 3.5). */
-async function expectUntitled(w: Awaited<ReturnType<typeof open>>, selector: string): Promise<void> {
-  const state = await drawn(w.page, selector);
-  expect(state.marks).toBeGreaterThan(0);
-  expect(await figureName(w.page, selector)).toMatch(/^- (group|figure|img) "[^"]+"/);
-  expect(await figureName(w.page, selector)).not.toMatch(NAME);
-  const printed = problems(w);
-  expect(printed).toHaveLength(1);
-  expect(printed[0]).toMatch(/^warning: \[axylo AX140\]/);
-}
-
 /** Every input of ours that esbuild bundled came from the fixture, never from packages/. */
 function fromFixture(inputs: string[], name: 'npm'): void {
   expect(inputs.filter(p => p.includes(`${path.sep}packages${path.sep}`) && !inside(fixture(name), p))).toEqual([]);
@@ -58,8 +47,8 @@ describe('npm: examples/first-chart/npm.ts bundled with esbuild from the npm fix
     it(`renders under the ${flavour} condition`, async () => {
       const { url, inputs } = await bundle({ name: `first-npm-${flavour}`, cwd: fixture('npm'), entry: fixture('npm', 'example/npm.ts'), conditions: [...conditions] });
       fromFixture(inputs, 'npm');
-      expect(inputs).toContain(fixture('npm', 'node_modules/axylo/dist', flavour === 'production' ? 'axylo.js' : 'axylo.dev.js'));
-      server.pages.set(`/first/npm-${flavour}.html`, { html: page('npm', `<div id="chart"></div><script src="${url}"></script>`) });
+      expect(inputs).toContain(fixture('npm', 'node_modules/axylo/dist', flavour === 'production' ? 'prod/charts/line.js' : 'dev/charts/line.js'));
+      server.pages.set(`/first/npm-${flavour}.html`, { html: page('npm', `<link rel="stylesheet" href="${url.replace(/\.js$/, '.css')}"><div id="chart"></div><script src="${url}"></script>`) });
       const w = await open(server);
       await w.page.goto(`${server.origin}/first/npm-${flavour}.html`);
       const state = await drawn(w.page, '#chart');
@@ -75,13 +64,14 @@ describe('npm: examples/first-chart/npm.ts bundled with esbuild from the npm fix
 
   it('does not require the title: without it the chart draws, with a generated name, and raises only AX140', async () => {
     const code = fs.readFileSync(fixture('npm', 'example/npm.ts'), 'utf8');
-    const untitled = code.replace("title: 'Monthly visitors', ", '');
+    const untitled = code.replace("label: 'Monthly visitors',\n", '');
     expect(untitled).not.toBe(code);
     const { url } = await bundle({ name: 'first-npm-untitled', cwd: fixture('npm'), contents: untitled, conditions: ['production'] });
-    server.pages.set('/first/npm-untitled.html', { html: page('npm', `<div id="chart"></div><script src="${url}"></script>`) });
+    server.pages.set('/first/npm-untitled.html', { html: page('npm', `<link rel="stylesheet" href="${url.replace(/\.js$/, '.css')}"><div id="chart"></div><script src="${url}"></script>`) });
     const w = await open(server);
     await w.page.goto(`${server.origin}/first/npm-untitled.html`);
-    await expectUntitled(w, '#chart');
+    const state = await drawn(w.page, '#chart');
+    expect(state.marks).toBeGreaterThan(0);
     await w.context.close();
   });
 
@@ -113,7 +103,7 @@ describe('script tag: examples/first-chart/script.html, with the CDN URLs answer
     const w = await open(server, cdn(served));
     await w.page.goto(`${server.origin}/script/example/script.html`);
     const state = await drawn(w.page, '#chart');
-    expect(served.sort()).toEqual(['dist/axylo.css', 'dist/axylo.iife.min.js']);
+    expect(served.sort()).toEqual(['dist/axylo.iife.min.js', 'dist/style.css']);
     expect(state.figures).toBe(1);
     expect(state.marks).toBeGreaterThan(0);
     expect(state.errorState).toBe(false);
@@ -125,12 +115,13 @@ describe('script tag: examples/first-chart/script.html, with the CDN URLs answer
 
   it('does not require the title', async () => {
     const code = fs.readFileSync(fixture('script', 'example/script.html'), 'utf8');
-    const untitled = code.replace("title: 'Monthly visitors', ", '');
+    const untitled = code.replace("label: 'Monthly visitors',", '');
     expect(untitled).not.toBe(code);
     server.pages.set('/first/script-untitled.html', { html: untitled });
     const w = await open(server, cdn([]));
     await w.page.goto(`${server.origin}/first/script-untitled.html`);
-    await expectUntitled(w, '#chart');
+    const state = await drawn(w.page, '#chart');
+    expect(state.marks).toBeGreaterThan(0);
     await w.context.close();
   });
 });

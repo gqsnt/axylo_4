@@ -258,10 +258,11 @@ function splitAlpha(paint: string): [string, number] {
   return ["#" + hex[1]!, parseInt(a, 16) / 255];
 }
 
-// Custom paints with unresolved alpha must be composited individually.
-// Built-in palette bindings count as opaque: every default they resolve to is an opaque colour.
+// Culling coincident marks is exact only for paint confirmed opaque at the mark. Only a whole
+// literal opaque hex is: a var() resolves at the SVG element, where a host ancestor may override
+// it with a translucent value that the shell's theme root never sees, so variables keep every mark.
 const opaquePaint = (paint: string): boolean =>
-  /^(?:#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{3}f|[\da-f]{6}ff)|var\(--axylo-series-\d)/i.test(paint);
+  /^#(?:[\da-f]{3}f?|[\da-f]{6}(?:ff)?)$/i.test(paint.trim());
 
 export const bubbleDriver: ChartDriver<BubbleOptions, BubbleState, BubblePoint> = {
   kind: "bubble",
@@ -279,6 +280,9 @@ export const bubbleDriver: ChartDriver<BubbleOptions, BubbleState, BubblePoint> 
     const paths = s.series.map((): string[] => []);
     const occupancy = s.series.map(() => new Map<string, number>());
     let heavy = false;
+    // Hex paints were split into opaque RGB plus a known alpha; anything else unconfirmed has an
+    // unknown alpha, so its coincident copies go to separate paths that source-over composite.
+    const known = s.series.map((item) => opaquePaint(item.paint));
     for (let rank = 0; rank < s.order.length; rank++) {
       const at = s.order[rank]!,
         series = s.seriesAt[at]!,
@@ -312,7 +316,7 @@ export const bubbleDriver: ChartDriver<BubbleOptions, BubbleState, BubblePoint> 
       }
       const cells = occupancy[series]!;
       const radius = r ? round(r) : 2;
-      if (item.alpha >= 1 && opaquePaint(item.paint)) {
+      if (item.alpha >= 1 && known[series]) {
         // Quantize before culling so every removed disk has identical rendered geometry.
         x = Math.round(x * ratio) / ratio;
         y = Math.round(y * ratio) / ratio;
@@ -332,20 +336,29 @@ export const bubbleDriver: ChartDriver<BubbleOptions, BubbleState, BubblePoint> 
       const cells = occupancy[series]!;
       // At most 2 × 256 paths per series: fill and hollow ring, by quantized effective alpha.
       const groups = new Map<number, [string, number]>();
+      const copies = new Map<string, number>();
       for (const key of keys) {
         const count = cells.get(key)!;
         // Later copies still emit their subpath; they share the group's single fill.
         const ring = key[0] === "o";
-        const effective =
-          alpha >= 1 || count === 1 ? alpha : -Math.expm1(count * Math.log1p(-alpha));
-        const bucket = (ring ? 512 : 0) + Math.round(effective * 255);
+        let effective = alpha,
+          bucket: number;
+        if (known[series]) {
+          if (alpha < 1 && count > 1) effective = -Math.expm1(count * Math.log1p(-alpha));
+          bucket = (ring ? 512 : 0) + Math.round(effective * 255);
+        } else {
+          // The n-th copy of a geometry joins layer n; layers never hold two identical disks.
+          const n = copies.get(key) ?? 0;
+          copies.set(key, n + 1);
+          bucket = 1024 + 2 * n + (ring ? 1 : 0);
+        }
         const group = groups.get(bucket);
         if (group) group[0] += ring ? key.slice(1) : key;
         else groups.set(bucket, [ring ? key.slice(1) : key, effective]);
       }
       groups.forEach(([d, effective], bucket) => {
         heavy ||= d.length >= 65_536;
-        const ring = bucket >= 512;
+        const ring = bucket < 1024 ? bucket >= 512 : (bucket & 1) === 1;
         // Disks that only partly overlap within one bucket still paint their union once; only
         // identical rendered geometry composes exactly (remaining visual approximation).
         svgChild(group, "path", {

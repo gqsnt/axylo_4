@@ -195,10 +195,11 @@ function disk(x: number, y: number, radius: number, arc: string): string {
   return `M${round(x - radius)},${y}${arc}${round(2 * radius)},0${arc}${-round(2 * radius)},0Z`;
 }
 
-// Custom paints with unresolved alpha must be composited individually.
-// Built-in palette bindings count as opaque: every default they resolve to is an opaque colour.
+// Culling coincident marks is exact only for paint confirmed opaque at the mark. Only a whole
+// literal opaque hex is: a var() resolves at the SVG element, where a host ancestor may override
+// it with a translucent value that the shell's theme root never sees, so variables keep every mark.
 const opaquePaint = (paint: string): boolean =>
-  /^(?:#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{3}f|[\da-f]{6}ff)|var\(--axylo-series-\d)/i.test(paint);
+  /^#(?:[\da-f]{3}f?|[\da-f]{6}(?:ff)?)$/i.test(paint.trim());
 
 export const scatterDriver: ChartDriver<ScatterOptions, ScatterState, ScatterPoint> = {
   kind: "scatter",
@@ -216,6 +217,9 @@ export const scatterDriver: ChartDriver<ScatterOptions, ScatterState, ScatterPoi
     const paths = s.series.map((): string[] => []);
     const occupancy = s.series.map(() => new Map<string, number>());
     let heavy = false;
+    const opaque = s.series.map(
+      (item) => item.opacity >= 1 && opaquePaint(item.color),
+    );
     for (let rank = 0; rank < s.order.length; rank++) {
       const at = s.order[rank]!,
         series = s.seriesAt[at]!,
@@ -246,7 +250,7 @@ export const scatterDriver: ChartDriver<ScatterOptions, ScatterState, ScatterPoi
       }
       const cells = occupancy[series]!;
       let layer = 0;
-      if (item.opacity >= 1 && opaquePaint(item.color)) {
+      if (opaque[series]) {
         // Quantize before culling so every removed disk has identical rendered geometry.
         x = Math.round(x * ratio) / ratio;
         y = Math.round(y * ratio) / ratio;

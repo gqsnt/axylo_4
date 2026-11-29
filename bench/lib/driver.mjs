@@ -141,6 +141,30 @@ export function expectedFor(workload, params) {
 }
 
 /**
+ * vNext (axylo/shell) has no committed-view readback hook, so it cannot be held to the legacy proof (committed
+ * domains, per-series kept points). It is admitted on what the committed DOM and capabilities read back, and the
+ * limit says so; the legacy checkViews stays strict for every other row, and workload checks still apply.
+ */
+export function checkVNextViews(expectedList, seenList, optsList = []) {
+  const reasons = [];
+  if (seenList.length !== expectedList.length) reasons.push(`${seenList.length} charts read back, fixture has ${expectedList.length}`);
+  expectedList.forEach((expected, i) => {
+    const seen = seenList[i], opts = optsList[i] ?? {};
+    if (!seen) { reasons.push(`chart ${i}: no readback`); return; }
+    if (expected.kind && seen.kind !== undefined && seen.kind !== expected.kind) reasons.push(`chart ${i}: wrong chart kind ${seen.kind}`);
+    if (opts.expectRenderer && seen.renderer?.kind !== opts.expectRenderer) reasons.push(`chart ${i}: renderer ${seen.renderer?.kind}, asked for ${opts.expectRenderer}`);
+    if (!seen.hasMarks) reasons.push(`chart ${i}: no chart-specific marks drawn`);
+    if (opts.window && seen.streamLength === undefined) reasons.push(`chart ${i}: stream workload reports no streamLength`);
+    else if (seen.streamLength !== undefined && seen.streamLength !== expected.points) reasons.push(`chart ${i}: stream holds ${seen.streamLength} points, fixture ${expected.points}`);
+    if (expected.visibleX && Array.isArray(seen.x)) {
+      const [x0, x1] = seen.x, [vx0, vx1] = expected.visibleX;
+      if (!(Math.abs(x0 - vx0) <= 1 && Math.abs(x1 - vx1) <= 1)) reasons.push(`chart ${i}: zoom domain [${x0}, ${x1}], expected [${vx0}, ${vx1}]`);
+    }
+  });
+  return { admitted: !reasons.length, reasons, limits: ['vNext scope: admitted on committed DOM marks, renderer, stream length and zoom domain; no committed y-domain or per-series kept-point readback (vNext has no __bench hook)'] };
+}
+
+/**
  * Admission of one run's result. `requireDrawn`: the run had to capture drawn geometry (the untimed probe runs);
  * in timed runs an adapter whose drawn readback needs capture reports "not-captured", which is allowed there.
  */
@@ -161,13 +185,19 @@ export function admit(spec, result, floor, { requireDrawn = false } = {}) {
   if (result.checksum !== exp.checksum) return { admitted: false, reasons: [`page fixture checksum ${result.checksum} differs from the runner's ${exp.checksum}`], limits: [] };
   const expectRenderer = result.adapter?.expectRenderer;
   const viewOptions = exp.columns.map(columns => ({ columns, requireDrawn, expectRenderer, library: result.adapter?.library }));
-  const view = checkViews(exp.views, result.describe, viewOptions);
+  const view = result.describe.length && result.describe.every(d => d?.vnext)
+    ? checkVNextViews(exp.views, result.describe, viewOptions)
+    : checkViews(exp.views, result.describe, viewOptions);
   // Workload-specific end states, checked in the page: the marks changed color (theme), the charts follow their
   // container's width (resize), the readout followed the pointer (hover), the final zoom window (zoom).
   const extra = [];
   // Resize probe: the readback at the narrowest width is admitted like the final one (drawn geometry, renderer).
   if (result.intermediateDescribe) {
-    const mid = checkViews(exp.views, result.intermediateDescribe, viewOptions);
+    // The narrowest-width readback gets the same admission as the final one: vNext rows use the vNext check.
+    const midDescribe = result.intermediateDescribe;
+    const mid = midDescribe.length && midDescribe.every(d => d?.vnext)
+      ? checkVNextViews(exp.views, midDescribe, viewOptions)
+      : checkViews(exp.views, midDescribe, viewOptions);
     for (const r of mid.reasons) extra.push(`at the narrowest width: ${r}`);
   }
   for (const [key, label] of [['themeCheck', 'theme'], ['resizeCheck', 'resize'], ['hoverCheck', 'hover'], ['zoomCheck', 'zoom'], ['lifecycleCheck', 'lifecycle'], ['compactCheck', 'compact']]) {

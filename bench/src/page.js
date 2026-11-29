@@ -573,7 +573,8 @@ async function runHover(adapter, fix, el) {
 // committed x range after steps 10, 30 and 50, which must be the requested window to the millisecond.
 async function runZoom(adapter, fix, el) {
   const steps = zoomSteps(fix);
-  const handle = await inTask(() => adapter.create(el, fix, { params: adapterParams, capture }));
+  // zoom: true asks plugin-based libraries (Axylo vNext) to install their zoom feature; others ignore it.
+  const handle = await inTask(() => adapter.create(el, fix, { params: adapterParams, capture, zoom: true }));
   await handle.ready;
   await sleep(settleMs);
   if (!handle.zoom) return { unsupported: 'the adapter has no zoom' };
@@ -593,9 +594,11 @@ async function runZoom(adapter, fix, el) {
     await raf();
     stepToFrame.push(r3(performance.now() - t0));
     if (probe === 'geometry' && checkAt.has(k)) {
-      const x = handle.describe({ probe: null }).x;
+      const x = handle.describe({ probe: null })?.x;
       intermediate.push({ step: k, requested: [lo, hi], committed: x });
-      if (!(Math.abs(x[0] - lo) <= 1 && Math.abs(x[1] - hi) <= 1)) reasons.push(`after step ${k + 1} the committed x range is [${x[0]}, ${x[1]}], requested [${lo}, ${hi}]`);
+      // A missing or non-finite reported domain is a failure, never a skipped check.
+      if (!Array.isArray(x) || x.length !== 2 || !x.every(Number.isFinite)) reasons.push(`after step ${k + 1} the chart reported no real x domain (${JSON.stringify(x)})`);
+      else if (!(Math.abs(x[0] - lo) <= 1 && Math.abs(x[1] - hi) <= 1)) reasons.push(`after step ${k + 1} the committed x range is [${x[0]}, ${x[1]}], requested [${lo}, ${hi}]`);
     }
   }
   const endAt = performance.now();

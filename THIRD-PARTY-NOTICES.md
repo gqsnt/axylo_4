@@ -4,7 +4,9 @@ The published package `axylo` contains no third-party code. Every file it ships 
 repository's own source (`packages/axylo/src`) or is the package's own metadata, released under the MIT
 license in the package's `LICENSE` file.
 
-| Package | Runtime dependencies | Peer dependencies | Third-party code in the published files |
+## Release inventory
+
+| Package | File | Origin | License |
 |---|---|---|---|
 | `axylo` | `package.json` | package metadata | MIT |
 | `axylo` | `README.md` | package metadata | MIT |
@@ -69,16 +71,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/features/tooltip.d.ts` | emitted from `packages/axylo/src/features/tooltip.ts` | MIT |
 | `axylo` | `dist/features/zoom.d.ts` | emitted from `packages/axylo/src/features/zoom.ts` | MIT |
 | `axylo` | `dist/finance.d.ts` | emitted from `packages/axylo/src/finance.ts` | MIT |
-| `axylo` | `dist/format/intl.d.ts` | emitted from `packages/axylo/src/format/intl.ts` | MIT |
-| `axylo` | `dist/format/number.d.ts` | emitted from `packages/axylo/src/format/number.ts` | MIT |
 | `axylo` | `dist/hierarchy.d.ts` | emitted from `packages/axylo/src/hierarchy.ts` | MIT |
-| `axylo` | `dist/hierarchy/draw.d.ts` | emitted from `packages/axylo/src/hierarchy/draw.ts` | MIT |
-| `axylo` | `dist/hierarchy/nav.d.ts` | emitted from `packages/axylo/src/hierarchy/nav.ts` | MIT |
-| `axylo` | `dist/hierarchy/reader.d.ts` | emitted from `packages/axylo/src/hierarchy/reader.ts` | MIT |
-| `axylo` | `dist/hierarchy/sunburst/layout.d.ts` | emitted from `packages/axylo/src/hierarchy/sunburst/layout.ts` | MIT |
-| `axylo` | `dist/hierarchy/tree.d.ts` | emitted from `packages/axylo/src/hierarchy/tree.ts` | MIT |
-| `axylo` | `dist/hierarchy/treemap/layout.d.ts` | emitted from `packages/axylo/src/hierarchy/treemap/layout.ts` | MIT |
-| `axylo` | `dist/hierarchy/types.d.ts` | emitted from `packages/axylo/src/hierarchy/types.ts` | MIT |
 | `axylo` | `dist/index.d.ts` | emitted from `packages/axylo/src/index.ts` | MIT |
 | `axylo` | `dist/prod/cartesian.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/area.js` | built from `packages/axylo/src` | MIT |
@@ -110,19 +103,12 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/prod/stats.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/sync.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/shell/contracts.d.ts` | emitted from `packages/axylo/src/shell/contracts.ts` | MIT |
-| `axylo` | `dist/shell/dom.d.ts` | emitted from `packages/axylo/src/shell/dom.ts` | MIT |
 | `axylo` | `dist/shell/index.d.ts` | emitted from `packages/axylo/src/shell/index.ts` | MIT |
 | `axylo` | `dist/shell/runtime.d.ts` | emitted from `packages/axylo/src/shell/runtime.ts` | MIT |
-| `axylo` | `dist/shell/services.d.ts` | emitted from `packages/axylo/src/shell/services.ts` | MIT |
-| `axylo` | `dist/shell/table.d.ts` | emitted from `packages/axylo/src/shell/table.ts` | MIT |
 | `axylo` | `dist/spatial.d.ts` | emitted from `packages/axylo/src/spatial.ts` | MIT |
 | `axylo` | `dist/stats.d.ts` | emitted from `packages/axylo/src/stats.ts` | MIT |
-| `axylo` | `dist/stats/kde.d.ts` | emitted from `packages/axylo/src/stats/kde.ts` | MIT |
 | `axylo` | `dist/style.css` | generated from `packages/axylo/src/theme/css.ts` through `packages/axylo/src/theme/minify.ts` | MIT |
 | `axylo` | `dist/sync.d.ts` | emitted from `packages/axylo/src/sync.ts` | MIT |
-| `axylo` | `dist/theme/css.d.ts` | emitted from `packages/axylo/src/theme/css.ts` | MIT |
-| `axylo` | `dist/theme/minify.d.ts` | emitted from `packages/axylo/src/theme/minify.ts` | MIT |
-| `axylo` | `dist/theme/palette.d.ts` | emitted from `packages/axylo/src/theme/palette.ts` | MIT |
 
 How the origins are checked, by `tests/dist/licence.test.ts` on the packed tarball:
 

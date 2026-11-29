@@ -634,14 +634,14 @@ describe("vNext bubble", () => {
       size = new Float64Array(10_000).fill(1);
     const opaque = svg();
     bubbleDriver.measureAndRender(
-      prep(bubbleDriver, { series: [{ x, y, size }] }),
+      prep(bubbleDriver, { series: [{ x, y, size, color: "#336699" }] }),
       env,
       fake(opaque),
       31,
     );
     expect(moves(opaque, "axylo-point")).toBe(1);
     const translucent = svg();
-    const t = prep(bubbleDriver, { series: [{ x, y, size, opacity: 0.5 }] });
+    const t = prep(bubbleDriver, { series: [{ x, y, size, opacity: 0.5, color: "#336699" }] });
     bubbleDriver.measureAndRender(t, env, fake(translucent), 31);
     expect(moves(translucent, "axylo-point")).toBe(10_000);
     // Translucent disks are never culled, but the path count per series stays bounded.
@@ -651,7 +651,7 @@ describe("vNext bubble", () => {
     const mixed = svg();
     const radii = Float64Array.from(size, (_, i) => 1 + (i % 2) * 99);
     bubbleDriver.measureAndRender(
-      prep(bubbleDriver, { series: [{ x, y, size: radii }] }),
+      prep(bubbleDriver, { series: [{ x, y, size: radii, color: "#336699" }] }),
       env,
       fake(mixed),
       31,
@@ -675,7 +675,8 @@ describe("vNext bubble", () => {
               y,
               size,
               ...(alpha === undefined ? {} : { opacity: alpha }),
-              ...(paint ? { color: paint } : {}),
+              // Known-alpha composition needs a literal paint; variables are layered per copy.
+              color: paint ?? "#336699",
             },
           ],
         }),
@@ -846,3 +847,46 @@ function typecheck(
   void lists;
 }
 void typecheck;
+
+describe("vNext bubble culling guard", () => {
+  it("keeps and composes coincident bubbles whose variable paint is translucent or unknown", () => {
+    const count = 1_001;
+    const x = new Float64Array(count),
+      y = new Float64Array(count),
+      size = new Float64Array(count).fill(1);
+    // One far-away row keeps the domain non-degenerate.
+    x[count - 1] = 1;
+    y[count - 1] = 1;
+    const drawn = (values: Record<string, string>, color?: string) => {
+      const el = svg();
+      bubbleDriver.measureAndRender(
+        prep(bubbleDriver, { series: [{ x, y, size, ...(color ? { color } : {}) }] }),
+        { ...env, theme: { values, forcedColors: false } },
+        fake(el),
+        31,
+      );
+      const paths = cls(el, "axylo-point");
+      // Paths covering the coincident spot; each layer composites over the previous ones.
+      const covering = paths.filter((p) => (p.getAttribute("d") ?? "").includes("M"));
+      return { moves: moves(el, "axylo-point"), paths: covering };
+    };
+    for (const [values, color] of [
+      [{ "--axylo-series-1": "#0000ff80" }, undefined],
+      [{ "--axylo-series-1": "var(--host-paint)" }, undefined],
+      [{ "--host-paint": "#0000ff80" }, "var(--host-paint)"],
+      [{ "--host-paint": "var(--host-paint)" }, "var(--host-paint)"],
+      [{}, "var(--host-paint)"],
+      // Variables resolve at the mark, so a root-read opaque value or the default palette is unconfirmed.
+      [{ "--host-paint": "#0000ff" }, "var(--host-paint)"],
+      [{}, undefined],
+    ] as const) {
+      const out = drawn(values, color);
+      expect(out.moves).toBe(count);
+      // Every coincident copy sits in its own path, so the unknown paint alpha accumulates.
+      expect(out.paths.length).toBeGreaterThanOrEqual(count - 1);
+      for (const p of out.paths) expect(p.getAttribute("fill-opacity")).toBe("1");
+    }
+    // A literal opaque hex is confirmed and culls coincident disks.
+    expect(drawn({}, "#0000ff").moves).toBe(2);
+  });
+});

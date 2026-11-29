@@ -22,13 +22,11 @@
     "dist/stats.d.ts",
     "dist/sync.d.ts",
     "dist/export.d.ts",
-    "dist/shell",
+    "dist/shell/index.d.ts",
+    "dist/shell/contracts.d.ts",
+    "dist/shell/runtime.d.ts",
     "dist/charts",
-    "dist/features",
-    "dist/hierarchy",
-    "dist/format",
-    "dist/stats",
-    "dist/theme"
+    "dist/features"
   ],
   "exports": {
     ".": {

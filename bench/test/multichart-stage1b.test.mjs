@@ -278,7 +278,9 @@ test('ECharts and tuned Chart.js native marks pass admission before and after zo
   }
 });
 
-test('Axylo options produce the expected native chart and admitted rectangle geometry on the recording host', async t => {
+// Not run: its recording host (packages/axylo/test/core/host.ts) and src/render/svg.ts were deleted at M3-A and vNext
+// has no equivalent recorder yet; the expectations are kept unchanged for the port.
+test('Axylo options produce the expected native chart and admitted rectangle geometry on the recording host', { skip: 'legacy recording host deleted at M3-A; awaiting a vNext recorder fixture' }, async t => {
   const repo = new URL('../../', import.meta.url).pathname;
   const { outputFiles } = await build({ stdin: { contents: "export {record} from './packages/axylo/test/core/host.ts'; export {pathData} from './packages/axylo/src/render/svg.ts'", resolveDir: repo },
     bundle: true, format: 'esm', write: false, define: { __DEV__: 'true', __BENCH__: 'true' } });

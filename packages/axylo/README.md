@@ -1,11 +1,12 @@
 # axylo
 
-Everyday charts that are faithful to the data, readable everywhere and accessible by default: line, area, bar,
-scatter and donut, plus a compact variant for small tiles. No runtime dependencies.
+Everyday charts that are faithful to the data, readable everywhere and accessible by default. Modular vNext
+entrypoints (`axylo/charts/*`, `axylo/features/*`, `axylo/shell`) share one lightweight runtime with zero
+runtime dependencies.
 
-Axes, legend, tooltip, keyboard access, a text description, a data table, light and dark colors and resizing
-are on without further options. Data that cannot be drawn as given is reported with a coded diagnostic, never
-guessed.
+Keyboard navigation, a frame-1 accessible summary, a live readout, an on-demand paged data table, light/dark
+and forced-colors theming, and automatic resizing are built in. Data that cannot be drawn as given is reported
+with a coded diagnostic, never silently guessed.
 
 ## Install
 
@@ -18,16 +19,13 @@ npm install axylo
 With a bundler, given an element `<div id="chart"></div>` on the page:
 
 ```ts
-import { line } from 'axylo';
+import { line } from 'axylo/charts/line';
+import 'axylo/style.css';
 
-const rows = [
-  { month: '2026-01', visitors: 4210 },
-  { month: '2026-02', visitors: 4685 },
-  { month: '2026-03', visitors: 5302 },
-  { month: '2026-04', visitors: 5127 },
-];
-
-line('#chart', { title: 'Monthly visitors', data: rows, x: 'month', y: 'visitors' });
+line(document.querySelector<HTMLElement>('#chart')!, {
+  label: 'Monthly visitors',
+  data: { x: [1, 2, 3, 4], series: [{ name: 'Visitors', values: [4210, 4685, 5302, 5127] }] },
+});
 ```
 
 With a script tag, no build step:
@@ -35,25 +33,19 @@ With a script tag, no build step:
 ```html
 <!doctype html>
 <html lang="en">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/axylo/dist/axylo.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/axylo/dist/style.css">
 <script src="https://cdn.jsdelivr.net/npm/axylo/dist/axylo.iife.min.js"></script>
-<div id="chart"></div>
+<div id="chart" style="height: 240px"></div>
 <script>
-  const rows = [{ month: '2026-01', visitors: 4210 }, { month: '2026-02', visitors: 4685 },
-    { month: '2026-03', visitors: 5302 }, { month: '2026-04', visitors: 5127 }];
-  Axylo.line('#chart', { title: 'Monthly visitors', data: rows, x: 'month', y: 'visitors' });
+  Axylo.line(document.getElementById('chart'), { label: 'Monthly visitors',
+    data: { x: [1, 2, 3, 4], series: [{ name: 'Visitors', values: [4210, 4685, 5302, 5127] }] } });
 </script>
 ```
 
 The script-tag files are `dist/axylo.iife.min.js` (production) and `dist/axylo.iife.js` (development, with
-hints for the author). The library applies its stylesheet at run time without creating a `<style>` element;
-linking `axylo.css` yourself, as above, is optional and suits a page with a strict Content Security Policy.
-Bundlers import it as `axylo/axylo.css`.
-
-## Checking a chart without a browser
-
-`validate(type, options)` runs the same normalization in Node and returns the diagnostics a chart would
-report, so a server, a test or a coding agent can check options before rendering.
+diagnostic messages). Styles ship as `axylo/style.css` (and alias `axylo/axylo.css`) by default for strict
+Content Security Policies; pages that prefer zero-CSS-import adoption can opt into `styles()` from
+`axylo/features/styles`.
 
 ## License
 

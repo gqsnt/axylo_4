@@ -54,7 +54,17 @@ const M2A = [
 ];
 const M2B1 = ["charts/cartesian"];
 const M2B2 = ["charts/candlestick", "charts/heatmap", "charts/bubble"];
-const VNEXT = ["shell", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2];
+const BARRELS = [
+  "index",
+  "cartesian",
+  "finance",
+  "spatial",
+  "hierarchy",
+  "stats",
+  "sync",
+  "export",
+];
+const VNEXT = [...BARRELS, "shell", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2];
 
 /** Relative .js modules reachable under `tree` (`dist/prod` or `dist/dev`) from the listed vNext entries. */
 function jsClosure(
@@ -226,8 +236,6 @@ describe.each(NAMES)("%s tarball", (name) => {
     // files and one self-contained declaration file (W4: ./spatial and ./hierarchy), nothing more and nothing less.
     it("ships exactly the documented inventory", () => {
       const subpaths = [
-        "static",
-        "stream",
         "cartesian",
         "stats",
         "sync",
@@ -239,12 +247,9 @@ describe.each(NAMES)("%s tarball", (name) => {
       const inventory = [
         ...ALWAYS,
         ...SCRIPT_TAG.axylo,
-        "dist/axylo.js",
-        "dist/axylo.dev.js",
         "dist/axylo.css",
         "dist/index.d.ts",
-        "dist/public.d.ts",
-        ...subpaths.flatMap((n) => [`dist/${n}.js`, `dist/${n}.dev.js`, `dist/${n}.d.ts`]),
+        ...subpaths.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         // vNext (M0): ./shell from the shared chunk builds, its declarations, and the ./style.css alias.
         "dist/prod/shell.js",
         "dist/dev/shell.js",
@@ -273,6 +278,10 @@ describe.each(NAMES)("%s tarball", (name) => {
           expect(missing, `${tree} vNext entries import unshipped chunks`).toEqual([]);
           return [...chunks];
         }),
+        // Declarations the entry d.ts files reach transitively; an unreferenced declaration still fails.
+        ...["index", ...subpaths, "shell/index", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2].flatMap(
+          (n) => [...declarationClosure(name, `dist/${n}.d.ts`).files],
+        ),
       ];
       expect([...files].sort()).toEqual([...new Set(inventory)].sort());
       for (const n of [

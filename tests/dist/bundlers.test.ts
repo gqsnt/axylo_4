@@ -37,9 +37,11 @@ const loaderDirs = [path.dirname(require.resolve('css-loader/package.json')), pa
 
 /** Each entry point and an export a consumer uses from it, with the file its `default` target names. */
 const ENTRIES = [
-  ['axylo', 'line', 'axylo'],
-  ['axylo/static', 'line', 'static'],
-  ['axylo/stream', 'line', 'stream'],
+  ['axylo', 'line', 'index'],
+  ['axylo/shell', 'mount', 'shell'],
+  ['axylo/charts/line', 'line', 'charts/line'],
+  ['axylo/charts/treemap', 'treemap', 'charts/treemap'],
+  ['axylo/features/stream', 'stream', 'features/stream'],
   ['axylo/cartesian', 'cartesian', 'cartesian'],
   ['axylo/stats', 'quantile', 'stats'],
   ['axylo/sync', 'createSyncGroup', 'sync'],
@@ -48,10 +50,14 @@ const ENTRIES = [
   ['axylo/spatial', 'heatmap', 'spatial'],
   ['axylo/hierarchy', 'treemap', 'hierarchy'],
 ] as const;
-const entryName = (specifier: string) => specifier.replace('/', '-');
+const entryName = (specifier: string) => specifier.replaceAll('/', '-');
 /** A consumer that uses one export: it hands it to the page, so no bundler may drop it. */
 const using = (specifier: string, name: string) => `import { ${name} } from '${specifier}';\nglobalThis.__used = ${name};\n`;
-const file = (base: string, dev = false) => path.join(pkg, 'dist', `${base}${dev ? '.dev' : ''}.js`);
+const file = (base: string, dev = false) => path.join(pkg, 'dist', dev ? 'dev' : 'prod', `${base}.js`);
+/** vNext entries import shared code from hashed files under dist/<flavour>/chunks. */
+const packedChunk = (id: string, dev = false) => inside(path.join(pkg, 'dist', dev ? 'dev' : 'prod', 'chunks'), id);
+/** Any JS module shipped inside the selected flavour tree (dist/prod or dist/dev). */
+const packedFlavour = (id: string, dev = false) => inside(path.join(pkg, 'dist', dev ? 'dev' : 'prod'), id) && id.endsWith('.js');
 
 beforeAll(() => {
   pkg = fs.realpathSync(installed('axylo'));
@@ -72,9 +78,13 @@ it('the packed manifest declares what these builds rely on: sideEffects ["*.css"
   expect(json.sideEffects).toEqual(['*.css']);
   for (const [specifier, , base] of ENTRIES) {
     const key = specifier === 'axylo' ? '.' : `./${specifier.slice('axylo/'.length)}`;
-    expect(json.exports?.[key], key).toEqual({ types: `./dist/${base === 'axylo' ? 'index' : base}.d.ts`, development: `./dist/${base}.dev.js`, default: `./dist/${base}.js` });
+    expect(json.exports?.[key], key).toEqual({ types: `./dist/${base === 'shell' ? 'shell/index' : base}.d.ts`, development: `./dist/dev/${base}.js`, default: `./dist/prod/${base}.js` });
   }
   expect(json.exports?.['./axylo.css']).toBe('./dist/axylo.css');
+  expect(json.exports?.['./style.css']).toBe('./dist/style.css');
+  // Retired at M3: the legacy static and stream entries.
+  expect(json.exports?.['./static']).toBeUndefined();
+  expect(json.exports?.['./stream']).toBeUndefined();
 });
 
 /** Where a resolved `axylo` file must be: in the installed package, and the same file once symlinks are followed. */
@@ -135,9 +145,31 @@ describe('Rollup 4 with @rollup/plugin-node-resolve', () => {
       }
       const chunk = output.find((c): c is OutputChunk => c.type === 'chunk' && c.isEntry && c.name === entryName(specifier));
       expect(chunk, specifier).toBeDefined();
-      expect(chunk!.imports, `${specifier} leaves nothing external`).toEqual([]);
-      expect(chunk!.moduleIds.filter(id => !id.startsWith(path.join(root, '__rollup_'))), `${specifier} bundles only its packed file`).toEqual([file(base)]);
-      expect(chunk!.modules[file(base)]!.renderedLength, `${specifier} keeps the code of ${base}.js`).toBeGreaterThan(0);
+      // A multi-entry graph legitimately splits shared code into generated chunks and an entry
+      // facade may render zero bytes; follow every static import instead of requiring none.
+      const byFile = new Map(output.filter((c): c is OutputChunk => c.type === 'chunk').map(c => [c.fileName, c]));
+      const seen = new Set<string>();
+      const queue = [chunk!];
+      let implementation = 0;
+      const reached: string[] = [];
+      while (queue.length > 0) {
+        const c = queue.pop()!;
+        if (seen.has(c.fileName)) continue;
+        seen.add(c.fileName);
+        for (const imp of c.imports) {
+          const next = byFile.get(imp);
+          expect(next, `${specifier}: import ${imp} reaches a generated chunk`).toBeDefined();
+          queue.push(next!);
+        }
+        for (const [id, m] of Object.entries(c.modules)) {
+          if (id.startsWith(path.join(root, '__rollup_'))) continue;
+          expect(packedFlavour(id, false), `${specifier}: ${id} comes from packed dist/prod`).toBe(true);
+          reached.push(id);
+          implementation += m.renderedLength;
+        }
+      }
+      expect(reached.length, `${specifier} bundles packed dist/prod modules`).toBeGreaterThan(0);
+      expect(implementation, `${specifier}: the requested export has reachable implementation code`).toBeGreaterThan(0);
     }
   });
 
@@ -146,7 +178,7 @@ describe('Rollup 4 with @rollup/plugin-node-resolve', () => {
     const { output, resolved, warnings } = await bundle(bare);
     // Rollup reports each empty chunk; any other warning (an unresolved import, say) fails.
     expect(warnings.filter(w => w.code !== 'EMPTY_BUNDLE').map(w => `${w.code}: ${w.message}`)).toEqual([]);
-    for (const [name, specifier, base] of [['bare-root', 'axylo', 'axylo'], ['bare-spatial', 'axylo/spatial', 'spatial'], ['bare-hierarchy', 'axylo/hierarchy', 'hierarchy']] as const) {
+    for (const [name, specifier, base] of [['bare-root', 'axylo', 'index'], ['bare-spatial', 'axylo/spatial', 'spatial'], ['bare-hierarchy', 'axylo/hierarchy', 'hierarchy']] as const) {
       // The import resolved to the packed file (so the empty output is tree-shaking, not a missing module) …
       expect([...new Set(resolved.filter(r => r.source === specifier).map(r => r.id))], specifier).toEqual([file(base)]);
       const chunk = output.find((c): c is OutputChunk => c.type === 'chunk' && c.isEntry && c.name === name)!;
@@ -239,9 +271,10 @@ describe('webpack 5 with css-loader and mini-css-extract-plugin', () => {
     for (const [specifier, , base] of ENTRIES) {
       expect(resourceOf(b, specifier), specifier).toEqual([file(base)]);
       const files = b.chunks.get(entryName(specifier)) ?? [];
-      expect(files, `${specifier} chunk holds ${base}.js`).toContain(file(base));
-      expect(files, `${specifier} chunk holds no development file`).not.toContain(file(base, true));
-      expect(files.filter(f => inside(pkg, f)), `${specifier} bundles only its packed file`).toEqual([file(base)]);
+      const fromPkg = files.filter(f => inside(pkg, f));
+      expect(fromPkg.length, `${specifier} chunk holds packed modules`).toBeGreaterThan(0);
+      expect(fromPkg.filter(f => packedFlavour(f, true)), `${specifier} chunk holds no development file`).toEqual([]);
+      expect(fromPkg.filter(f => !packedFlavour(f, false)), `${specifier} bundles only packed default files`).toEqual([]);
       expect(read(b, `${entryName(specifier)}.js`).length).toBeGreaterThan(1000);
     }
   }, 20_000);
@@ -252,7 +285,7 @@ describe('webpack 5 with css-loader and mini-css-extract-plugin', () => {
       styled: "import 'axylo';\nimport 'axylo/axylo.css';\n",
     });
     // Both imports resolved to the packed files: what is missing below was pruned, not unresolved.
-    expect(resourceOf(b, 'axylo')).toEqual([file('axylo')]);
+    expect(resourceOf(b, 'axylo')).toEqual([file('index')]);
     expect(resourceOf(b, 'axylo/axylo.css')).toEqual([path.join(pkg, 'dist/axylo.css')]);
     for (const name of ['bare', 'styled']) {
       const files = b.chunks.get(name) ?? [];
@@ -273,15 +306,17 @@ describe('webpack 5 with css-loader and mini-css-extract-plugin', () => {
     const entries = { root: using('axylo', 'line'), spatial: using('axylo/spatial', 'heatmap') };
     const dev = await compile('development', 'development', entries);
     const prod = await compile('production', 'production', entries);
-    expect(resourceOf(dev, 'axylo')).toEqual([file('axylo', true)]);
+    expect(resourceOf(dev, 'axylo')).toEqual([file('index', true)]);
     expect(resourceOf(dev, 'axylo/spatial')).toEqual([file('spatial', true)]);
-    expect(resourceOf(prod, 'axylo')).toEqual([file('axylo')]);
+    expect(resourceOf(prod, 'axylo')).toEqual([file('index')]);
     expect(resourceOf(prod, 'axylo/spatial')).toEqual([file('spatial')]);
-    expect(dev.chunks.get('root')).toContain(file('axylo', true));
-    expect(dev.chunks.get('root')).not.toContain(file('axylo'));
-    expect(prod.chunks.get('root')).toContain(file('axylo'));
-    expect(prod.chunks.get('root')).not.toContain(file('axylo', true));
-    expect(file('axylo', true)).not.toBe(file('axylo'));
+    const devRoot = (dev.chunks.get('root') ?? []).filter(f => inside(pkg, f));
+    const prodRoot = (prod.chunks.get('root') ?? []).filter(f => inside(pkg, f));
+    expect(devRoot.length).toBeGreaterThan(0);
+    expect(prodRoot.length).toBeGreaterThan(0);
+    expect(devRoot.every(f => packedFlavour(f, true))).toBe(true);
+    expect(prodRoot.every(f => packedFlavour(f, false))).toBe(true);
+    expect(file('index', true)).not.toBe(file('index'));
   }, 20_000);
 });
 
@@ -330,7 +365,7 @@ describe('Vite, production build', () => {
       else process.env.NODE_ENV = prevNodeEnv;
     }
     const outputs = (Array.isArray(result) ? result : [result as Rollup.RollupOutput]).flatMap(r => r.output);
-    for (const [specifier, target] of [['axylo', file('axylo')], ['axylo/spatial', file('spatial')], ['axylo/hierarchy', file('hierarchy')], ['axylo/axylo.css', path.join(pkg, 'dist/axylo.css')]] as const) {
+    for (const [specifier, target] of [['axylo', file('index')], ['axylo/spatial', file('spatial')], ['axylo/hierarchy', file('hierarchy')], ['axylo/axylo.css', path.join(pkg, 'dist/axylo.css')]] as const) {
       const ids = [...new Set(resolved.filter(r => r.source === specifier).map(r => r.id))];
       expect(ids, specifier).toEqual([target]);
       expectPacked(ids[0]!, specifier);
@@ -338,9 +373,10 @@ describe('Vite, production build', () => {
     const chunks = outputs.filter((o): o is Rollup.OutputChunk => o.type === 'chunk');
     // Module ids that name files (bundler runtimes are virtual ids, not paths): the entry and packed files only.
     const modules = chunks.flatMap(c => c.moduleIds).map(id => id.replace(/\?.*$/, '')).filter(id => id !== entry && path.isAbsolute(id));
-    for (const target of [file('axylo'), file('spatial'), file('hierarchy')]) expect(modules, 'bundled').toContain(target);
+    expect(modules.length, 'bundled packed modules').toBeGreaterThan(0);
     for (const id of modules) expectPacked(id, 'module');
-    expect(modules.filter(id => /\.dev\.js$/.test(id))).toEqual([]);
+    expect(modules.filter(id => packedFlavour(id, true))).toEqual([]);
+    expect(modules.filter(id => id.endsWith('.js')).every(id => packedFlavour(id, false))).toBe(true);
     const css = outputs.filter((o): o is Rollup.OutputAsset => o.type === 'asset' && o.fileName.endsWith('.css'));
     expect(css.length, 'one stylesheet asset').toBe(1);
     const text = typeof css[0]!.source === 'string' ? css[0]!.source : Buffer.from(css[0]!.source).toString('utf8');
@@ -348,4 +384,70 @@ describe('Vite, production build', () => {
     expect(text.trim().length).toBeGreaterThan(100);
     expect(squash(text)).toContain(squash(packedCss).slice(0, 200));
   }, 20_000);
+});
+
+/**
+ * A mixed-family dashboard (line + treemap + sunburst) must share one shell: the document services, theme cache
+ * and frame scheduler are module singletons, so two copies would split them. The shell module is recognised by
+ * its sentinel class name, a string literal every minifier keeps.
+ */
+describe('one shell for a mixed-family dashboard', () => {
+  const SENTINEL = 'axylo-shell-sentinel';
+  const dashboard = {
+    lines: "import { line } from 'axylo/charts/line';\nglobalThis.__line = line;\n",
+    trees: "import { treemap } from 'axylo/charts/treemap';\nglobalThis.__treemap = treemap;\n",
+    rings: "import { sunburst } from 'axylo/charts/sunburst';\nglobalThis.__sunburst = sunburst;\n",
+  };
+  const occurrences = (text: string) => text.split(SENTINEL).length - 1;
+
+  it('esbuild with splitting: the shell sentinel is in exactly one output file, and every entry reaches it', async () => {
+    const { build: esbuild } = await import('esbuild');
+    const dir = path.join(work, 'esbuild-shell');
+    for (const [name, code] of Object.entries(dashboard)) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(root, `__esbuild_${name}.js`), code);
+    }
+    try {
+      const r = await esbuild({
+        entryPoints: Object.keys(dashboard).map(n => path.join(root, `__esbuild_${n}.js`)), absWorkingDir: root,
+        bundle: true, splitting: true, format: 'esm', minify: true, write: false, outdir: dir,
+        conditions: ['production'], logLevel: 'silent', metafile: true,
+      });
+      const holders = r.outputFiles.filter(f => occurrences(f.text) > 0);
+      expect(holders.map(f => occurrences(f.text))).toEqual([1]);
+      const shared = path.relative(root, holders[0]!.path).split(path.sep).join('/');
+      for (const [file, meta] of Object.entries(r.metafile.outputs)) {
+        if (!meta.entryPoint) continue;
+        const reach = new Set<string>();
+        const walk = (f: string): void => { if (reach.has(f)) return; reach.add(f); for (const i of r.metafile.outputs[f]?.imports ?? []) walk(i.path); };
+        walk(file);
+        expect(reach.has(shared), `${meta.entryPoint} reaches the shared shell`).toBe(true);
+      }
+      for (const input of Object.keys(r.metafile.inputs).filter(i => i.includes('axylo'))) expect(inside(pkg, path.resolve(root, input)), input).toBe(true);
+    } finally {
+      for (const name of Object.keys(dashboard)) fs.rmSync(path.join(root, `__esbuild_${name}.js`), { force: true });
+    }
+  });
+
+  it('Rollup 4: the packed module holding the shell is bundled into exactly one chunk', async () => {
+    const ids = new Map(Object.entries(dashboard).map(([name, code]) => [path.join(root, `__rollup_${name}.js`), code]));
+    const b = await rollup({
+      input: Object.fromEntries(Object.keys(dashboard).map(n => [n, path.join(root, `__rollup_${n}.js`)])),
+      plugins: [{ name: 'dashboard', resolveId: id => (ids.has(id) ? id : null), load: id => ids.get(id) ?? null },
+        nodeResolve({ browser: true, exportConditions: ['production'], rootDir: root })],
+      onwarn: () => {},
+    });
+    try {
+      const { output } = await b.generate({ format: 'es' });
+      const chunks = output.filter((c): c is OutputChunk => c.type === 'chunk');
+      const holders = chunks.filter(c => occurrences(c.code) > 0);
+      expect(holders.map(c => occurrences(c.code))).toEqual([1]);
+      const shellModules = [...new Set(chunks.flatMap(c => Object.keys(c.modules)))].filter(id => fs.existsSync(id) && fs.readFileSync(id, 'utf8').includes(SENTINEL));
+      expect(shellModules).toHaveLength(1);
+      expect(packedChunk(shellModules[0]!), 'the shell is a packed default chunk').toBe(true);
+      expect(chunks.filter(c => shellModules[0]! in c.modules)).toHaveLength(1);
+    } finally {
+      await b.close();
+    }
+  });
 });

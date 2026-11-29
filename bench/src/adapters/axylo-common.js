@@ -40,6 +40,18 @@ const NO_HOOK = 'this Axylo build has no benchmark hook (chart.__bench); use a d
 const FILES = { prod: './axylo/axylo.bench.iife.min.js', release: './axylo/axylo.iife.min.js', dev: './axylo/axylo.iife.js' };
 const BUILD_LABEL = { prod: 'instrumented production build (axylo.bench.iife.min.js)', release: 'RELEASE build, shipped bytes (axylo.iife.min.js), no hook', dev: 'DEVELOPMENT build (axylo.iife.js)' };
 
+// The artifact stylesheet, awaited before any timed work: vNext charts rely on it for layout and hiding.
+function loadStylesheet(href) {
+  return new Promise(res => {
+    const l = document.createElement('link');
+    l.rel = 'stylesheet';
+    l.href = href;
+    l.onload = () => res(null);
+    l.onerror = () => res(`could not load ${href}`);
+    document.head.appendChild(l);
+  });
+}
+
 function loadScript(src) {
   return new Promise(res => {
     const s = document.createElement('script');
@@ -230,8 +242,179 @@ function donutSlices(el, plot) {
   });
 }
 
+// vNext (axylo/shell): charts are mount()-based drivers with plugin features; readiness is the handle's own
+// `ready` promise (resolves after the frame that committed the latest update), streaming is the `stream` feature's
+// capability, zoom the `zoom` capability, hover the `tooltip` feature. vNext has no benchmark hook: what the library
+// does not read back (committed domains, kept indexes, owned bytes) is reported as not available, never inferred
+// from the inputs.
+const VNEXT_NA = 'vNext exposes no committed-view readback (no __bench hook)';
+export function vnextOptions(kind, fix, opts = {}) {
+  const label = fix.title ?? 'Benchmark';
+  if (kind === 'donut') return { label, data: Array.from(fix.labels, (l, i) => ({ label: String(l), value: fix.values[i] })) };
+  if (kind === 'histogram') return { label, values: fix.values, ...(fix.bins ? { bins: fix.bins } : {}) };
+  if (kind === 'scatter') return { label, series: [{ name: fix.names?.[0] ?? 'Series 1', x: fix.x, y: fix.ys[0] }] };
+  const series = fix.names.map((name, i) => ({ name, values: fix.ys[i] }));
+  if (kind === 'bar') return { label, data: { categories: Array.from(fix.categories, String), series } };
+  return { label, data: { x: fix.x, series } };
+}
+function createVNext(A, el, fix, opts, kind) {
+  const features = [];
+  if (opts.window) {
+    if (typeof A.stream !== 'function') throw new Error('axylo: this vNext build does not export stream()');
+    features.push(A.stream({ keep: opts.window }));
+  }
+  // vNext has no hover event: the tooltip's text(index) callback is the committed hit, so it records the index.
+  // The callback's text is what the readout check searches for, so the hit assertion stays tied to displayed text.
+  let hovered = NaN, shown = null;
+  let fmt, counts;
+  const valueAt = i => kind === 'donut' ? fix.values[i] : kind === 'histogram' ? (counts ??= histogramCounts(fix))[i] : fix.ys[0][i];
+  const textFor = i => { fmt ??= new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 }); return fmt.format(valueAt(i)); };
+  if (opts.hover && typeof A.tooltip === 'function') {
+    // Multi-series line hit indexes are series-major (series * rows + row): decode to the row and show that series.
+    const rows = kind === 'line' && fix.x ? fix.x.length : 0;
+    features.push(A.tooltip({ text(index) {
+      if (rows > 0 && index >= rows) { const s = Math.floor(index / rows), r = index - s * rows; hovered = r; fmt ??= new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 }); return (shown = fmt.format(fix.ys[s][r])); }
+      hovered = index; return (shown = textFor(index));
+    } }));
+  }
+  if (opts.zoom && typeof A.zoom === 'function') features.push(A.zoom());
+  const chart = A[kind](el, vnextOptions(kind, fix, opts), features.length ? { features } : undefined);
+  // vNext line has no compact flag: the compact workload is a benchmark-side marks-only rendering applied after the
+  // committed frame, inside ready, so its cost is timed. Marks stay visible; axes, grid, legend and controls are
+  // hidden; the figure stays a named, described image with no tab stops.
+  // Seed the stream ring with the fixture so streamLength matches before timed appends.
+  const seeded = opts.window && chart.stream ? chart.ready.then(() => chart.stream.appendBatch(fix.x, fix.ys)) : null;
+  void seeded;
+  let compactSettled = false;
+  const compactReady = !opts.compact ? null : chart.ready.then(() => {
+    // SVG ignores the hidden attribute in some engines, so display:none is set explicitly.
+    for (const n of el.querySelectorAll('.axylo-axis, .axylo-grid, .axylo-legend, .axylo-controls, button')) {
+      n.setAttribute('hidden', '');
+      n.style.display = 'none';
+    }
+    for (const n of el.querySelectorAll('[tabindex]')) n.removeAttribute('tabindex');
+    const svg = el.querySelector('svg');
+    if (svg) {
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', vnextOptions(kind, fix, opts).label);
+      // Reuse the figure's own description so aria-describedby resolves to its nonempty text.
+      const figure = el.querySelector('[aria-describedby]');
+      const ids = figure && figure !== svg ? figure.getAttribute('aria-describedby') : null;
+      const described = ids && ids.split(/\s+/).some(id => (document.getElementById(id)?.textContent ?? '').trim());
+      if (described) svg.setAttribute('aria-describedby', ids);
+      else svg.setAttribute('aria-description', 'Compact marks-only rendering; axes and controls omitted');
+    }
+    compactSettled = true;
+  });
+  let drawnNewest = NaN;
+  const drew = x => () => { if (!(drawnNewest >= x)) drawnNewest = x; };
+  if (opts.window) void chart.ready.then(drew(fix.x[fix.x.length - 1]), () => {});
+  return {
+    chart,
+    get ready() { return compactReady && !compactSettled ? compactReady : chart.ready; },
+    append(x, ys) {
+      chart.stream.append(x, ...ys.map(v => (v === v ? v : NaN)));
+      void chart.ready.then(drew(x), () => {});
+    },
+    drawnNewestX: () => drawnNewest,
+    zoom: (lo, hi) => chart.zoom ? chart.zoom.setDomain([lo, hi]) : Promise.reject(new Error('axylo: zoom feature not installed')),
+    hoverTarget: () => el.querySelector('svg') ?? el,
+    hoverGeometry() {
+      const svg = el.querySelector('svg');
+      if (!svg) return null;
+      const origin = svg.getBoundingClientRect();
+      const clipRect = svg.querySelector('clipPath rect');
+      const plot = clipRect
+        ? {
+            left: origin.left + Number(clipRect.getAttribute('x') ?? 0),
+            top: origin.top + Number(clipRect.getAttribute('y') ?? 0),
+            width: Number(clipRect.getAttribute('width') ?? origin.width),
+            height: Number(clipRect.getAttribute('height') ?? origin.height),
+          }
+        : { left: origin.left, top: origin.top, width: origin.width, height: origin.height };
+      if (kind === 'bar' || kind === 'histogram') {
+        const rects = Array.from(svg.querySelectorAll('rect')).filter(r => !r.closest('clipPath') && r.width.baseVal.value > 0 && r.height.baseVal.value > 0);
+        const marks = rects.map(r => {
+          const b = r.getBoundingClientRect();
+          return [b.left + b.width / 2, b.top + b.height / 2];
+        });
+        return { plot, marks };
+      }
+      if (kind === 'donut') {
+        const paths = Array.from(svg.querySelectorAll('path[d*="A"]'));
+        const marks = paths.map(p => {
+          const b = p.getBoundingClientRect();
+          return [b.left + b.width / 2, b.top + b.height / 2];
+        });
+        return { plot, marks };
+      }
+      if (!fix.x || fix.x.length === 0) return null;
+      const xDomain = [fix.x[0], fix.x[fix.x.length - 1]];
+      if (kind === 'scatter') {
+        let minY = Infinity, maxY = -Infinity;
+        for (let i = 0; i < fix.ys[0].length; i++) {
+          const v = fix.ys[0][i];
+          if (v < minY) minY = v;
+          if (v > maxY) maxY = v;
+        }
+        return { plot, xDomain, yDomain: [minY, maxY] };
+      }
+      return { plot, xDomain };
+    },
+    hoveredIndex: () => hovered,
+    readoutShows(i) {
+      if (!(hovered === i)) return false;
+      const want = shown ?? textFor(i);
+      const box = el.querySelector('.axylo-tooltip');
+      return !!box && !box.hidden && box.textContent.trim() === want;
+    },
+    memory: () => ({ na: 'vNext has no owned-buffer count (__bench.memory() is a legacy hook)' }),
+    themeColors() {
+      const root = el.querySelector('.axylo') ?? el.firstElementChild ?? el;
+      const expected = (fix.names ?? ['Series 1']).map((_, i) => {
+        const s = document.createElement('span');
+        s.style.color = `var(--axylo-series-${i + 1}, var(--axylo-default-series-${i + 1}))`;
+        root.appendChild(s);
+        const c = getComputedStyle(s).color;
+        s.remove();
+        return c;
+      });
+      const svg = el.querySelector('svg');
+      const marks = svg
+        ? Array.from(svg.querySelectorAll('path[fill="none"]'))
+            .filter(p => !p.closest('.axylo-axis, .axylo-grid'))
+            .map(p => getComputedStyle(p).stroke)
+            .filter(c => c && c !== 'none')
+        : [];
+      return { expected, marks };
+    },
+    describe() {
+      const svg = el.querySelector('svg');
+      // Count nonempty mark shapes only; a group is not a mark. Histogram bins are path.axylo-bin.
+      const selector = kind === 'donut' ? '.axylo-slice' : kind === 'histogram' ? 'path.axylo-bin' : kind === 'bar' ? '.axylo-bar' : kind === 'scatter' ? '.axylo-point, .axylo-series' : '.axylo-series';
+      const classed = svg ? Array.from(svg.querySelectorAll(selector)).filter(n => n.tagName.toLowerCase() !== 'g'
+        && (n.tagName.toLowerCase() !== 'path' || (n.getAttribute('d')?.length ?? 0) > 2)).length : 0;
+      const marks = !svg ? 0
+        : classed > 0 ? classed
+        : kind === 'donut' ? svg.querySelectorAll('path[d*="A"]').length
+        : kind === 'bar' || kind === 'histogram' ? Array.from(svg.querySelectorAll('rect')).filter(r => !r.closest('clipPath')).length
+        : Array.from(svg.querySelectorAll('path')).filter(p => !p.closest('.axylo-axis, .axylo-grid') && (p.getAttribute('d')?.length ?? 0) > 2).length;
+      return {
+        vnext: true,
+        reads: 'vNext committed DOM only: chart-specific mark elements under the chart svg, stream length from the stream capability',
+        renderer: rendererIn(el), ...(fix.kind ? { kind } : {}), hasMarks: marks > 0, marks,
+        ...(chart.stream ? { streamLength: chart.stream.length() } : {}),
+        // The zoom capability reports the domain it applied: a library readback, not the requested window.
+        x: chart.zoom ? chart.zoom.domain() : null, y: null, na: VNEXT_NA,
+      };
+    },
+    destroy: () => chart.destroy(),
+  };
+}
+
 export function axyloAdapter(id, fixed = {}) {
   let hasCanvasMarks = true;
+  let instrumented = true, vnext = false;
   const resolve = params => {
     const p = { build: 'prod', ...params, ...fixed };
     if (p.renderer !== undefined && !['canvas', 'svg'].includes(p.renderer)) throw new Error(`axylo: renderer must be canvas or svg, got ${p.renderer}`);
@@ -240,6 +423,7 @@ export function axyloAdapter(id, fixed = {}) {
     return p;
   };
   let loadError = null;
+  const fileFor = build => (build === 'prod' && !instrumented ? FILES.release : FILES[build]);
   return {
     id,
     library: 'Axylo',
@@ -251,19 +435,26 @@ export function axyloAdapter(id, fixed = {}) {
         ? `${p.renderer} mark renderer (__renderer: '${p.renderer}')` : 'the public default mark renderer (no __renderer)';
       return `default options, ${renderer}, ${BUILD_LABEL[p.build]}`;
     },
-    bundleFor: params => FILES[resolve(params).build].slice(2),
+    bundleFor: params => fileFor(resolve(params).build).slice(2),
     resolvedParams: resolve,
     expectRendererFor: params => resolve(params).renderer ?? (hasCanvasMarks ? null : 'svg'),
     async load(params) {
       // The selected adapter bytes stay identical across builds. Load capabilities before the timed window.
       const response = await fetch(new URL('../axylo/capabilities.json', import.meta.url));
       if (!response.ok) throw new Error('axylo: could not read the artifact capabilities');
-      const { canvasMarks } = await response.json();
+      const { canvasMarks, instrumented: hook = true, vnext: shell = false } = await response.json();
+      // Artifacts without instrumented sources have no axylo.bench.iife.min.js: prod loads the release bytes.
+      instrumented = hook !== false;
+      vnext = shell === true;
       if (typeof canvasMarks !== 'boolean') throw new Error('axylo: invalid artifact capabilities');
       hasCanvasMarks = canvasMarks;
       const p = resolve(params);
       globalThis.__AXYLO_BENCH__ = true;
-      loadError = await loadScript(FILES[p.build]);
+      if (vnext) {
+        const cssError = await loadStylesheet(new URL('../axylo/style.css', import.meta.url).href);
+        if (cssError) { loadError = cssError; return; }
+      }
+      loadError = await loadScript(fileFor(p.build));
     },
     available(workload, params = {}) {
       const supported = kindAvailability('Axylo', workload, params);
@@ -280,11 +471,12 @@ export function axyloAdapter(id, fixed = {}) {
       const A = globalThis.Axylo;
       let chart;
       const kind = fix.kind ?? opts.kind ?? 'line';
+      if (vnext && typeof A.mount === 'function') return createVNext(A, el, fix, opts, kind);
       const common = { title: fix.title ?? 'Benchmark', ...(opts.compact ? { compact: true } : {}), ...renderer };
       if (kind === 'donut') {
         chart = A.donut(el, { ...common, ...(opts.dashboard ? { legend: 'right' } : {}), data: { columns: { label: fix.labels, value: fix.values } }, label: 'label', value: 'value' });
       } else if (kind === 'histogram') {
-        chart = A.histogram(el, { ...common, data: { columns: { latency: fix.values } }, x: 'latency', bins: fix.bins });
+        chart = A.histogram(el, { ...common, values: fix.values, ...(fix.bins ? { bins: fix.bins } : {}) });
       } else if (kind === 'scatter') {
         chart = A.scatter(el, { data: { columns: { x: fix.x, y: fix.ys[0] } }, x: { field: 'x', type: 'number' }, y: 'y', title: fix.title ?? 'Benchmark', ...renderer });
       } else {

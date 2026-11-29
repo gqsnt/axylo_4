@@ -122,6 +122,8 @@ export function summarizeProfile(profile, { map, build }) {
 
 /** The source map of the bundle a run loaded, from its artifact directory; null when absent. */
 export function artifactMap(artifactDir, build) {
-  const p = path.join(artifactDir, 'axylo', build === 'dev' ? 'axylo.iife.js.map' : build === 'release' ? 'axylo.iife.min.js.map' : 'axylo.bench.iife.min.js.map');
+  let p = path.join(artifactDir, 'axylo', build === 'dev' ? 'axylo.iife.js.map' : build === 'release' ? 'axylo.iife.min.js.map' : 'axylo.bench.iife.min.js.map');
+  // Artifacts built from uninstrumented (vNext) sources load the release bytes for prod.
+  if (build !== 'dev' && !fs.existsSync(p)) p = path.join(artifactDir, 'axylo', 'axylo.iife.min.js.map');
   return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : null;
 }

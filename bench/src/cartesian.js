@@ -60,7 +60,24 @@ export function cartesianOptions(fix, lineOptions) {
 }
 
 /**
- * An adapter for a module that exports `cartesian` (the artifact's axylo/axylo-cartesian.bench.js).
+ * The vNext `cartesian()` options for a fixture: `layers` of `{ kind, name, x, y, yAxis }`.
+ */
+export function vnextCartesianOptions(fix) {
+  const [line, bars] = fix.names;
+  const layers = [{ kind: 'line', name: line, x: fix.x, y: fix.ys[0], yAxis: 'left' }];
+  if (fix.cartesian?.layout === 'line+bar') {
+    layers.unshift({ kind: 'bar', name: bars, x: fix.x, y: fix.ys[1], yAxis: 'right' });
+  }
+  return {
+    label: fix.title ?? 'Benchmark',
+    layers,
+    ...(fix.cartesian?.layout === 'line+bar' ? { yRightAxis: { label: 'Orders' } } : {}),
+  };
+}
+
+/**
+ * An adapter for a module that exports `cartesian` (the artifact's axylo/axylo-cartesian.bench.js, or on vNext
+ * artifacts, the root vNext bundle's `cartesian` when no separate bundle was added).
  * Readiness, readback, zoom and hover are the root Axylo adapter's own code: create() hands it a stand-in for the
  * Axylo global whose line() builds the Cartesian chart, so both sides of a pair are measured the same way.
  */
@@ -68,15 +85,42 @@ export function cartesianAdapter({ id = 'axylo-cartesian', load }) {
   const inner = axyloAdapter(id);
   let cartesian = null;
   let loadError = null;
+  let vnext = false;
+  let fromStandalone = false;
   return {
     ...inner,
     id,
     config: 'default options, axylo/cartesian',
     configFor: params => `${inner.configFor(params)}, through axylo/cartesian`,
-    bundleFor: () => 'axylo/axylo-cartesian.bench.js',
-    async load() {
+    bundleFor: params => (fromStandalone || !vnext ? 'axylo/axylo-cartesian.bench.js' : inner.bundleFor(params)),
+    async load(params) {
+      try {
+        const response = await fetch(new URL('../axylo/capabilities.json', import.meta.url));
+        if (response.ok) {
+          const caps = await response.json();
+          vnext = caps.vnext === true;
+        }
+      } catch {
+        vnext = false;
+      }
+      if (vnext) {
+        await inner.load(params);
+        try {
+          const mod = await load();
+          if (typeof mod?.cartesian === 'function') {
+            cartesian = mod.cartesian;
+            fromStandalone = true;
+          }
+        } catch {
+          // Plain vNext bench artifacts include cartesian() in the root bundle without a separate bench ESM file.
+        }
+        if (typeof cartesian !== 'function' && typeof globalThis.Axylo?.cartesian === 'function') {
+          cartesian = globalThis.Axylo.cartesian;
+        }
+        return;
+      }
       globalThis.__AXYLO_BENCH__ = true;
-      try { ({ cartesian } = await load()); } catch (error) { loadError = String(error?.message ?? error); }
+      try { ({ cartesian } = await load()); fromStandalone = true; } catch (error) { loadError = String(error?.message ?? error); }
     },
     available(workload, params = {}) {
       // No kind: the one-line workload (root line fixture); kind 'cartesian': the line + bar workload.
@@ -87,7 +131,9 @@ export function cartesianAdapter({ id = 'axylo-cartesian', load }) {
     },
     create(el, fix, opts = {}) {
       const saved = globalThis.Axylo;
-      globalThis.Axylo = { line: (target, options) => cartesian(target, cartesianOptions(fix, options)) };
+      globalThis.Axylo = vnext
+        ? { ...saved, line: (target, _options, mountOpts) => cartesian(target, vnextCartesianOptions(fix), mountOpts) }
+        : { line: (target, options) => cartesian(target, cartesianOptions(fix, options)) };
       let instance;
       try {
         instance = inner.create(el, fix, { ...opts, kind: 'line' });
@@ -105,17 +151,15 @@ export function cartesianAdapter({ id = 'axylo-cartesian', load }) {
 const NOT_CAPTURED = 'strokes and rectangles are read only in the untimed probe run';
 
 /**
- * The Cartesian readback, from what this chart drew. The root hook is shared with the line chart: its series are
- * in frame order (bars first here), its y domain is the left axis's, and its kept indexes are the root line
- * simplifier's selection, not this chart's F5 drawing. So series are matched to the fixture by key, the line is
- * checked against its own captured SVG stroke (`drawn: pixels`) on the left axis's committed domain, and the bars
- * against the SVG rectangles the chart painted. Rectangles are read only in the untimed probe run, as strokes are.
+ * The Cartesian readback, from what this chart drew. On vNext (no __bench hook), returns the vNext DOM readback
+ * annotated with the layout. On legacy builds, reads `chart.__bench.describe()`.
  */
 export function cartesianReadback(chart, el, fix, seen, { probe } = {}) {
   if (!seen || seen.sanity) return seen;
+  const layout = fix.cartesian?.layout ?? 'line';
+  if (seen.vnext) return { ...seen, cartesian: { layout } };
   const d = chart?.__bench?.describe?.();
   if (!d) return seen;
-  const layout = fix.cartesian?.layout ?? 'line';
   const series = fix.names.map((name, i) => {
     const s = d.series.find(e => e.key === name);
     if (!s) return null;

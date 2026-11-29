@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { build } from 'esbuild';
 import { circleCenters, circleSpelling } from '../src/adapters/axylo-common.js';
 import { checkScatterPoints } from '../src/admission.js';
 
@@ -9,18 +8,21 @@ const plot = { x: 0, y: 0, width: 400, height: 200 };
 const X = [0, 400], Y = [0, 200];
 const AXYLO = { radius: 3, precision: 'float32' };
 
-// The real SVG circle encoder: sparse marks use absolute arcs to hundredths, dense marks (>= 2,000) relative arcs to tenths.
+// The legacy src/render/svg.ts encoder was deleted at M3-A. This reference writer reproduces the two circle
+// spellings circleCenters must read: sparse marks use absolute arcs to hundredths, dense marks (>= 2,000)
+// relative arcs to tenths, radius 3.
 async function circlePathOf() {
-  const repo = new URL('../../', import.meta.url).pathname;
-  const { outputFiles } = await build({ stdin: { contents: "export {svgPoints} from './packages/axylo/src/render/svg.ts'", resolveDir: repo },
-    bundle: true, format: 'esm', write: false, define: { __DEV__: 'true', __BENCH__: 'true' } });
-  const { svgPoints } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
+  const r = 3;
+  const fix = (v, d) => String(+v.toFixed(d));
   return xy => {
-    const attrs = {};
-    const el = { setAttribute: (k, v) => { attrs[k] = String(v); }, getAttribute: k => attrs[k] ?? null, removeAttribute: k => { delete attrs[k]; },
-      style: { setProperty() {}, removeProperty() {} } };
-    svgPoints({}, { key: 'p', el, attrs: null, styles: null, source: null }, { type: 'points', xy, shape: 'circle', size: 6, fill: { kind: 'none' } }, { series: [], tokens: {} });
-    return attrs.d;
+    const n = xy.length / 2;
+    let d = '';
+    for (let i = 0; i < n; i++) {
+      const x = xy[2 * i], y = xy[2 * i + 1];
+      if (n >= 2000) d += `M${fix(x + r, 1)} ${fix(y, 1)}a3 3 0 11-6 0a3 3 0 116 0`;
+      else d += `M${fix(x + r, 2)} ${fix(y, 2)} A3 3 0 1 1 ${fix(x - r, 2)} ${fix(y, 2)} A3 3 0 1 1 ${fix(x + r, 2)} ${fix(y, 2)}Z`;
+    }
+    return d;
   };
 }
 

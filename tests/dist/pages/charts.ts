@@ -1,46 +1,60 @@
 /**
- * The charts the CSP test pages draw: all five types and the compact variant, with author text that looks
- * like markup in every place a label or formatter output reaches (title, subtitle, series and category
- * names, field labels, units, value and tick formatters). Bundled by csp.browser.test.ts into a classic
- * script (window.Axylo from the script-tag file) and into a module that imports the package from a fixture.
+ * The charts the CSP test pages draw: vNext line, area, bar, scatter, donut, and compact line,
+ * with author text that looks like markup in labels and series/category names.
  */
 export const IMG = '<img src=x onerror="window.__xss=(window.__xss||0)+1">';
 export const SCRIPT = '<script>window.__xss=(window.__xss||0)+1</script>';
 
-type Make = (target: string, options: Record<string, unknown>) => { diagnostics: readonly { code: string; level: string }[] };
-export interface Library { line: Make; area: Make; bar: Make; scatter: Make; donut: Make }
+type Make = (target: HTMLElement, options: Record<string, unknown>, extra?: { features?: readonly unknown[] }) => {
+  diagnostics: readonly { code: string; severity: string }[];
+  openTable(): void;
+  closeTable(): void;
+};
+export interface Library {
+  line: Make;
+  area: Make;
+  bar: Make;
+  scatter: Make;
+  donut: Make;
+  tooltip: () => unknown;
+  styles: () => unknown;
+}
 
-const days = ['2026-03-02', '2026-03-03', '2026-03-04', '2026-03-05', '2026-03-06', '2026-03-07', '2026-03-08'];
-const channels = ['Direct', IMG];
-const visits = days.flatMap((day, i) => channels.map((channel, c) => ({ day, channel, sessions: 1200 + 150 * i + 400 * c - 90 * (i % 3) })));
-const regions = [
-  { region: 'North', revenue: 182000 }, { region: SCRIPT, revenue: 151000 }, { region: 'South', revenue: 97000 }, { region: 'West', revenue: 120500 },
+const el = (id: string): HTMLElement => document.getElementById(id)!;
+const xs = [1, 2, 3, 4, 5, 6, 7];
+const lineData = {
+  x: xs,
+  series: [
+    { name: 'Direct', values: [1200, 1350, 1410, 1650, 1710, 1860, 2100] },
+    { name: IMG, values: [1600, 1750, 1810, 2050, 2110, 2260, 2500] },
+  ],
+};
+const barData = {
+  categories: ['North', SCRIPT, 'South', 'West'],
+  series: [{ name: IMG, values: [182000, 151000, 97000, 120500] }],
+};
+const scatterSeries = [
+  { name: 'Cached', x: [20, 45, 70, 95, 120], y: [80, 110, 130, 150, 180] },
+  { name: SCRIPT, x: [32, 57, 82, 107, 132], y: [95, 125, 145, 170, 200] },
 ];
-const points = Array.from({ length: 40 }, (_, i) => ({ size: 20 + i * 12.5, latency: 80 + ((i * 37) % 23) * 6 + i * 2, kind: i % 2 ? SCRIPT : 'Cached' }));
-const shares = [{ browser: IMG, share: 41.2 }, { browser: 'Firefox', share: 22.5 }, { browser: 'Safari', share: 19.8 }, { browser: 'Other', share: 16.5 }];
-const valueFormat = (v: number): string => `${IMG}${v}`;
-// Short, because tick labels take room from the plot: a 50-character tick would leave little to hover.
-export const TICK = '<img src=x onerror=1>';
-const tickFormat = (v: number): string => `${TICK}${v}`;
+const donutData = [
+  { label: IMG, value: 41.2 },
+  { label: 'Firefox', value: 22.5 },
+  { label: 'Safari', value: 19.8 },
+  { label: 'Other', value: 16.5 },
+];
 
-export function makeCharts(A: Library): void {
+export function makeCharts(A: Library, useStyles = false): void {
   const w = window as unknown as Record<string, unknown>;
+  const baseFeatures = useStyles ? [A.styles(), A.tooltip()] : [A.tooltip()];
+  const compactFeatures = useStyles ? [A.styles()] : [];
   const charts = [
-    A.line('#line', {
-      title: `Sessions ${IMG}`, subtitle: SCRIPT, data: visits, x: 'day', series: 'channel',
-      y: { field: 'sessions', label: `Sessions ${SCRIPT}`, unit: IMG, format: valueFormat, tickFormat },
-    }),
-    A.area('#area', { title: `Stacked ${SCRIPT}`, data: visits, x: 'day', series: 'channel', y: { field: 'sessions', format: valueFormat }, stacked: true }),
-    A.bar('#bar', { title: `Revenue ${IMG}`, data: regions, x: { field: 'region', label: IMG }, y: { field: 'revenue', format: valueFormat, tickFormat } }),
-    A.scatter('#scatter', { title: `Latency ${SCRIPT}`, data: points, x: { field: 'size', label: SCRIPT }, y: { field: 'latency', unit: 'ms', format: valueFormat }, series: 'kind' }),
-    A.donut('#donut', { title: `Browsers ${IMG}`, data: shares, label: 'browser', value: { field: 'share', scale: 'percent', format: valueFormat } }),
-    A.line('#compact', { title: `Compact ${IMG}`, data: visits.filter(r => r.channel === 'Direct'), x: 'day', y: 'sessions', compact: true }),
+    A.line(el('line'), { label: `Sessions ${IMG}`, data: lineData }, { features: baseFeatures }),
+    A.area(el('area'), { label: `Stacked ${SCRIPT}`, data: lineData, stacked: true }, { features: baseFeatures }),
+    A.bar(el('bar'), { label: `Revenue ${IMG}`, data: barData }, { features: baseFeatures }),
+    A.scatter(el('scatter'), { label: `Latency ${SCRIPT}`, series: scatterSeries }, { features: baseFeatures }),
+    A.donut(el('donut'), { label: `Browsers ${IMG}`, data: donutData }, { features: baseFeatures }),
+    A.line(el('compact'), { label: `Compact ${IMG}`, data: { x: xs, series: [lineData.series[0]!] } }, compactFeatures.length ? { features: compactFeatures } : undefined),
   ];
   w.__charts = charts;
-  try {
-    A.line('#no-such-chart', { title: 'Missing', data: visits, x: 'day', y: 'sessions' });
-    w.__missing = null;
-  } catch (error) {
-    w.__missing = String((error as Error).message);
-  }
 }

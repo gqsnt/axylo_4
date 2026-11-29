@@ -245,7 +245,7 @@ describe("vNext scatter", () => {
       [0.5, 2_001],
     ] as const) {
       const el = svg(),
-        s = prep(scatterDriver, { series: [{ x, y, opacity }] });
+        s = prep(scatterDriver, { series: [{ x, y, opacity, color: "#336699" }] });
       scatterDriver.measureAndRender(s, env, fake(el), 31);
       const paths = marks(el, "axylo-point");
       expect(
@@ -265,7 +265,7 @@ describe("vNext scatter", () => {
     const el = svg();
     const x = Float64Array.from({ length: 6_000 }, (_, i) => i % 100);
     const y = Float64Array.from(x, (_, i) => Math.floor(i / 100));
-    const s = prep(scatterDriver, { series: [{ x, y }] });
+    const s = prep(scatterDriver, { series: [{ x, y, color: "#336699" }] });
     scatterDriver.measureAndRender(s, env, fake(el), 31);
     expect(marks(el, "axylo-point")[0]!.getAttribute("d")!.length).toBeGreaterThanOrEqual(65_536);
     expect(el.children[4]!.style.willChange).toBe("transform");
@@ -755,3 +755,33 @@ function typecheckPie(
   pie(element, options, { features: [{ id: "wrong", setup(_host: { wrong: true }) {} }] });
 }
 void typecheckPie;
+
+describe("vNext scatter culling guard", () => {
+  it("keeps every coincident disk whose host-scoped variable paint is translucent or unknown", () => {
+    const x = new Float64Array(2_001),
+      y = new Float64Array(2_001);
+    const drawn = (values: Record<string, string>, color?: string) => {
+      const el = svg(),
+        s = prep(scatterDriver, { series: [{ x, y, ...(color ? { color } : {}) }] });
+      scatterDriver.measureAndRender(s, { ...env, theme: { values, forcedColors: false } }, fake(el), 31);
+      return marks(el, "axylo-point").reduce(
+        (sum, p) => sum + (p.getAttribute("d")?.match(/M/g)?.length ?? 0),
+        0,
+      );
+    };
+    expect(drawn({ "--axylo-series-1": "#00ff0080" })).toBe(2_001);
+    expect(drawn({ "--axylo-series-1": "var(--host-paint)" })).toBe(2_001);
+    expect(drawn({ "--host-paint": "#00ff0080" }, "var(--host-paint)")).toBe(2_001);
+    expect(drawn({ "--host-paint": "var(--host-paint)" }, "var(--host-paint)")).toBe(2_001);
+    expect(drawn({}, "var(--host-paint)")).toBe(2_001);
+    expect(drawn({}, "#1234567")).toBe(2_001);
+    // A variable is resolved at the mark, where a host ancestor may override what the theme root
+    // read, so even a root-confirmed opaque value or the default palette keeps every disk.
+    expect(drawn({ "--host-paint": "#00ff00" }, "var(--host-paint)")).toBe(2_001);
+    expect(drawn({ "--axylo-series-1": "#00ff00" })).toBe(2_001);
+    expect(drawn({})).toBe(2_001);
+    // Only a whole literal opaque hex at full opacity is confirmed and culls to one disk.
+    expect(drawn({}, "#00ff00")).toBe(1);
+    expect(drawn({}, "#0f0f")).toBe(1);
+  });
+});

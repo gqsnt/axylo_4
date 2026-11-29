@@ -799,9 +799,11 @@ function envelope(
   return { d, markers };
 }
 
-// Built-in palette bindings count as opaque: every default they resolve to is an opaque colour.
+// Culling coincident marks is exact only for paint confirmed opaque at the mark. Only a whole
+// literal opaque hex is: a var() resolves at the SVG element, where a host ancestor may override
+// it with a translucent value that the shell's theme root never sees, so variables keep every mark.
 const opaquePaint = (paint: string): boolean =>
-  /^(?:#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{3}f|[\da-f]{6}ff)|var\(--axylo-series-\d)/i.test(paint);
+  /^#(?:[\da-f]{3}f?|[\da-f]{6}(?:ff)?)$/i.test(paint.trim());
 
 function scatterPaths(
   state: CartesianState,

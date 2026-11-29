@@ -91,7 +91,8 @@ export async function buildCartesianArtifact({ source = REPO, out = null } = {})
     const { minifyCss } = await evaluate('theme/minify.ts');
     const minified = minifyCss(AXYLO_CSS);
     if (verified.source.recipe?.stylesheetSha256 !== sha256(minified)) throw new Error('the stylesheet differs from the one the staging artifact was built with');
-    const define = { ...lib.PRODUCTION, __BENCH__: 'true' };
+    const vnext = fs.existsSync(path.join(srcDir, 'shell/index.ts'));
+    const define = vnext ? { ...lib.PRODUCTION } : { ...lib.PRODUCTION, __BENCH__: 'true' };
 
     fs.mkdirSync(dir, { recursive: true });
     for (const rel of Object.keys(verified.files)) {
@@ -123,7 +124,7 @@ export async function buildCartesianArtifact({ source = REPO, out = null } = {})
         ...manifest.source,
         axyloInputs: sorted,
         axyloSourceHash: sha256(Object.entries(sorted).map(([p, h]) => `${p} ${h}\n`).join('')),
-        bundles: { ...manifest.source.bundles, [CARTESIAN_BUNDLE]: 'axylo/cartesian, instrumented production (__BENCH__ true), ESM' },
+        bundles: { ...manifest.source.bundles, [CARTESIAN_BUNDLE]: vnext ? 'axylo/cartesian, production (vNext), ESM' : 'axylo/cartesian, instrumented production (__BENCH__ true), ESM' },
         cartesian: { entry: 'packages/axylo/src/cartesian.ts', define, format: 'esm' },
       },
       files,

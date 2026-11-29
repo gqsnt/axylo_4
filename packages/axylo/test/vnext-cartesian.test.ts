@@ -201,7 +201,7 @@ it("batches bars and only culls geometrically identical opaque points", () => {
   const state = prepare({
     layers: [
       { kind: "bar", x: bars, y: values },
-      { kind: "scatter", x: values, y: values },
+      { kind: "scatter", x: values, y: values, color: "#336699" },
       { kind: "scatter", x: [4, 4], y: [4, 4], opacity: 0.4 },
       { kind: "scatter", x: [4, 4], y: [4, 4], color: "var(--paint)" },
     ],
@@ -468,3 +468,34 @@ function typecheck(
   });
 }
 void typecheck;
+
+it("culls coincident scatter points only for a literal opaque paint", () => {
+  const n = 50,
+    at = new Float64Array(n).fill(4);
+  const drawn = (values: Record<string, string>, color?: string) => {
+    const state = prepare({
+      layers: [{ kind: "scatter", x: at, y: at, ...(color ? { color } : {}) }],
+    });
+    const svg = new Document().createElement("svg");
+    d.measureAndRender(
+      state,
+      { ...env, theme: { values, forcedColors: false } },
+      svg as unknown as SVGSVGElement,
+      31,
+    );
+    return paths(svg, "axylo-scatter").reduce((sum, p) => sum + commands(p, "M"), 0);
+  };
+  // Translucent or unresolvable host-scoped variables keep every coincident mark.
+  expect(drawn({ "--axylo-series-1": "#ff000080" })).toBe(n);
+  expect(drawn({ "--axylo-series-1": "var(--host-paint)" })).toBe(n);
+  expect(drawn({ "--host-paint": "#ff000080" }, "var(--host-paint)")).toBe(n);
+  expect(drawn({ "--host-paint": "var(--host-paint)" }, "var(--host-paint)")).toBe(n);
+  expect(drawn({}, "var(--host-paint, #ff0000)")).toBe(n);
+  expect(drawn({}, "#ff00008")).toBe(n);
+  // A variable resolves at the mark, where a host ancestor may override the theme root's value.
+  expect(drawn({ "--host-paint": "#ff0000" }, "var(--host-paint)")).toBe(n);
+  expect(drawn({})).toBe(n);
+  // Only a literal opaque hex (given or read from the theme root into the drawn attribute) culls.
+  expect(drawn({ "--axylo-series-1": "#ff0000" })).toBe(1);
+  expect(drawn({}, "#ff0000")).toBe(1);
+});

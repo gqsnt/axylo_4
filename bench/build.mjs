@@ -103,6 +103,11 @@ export async function build({ source = REPO, out = null } = {}) {
   const snapshot = fs.existsSync(srcDir) ? snapshotSources(srcDir) : new Map();
   const versions = libraryVersions(source);
   const hasCanvasMarks = snapshot.has(path.join(srcDir, 'render/canvas.ts'));
+  // Only legacy checkouts carry the __BENCH__ hook (src/core/instrument.ts); vNext sources declare the global but
+  // never read it, so an "instrumented" copy would be the release bytes under another name and is not built.
+  const instrumented = [...snapshot.values()].some(f => !f.rel.endsWith('.d.ts') && f.bytes.includes('__BENCH__'));
+  // vNext exposes mount() and per-chart readiness (handle.ready) instead of the hook.
+  const vnext = snapshot.has(path.join(srcDir, 'shell/index.ts'));
   const common = {
     bundle: true, format: 'esm', target: 'es2022', minify: true, legalComments: 'none', logLevel: 'warning',
     loader: { '.css': 'text' },
@@ -134,13 +139,13 @@ export async function build({ source = REPO, out = null } = {}) {
       const { AXYLO_CSS } = await evaluate('theme/css.ts');
       const { minifyCss } = await evaluate('theme/minify.ts');
       const minified = minifyCss(AXYLO_CSS);
-      recipe = { kind: 'scripts/build.mjs', release: lib.PRODUCTION, bench: { ...lib.PRODUCTION, __BENCH__: 'true' }, dev: lib.DEVELOPMENT, plugins: () => [lib.stylesheetPlugin(minified)], stylesheetSha256: sha256(minified) };
+      recipe = { kind: 'scripts/build.mjs', css: minified, release: lib.PRODUCTION, bench: { ...lib.PRODUCTION, __BENCH__: 'true' }, dev: lib.DEVELOPMENT, plugins: () => [lib.stylesheetPlugin(minified)], stylesheetSha256: sha256(minified) };
     }
   }
   const prodPlugins = () => [...recipe.plugins(), snapshotPlugin(snapshot, srcDir, used)];
   const axyloBuilds = snapshot.size ? [
     esbuild({ ...axyloCommon, minify: true, define: recipe.release, sourcemap: 'external', outfile: path.join(dir, 'axylo/axylo.iife.min.js'), plugins: prodPlugins() }),
-    esbuild({ ...axyloCommon, minify: true, define: recipe.bench, sourcemap: 'external', outfile: path.join(dir, 'axylo/axylo.bench.iife.min.js'), plugins: prodPlugins() }),
+    ...(instrumented ? [esbuild({ ...axyloCommon, minify: true, define: recipe.bench, sourcemap: 'external', outfile: path.join(dir, 'axylo/axylo.bench.iife.min.js'), plugins: prodPlugins() })] : []),
     esbuild({ ...axyloCommon, define: recipe.dev, sourcemap: 'external', outfile: path.join(dir, 'axylo/axylo.iife.js'), plugins: [snapshotPlugin(snapshot, srcDir, used)] }),
   ] : [];
   await Promise.all([
@@ -149,7 +154,9 @@ export async function build({ source = REPO, out = null } = {}) {
     ...axyloBuilds,
   ]);
   fs.copyFileSync(path.join(BENCH, 'src/page.html'), path.join(dir, 'index.html'));
-  fs.writeFileSync(path.join(dir, 'axylo/capabilities.json'), JSON.stringify({ canvasMarks: hasCanvasMarks }));
+  // The shipped stylesheet text (dist/axylo.css is the same minified text), for pages that link it.
+  if (recipe.css) fs.writeFileSync(path.join(dir, 'axylo/style.css'), recipe.css);
+  fs.writeFileSync(path.join(dir, 'axylo/capabilities.json'), JSON.stringify({ canvasMarks: hasCanvasMarks, instrumented, vnext }));
 
   let shippedOptions = 'not available: no Axylo sources';
   let distComparison = 'not available: no packages/axylo/dist/axylo.iife.min.js in the source checkout';
@@ -178,8 +185,8 @@ export async function build({ source = REPO, out = null } = {}) {
       axyloInputs: inputs,
       axyloSourceHash: sha256(Object.entries(inputs).map(([p, h]) => `${p} ${h}\n`).join('')),
       shippedOptions, distComparison,
-      recipe: { kind: recipe.kind, release: recipe.release, instrumented: recipe.bench, development: recipe.dev, stylesheetSha256: recipe.stylesheetSha256 ?? 'not available: legacy recipe' },
-      bundles: { 'axylo/axylo.iife.min.js': 'release (shipped recipe, no hook)', 'axylo/axylo.bench.iife.min.js': 'instrumented production (__BENCH__ true)', 'axylo/axylo.iife.js': 'development' },
+      recipe: { kind: recipe.kind, release: recipe.release, instrumented: instrumented ? recipe.bench : 'not built: the sources have no __BENCH__ instrumentation', development: recipe.dev, stylesheetSha256: recipe.stylesheetSha256 ?? 'not available: legacy recipe' },
+      bundles: { 'axylo/axylo.iife.min.js': 'release (shipped recipe, no hook)', ...(instrumented ? { 'axylo/axylo.bench.iife.min.js': 'instrumented production (__BENCH__ true)' } : {}), 'axylo/axylo.iife.js': 'development', ...(recipe.css ? { 'axylo/style.css': 'shipped stylesheet (minified)' } : {}) },
     },
     bench: { head: git(BENCH, ['rev-parse', 'HEAD']) ?? 'not available', uncommitted: (git(BENCH, ['status', '--short', '--', '.']) ?? 'not available') || 'clean' },
     esbuild: esbuildVersion,
