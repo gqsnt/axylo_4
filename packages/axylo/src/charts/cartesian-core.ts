@@ -241,6 +241,7 @@ export interface FrameSpec {
   readonly yDomain: readonly [number, number];
   readonly paths: readonly string[];
   readonly colors: readonly string[];
+  readonly yDescending?: boolean;
 }
 
 let clipCounter = 0;
@@ -263,13 +264,12 @@ const set = (el: Element, name: string, value: string): void => {
 /** Writes x tick labels (and optional title) into the x axis group, reusing text nodes. Exported for the stream fast path. */
 export function renderXTicks(group: Element, spec: FrameSpec): void {
   const { plot, x, xDomain } = spec;
-  const k = plot.width / (xDomain[1] - xDomain[0]);
   let n = 0;
   for (const t of x.ticks) {
     if (t < xDomain[0] || t > xDomain[1]) continue;
     const el = child(group, "text", n++);
     if (el.hasAttribute("class")) el.removeAttribute("class");
-    set(el, "x", String(Math.round((plot.left + (t - xDomain[0]) * k) * 10) / 10));
+    set(el, "x", String(Math.round(project(t, xDomain, plot.left, plot.width) * 10) / 10));
     set(el, "y", String(plot.top + plot.height + 16));
     set(el, "text-anchor", "middle");
     const s = x.format(t);
@@ -305,12 +305,19 @@ export function renderCartesianFrame(svg: SVGSVGElement, spec: FrameSpec): void 
   const yg = child(svg, "g", 3, "axylo-axis axylo-y");
   const sg = child(svg, "g", 4, "axylo-series");
   set(sg, "clip-path", `url(#${clip.id})`);
-  const ky = plot.height / (yDomain[1] - yDomain[0]);
   let gd = "",
     n = 0;
   for (const t of y.ticks) {
     if (t < yDomain[0] || t > yDomain[1]) continue;
-    const py = Math.round((plot.top + plot.height - (t - yDomain[0]) * ky) * 10) / 10;
+    const py =
+      Math.round(
+        project(
+          t,
+          yDomain,
+          spec.yDescending ? plot.top : plot.top + plot.height,
+          spec.yDescending ? plot.height : -plot.height,
+        ) * 10,
+      ) / 10;
     gd += `M${plot.left},${py}h${plot.width}`;
     const el = child(yg, "text", n++);
     if (el.hasAttribute("class")) el.removeAttribute("class");
@@ -395,4 +402,128 @@ export function createAlignedLookup(
       return { index: best * n + lo, distance: Math.hypot(dx, dist) };
     },
   };
+}
+
+export type Domain = readonly [number, number];
+
+/** Normalizing before subtraction keeps spans crossing both ends of the double range usable. */
+export function unit(value: number, domain: Domain): number {
+  const [lo, hi] = domain;
+  const span = hi - lo;
+  return Number.isFinite(span) ? (value - lo) / span : (value / 2 - lo / 2) / (hi / 2 - lo / 2);
+}
+
+export function project(value: number, domain: Domain, start: number, size: number): number {
+  return start + unit(value, domain) * size;
+}
+
+export function domainOf(min: number, max: number, nice = true): Domain {
+  if (min > max) return [0, 1];
+  const limit = Number.MAX_VALUE;
+  if (min === max) {
+    const pad = Math.max(Number.MIN_VALUE, Math.abs(min) * 0.05 || 1);
+    return [Math.max(-limit, min - pad), Math.min(limit, max + pad)];
+  }
+  if (nice) {
+    const [lo, hi] = niceDomain(min, max, 5);
+    return [Number.isFinite(lo) ? lo : min, Number.isFinite(hi) ? hi : max];
+  }
+  return [min, max];
+}
+
+export function lowerBound(length: number, value: number, at: (index: number) => number): number {
+  let lo = 0,
+    hi = length;
+  while (lo < hi) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    if (at(mid) < value) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
+ * Each run keeps both boundaries' extrema in each device column. A shared list of witnesses
+ * makes the closing boundary trace the same x positions in reverse order.
+ */
+export function encodeBandPath(
+  x: ArrayLike<number>,
+  low: ArrayLike<number>,
+  high: ArrayLike<number>,
+  order: Uint32Array | null,
+  xDomain: Domain,
+  yDomain: Domain,
+  plot: Plot,
+  pixelRatio: number,
+  sign?: ArrayLike<number>,
+): string {
+  let d = "";
+  const at = (i: number): number => (order ? order[i]! : i);
+  const px = (i: number): number => project(x[i]!, xDomain, plot.left, plot.width);
+  const py = (v: number): number => project(v, yDomain, plot.top + plot.height, -plot.height);
+  const coord = (i: number, v: number): string => `${px(i)},${py(v)}`;
+  const start = Math.max(0, lowerBound(x.length, xDomain[0], (i) => x[at(i)]!) - 1);
+  let end = lowerBound(x.length, xDomain[1], (i) => x[at(i)]!);
+  if (end < x.length && x[at(end)] === xDomain[1]) end++;
+  end = Math.min(x.length, end + 1);
+  const dense = end - start > 2 * plot.width * pixelRatio;
+  const kept = new Uint32Array(end - start);
+  const extrema = new Uint32Array(6);
+  let column = NaN,
+    used = 0,
+    group = false;
+  const flush = (): void => {
+    if (!group) return;
+    extrema.sort();
+    for (let i = 0; i < extrema.length; i++) {
+      const k = extrema[i]!;
+      if (!i || k !== extrema[i - 1]) kept[used++] = k;
+    }
+    group = false;
+  };
+  const close = (): void => {
+    flush();
+    if (!used) return;
+    for (let j = 0; j < used; j++) {
+      const i = at(kept[j]!);
+      d += (j ? "L" : "M") + coord(i, high[i]!);
+    }
+    for (let j = used - 1; j >= 0; j--) {
+      const i = at(kept[j]!);
+      d += "L" + coord(i, low[i]!);
+    }
+    d += "Z";
+    used = 0;
+  };
+  let previousSign = 0;
+  for (let k = start; k < end; k++) {
+    const i = at(k);
+    if (!Number.isFinite(high[i])) {
+      close();
+      previousSign = 0;
+      continue;
+    }
+    const direction = sign?.[i] ?? 0;
+    if (previousSign * direction < 0) close();
+    if (direction) previousSign = direction;
+    if (!dense) {
+      kept[used++] = k;
+      continue;
+    }
+    const c = Math.floor(px(i) * pixelRatio);
+    if (!group || c !== column) {
+      flush();
+      extrema.fill(k);
+      column = c;
+      group = true;
+      continue;
+    }
+    if (low[i]! < low[at(extrema[1]!)]!) extrema[1] = k;
+    if (low[i]! > low[at(extrema[2]!)]!) extrema[2] = k;
+    if (high[i]! < high[at(extrema[3]!)]!) extrema[3] = k;
+    if (high[i]! > high[at(extrema[4]!)]!) extrema[4] = k;
+    extrema[5] = k;
+  }
+  close();
+  return d;
 }

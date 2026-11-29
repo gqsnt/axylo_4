@@ -106,6 +106,36 @@
       "development": "./dist/dev/shell.js",
       "default": "./dist/prod/shell.js"
     },
+    "./charts/pie": {
+      "types": "./dist/charts/pie.d.ts",
+      "development": "./dist/dev/charts/pie.js",
+      "default": "./dist/prod/charts/pie.js"
+    },
+    "./charts/donut": {
+      "types": "./dist/charts/donut.d.ts",
+      "development": "./dist/dev/charts/donut.js",
+      "default": "./dist/prod/charts/donut.js"
+    },
+    "./charts/scatter": {
+      "types": "./dist/charts/scatter.d.ts",
+      "development": "./dist/dev/charts/scatter.js",
+      "default": "./dist/prod/charts/scatter.js"
+    },
+    "./charts/histogram": {
+      "types": "./dist/charts/histogram.d.ts",
+      "development": "./dist/dev/charts/histogram.js",
+      "default": "./dist/prod/charts/histogram.js"
+    },
+    "./charts/bar": {
+      "types": "./dist/charts/bar.d.ts",
+      "development": "./dist/dev/charts/bar.js",
+      "default": "./dist/prod/charts/bar.js"
+    },
+    "./charts/area": {
+      "types": "./dist/charts/area.d.ts",
+      "development": "./dist/dev/charts/area.js",
+      "default": "./dist/prod/charts/area.js"
+    },
     "./features/styles": {
       "types": "./dist/features/styles.d.ts",
       "development": "./dist/dev/features/styles.js",

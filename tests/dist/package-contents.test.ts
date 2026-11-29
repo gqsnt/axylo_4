@@ -44,7 +44,15 @@ const M1B1 = [
 ];
 // M1-B2: the hierarchy pilot charts.
 const M1B2 = ["charts/treemap", "charts/sunburst"];
-const VNEXT = ["shell", "features/styles", ...M1B1, ...M1B2];
+const M2A = [
+  "charts/area",
+  "charts/bar",
+  "charts/histogram",
+  "charts/scatter",
+  "charts/donut",
+  "charts/pie",
+];
+const VNEXT = ["shell", "features/styles", ...M1B1, ...M1B2, ...M2A];
 
 /** Relative .js modules reachable under `tree` (`dist/prod` or `dist/dev`) from the listed vNext entries. */
 function jsClosure(
@@ -250,6 +258,10 @@ describe.each(NAMES)("%s tarball", (name) => {
         "dist/charts/cartesian-core.d.ts",
         ...M1B2.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         "dist/charts/hierarchy-core.d.ts",
+        ...M2A.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
+        "dist/charts/aligned-core.d.ts",
+        "dist/charts/basic-cartesian.d.ts",
+        "dist/charts/basic-core.d.ts",
         // Split chunks, but only those some vNext entry actually reaches: an orphan chunk fails the comparison.
         ...(["dist/prod", "dist/dev"] as const).flatMap((tree) => {
           const { files: chunks, missing } = jsClosure(name, tree, VNEXT);
@@ -258,7 +270,15 @@ describe.each(NAMES)("%s tarball", (name) => {
         }),
       ];
       expect([...files].sort()).toEqual([...new Set(inventory)].sort());
-      for (const n of ["spatial", "hierarchy", "shell/index", "features/styles", ...M1B1, ...M1B2]) {
+      for (const n of [
+        "spatial",
+        "hierarchy",
+        "shell/index",
+        "features/styles",
+        ...M1B1,
+        ...M1B2,
+        ...M2A,
+      ]) {
         const { files: closure, missing } = declarationClosure(name, `dist/${n}.d.ts`);
         expect(missing, `dist/${n}.d.ts imports unshipped declarations`).toEqual([]);
         for (const f of closure) expect(files, `${f} (from dist/${n}.d.ts)`).toContain(f);
@@ -317,7 +337,7 @@ describe("axylo/shell packed resolution", () => {
     expect(gzipSync(prod.code, { level: 9 }).length).toBeLessThanOrEqual(14 * 1024);
   });
 
-  for (const subpath of [...M1B1, ...M1B2]) {
+  for (const subpath of [...M1B1, ...M1B2, ...M2A]) {
     for (const condition of ["development", "production"] as const) {
       it(`resolves used axylo/${subpath} under ${condition} from its manifest entry and selected flavour only`, async () => {
         const tree = condition === "development" ? "dist/dev" : "dist/prod";
@@ -336,6 +356,16 @@ describe("axylo/shell packed resolution", () => {
       });
     }
   }
+
+  it("keeps the six packed M2-A production chart bundles inside the gzip-9 caps", async () => {
+    const caps = [16, 16, 15, 16, 12, 10];
+    await Promise.all(
+      M2A.map(async (subpath, i) => {
+        const { code } = await bundle(`export * from 'axylo/${subpath}';`, "production");
+        expect(gzipSync(code, { level: 9 }).length, subpath).toBeLessThanOrEqual(caps[i]! * 1024);
+      }),
+    );
+  });
 
   it("has no orphan or missing chunks across vNext dev and prod trees", () => {
     const shipped = manifest().packages.axylo.files;
@@ -367,7 +397,8 @@ describe("axylo/shell packed resolution", () => {
       const entries = [line, tree, sun];
       const union = [...new Set(entries.flatMap((e) => e.inputs))];
       // Both runtime and document services must resolve to a single shared chunk across all three entries.
-      const runtimeWitness = mode === "development" ? "function mountChart" : "axylo/shell: options rejected";
+      const runtimeWitness =
+        mode === "development" ? "function mountChart" : "axylo/shell: options rejected";
       const servicesWitness = mode === "development" ? "function servicesFor" : "ResizeObserver";
       const providersOf = (files: readonly string[], witness: string): string[] =>
         files.filter((p) => fs.readFileSync(p, "utf8").includes(witness));
@@ -376,7 +407,9 @@ describe("axylo/shell packed resolution", () => {
       expect(unionRuntime, `${mode}: exactly one runtime provider`).toHaveLength(1);
       expect(unionServices, `${mode}: exactly one services provider`).toHaveLength(1);
       expect(unionRuntime[0]!.startsWith(chunkDir), `${mode}: runtime in shared chunk`).toBe(true);
-      expect(unionServices[0]!.startsWith(chunkDir), `${mode}: services in shared chunk`).toBe(true);
+      expect(unionServices[0]!.startsWith(chunkDir), `${mode}: services in shared chunk`).toBe(
+        true,
+      );
       for (const entry of entries) {
         expect(providersOf(entry.inputs, runtimeWitness)).toEqual(unionRuntime);
         expect(providersOf(entry.inputs, servicesWitness)).toEqual(unionServices);

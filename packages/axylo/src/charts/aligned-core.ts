@@ -1,0 +1,257 @@
+import type {
+  DiagnosticSink,
+  KeyboardReading,
+  NavigationKey,
+  TablePage,
+} from "../shell/contracts.js";
+import { color, nameOf, navigateIndex, pageOf, report } from "./basic-core.js";
+import { numberText, validDomains, zeroDomain, type CartesianOptions } from "./basic-cartesian.js";
+import { domainOf, xOrder, type Domain, type Plot } from "./cartesian-core.js";
+
+export interface AlignedSeries {
+  readonly name?: string;
+  readonly values: ArrayLike<number>;
+  readonly color?: string;
+}
+export interface AlignedPoint {
+  readonly seriesIndex: number;
+  readonly seriesName: string;
+  readonly pointIndex: number;
+  readonly x: number;
+  readonly y: number;
+  readonly positiveTotal?: number;
+  readonly negativeTotal?: number;
+  readonly incomplete?: boolean;
+}
+interface Band {
+  readonly start: ArrayLike<number>;
+  readonly end: ArrayLike<number>;
+}
+
+export interface AlignedState {
+  readonly x: ArrayLike<number>;
+  readonly categories?: readonly string[];
+  readonly ys: readonly ArrayLike<number>[];
+  readonly order: Uint32Array | null;
+  readonly bands: readonly Band[];
+  readonly names: readonly string[];
+  readonly colors: readonly string[];
+  readonly xDomain: Domain;
+  readonly yDomain: Domain;
+  readonly positive?: Float64Array;
+  readonly negative?: Float64Array;
+  readonly incomplete?: Uint8Array;
+  readonly sink: DiagnosticSink;
+  plot: Plot | null;
+}
+
+export const sourceIndex = (s: AlignedState, rank: number): number =>
+  s.order ? s.order[rank]! : rank;
+
+export function align(
+  options: CartesianOptions,
+  sink: DiagnosticSink,
+  x: ArrayLike<number>,
+  categories: readonly string[] | undefined,
+  series: readonly AlignedSeries[],
+  stacked: boolean,
+  wiggle = false,
+): AlignedState | null {
+  if (!validDomains(options, sink)) return null;
+  const order = xOrder(x, sink);
+  if (order === false) return null;
+  let gaps = 0,
+    first = -1,
+    gapField = "";
+  for (let s = 0; s < series.length; s++) {
+    const { values } = series[s]!;
+    const field = `series[${s}].values`;
+    if (values.length !== x.length) {
+      report(
+        sink,
+        { code: "AX100", severity: "error", field, count: values.length },
+        "Each series needs one value per x position.",
+      );
+      return null;
+    }
+    for (let i = 0; i < values.length; i++) {
+      if (Number.isFinite(values[i])) continue;
+      if (!gaps) {
+        first = i;
+        gapField = field;
+      }
+      gaps++;
+    }
+  }
+  if (gaps)
+    report(
+      sink,
+      { code: "AX103", severity: "warning", field: gapField, index: first, count: gaps },
+      "Non-finite values are drawn as gaps.",
+    );
+  if (series.length > 8)
+    report(
+      sink,
+      { code: "AX130", severity: "warning", count: series.length },
+      "The chart has more than eight series.",
+    );
+  const pinnedY = zeroDomain(options.yDomain, sink);
+  if (options.strict && (gaps || series.length > 8 || pinnedY !== options.yDomain)) return null;
+  const n = x.length;
+  const at = (rank: number): number => (order ? order[rank]! : rank);
+  const ys = series.map((item) => item.values);
+  const positive = stacked || wiggle ? new Float64Array(n) : undefined;
+  const negative = stacked || wiggle ? new Float64Array(n) : undefined;
+  const incomplete = positive && new Uint8Array(n);
+  const offset = new Float64Array(wiggle ? n : 0);
+  const maxNumber = Number.MAX_VALUE;
+  let overflow = 0;
+  if (wiggle) {
+    // Weighted slopes in sorted x order. Scaling all magnitudes first avoids overflow in the weights.
+    let scale = 0;
+    for (const y of ys)
+      for (let i = 0; i < n; i++)
+        if (Number.isFinite(y[i])) scale = Math.max(scale, Math.abs(y[i]!));
+    if (scale)
+      for (let rank = 1; rank < n; rank++) {
+        const i = at(rank),
+          prev = at(rank - 1);
+        let weight = 0,
+          slope = 0,
+          lowerSlope = 0;
+        for (const y of ys) {
+          const a = Number.isFinite(y[i]) ? y[i]! / scale : 0;
+          const b = Number.isFinite(y[prev]) ? y[prev]! / scale : 0;
+          const change = a - b;
+          slope += (lowerSlope + change / 2) * Math.abs(a);
+          lowerSlope += change;
+          weight += Math.abs(a);
+        }
+        const value = offset[prev]! - (weight ? slope / weight : 0) * scale;
+        if (!Number.isFinite(value)) overflow++;
+        offset[i] = Math.max(-maxNumber, Math.min(maxNumber, value));
+      }
+  }
+  let min = 0,
+    max = 0;
+  const zero = positive ? null : new Float64Array(n);
+  const add = (a: number, b: number): number => {
+    const result = a + b;
+    if (Number.isFinite(result)) return result;
+    overflow++;
+    return Math.sign(result) * maxNumber;
+  };
+  const bands = ys.map((y): Band => {
+    if (!positive) {
+      for (let i = 0; i < n; i++) {
+        if (!Number.isFinite(y[i])) continue;
+        min = Math.min(min, y[i]!);
+        max = Math.max(max, y[i]!);
+      }
+      return { start: zero!, end: y };
+    }
+    const start = new Float64Array(n),
+      end = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const value = y[i]!;
+      if (!Number.isFinite(value)) {
+        end[i] = NaN;
+        incomplete![i] = 1;
+        continue;
+      }
+      const totals = value < 0 ? negative! : positive;
+      const shift = offset[i] ?? 0;
+      start[i] = add(shift, totals[i]!);
+      totals[i] = add(totals[i]!, value);
+      end[i] = add(shift, totals[i]!);
+      min = Math.min(min, start[i]!, end[i]!);
+      max = Math.max(max, start[i]!, end[i]!);
+    }
+    return { start, end };
+  });
+  if (overflow) {
+    report(
+      sink,
+      { code: "AX103", severity: "warning", field: "series", count: overflow },
+      "Some stack coordinates exceeded the numeric range and were limited to the largest finite magnitude.",
+    );
+    if (options.strict) return null;
+  }
+  return {
+    x,
+    categories,
+    order,
+    ys,
+    bands,
+    positive,
+    negative,
+    incomplete,
+    sink,
+    plot: null,
+    names: series.map((s, i) => nameOf(s.name, i)),
+    colors: series.map((s, i) => s.color ?? color(i)),
+    xDomain: options.xDomain ?? domainOf(x[at(0)] ?? 0, x[at(n - 1)] ?? 1, false),
+    yDomain: pinnedY ?? (min === 0 && max === 0 ? [0, 1] : domainOf(min, max)),
+  };
+}
+
+export function stackText(s: AlignedState, i: number): string {
+  if (!s.positive) return "";
+  const positive = s.positive[i]!,
+    negative = s.negative![i]!;
+  const total =
+    positive && negative
+      ? `Positive ${numberText(positive)}, negative ${numberText(negative)}`
+      : `Total ${numberText(positive + negative)}`;
+  return total + (s.incomplete![i] ? " (incomplete)" : "");
+}
+
+const xText = (s: AlignedState, i: number): string => s.categories?.[i] ?? numberText(s.x[i]!);
+
+export function alignedReading(
+  s: AlignedState,
+  index: number,
+): KeyboardReading<AlignedPoint> | null {
+  const seriesCount = s.ys.length;
+  if (!Number.isInteger(index) || index < 0 || index >= s.x.length * seriesCount) return null;
+  const i = sourceIndex(s, Math.floor(index / seriesCount));
+  const seriesIndex = index % seriesCount;
+  const seriesName = s.names[seriesIndex]!;
+  const y = s.ys[seriesIndex]![i]!;
+  const point: AlignedPoint = { seriesIndex, seriesName, pointIndex: i, x: s.x[i]!, y };
+  const total = stackText(s, i);
+  const values = s.ys.map((column, j) => `${s.names[j]}: ${numberText(column[i]!)}`).join(", ");
+  return {
+    index,
+    point: s.positive
+      ? {
+          ...point,
+          positiveTotal: s.positive[i]!,
+          negativeTotal: s.negative![i]!,
+          incomplete: !!s.incomplete![i],
+        }
+      : point,
+    text: `${xText(s, i)}: ${values}${total ? `; ${total}` : ""}`,
+  };
+}
+
+export function alignedNavigate(s: AlignedState, current: number, key: NavigationKey): number {
+  return navigateIndex(s.x.length * s.ys.length, current, key);
+}
+
+export function alignedTable(s: AlignedState, page: number, size: number): TablePage {
+  return pageOf(
+    [s.categories ? "Category" : "X", ...s.names, ...(s.positive ? ["Stack"] : [])],
+    s.x.length,
+    page,
+    size,
+    (rank) => {
+      const i = sourceIndex(s, rank);
+      return [
+        xText(s, i),
+        ...s.ys.map((y) => numberText(y[i]!)),
+        ...(s.positive ? [stackText(s, i)] : []),
+      ];
+    },
+  );
+}
