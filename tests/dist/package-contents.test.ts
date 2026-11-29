@@ -129,9 +129,11 @@ describe.each(NAMES)('%s tarball', name => {
       const inventory = [
         ...ALWAYS, ...SCRIPT_TAG.axylo, 'dist/axylo.js', 'dist/axylo.dev.js', 'dist/axylo.css', 'dist/index.d.ts', 'dist/public.d.ts',
         ...subpaths.flatMap(n => [`dist/${n}.js`, `dist/${n}.dev.js`, `dist/${n}.d.ts`]),
+        // vNext (M0): ./shell from the shared chunk builds, its declarations, and the ./style.css alias.
+        'dist/prod/shell.js', 'dist/dev/shell.js', 'dist/shell/index.d.ts', 'dist/shell/contracts.d.ts', 'dist/style.css',
       ];
       expect([...files].sort()).toEqual([...new Set(inventory)].sort());
-      for (const n of ['spatial', 'hierarchy']) {
+      for (const n of ['spatial', 'hierarchy', 'shell/index']) {
         const { files: closure, missing } = declarationClosure(name, `dist/${n}.d.ts`);
         expect(missing, `dist/${n}.d.ts imports unshipped declarations`).toEqual([]);
         for (const f of closure) expect(files, `${f} (from dist/${n}.d.ts)`).toContain(f);

@@ -4,7 +4,7 @@ Axylo is a browser charting library. The product is specified in `docs/02-produc
 
 ## Rules for every change
 
-- **Contracts are fixed.** `packages/axylo/src/core/contracts.ts` and `packages/axylo/src/public.ts` are the interfaces between modules. Do not edit them. If your work needs a change there, stop that part, finish what you can, and describe the exact change you need in your report.
+- **Contracts are fixed.** The vNext module and public contracts live in `packages/axylo/src/shell/contracts.ts`; they are frozen once Phase M0 closes unless explicitly amended. Do not edit them otherwise; if your work needs a change there, stop that part, finish what you can, and describe the exact change you need in your report. The legacy `packages/axylo/src/core/contracts.ts` and `packages/axylo/src/public.ts` are unfrozen for the Phase M migration and will be retired at M3.
 - **Stay in your files.** Each task lists the directories it owns. Do not create, edit or delete anything else, including configuration and other modules. Several agents work in this checkout at the same time.
 - **No runtime dependencies.** Use the platform (`Intl`, typed arrays). Dev dependencies already installed: TypeScript, Vitest, fast-check, esbuild, Playwright (system Chrome), axe-core. The network is not available; do not try to install anything.
 - **No DOM at import time.** A module that needs the DOM takes it as a parameter or touches it inside a function. Pure stages (data, scales, formatting, layout, scene) must run in Node.

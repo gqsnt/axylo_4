@@ -4,7 +4,9 @@
   "description": "Everyday charts that are faithful to the data, readable everywhere and accessible by default.",
   "license": "MIT",
   "type": "module",
-  "sideEffects": ["*.css"],
+  "sideEffects": [
+    "*.css"
+  ],
   "files": [
     "dist/axylo.js",
     "dist/axylo.dev.js",
@@ -39,7 +41,11 @@
     "dist/spatial.d.ts",
     "dist/hierarchy.js",
     "dist/hierarchy.dev.js",
-    "dist/hierarchy.d.ts"
+    "dist/hierarchy.d.ts",
+    "dist/prod",
+    "dist/dev",
+    "dist/shell",
+    "dist/style.css"
   ],
   "exports": {
     ".": {
@@ -92,6 +98,12 @@
       "development": "./dist/hierarchy.dev.js",
       "default": "./dist/hierarchy.js"
     },
-    "./axylo.css": "./dist/axylo.css"
+    "./shell": {
+      "types": "./dist/shell/index.d.ts",
+      "development": "./dist/dev/shell.js",
+      "default": "./dist/prod/shell.js"
+    },
+    "./axylo.css": "./dist/axylo.css",
+    "./style.css": "./dist/style.css"
   }
 }

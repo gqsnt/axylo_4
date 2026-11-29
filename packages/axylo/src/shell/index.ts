@@ -1,0 +1,42 @@
+// axylo/shell: the vNext chart shell. M0 ships the contracts and a mount stub; M1 fills mount in.
+import type {
+  AnyFeature, CapabilitiesOf, ChartDriver, FeatureIdCheck, MountOptions, ShellChart, ShellHost,
+} from './contracts.js';
+
+export type * from './contracts.js';
+
+export const SHELL_VERSION = 0;
+
+/**
+ * Mounts `driver` into `element`. M0 stub: it touches no DOM and always throws, so a caller cannot mistake it
+ * for a working chart. Pure at import, so a bare import tree-shakes to nothing.
+ *
+ * Options, Point and Delta come from the driver alone (`NoInfer` elsewhere), so neither the mount options nor
+ * a plugin can widen them; plugins must accept this chart's host, including the driver's stream Delta.
+ * Delta defaults to never: a driver whose type carries no patchFast leaves nothing to infer it from, and an
+ * uninferred Delta would become unknown and admit any stream plugin.
+ *
+ * First overload: a feature list that is certainly present, typed with its exact capabilities. Fallback:
+ * no list, or one that may be undefined; ids and hosts are still checked, but only the base handle is
+ * promised because the list may be absent.
+ */
+export function mount<
+  Options, State, Point, Delta = never,
+  const Features extends readonly AnyFeature<ShellHost<NoInfer<Options>, NoInfer<Point>, NoInfer<Delta>>>[] = readonly [],
+>(
+  element: HTMLElement,
+  driver: ChartDriver<Options, State, Point, Delta>,
+  options: MountOptions<NoInfer<Options>, Features & FeatureIdCheck<Features>> & { readonly features: Features & FeatureIdCheck<Features> },
+): ShellChart<Options, Point, CapabilitiesOf<Features>>;
+export function mount<
+  Options, State, Point, Delta = never,
+  const Features extends readonly AnyFeature<ShellHost<NoInfer<Options>, NoInfer<Point>, NoInfer<Delta>>>[] | undefined = undefined,
+>(
+  element: HTMLElement,
+  driver: ChartDriver<Options, State, Point, Delta>,
+  // Undefined is stripped only to validate ids; it still decides that no capability is promised.
+  options: MountOptions<NoInfer<Options>, Features & FeatureIdCheck<NonNullable<Features>>>,
+): ShellChart<Options, Point>;
+export function mount(_element: HTMLElement, _driver: unknown, _options: unknown): never {
+  throw new Error('axylo/shell: mount is not implemented before M1');
+}

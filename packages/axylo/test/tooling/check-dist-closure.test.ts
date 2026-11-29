@@ -343,11 +343,21 @@ describe('declaration entries beneath nested conditions', () => {
 });
 
 describe('the Wave 3 regression against the real Axylo manifest', () => {
-  const real = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../../package.json'), 'utf8')) as { files: string[] };
+  const real = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../../package.json'), 'utf8')) as { files: string[]; exports: unknown };
+  const targets: string[] = [];
+  const collect = (node: unknown): void => {
+    if (typeof node === 'string') targets.push(node.replace(/^\.\//, ''));
+    else if (node && typeof node === 'object') for (const v of Object.values(node)) collect(v);
+  };
+  collect(real.exports);
 
   it('names sync.d.ts and its specifier when dist/sync/group.d.ts is on disk but outside "files"', () => {
     const files: Files = {};
-    for (const f of real.files) files[f] = f.endsWith('.d.ts') ? 'export {};\n' : 'export {};';
+    const body = (f: string) => (f.endsWith('.d.ts') ? 'export {};\n' : 'export {};');
+    // Directory entries (dist/prod, dist/dev, dist/shell) stay directories: each export target beneath them
+    // gets its own file instead of the allowlist path itself becoming a regular file.
+    for (const f of real.files) if (!targets.some(t => t.startsWith(`${f}/`))) files[f] = body(f);
+    for (const t of targets) files[t] = body(t);
     files['dist/index.d.ts'] = "export * from './public';\n";
     files['dist/sync.d.ts'] = "export * from './sync/group';\n";
     files['dist/sync/group.d.ts'] = 'export interface Group { id: string }\n';

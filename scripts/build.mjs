@@ -48,6 +48,9 @@ export function stylesheetPlugin(text) {
 export const PRODUCTION = { __DEV__: 'false', __BENCH__: 'false' };
 export const DEVELOPMENT = { __DEV__: 'true', __BENCH__: 'false' };
 
+/** The vNext entries, built as one shared ESM chunk graph per flavour (M1/M2 add charts/* and features/*). */
+export const VNEXT_ENTRIES = { shell: 'packages/axylo/src/shell/index.ts' };
+
 async function main() {
   const dist = path.join(pkg, 'dist');
   fs.rmSync(dist, { recursive: true, force: true });
@@ -72,9 +75,19 @@ async function main() {
         build({ ...entry, ...flavour, format: 'esm', outfile: path.join(dist, `${name}.dev.js`) }),
       ];
     }),
+    // vNext: entries share code through chunks instead of each bundling its own copy.
+    ...[
+      { outdir: path.join(dist, 'prod'), minify: true, define: PRODUCTION, plugins: [stylesheetPlugin(minified)] },
+      { outdir: path.join(dist, 'dev'), define: DEVELOPMENT, plugins: [stylesheetPlugin(readable)] },
+    ].map(flavour => build({
+      entryPoints: VNEXT_ENTRIES, bundle: true, splitting: true, format: 'esm', target: 'es2022', legalComments: 'none',
+      chunkNames: 'chunks/[name]-[hash]', logLevel: 'warning', absWorkingDir: root, ...flavour,
+    })),
   ]);
   // For pages that prefer to load the stylesheet themselves, for example under a strict Content Security Policy.
   fs.writeFileSync(path.join(dist, 'axylo.css'), minified);
+  // The vNext stylesheet export (./style.css): the same text, so either name loads the same rules.
+  fs.writeFileSync(path.join(dist, 'style.css'), minified);
   execFileSync('npx', ['tsc', '-p', path.join(pkg, 'tsconfig.build.json')], { stdio: 'inherit', cwd: root });
   console.log('built', fs.readdirSync(dist).filter(f => !fs.statSync(path.join(dist, f)).isDirectory()).join(', '));
 }
