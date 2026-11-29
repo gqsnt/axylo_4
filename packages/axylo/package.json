@@ -44,7 +44,9 @@
     "dist/hierarchy.d.ts",
     "dist/prod",
     "dist/dev",
-    "dist/shell",
+    "dist/shell/index.d.ts",
+    "dist/shell/contracts.d.ts",
+    "dist/features",
     "dist/style.css"
   ],
   "exports": {
@@ -102,6 +104,11 @@
       "types": "./dist/shell/index.d.ts",
       "development": "./dist/dev/shell.js",
       "default": "./dist/prod/shell.js"
+    },
+    "./features/styles": {
+      "types": "./dist/features/styles.d.ts",
+      "development": "./dist/dev/features/styles.js",
+      "default": "./dist/prod/features/styles.js"
     },
     "./axylo.css": "./dist/axylo.css",
     "./style.css": "./dist/style.css"

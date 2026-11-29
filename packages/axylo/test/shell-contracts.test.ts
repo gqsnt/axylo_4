@@ -16,10 +16,11 @@ describe('axylo/shell', () => {
     expect(typeof shell.mount).toBe('function');
   });
 
-  it('mount is an explicit stub before M1', async () => {
+  it('mount is implemented in M1 and rejects options the driver refuses', async () => {
     const { mount } = await import('../src/shell/index');
-    const call = () => mount(undefined as unknown as HTMLElement, undefined as unknown as ChartDriver<unknown, unknown, unknown>, { options: {} });
-    expect(call).toThrow(/not implemented before M1/);
+    const driver = { prepare: () => ({ ok: false }) } as unknown as ChartDriver<unknown, unknown, unknown>;
+    const call = () => mount(undefined as unknown as HTMLElement, driver, { options: {} });
+    expect(call).toThrow(/options rejected/);
   });
 
   // A bare import keeps only side effects; package side-effect annotations are ignored so the source's own

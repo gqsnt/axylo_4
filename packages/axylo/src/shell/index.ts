@@ -1,15 +1,15 @@
-// axylo/shell: the vNext chart shell. M0 ships the contracts and a mount stub; M1 fills mount in.
+// axylo/shell: the vNext chart shell.
 import type {
   AnyFeature, CapabilitiesOf, ChartDriver, FeatureIdCheck, MountOptions, ShellChart, ShellHost,
 } from './contracts.js';
+import { mountChart } from './runtime.js';
 
 export type * from './contracts.js';
 
 export const SHELL_VERSION = 0;
 
 /**
- * Mounts `driver` into `element`. M0 stub: it touches no DOM and always throws, so a caller cannot mistake it
- * for a working chart. Pure at import, so a bare import tree-shakes to nothing.
+ * Mounts `driver` into `element`. Pure at import, so a bare import tree-shakes to nothing.
  *
  * Options, Point and Delta come from the driver alone (`NoInfer` elsewhere), so neither the mount options nor
  * a plugin can widen them; plugins must accept this chart's host, including the driver's stream Delta.
@@ -37,6 +37,6 @@ export function mount<
   // Undefined is stripped only to validate ids; it still decides that no capability is promised.
   options: MountOptions<NoInfer<Options>, Features & FeatureIdCheck<NonNullable<Features>>>,
 ): ShellChart<Options, Point>;
-export function mount(_element: HTMLElement, _driver: unknown, _options: unknown): never {
-  throw new Error('axylo/shell: mount is not implemented before M1');
+export function mount(element: HTMLElement, driver: ChartDriver<unknown, unknown, unknown, unknown>, options: MountOptions<unknown, readonly AnyFeature<ShellHost<unknown, unknown, unknown>>[] | undefined>): ShellChart<unknown, unknown> {
+  return mountChart(element, driver, options);
 }

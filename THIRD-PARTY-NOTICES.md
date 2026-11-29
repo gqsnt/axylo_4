@@ -58,6 +58,9 @@ license, and its notice under "Notices" below.
 | `axylo` | `dist/dev/shell.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/shell/index.d.ts` | emitted from `packages/axylo/src/shell/index.ts` | MIT |
 | `axylo` | `dist/shell/contracts.d.ts` | emitted from `packages/axylo/src/shell/contracts.ts` | MIT |
+| `axylo` | `dist/prod/features/styles.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/features/styles.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/features/styles.d.ts` | emitted from `packages/axylo/src/features/styles.ts` | MIT |
 | `axylo` | `dist/style.css` | generated from `packages/axylo/src/theme/css.ts` through `packages/axylo/src/theme/minify.ts` | MIT |
 
 How the origins are checked, by `tests/dist/licence.test.ts` on the packed tarball:

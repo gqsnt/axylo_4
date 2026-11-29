@@ -6,7 +6,9 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { exportTargets, installed, manifest, packedJson, repo } from './paths';
+import { build } from 'esbuild';
+import { gzipSync } from 'node:zlib';
+import { exportTargets, fixture, fixtureGuard, installed, manifest, packedJson, repo } from './paths';
 
 type Name = 'axylo';
 const NAMES: Name[] = ['axylo'];
@@ -131,13 +133,53 @@ describe.each(NAMES)('%s tarball', name => {
         ...subpaths.flatMap(n => [`dist/${n}.js`, `dist/${n}.dev.js`, `dist/${n}.d.ts`]),
         // vNext (M0): ./shell from the shared chunk builds, its declarations, and the ./style.css alias.
         'dist/prod/shell.js', 'dist/dev/shell.js', 'dist/shell/index.d.ts', 'dist/shell/contracts.d.ts', 'dist/style.css',
+        // M1-A: the opt-in ./features/styles entry.
+        'dist/prod/features/styles.js', 'dist/dev/features/styles.js', 'dist/features/styles.d.ts',
       ];
       expect([...files].sort()).toEqual([...new Set(inventory)].sort());
-      for (const n of ['spatial', 'hierarchy', 'shell/index']) {
+      for (const n of ['spatial', 'hierarchy', 'shell/index', 'features/styles']) {
         const { files: closure, missing } = declarationClosure(name, `dist/${n}.d.ts`);
         expect(missing, `dist/${n}.d.ts imports unshipped declarations`).toEqual([]);
         for (const f of closure) expect(files, `${f} (from dist/${n}.d.ts)`).toContain(f);
       }
     });
   }
+});
+
+// M1-A: the packed ./shell entry as a consumer's bundler sees it, from the npm fixture root.
+describe('axylo/shell packed resolution', () => {
+  const root = fixture('npm');
+  const flavour = { development: installed('axylo', 'dist/dev'), production: installed('axylo', 'dist/prod') } as const;
+  const bundle = async (contents: string, condition: 'development' | 'production') => {
+    const r = await build({
+      stdin: { contents, resolveDir: root }, bundle: true, write: false, minify: true, metafile: true, format: 'esm',
+      conditions: [condition], absWorkingDir: root, plugins: [fixtureGuard([root])], logLevel: 'silent',
+    });
+    const inputs = Object.keys(r.metafile.inputs).map(p => path.resolve(root, p)).filter(p => !p.includes('<stdin>') && !p.endsWith('stdin'));
+    return { code: r.outputFiles[0]!.text, inputs };
+  };
+
+  for (const condition of ['development', 'production'] as const) {
+    it(`resolves every module of axylo/shell from the packed ${condition} files`, async () => {
+      const { inputs } = await bundle(`export * from 'axylo/shell';`, condition);
+      expect(inputs.length).toBeGreaterThan(0);
+      for (const p of inputs) expect(p.startsWith(flavour[condition] + path.sep), p).toBe(true);
+    });
+
+    it(`a bare import of axylo/shell is 0 raw bytes under ${condition}`, async () => {
+      const { code } = await bundle(`import 'axylo/shell';`, condition);
+      expect(code.length).toBe(0);
+    });
+  }
+
+  it('production drops the development stylesheet hint and stays within 14 KiB gzip-9', async () => {
+    const prod = await bundle(`export * from 'axylo/shell';`, 'production');
+    const dev = await bundle(`export * from 'axylo/shell';`, 'development');
+    // The hint reads --axylo-stylesheet only under __DEV__, so the marker is a fair witness of stripping.
+    expect(dev.code).toContain('--axylo-stylesheet');
+    expect(prod.code).not.toContain('--axylo-stylesheet');
+    expect(prod.code).not.toContain("axylo/style.css' or install");
+    expect(prod.code).not.toMatch(/\b__(DEV|BENCH)__\b/);
+    expect(gzipSync(prod.code, { level: 9 }).length).toBeLessThanOrEqual(14 * 1024);
+  });
 });

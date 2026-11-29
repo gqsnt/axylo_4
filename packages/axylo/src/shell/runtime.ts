@@ -1,0 +1,284 @@
+// The shell runtime: one mutable record per chart with a dirty bitmask, modeled on hierarchy/chart.ts.
+// Nothing here runs at import time; every DOM touch goes through the element's own document and realm.
+import type {
+  AnyFeature, ChartDriver, Diagnostic, DiagnosticSink, KeyboardReading, LookupIndex, MountOptions,
+  NavigationKey, ShellChartBase, ShellEvent, ShellHost,
+} from './contracts.js';
+import { servicesFor, type FrameJob } from './services.js';
+import { createSkeleton } from './dom.js';
+import { clampPage, closeTable, openTable, TABLE_PAGE_SIZE, type OpenTable } from './table.js';
+
+export const DIRTY_DATA = 1, DIRTY_SIZE = 2, DIRTY_THEME = 4, DIRTY_FOCUS = 8, DIRTY_TABLE = 16, DIRTY_ALL = 31;
+const SUMMARY_INTERVAL = 1000;
+const BASE_KEYS = ['ready', 'update', 'resize', 'destroy', 'focus', 'openTable', 'closeTable', 'readout', 'diagnostics', 'on'];
+const KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Enter', ' ', 'Escape'];
+
+/** The runtime host: the frozen ShellHost plus a lazy lookup getter, so pointer plugins pay only on intent. */
+export interface RuntimeHost<Options, Point, Delta> extends ShellHost<Options, Point, Delta> {
+  readonly lookup: () => LookupIndex | null;
+}
+
+// Keyed by host so plugins typed against the frozen ShellHost reach the lookup without a cast.
+const lookups = new WeakMap<object, () => LookupIndex | null>();
+/** The chart's hit-test index, built on first call and rebuilt after a state or geometry change; null without one. */
+export function lookupOf<Options, Point, Delta>(host: ShellHost<Options, Point, Delta>): LookupIndex | null {
+  const get = lookups.get(host);
+  return get ? get() : null;
+}
+
+let hinted = false;
+
+export function mountChart<Options, State, Point, Delta>(
+  element: HTMLElement,
+  driver: ChartDriver<Options, State, Point, Delta>,
+  mountOptions: MountOptions<Options, readonly AnyFeature<ShellHost<Options, Point, Delta>>[] | undefined>,
+): ShellChartBase<Options, Point> {
+  const features = mountOptions.features ?? [];
+  const log: Diagnostic[] = [];
+  const listeners = new Map<ShellEvent, Set<(detail: unknown) => void>>();
+  const emit = (event: ShellEvent, detail: unknown): void => { for (const l of [...(listeners.get(event) ?? [])]) l(detail); };
+  const sink: DiagnosticSink = {
+    report(d) { log.push(d); mountOptions.sink?.report(d); emit('diagnostic', d); },
+  };
+
+  // Validate the whole list before any setup, so a collision installs nothing.
+  const seen = new Set<string>();
+  for (const f of features) {
+    if (seen.has(f.id) || BASE_KEYS.includes(f.id)) {
+      sink.report(__DEV__ ? { code: 'AX199', severity: 'error', field: 'features', message: `Feature id "${f.id}" is duplicated or collides with the chart handle.` } : { code: 'AX199', severity: 'error', field: 'features' });
+      throw new Error(`axylo/shell: feature id "${f.id}"`);
+    }
+    seen.add(f.id);
+  }
+
+  const first = driver.prepare(mountOptions.options, sink);
+  if (!first.ok) throw new Error('axylo/shell: options rejected');
+
+  const doc = element.ownerDocument;
+  const services = servicesFor(doc);
+  // A supplied root goes through the same shared cache and invalidation as the default one.
+  const theme = services.theme(mountOptions.theme ?? doc.documentElement);
+  let tokens: ReturnType<typeof theme.read> | null = null;
+  let state = first.state;
+  let options = mountOptions.options;
+  let dirty = DIRTY_ALL;
+  let focusIndex = -1;
+  let width = 0, height = 0, fixedWidth: number | undefined, fixedHeight: number | undefined;
+  let destroyed = false, painted = false, scheduled = false;
+  let lookup: LookupIndex | null = null;
+  let table: OpenTable | null = null;
+  let summaryTimer: ReturnType<typeof setTimeout> | 0 = 0;
+  let summaryAt = 0;
+  // Deltas that arrive before the first paint or behind a pending full render, applied in order after it lands.
+  let queued: { delta: Delta; next: () => Options }[] = [];
+  const cleanups: (() => void)[] = [];
+
+  const { figure, summary, stage, svg, live } = createSkeleton(doc, driver.kind, driver.summary(state));
+
+  let resolveReady!: () => void;
+  let rejectReady!: (error: unknown) => void;
+  const ready = new Promise<void>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
+  // A rejection nobody awaits (destroy before ready) must not surface as unhandled.
+  ready.catch(() => {});
+
+  const job: FrameJob = {
+    read() {
+      scheduled = false;
+      if (destroyed) return;
+      // A table-only refresh draws nothing from geometry or theme, so it skips the reads.
+      if (painted && dirty === DIRTY_TABLE) return;
+      width = fixedWidth ?? element.clientWidth;
+      height = fixedHeight ?? element.clientHeight;
+      // One snapshot per read phase: writes and the dev hint reuse it, so no style read follows a DOM write.
+      tokens = theme.read();
+    },
+    write() {
+      if (destroyed || !dirty) return;
+      const mask = dirty;
+      dirty = 0;
+      if (!figure.parentNode) element.append(figure);
+      // A shell-only table refresh (from fast patches) leaves the chart's own paint untouched.
+      if (!painted || mask !== DIRTY_TABLE) {
+        // Hit-testing depends on layout as well as state, so any geometry-bearing render stales the index.
+        if (mask & ~DIRTY_FOCUS) lookup = null;
+        driver.measureAndRender(state, { width, height, theme: tokens!, locale: doc.documentElement.lang || 'en' }, svg, mask);
+      }
+      if (mask & DIRTY_DATA) setSummary(driver.summary(state));
+      // An open table follows accepted data, so it never describes a state the chart no longer draws.
+      if (table && mask & (DIRTY_DATA | DIRTY_TABLE)) showTable(table.page);
+      if (!painted) {
+        // The hint goes out before the frame counts as painted, so a throwing sink still rolls the mount back.
+        if (__DEV__ && !hinted && !tokens!.values['--axylo-stylesheet']) {
+          hinted = true;
+          sink.report({ code: 'AX199', severity: 'hint', message: "Import 'axylo/style.css' or install the styles() feature." });
+        }
+        painted = true;
+        resolveReady();
+      }
+      if (queued.length) drain();
+    },
+    // A first frame that fails settles ready and removes the partial mount; later failures keep the last paint.
+    fail(error) {
+      if (painted) return false;
+      painted = true;
+      rejectReady(error);
+      try { chart.destroy(); } catch { /* the frame error is the one to report */ }
+      // The rejected ready carries the error, so the hub must not report it globally as well.
+      return true;
+    },
+  };
+  const showTable = (page: number): void => {
+    const first = driver.table(state, 0, TABLE_PAGE_SIZE);
+    const at = clampPage(page, first.total, TABLE_PAGE_SIZE);
+    const view = at === 0 ? first : driver.table(state, at, TABLE_PAGE_SIZE);
+    table = openTable(stage, `${driver.kind} data`, view, (p) => showTable(p), () => chart.closeTable(), table);
+  };
+  const invalidate = (mask: number): void => {
+    if (destroyed) return;
+    dirty |= mask;
+    if (!scheduled) { scheduled = true; services.schedule(job, !painted); }
+  };
+  const setSummary = (text: string): void => {
+    if (summary.textContent !== text) summary.textContent = text;
+  };
+  // Streams update the summary at most once a second, with a trailing update so the last frame is described.
+  const throttleSummary = (): void => {
+    if (summaryTimer) return;
+    const wait = Math.max(0, summaryAt + SUMMARY_INTERVAL - Date.now());
+    summaryTimer = setTimeout(() => { summaryTimer = 0; summaryAt = Date.now(); if (!destroyed) setSummary(driver.summary(state)); }, wait);
+  };
+  const patch = (delta: Delta): boolean => {
+    if (!driver.patchFast?.(state, delta, svg)) return false;
+    lookup = null;
+    // Only a table the reader opened pays for streaming, and a burst of patches coalesces into one refresh.
+    if (table) invalidate(DIRTY_TABLE);
+    throttleSummary();
+    return true;
+  };
+  // FIFO: a declined delta falls back to its own options; an accepted fallback pauses replay until it renders.
+  const drain = (): void => {
+    while (queued.length) {
+      const item = queued.shift()!;
+      if (!patch(item.delta) && adopt(item.next())) return;
+    }
+  };
+  const adopt = (next: Options): boolean => {
+    const prepared = driver.prepare(next, sink, state);
+    if (!prepared.ok) return false;
+    state = prepared.state;
+    options = next;
+    lookup = null;
+    invalidate(prepared.dirty | DIRTY_DATA);
+    return true;
+  };
+  const announce = (reading: KeyboardReading<Point> | null): void => { live.textContent = reading ? reading.text : ''; };
+  const moveFocus = (index: number): KeyboardReading<Point> | null => {
+    focusIndex = index;
+    const reading = driver.readPoint(state, index);
+    announce(reading);
+    emit('focus', reading);
+    invalidate(DIRTY_FOCUS);
+    return reading;
+  };
+  const onKey = (event: KeyboardEvent): void => {
+    const key = event.key as NavigationKey;
+    if (!KEYS.includes(key)) return;
+    event.preventDefault();
+    const result = driver.navigate(state, focusIndex, key);
+    let index: number, select: boolean | undefined, root = false;
+    if (typeof result === 'number') {
+      index = result;
+      // A bare number carries no selection, so activation comes from the key itself on a readable point.
+      select = key === 'Enter' || key === ' ';
+    } else {
+      index = result.focus;
+      select = result.select;
+      root = !!result.rootChanged;
+      if (root || result.dirtyMask) { lookup = null; invalidate((result.dirtyMask ?? 0) | (root ? DIRTY_DATA : 0)); }
+    }
+    // One reading serves the announcement, the focus event and the selection.
+    const reading = index !== focusIndex || root ? moveFocus(index) : select ? driver.readPoint(state, index) : null;
+    if (select && (reading || typeof result !== 'number')) emit('select', reading);
+  };
+
+  const chart: ShellChartBase<Options, Point> = {
+    ready,
+    // Full options supersede any delta still waiting for the pending render.
+    update(next) { if (!destroyed && adopt(next)) queued = []; },
+    resize(w, h) { fixedWidth = w; fixedHeight = h; invalidate(DIRTY_SIZE); },
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      services.cancel(job);
+      if (summaryTimer) clearTimeout(summaryTimer);
+      queued = [];
+      if (table) closeTable(table, svg, false);
+      table = null;
+      let failure: unknown = null;
+      for (let i = cleanups.length - 1; i >= 0; i--) try { cleanups[i]!(); } catch (error) { failure ??= error; }
+      cleanups.length = 0;
+      figure.remove();
+      listeners.clear();
+      if (!painted) { painted = true; rejectReady(new Error('axylo/shell: destroyed before ready')); }
+      if (failure) throw failure;
+    },
+    focus(index) { svg.focus(); if (index !== undefined) moveFocus(index); },
+    openTable(page = 0) {
+      if (destroyed) return;
+      showTable(page);
+    },
+    closeTable() { if (table) closeTable(table, svg, true); table = null; },
+    readout: () => (focusIndex < 0 ? null : driver.readPoint(state, focusIndex)),
+    diagnostics: () => log.slice(),
+    on(event, listener) {
+      let set = listeners.get(event);
+      if (!set) listeners.set(event, (set = new Set()));
+      set.add(listener);
+      return () => { set.delete(listener); };
+    },
+  };
+
+  const host: RuntimeHost<Options, Point, Delta> = {
+    chart,
+    sink,
+    element,
+    options: () => options,
+    lookup: () => (lookup ??= driver.createLookup ? driver.createLookup(state) : null),
+    submit(delta, next) {
+      if (destroyed) return;
+      if (!driver.patchFast) { adopt(next()); return; }
+      // Before the first paint, or behind a pending full render, the patch would target DOM about to be
+      // replaced, so it waits for that write; size, theme or focus repaints read the patched state and need not.
+      if (!painted || dirty & DIRTY_DATA || queued.length) { queued.push({ delta, next }); return; }
+      if (!patch(delta)) adopt(next());
+    },
+  };
+  lookups.set(host, host.lookup);
+
+  const handle = chart as ShellChartBase<Options, Point> & Record<string, unknown>;
+  try {
+    // Registration is inside the rollback so a throwing observer strands nothing registered before it.
+    svg.addEventListener('keydown', onKey);
+    // Click-to-focus, so a pointer user lands on the keyboard surface as well.
+    const onPointer = (): void => svg.focus();
+    svg.addEventListener('pointerdown', onPointer);
+    cleanups.push(() => { svg.removeEventListener('keydown', onKey); svg.removeEventListener('pointerdown', onPointer); });
+    // Invalidate before notifying, so a throwing listener cannot skip this chart's own resize.
+    cleanups.push(services.observeSize(element, () => { invalidate(DIRTY_SIZE); emit('resize', null); }));
+    cleanups.push(theme.subscribe(() => invalidate(DIRTY_THEME)));
+    cleanups.push(services.watchDetach(element, () => chart.destroy()));
+    for (const feature of features) {
+      const result = feature.setup(host);
+      if (typeof result === 'function') cleanups.push(result);
+      else if (result) {
+        if (result.cleanup) cleanups.push(result.cleanup);
+        Object.defineProperty(handle, feature.id, { value: result.capability, enumerable: true });
+      }
+    }
+  } catch (error) {
+    try { chart.destroy(); } catch { /* the setup error is the one to report */ }
+    throw error;
+  }
+  invalidate(DIRTY_ALL);
+  return handle;
+}
