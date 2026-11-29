@@ -1,9 +1,10 @@
 // axylo/charts/sunburst: the vNext sunburst driver on axylo/shell; shares the typed-array hierarchy engine.
-import type { AnyFeature, CapabilitiesOf, ChartDriver, FeatureIdCheck, MountOptions, ShellChart, ShellHost } from "../shell/contracts.js";
+import type { AnyFeature, CapabilitiesOf, FeatureIdCheck, MountOptions, ShellChart, ShellHost } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
+import type { TableDriver } from "../shell/runtime.js";
 import { subtreeEnd } from "../hierarchy/tree.js";
 import {
-  COMPOUND_THRESHOLD, DIRTY_PAINT, PALETTE, SEPARATOR, colorSlots, fillForSlot,
+  COMPOUND_THRESHOLD, PALETTE, SEPARATOR, colorSlots, fillForSlot,
   hierarchyLookup, hierarchyNavigate, hierarchyPoint, hierarchySummary, hierarchyTable,
   isEmptyView, prepareHierarchy, prepareSvg, renderEmpty,
   type HierarchyOptions, type HierarchyPoint, type HierarchyState,
@@ -14,11 +15,12 @@ export type SunburstOptions = HierarchyOptions;
 export type SunburstPoint = HierarchyPoint;
 export type SunburstState = HierarchyState<SunburstOptions>;
 
-export const sunburstDriver: ChartDriver<SunburstOptions, SunburstState, SunburstPoint> = {
+export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, SunburstPoint> = {
+  cssTheme: true,
   kind: "sunburst",
   prepare: prepareHierarchy,
   measureAndRender(state, env, svg, dirtyMask) {
-    if ((dirtyMask & DIRTY_PAINT) === 0 && state.pick !== null) return;
+    if ((dirtyMask & 3) === 0 && state.pick !== null) return;
     const m = state.model, root = state.rootIndex;
     const el = prepareSvg(svg, env.width, env.height);
     if (isEmptyView(m, root)) {

@@ -108,7 +108,7 @@ function text(s: BulletState, p: BulletPoint): string {
 }
 
 export function bulletRender(s: BulletState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
-  if (!(dirty & 7) && s.geometry) return;
+  if (!(dirty & 3) && s.geometry) return;
   clearSvg(svg);
   s.geometry = null;
   if (!(width > 0 && height > 0 && Number.isFinite(width + height)) || !s.items.length) return;
@@ -229,6 +229,7 @@ export function bulletLookup(s: BulletState): LookupIndex {
 }
 
 export const bulletDriver: TableDriver<BulletOptions, BulletState, BulletPoint> = {
+  cssTheme: true,
   kind: "bullet",
   prepare(options, sink) {
     const state = prepareBullet(options, sink);

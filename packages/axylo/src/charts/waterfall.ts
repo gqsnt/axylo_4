@@ -1,7 +1,6 @@
 import type {
   AnyFeature,
   CapabilitiesOf,
-  ChartDriver,
   FeatureIdCheck,
   MountOptions,
   ShellChart,
@@ -9,6 +8,7 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
+import type { TableDriver } from "../shell/runtime.js";
 import { navigateIndex, pageOf, report, svgChild, SERIES_PAINT } from "./basic-core.js";
 import { numberText, validDomains, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, project, type Domain } from "./cartesian-core.js";
@@ -57,7 +57,8 @@ const pointOf = (s: WaterfallState, index: number): WaterfallPoint => ({
   total: s.total[index]!,
 });
 
-export const waterfallDriver: ChartDriver<WaterfallOptions, WaterfallState, WaterfallPoint> = {
+export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, WaterfallPoint> = {
+  cssTheme: true,
   kind: "waterfall",
   prepare(options, sink) {
     if (!validDomains(options, sink)) return { ok: false };
@@ -140,7 +141,7 @@ export const waterfallDriver: ChartDriver<WaterfallOptions, WaterfallState, Wate
     };
   },
   measureAndRender(s, env, svg, dirty) {
-    if (!(dirty & 7) && s.plot) return;
+    if (!(dirty & 3) && s.plot) return;
     const n = s.labels.length;
     s.cx.fill(NaN);
     s.cy.fill(NaN);

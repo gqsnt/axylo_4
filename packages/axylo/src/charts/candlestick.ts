@@ -10,6 +10,7 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
+import type { TableDriver } from "../shell/runtime.js";
 import { navigateIndex, noHit, pageOf, report, svgChild } from "./basic-core.js";
 import {
   axes,
@@ -212,15 +213,16 @@ function pointOf(s: CandlestickState, rank: number): CandlestickPoint {
 }
 const r = (v: number): number => Math.round(v * 100) / 100;
 
-export const candlestickDriver: ChartDriver<
+export const candlestickDriver: TableDriver<
   CandlestickOptions,
   CandlestickState,
   CandlestickPoint
 > = {
+  cssTheme: true,
   kind: "candlestick",
   prepare,
   measureAndRender(s, env, svg, dirty) {
-    if (!(dirty & 7) && s.plot) return;
+    if (!(dirty & 3) && s.plot) return;
     const full = plotFor(svg, env);
     s.plot = full;
     if (!full) {

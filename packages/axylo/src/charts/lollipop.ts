@@ -1,7 +1,6 @@
 import type {
   AnyFeature,
   CapabilitiesOf,
-  ChartDriver,
   FeatureIdCheck,
   MountOptions,
   ShellChart,
@@ -9,6 +8,7 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
+import type { TableDriver } from "../shell/runtime.js";
 import { color, nameOf, navigateIndex, pageOf, report, svgChild } from "./basic-core.js";
 import { numberText, validDomains, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, project, xOrder, type Domain } from "./cartesian-core.js";
@@ -65,7 +65,8 @@ const pointOf = (s: LollipopState, index: number): LollipopPoint => {
   };
 };
 
-export const lollipopDriver: ChartDriver<LollipopOptions, LollipopState, LollipopPoint> = {
+export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, LollipopPoint> = {
+  cssTheme: true,
   kind: "lollipop",
   prepare(options, sink) {
     if (!validDomains(options, sink)) return { ok: false };
@@ -138,7 +139,7 @@ export const lollipopDriver: ChartDriver<LollipopOptions, LollipopState, Lollipo
     };
   },
   measureAndRender(s, env, svg, dirty) {
-    if (!(dirty & 7) && s.plot) return;
+    if (!(dirty & 3) && s.plot) return;
     s.cx.fill(NaN);
     s.cy.fill(NaN);
     s.bounds.fill(NaN);

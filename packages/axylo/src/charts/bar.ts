@@ -7,6 +7,7 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
+import type { TableDriver } from "../shell/runtime.js";
 import type { ChartDriver } from "../shell/contracts.js";
 import { svgChild, report, noHit } from "./basic-core.js";
 import { axes, plotFor, numberText, type CartesianOptions } from "./basic-cartesian.js";
@@ -41,7 +42,8 @@ interface BarState extends AlignedState {
   dense: boolean;
 }
 
-export const barDriver: ChartDriver<BarOptions, BarState, BarPoint> = {
+export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
+  cssTheme: true,
   kind: "bar",
   prepare(options, sink) {
     const { x, categories, series } = "data" in options ? options.data : options;
@@ -71,7 +73,7 @@ export const barDriver: ChartDriver<BarOptions, BarState, BarPoint> = {
     };
   },
   measureAndRender(s, env, svg, dirty) {
-    if (!(dirty & 7) && s.plot) return;
+    if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env));
     if (!plot) {
       report(s.sink, { code: "AX142", severity: "hint" }, "The plot is too small to draw.");

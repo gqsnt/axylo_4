@@ -8,6 +8,7 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
+import type { TableDriver } from "../shell/runtime.js";
 import type { ChartDriver, DiagnosticSink } from "../shell/contracts.js";
 import { color, nameOf, navigateIndex, noHit, pageOf, report, svgChild } from "./basic-core.js";
 import {
@@ -201,11 +202,12 @@ function disk(x: number, y: number, radius: number, arc: string): string {
 const opaquePaint = (paint: string): boolean =>
   /^#(?:[\da-f]{3}f?|[\da-f]{6}(?:ff)?)$/i.test(paint.trim());
 
-export const scatterDriver: ChartDriver<ScatterOptions, ScatterState, ScatterPoint> = {
+export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoint> = {
+  cssTheme: true,
   kind: "scatter",
   prepare,
   measureAndRender(s, env, svg, dirty) {
-    if (!(dirty & 7) && s.plot) return;
+    if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env));
     if (!plot) {
       report(s.sink, { code: "AX142", severity: "hint" }, "The plot is too small to draw.");

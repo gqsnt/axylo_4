@@ -130,6 +130,7 @@ function filter(dims: readonly ParallelDimension[], rows: number, brushes: Paral
 }
 
 export const parallelDriver: TableDriver<ParallelOptions, ParallelState, ParallelPoint> = {
+  cssTheme: true,
   kind: "parallel",
   prepare(options, sink, previous) {
     const dims = options.dimensions;
@@ -214,7 +215,7 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
   },
   measureAndRender(s, env, svg, dirty) {
     // A focus-only pass changes nothing the leaf draws; skipping it keeps keyboard walks off the 10,000-row path.
-    if (!(dirty & 7) && s.plot) return;
+    if (!(dirty & 3) && s.plot) return;
     clearSvg(svg);
     const plot = (s.plot = { left: 32, top: 28, width: env.width - 64, height: env.height - 52 });
     if (!(plot.width > 1 && plot.height > 1) || !Number.isFinite(env.width + env.height)) {

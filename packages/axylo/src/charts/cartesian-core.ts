@@ -274,7 +274,10 @@ const set = (el: Element, name: string, value: string): void => {
 };
 
 /** Writes x tick labels (and optional title) into the x axis group, reusing text nodes. Exported for the stream fast path. */
-export function renderXTicks(group: Element, spec: FrameSpec): void {
+export function renderXTicks(
+  group: Element,
+  spec: Pick<FrameSpec, "plot" | "x" | "xDomain">,
+): void {
   const { plot, x, xDomain } = spec;
   let n = 0;
   for (const t of x.ticks) {

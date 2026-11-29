@@ -232,7 +232,7 @@ export function chordRibbonPath(cx: number, cy: number, r: number, s0: number, s
 }
 
 export function chordRender(s: ChordState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
-  if (!(dirty & 7) && s.frame) return;
+  if (!(dirty & 3) && s.frame) return;
   clearSvg(svg);
   s.frame = null;
   if (!(width > 0 && height > 0 && Number.isFinite(width + height)) || !s.n) return;
@@ -349,6 +349,7 @@ export function chordLookup(s: ChordState): LookupIndex {
 }
 
 export const chordDriver: TableDriver<ChordOptions, ChordState, ChordPoint> = {
+  cssTheme: true,
   kind: "chord",
   prepare(options, sink) {
     const state = prepareChord(options, sink);

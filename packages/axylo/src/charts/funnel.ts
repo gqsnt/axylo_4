@@ -128,7 +128,7 @@ const text = (s: FunnelState, p: FunnelPoint): string =>
   `${p.name}: ${s.values.format(p.value)} (${pct(s, p.share)} of top${p.index ? `, ${pct(s, p.conversion)} from previous` : ""})`;
 
 export function funnelRender(s: FunnelState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
-  if (!(dirty & 7) && s.geometry) return;
+  if (!(dirty & 3) && s.geometry) return;
   clearSvg(svg);
   s.geometry = null;
   if (!(width > 0 && height > 0 && Number.isFinite(width + height)) || !s.stages.length) return;
@@ -203,6 +203,7 @@ export function funnelLookup(s: FunnelState): LookupIndex {
 }
 
 export const funnelDriver: TableDriver<FunnelOptions, FunnelState, FunnelPoint> = {
+  cssTheme: true,
   kind: "funnel",
   prepare(options, sink) {
     const state = prepareFunnel(options, sink);

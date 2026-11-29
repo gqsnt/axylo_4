@@ -1,13 +1,13 @@
 import type {
   AnyFeature,
   CapabilitiesOf,
-  ChartDriver,
   FeatureIdCheck,
   MountOptions,
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
+import type { TableDriver } from "../shell/runtime.js";
 import {
   polarRender,
   polarSummary,
@@ -24,7 +24,8 @@ import {
 export interface PieOptions extends PolarOptions {}
 export interface PieSlice extends DonutSlice {}
 
-export const pieDriver: ChartDriver<PieOptions, PolarState<PieOptions>, PieSlice> = {
+export const pieDriver: TableDriver<PieOptions, PolarState<PieOptions>, PieSlice> = {
+  cssTheme: true,
   kind: "pie",
   prepare(options, sink) {
     const state = preparePolar(options, sink, 0, "pie");

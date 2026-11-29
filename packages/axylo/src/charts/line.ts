@@ -26,6 +26,7 @@ import {
   scanExtent,
   xOrder,
   type Extent,
+  type FrameAxis,
   type FrameSpec,
   type Plot,
 } from "./cartesian-core.js";
@@ -65,6 +66,9 @@ export interface LineStreamDelta {
   readonly yMax: number;
 }
 
+// Zoom and streaming reuse the axes and domains. Only the SVG needs the encoded paths.
+type LineFrame = Omit<FrameSpec, "paths">;
+
 /** Mutable only through patchFast, which the shell calls on the adopted state. */
 export interface LineState {
   readonly options: LineOptions;
@@ -81,7 +85,7 @@ export interface LineState {
   readonly dataYMax: number;
   readonly gaps: number;
   plot: Plot | null;
-  spec: FrameSpec | null;
+  spec: LineFrame | null;
 }
 
 const isFinitePair = (d: readonly [number, number] | undefined): d is readonly [number, number] =>
@@ -123,10 +127,7 @@ function prepare(
     prev.n === n &&
     prev.ys.length === series.length &&
     series.every((s, i) => s.values === prev.ys[i]);
-  let order: Uint32Array | null,
-    ymin: number,
-    ymax: number,
-    gaps: number;
+  let order: Uint32Array | null, ymin: number, ymax: number, gaps: number;
   if (sameData) {
     if (failed) return { ok: false };
     order = prev.order;
@@ -272,40 +273,41 @@ function safeFormat(
   };
 }
 
-function frame(state: LineState, plot: Plot, locale: string): FrameSpec {
+function xAxis(state: LineState, plot: Plot, format: (v: number) => string): FrameAxis {
+  const axis = state.options.xAxis;
+  const [lo, hi] = state.xDomain;
+  const count = Math.max(2, Math.floor(plot.width / 80));
+  return {
+    ticks: safeTicks(axis?.ticks, lo, hi, count, state.sink),
+    format: safeFormat(axis?.format, format, state.sink, "xAxis.format"),
+    label: axis?.label,
+  };
+}
+
+function frame(state: LineState, plot: Plot, locale: string): LineFrame {
   const { options, sink, xDomain, yDomain } = state;
   const fmt = (v: number): string => formatNumber(v, locale);
-  const xCount = Math.max(2, Math.floor(plot.width / 80)),
-    yCount = Math.max(2, Math.floor(plot.height / 40));
+  const yCount = Math.max(2, Math.floor(plot.height / 40));
   return {
     plot,
     xDomain,
     yDomain,
-    x: {
-      ticks: safeTicks(options.xAxis?.ticks, xDomain[0], xDomain[1], xCount, sink),
-      format: safeFormat(options.xAxis?.format, fmt, sink, "xAxis.format"),
-      label: options.xAxis?.label,
-    },
+    x: xAxis(state, plot, fmt),
     y: {
       ticks: linearTicks(yDomain[0], yDomain[1], yCount),
       format: safeFormat(options.yAxis?.format, fmt, sink, "yAxis.format"),
       label: options.yAxis?.label,
     },
-    paths: state.ys.map((y) =>
-      encodeLinePath(
-        state.x,
-        y,
-        state.order,
-        state.n,
-        xDomain[0],
-        xDomain[1],
-        yDomain[0],
-        yDomain[1],
-        plot,
-      ),
-    ),
     colors: state.colors,
   };
+}
+
+function linePaths(state: LineState, plot: Plot): string[] {
+  const [x0, x1] = state.xDomain,
+    [y0, y1] = state.yDomain;
+  return state.ys.map((y) =>
+    encodeLinePath(state.x, y, state.order, state.n, x0, x1, y0, y1, plot),
+  );
 }
 
 const at = (state: LineState, k: number): number => (state.order ? state.order[k]! : k);
@@ -361,11 +363,12 @@ export function acceptedData(svg: Element | null): LineOptions["data"] | null {
 }
 
 export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStreamDelta> = {
+  cssTheme: true,
   kind: "line",
   prepare,
   measureAndRender(state, env, svg, dirty) {
     accepted.set(svg, state);
-    if (!(dirty & 7) && state.plot) return;
+    if (!(dirty & 3) && state.plot) return;
     const w = env.width,
       h = env.height;
     const plot: Plot = { left: 48, top: 12, width: w - 60, height: h - 40 };
@@ -396,23 +399,13 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       prevSpec.colors.length === state.colors.length &&
       prevSpec.colors.every((c, i) => c === state.colors[i])
     ) {
-      const [x0, x1] = state.xDomain,
-        [y0, y1] = state.yDomain;
-      const paths = state.ys.map((y) =>
-        encodeLinePath(state.x, y, state.order, state.n, x0, x1, y0, y1, prevPlot),
-      );
+      const paths = linePaths(state, prevPlot);
       for (let s = 0; s < paths.length; s++) sg.children[s]!.setAttribute("d", paths[s]!);
-      const xCount = Math.max(2, Math.floor(prevPlot.width / 80));
       const fmt = (v: number): string => formatNumber(v, env.locale);
-      const nextSpec: FrameSpec = {
+      const nextSpec: LineFrame = {
         ...prevSpec,
         xDomain: state.xDomain,
-        paths,
-        x: {
-          ticks: safeTicks(state.options.xAxis?.ticks, x0, x1, xCount, state.sink),
-          format: safeFormat(state.options.xAxis?.format, fmt, state.sink, "xAxis.format"),
-          label: state.options.xAxis?.label,
-        },
+        x: xAxis(state, prevPlot, fmt),
       };
       state.spec = nextSpec;
       renderXTicks(xg, nextSpec);
@@ -420,8 +413,10 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     }
     svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
     state.plot = plot;
-    state.spec = frame(state, plot, env.locale);
-    renderCartesianFrame(svg, state.spec);
+    const spec = frame(state, plot, env.locale);
+    const paths = linePaths(state, plot);
+    state.spec = spec;
+    renderCartesianFrame(svg, { ...spec, paths });
   },
   summary(state) {
     const { n, xDomain, yDomain } = state;

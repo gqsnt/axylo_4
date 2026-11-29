@@ -10,6 +10,7 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
+import type { TableDriver } from "../shell/runtime.js";
 import { clearSvg, navigateIndex, noHit, pageOf, report, svgChild, SERIES_PAINT, type BasicOptions } from "./basic-core.js";
 import { numberText, plotFor } from "./basic-cartesian.js";
 import type { Plot } from "./cartesian-core.js";
@@ -201,11 +202,12 @@ const pointOf = (s: CalendarState, index: number): CalendarPoint => {
 };
 const valueText = (v: number | null): string => (v === null ? "No data" : numberText(v));
 
-export const calendarDriver: ChartDriver<CalendarOptions, CalendarState, CalendarPoint> = {
+export const calendarDriver: TableDriver<CalendarOptions, CalendarState, CalendarPoint> = {
+  cssTheme: true,
   kind: "calendar",
   prepare,
   measureAndRender(s, env, svg, dirty) {
-    if (!(dirty & 7) && s.plot) return;
+    if (!(dirty & 3) && s.plot) return;
     const outer = plotFor(svg, env);
     if (!outer) {
       s.plot = null;

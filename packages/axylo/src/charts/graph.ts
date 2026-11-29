@@ -339,7 +339,7 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
 }
 
 function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMask: number): void {
-  if ((dirtyMask & 7) === 0 && s.sx !== null) return;
+  if ((dirtyMask & 3) === 0 && s.sx !== null) return;
   const n = s.ids.length, w = env.width - 2 * PAD, h = env.height - 2 * PAD;
   svg.setAttribute("width", String(env.width));
   svg.setAttribute("height", String(env.height));
@@ -515,6 +515,7 @@ function graphSummary(s: GraphState): string {
 }
 
 export const graphDriver: TableDriver<GraphOptions, GraphState, GraphPoint> = {
+  cssTheme: true,
   kind: "graph",
   prepare(options, sink) {
     const state = prepareGraph(options, sink);

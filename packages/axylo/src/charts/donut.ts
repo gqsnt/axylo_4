@@ -15,7 +15,8 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
-import type { ChartDriver, DiagnosticSink } from "../shell/contracts.js";
+import type { TableDriver } from "../shell/runtime.js";
+import type { DiagnosticSink } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
 import {
   clearSvg,
@@ -248,7 +249,7 @@ export function polarRender(
   svg: SVGSVGElement,
   dirty: number,
 ): void {
-  if (!(dirty & 7) && s.geometry) return;
+  if (!(dirty & 3) && s.geometry) return;
   clearSvg(svg);
   s.geometry = null;
   if (!(width > 0 && height > 0 && Number.isFinite(width + height))) return;
@@ -361,7 +362,8 @@ export function polarLookup(s: PolarState<PolarOptions>): LookupIndex {
   };
 }
 
-export const donutDriver: ChartDriver<DonutOptions, PolarState<DonutOptions>, DonutSlice> = {
+export const donutDriver: TableDriver<DonutOptions, PolarState<DonutOptions>, DonutSlice> = {
+  cssTheme: true,
   kind: "donut",
   prepare(options, sink) {
     const state = preparePolar(options, sink, options.innerRadiusRatio ?? 0.58, "donut");

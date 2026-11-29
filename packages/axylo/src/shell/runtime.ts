@@ -2,7 +2,7 @@
 // Nothing here runs at import time; every DOM touch goes through the element's own document and realm.
 import type {
   AnyFeature, ChartDriver, Diagnostic, DiagnosticSink, KeyboardReading, LookupIndex, MountOptions,
-  NavigationKey, ShellChartBase, ShellEvent, ShellHost, TablePage,
+  NavigationKey, ShellChartBase, ShellEvent, ShellHost, TablePage, ThemeTokens,
 } from './contracts.js';
 import { servicesFor, type FrameJob } from './services.js';
 import { createSkeleton } from './dom.js';
@@ -36,6 +36,8 @@ export type NumberText = (v: number) => string;
 export const rawNumber: NumberText = (v) => (Number.isFinite(v) ? String(v) : '');
 /** Structural driver whose table accepts the optional CSV formatter; custom drivers ignore the extra argument. */
 export type TableDriver<O, S, P, D = never> = Omit<ChartDriver<O, S, P, D>, 'table'> & {
+  /** The driver paints with CSS custom properties and does not read theme tokens. */
+  readonly cssTheme?: true;
   table(state: S, page: number, pageSize: number, format?: NumberText): TablePage;
 };
 
@@ -66,6 +68,7 @@ export const svgOf = (chart: object): SVGSVGElement | null => internalsOf(chart)
 export const readPointOf = (chart: object, index: number): KeyboardReading<unknown> | null => internalsOf(chart)?.readPoint(index) ?? null;
 
 let hinted = false;
+let emptyTheme: ThemeTokens | undefined;
 
 export function mountChart<Options, State, Point, Delta>(
   element: HTMLElement,
@@ -96,9 +99,11 @@ export function mountChart<Options, State, Point, Delta>(
   const doc = element.ownerDocument;
   const connectedAtMount = element.isConnected;
   const services = servicesFor(doc);
-  // A supplied root goes through the same shared cache and invalidation as the default one.
-  const theme = services.theme(mountOptions.theme ?? doc.documentElement);
-  let tokens: ReturnType<typeof theme.read> | null = null;
+  const suppliedTheme = mountOptions.theme;
+  const cssOnly = (driver as TableDriver<Options, State, Point, Delta>).cssTheme && !suppliedTheme;
+  const theme = cssOnly ? null : services.theme(suppliedTheme ?? doc.documentElement);
+  let tokens: ThemeTokens;
+  let hasStylesheet = false;
   let state = first.state;
   let options = mountOptions.options;
   let dirty = DIRTY_ALL;
@@ -137,8 +142,14 @@ export function mountChart<Options, State, Point, Delta>(
       if (painted && dirty === DIRTY_TABLE) return;
       width = fixedWidth ?? element.clientWidth;
       height = fixedHeight ?? element.clientHeight;
-      // One snapshot per read phase: writes and the dev hint reuse it, so no style read follows a DOM write.
-      tokens = theme.read();
+      // Initialize on demand so a bare import has no work to retain.
+      tokens = theme ? theme.read() : (emptyTheme ??= Object.freeze({ values: Object.freeze({}), forcedColors: false }));
+      // Keep the dev probe in the read phase even when the driver needs no snapshot.
+      if (__DEV__ && !painted && !hinted) {
+        hasStylesheet = theme
+          ? !!tokens.values['--axylo-stylesheet']
+          : !!doc.defaultView?.getComputedStyle(doc.documentElement)?.getPropertyValue('--axylo-stylesheet').trim();
+      }
     },
     write() {
       if (destroyed || !dirty) return;
@@ -149,7 +160,7 @@ export function mountChart<Options, State, Point, Delta>(
       if (!painted || mask !== DIRTY_TABLE) {
         // Hit-testing depends on layout as well as state, so any geometry-bearing render stales the index.
         if (mask & ~DIRTY_FOCUS) lookup = null;
-        driver.measureAndRender(state, { width, height, theme: tokens!, locale: doc.documentElement.lang || 'en' }, svg, mask);
+        driver.measureAndRender(state, { width, height, theme: tokens, locale: doc.documentElement.lang || 'en' }, svg, mask);
         if (destroyed) return;
         // The populated figure enters the live tree in one insertion, before any summary or table write.
         if (!painted) {
@@ -168,7 +179,7 @@ export function mountChart<Options, State, Point, Delta>(
       if (table && mask & (DIRTY_DATA | DIRTY_TABLE)) showTable(table.page);
       if (!painted) {
         // The hint goes out before the frame counts as painted, so a throwing sink still rolls the mount back.
-        if (__DEV__ && !hinted && !tokens!.values['--axylo-stylesheet']) {
+        if (__DEV__ && !hinted && !hasStylesheet) {
           hinted = true;
           sink.report({ code: 'AX199', severity: 'hint', message: "Import 'axylo/style.css' or install the styles() feature." });
         }
@@ -241,8 +252,10 @@ export function mountChart<Options, State, Point, Delta>(
     invalidate(DIRTY_FOCUS);
     return reading;
   };
-  const onKey = (event: KeyboardEvent): void => {
-    const key = event.key as NavigationKey;
+  function handleEvent(event: Event): void {
+    const key = (event as KeyboardEvent).key as NavigationKey;
+    // DOM adapters can supply a typeless event with an empty key for pointer input.
+    if (event.type === 'pointerdown' || (!event.type && !key)) { svg.focus(); return; }
     if (!KEYS.includes(key)) return;
     event.preventDefault();
     const result = driver.navigate(state, focusIndex, key);
@@ -265,7 +278,9 @@ export function mountChart<Options, State, Point, Delta>(
     // One reading serves the announcement, the focus event and the selection.
     const reading = index !== focusIndex || root ? moveFocus(index) : select ? driver.readPoint(state, index) : null;
     if (select && (reading || typeof result !== 'number')) emit('select', reading);
-  };
+  }
+  // Some DOM adapters invoke listeners directly. Both registrations can still share one callable object.
+  handleEvent.handleEvent = handleEvent;
 
   const chart: ShellChartBase<Options, Point> = {
     ready,
@@ -345,11 +360,9 @@ export function mountChart<Options, State, Point, Delta>(
   const handle = chart as ShellChartBase<Options, Point> & Record<string, unknown>;
   try {
     // Registration is inside the rollback so a throwing observer strands nothing registered before it.
-    svg.addEventListener('keydown', onKey);
-    // Click-to-focus, so a pointer user lands on the keyboard surface as well.
-    const onPointer = (): void => svg.focus();
-    svg.addEventListener('pointerdown', onPointer);
-    cleanups.push(() => { svg.removeEventListener('keydown', onKey); svg.removeEventListener('pointerdown', onPointer); });
+    cleanups.push(() => { svg.removeEventListener('keydown', handleEvent); svg.removeEventListener('pointerdown', handleEvent); });
+    svg.addEventListener('keydown', handleEvent);
+    svg.addEventListener('pointerdown', handleEvent);
     // Invalidate before notifying, so a throwing listener cannot skip this chart's own resize.
     // Skip the browser's spec-mandated initial ResizeObserver fire when the painted box did not change.
     cleanups.push(services.observeSize(element, (rect) => {
@@ -357,7 +370,7 @@ export function mountChart<Options, State, Point, Delta>(
       invalidate(DIRTY_SIZE);
       emit('resize', null);
     }));
-    cleanups.push(theme.subscribe(() => invalidate(DIRTY_THEME)));
+    if (theme) cleanups.push(theme.subscribe(() => invalidate(DIRTY_THEME)));
     cleanups.push(services.watchDetach(element, figure, () => chart.destroy()));
     for (const feature of features) {
       const result = feature.setup(host);

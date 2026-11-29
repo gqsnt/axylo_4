@@ -136,7 +136,7 @@ function text(s: GaugeState, p: GaugePoint): string {
 }
 
 export function gaugeRender(s: GaugeState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
-  if (!(dirty & 7) && s.geometry) return;
+  if (!(dirty & 3) && s.geometry) return;
   clearSvg(svg);
   s.geometry = null;
   if (!(width > 0 && height > 0 && Number.isFinite(width + height))) return;
@@ -238,6 +238,7 @@ export function gaugeLookup(s: GaugeState): LookupIndex {
 }
 
 export const gaugeDriver: TableDriver<GaugeOptions, GaugeState, GaugePoint> = {
+  cssTheme: true,
   kind: "gauge",
   prepare(options, sink) {
     const state = prepareGauge(options, sink);

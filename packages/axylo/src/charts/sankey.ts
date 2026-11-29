@@ -291,7 +291,7 @@ export function ribbonPath(xs: number, ys: number, xt: number, yt: number, t: nu
 const BG = "var(--axylo-background, var(--axylo-default-background, #fff))";
 
 export function sankeyRender(s: SankeyState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
-  if (!(dirty & 7) && s.nodeBox) return;
+  if (!(dirty & 3) && s.nodeBox) return;
   clearSvg(svg);
   s.nodeBox = s.ribbon = null;
   if (!(width > 0 && height > 0 && Number.isFinite(width + height)) || !s.labels.length) return;
@@ -425,6 +425,7 @@ export function sankeyLookup(s: SankeyState): LookupIndex {
 }
 
 export const sankeyDriver: TableDriver<SankeyOptions, SankeyState, SankeyPoint> = {
+  cssTheme: true,
   kind: "sankey",
   prepare(options, sink) {
     const state = prepareSankey(options, sink);

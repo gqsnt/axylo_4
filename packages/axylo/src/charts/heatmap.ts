@@ -10,6 +10,7 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
+import type { TableDriver } from "../shell/runtime.js";
 import { clearSvg, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
 import { numberText, plotFor } from "./basic-cartesian.js";
 import type { Plot } from "./cartesian-core.js";
@@ -199,11 +200,12 @@ const cellOf = (s: HeatmapState, index: number): HeatmapCell => {
 const valueText = (v: number | null): string =>
   v === null ? "No data" : Number.isFinite(v) ? numberText(v) : "Invalid value";
 
-export const heatmapDriver: ChartDriver<HeatmapOptions, HeatmapState, HeatmapCell> = {
+export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCell> = {
+  cssTheme: true,
   kind: "heatmap",
   prepare,
   measureAndRender(s, env, svg, dirty) {
-    if (!(dirty & 7) && s.plot) return;
+    if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env));
     if (!plot) {
       report(s.sink, { code: "AX142", severity: "hint" }, "The plot is too small to draw.");

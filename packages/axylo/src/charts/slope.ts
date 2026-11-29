@@ -1,7 +1,6 @@
 import type {
   AnyFeature,
   CapabilitiesOf,
-  ChartDriver,
   FeatureIdCheck,
   MountOptions,
   ShellChart,
@@ -9,6 +8,7 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
+import type { TableDriver } from "../shell/runtime.js";
 import { color, nameOf, navigateIndex, pageOf, report, svgChild } from "./basic-core.js";
 import { numberText, validDomains, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, project, type Domain } from "./cartesian-core.js";
@@ -55,7 +55,8 @@ const pointOf = (s: SlopeState, index: number): SlopePoint => {
   };
 };
 
-export const slopeDriver: ChartDriver<SlopeOptions, SlopeState, SlopePoint> = {
+export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
+  cssTheme: true,
   kind: "slope",
   prepare(options, sink) {
     if (!validDomains(options, sink)) return { ok: false };
@@ -107,7 +108,7 @@ export const slopeDriver: ChartDriver<SlopeOptions, SlopeState, SlopePoint> = {
     };
   },
   measureAndRender(s, env, svg, dirty) {
-    if (!(dirty & 7) && s.plot) return;
+    if (!(dirty & 3) && s.plot) return;
     s.cx.fill(NaN);
     s.cy.fill(NaN);
     const { columns, series } = s.data;

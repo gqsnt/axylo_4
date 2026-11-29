@@ -153,7 +153,7 @@ const text = (s: PolarBarState, p: PolarBarPoint): string =>
   `${s.series.length > 1 ? `${p.seriesName}, ` : ""}${p.categoryName}: ${p.value === null ? "No data" : s.values.format(p.value)}`;
 
 export function polarBarRender(s: PolarBarState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
-  if (!(dirty & 7) && s.geometry) return;
+  if (!(dirty & 3) && s.geometry) return;
   clearSvg(svg);
   s.geometry = null;
   if (!(width > 0 && height > 0 && Number.isFinite(width + height))) return;
@@ -239,6 +239,7 @@ export function polarBarLookup(s: PolarBarState): LookupIndex {
 }
 
 export const polarBarDriver: TableDriver<PolarBarOptions, PolarBarState, PolarBarPoint> = {
+  cssTheme: true,
   kind: "polarBar",
   prepare(options, sink) {
     const state = preparePolarBar(options, sink);

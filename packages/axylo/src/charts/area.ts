@@ -7,6 +7,7 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
+import type { TableDriver } from "../shell/runtime.js";
 import type { ChartDriver } from "../shell/contracts.js";
 import { svgChild, report, noHit } from "./basic-core.js";
 import { axes, plotFor, numberText, type CartesianOptions } from "./basic-cartesian.js";
@@ -32,7 +33,8 @@ interface AreaState extends AlignedState {
   readonly options: AreaOptions;
 }
 
-export const areaDriver: ChartDriver<AreaOptions, AreaState, AreaPoint> = {
+export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
+  cssTheme: true,
   kind: "area",
   prepare(options, sink) {
     const { data, baseline } = options;
@@ -48,7 +50,7 @@ export const areaDriver: ChartDriver<AreaOptions, AreaState, AreaPoint> = {
     return state ? { ok: true, dirty: 31, state: { ...state, options } } : { ok: false };
   },
   measureAndRender(state, env, svg, dirty) {
-    if (!(dirty & 7) && state.plot) return;
+    if (!(dirty & 3) && state.plot) return;
     const plot = (state.plot = plotFor(svg, env));
     if (!plot) {
       report(state.sink, { code: "AX142", severity: "hint" }, "The plot is too small to draw.");

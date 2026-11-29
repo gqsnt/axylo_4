@@ -7,7 +7,7 @@ import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { childAt, childCount, ratio } from "../hierarchy/tree.js";
 import {
-  DIRTY_PAINT, SEPARATOR, colorSlots, fillForSlot, hierarchyPoint, hierarchySummary, isEmptyView,
+  SEPARATOR, colorSlots, fillForSlot, hierarchyPoint, hierarchySummary, isEmptyView,
   prepareHierarchy, prepareSvg, renderEmpty, type HierarchyOptions, type HierarchyPoint, type HierarchyState,
 } from "./hierarchy-core.js";
 import { pageOf, report } from "./basic-core.js";
@@ -74,7 +74,7 @@ function breadthOf(m: TreeState["model"]): { pos: Float64Array; leaves: number }
 }
 
 function renderTree(state: TreeState, env: { readonly width: number; readonly height: number }, svg: SVGSVGElement, dirtyMask: number): void {
-  if ((dirtyMask & DIRTY_PAINT) === 0 && state.geometry !== null) return;
+  if ((dirtyMask & 3) === 0 && state.geometry !== null) return;
   const m = state.model, n = m.count, layout = layoutOf(state.options), orient = orientationOf(state.options);
   const el = prepareSvg(svg, env.width, env.height);
   const a = new Float64Array(n).fill(NaN), b = new Float64Array(n).fill(NaN), c = new Float64Array(n), d = new Float64Array(n);
@@ -264,6 +264,7 @@ function treeLookup(state: TreeState): LookupIndex {
 }
 
 export const treeDriver: TableDriver<TreeOptions, TreeState, TreePoint> = {
+  cssTheme: true,
   kind: "tree",
   prepare: prepareTree,
   measureAndRender: renderTree,

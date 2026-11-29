@@ -131,7 +131,7 @@ const pointText = (s: RadarState, p: RadarPoint): string =>
   `${p.seriesName}, ${p.axisName}: ${p.value === null ? "No data" : s.values.format(p.value)}`;
 
 export function radarRender(s: RadarState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
-  if (!(dirty & 7) && s.geometry) return;
+  if (!(dirty & 3) && s.geometry) return;
   clearSvg(svg);
   s.geometry = null;
   if (!(width > 0 && height > 0 && Number.isFinite(width + height))) return;
@@ -279,6 +279,7 @@ export function radarLookup(s: RadarState): LookupIndex {
 }
 
 export const radarDriver: TableDriver<RadarOptions, RadarState, RadarPoint> = {
+  cssTheme: true,
   kind: "radar",
   prepare(options, sink) {
     const state = prepareRadar(options, sink);
