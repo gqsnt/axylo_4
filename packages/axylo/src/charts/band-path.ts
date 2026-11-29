@@ -35,6 +35,87 @@ export function encodeBandPath(
   // 6*ceil(width*dpr+2). Non-finite or unsorted x can defeat the bound, hence growth on demand.
   const bound = 6 * Math.ceil(plot.width * pixelRatio + 2);
   let kept = dense ? new Uint32Array(Math.min(bound, span)) : null;
+  // Fast path: sorted dense unstacked/zero-baseline band with finite positive linear x projection.
+  const xSpan = xDomain[1] - xDomain[0];
+  if (kept && !order && !low && !sign && xSpan > 0 && Number.isFinite(xSpan) && plot.width > 0) {
+    const x0 = xDomain[0],
+      kx = plot.width / xSpan,
+      dprKx = kx * pixelRatio;
+    let used = 0,
+      col = NaN,
+      colMinX = Infinity,
+      nextX = -Infinity,
+      fI = -1,
+      mnI = -1,
+      mxI = -1,
+      lI = -1,
+      mnV = Infinity,
+      mxV = -Infinity;
+    const grow = (need: number): void => {
+      if (used + need <= kept!.length) return;
+      const grown = new Uint32Array(Math.min(span, Math.max(used + need, kept!.length * 2)));
+      grown.set(kept!.subarray(0, used));
+      kept = grown;
+    };
+    const flushFast = (): void => {
+      if (fI < 0) return;
+      const b = mnI < mxI ? mnI : mxI,
+        c = mnI < mxI ? mxI : mnI;
+      grow(4);
+      kept![used++] = fI;
+      if (b > fI) kept![used++] = b;
+      if (c > b) kept![used++] = c;
+      if (lI > c) kept![used++] = lI;
+      fI = -1;
+    };
+    const closeFast = (): void => {
+      flushFast();
+      if (!used) return;
+      for (let j = 0; j < used; j++) {
+        const i = kept![j]!;
+        d += (j ? "L" : "M") + coord(i, high[i]!);
+      }
+      const zeroY = py(0);
+      for (let j = used - 1; j >= 0; j--) d += `L${px(kept![j]!)},${zeroY}`;
+      d += "Z";
+      used = 0;
+    };
+    for (let k = start; k < end; k++) {
+      const value = high[k]!;
+      if (value !== value || value === Infinity || value === -Infinity) {
+        closeFast();
+        col = NaN;
+        colMinX = Infinity;
+        nextX = -Infinity;
+        continue;
+      }
+      const xv = x[k]!;
+      if (!(xv >= colMinX && xv < nextX)) {
+        const c = Math.floor(px(k) * pixelRatio);
+        if (c !== col) {
+          flushFast();
+          col = c;
+          colMinX = xv;
+          const limit = x0 + (c + 0.999999 - plot.left * pixelRatio) / dprKx;
+          nextX = project(limit, xDomain, plot.left, plot.width) * pixelRatio < c + 1 ? limit : -Infinity;
+          fI = mnI = mxI = lI = k;
+          mnV = mxV = value;
+          continue;
+        }
+      }
+      if (value < mnV) {
+        mnV = value;
+        mnI = k;
+      }
+      if (value > mxV) {
+        mxV = value;
+        mxI = k;
+      }
+      lI = k;
+    }
+    closeFast();
+    return d;
+  }
   const extrema = dense ? new Uint32Array(6) : null;
   let column = NaN,
     used = 0,

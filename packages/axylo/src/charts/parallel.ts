@@ -419,29 +419,69 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       // deterministic even-stride sample of at most maxLines rows.
       let band = "",
         median = "";
-      const left = new Float64Array(active.length),
-        right = new Float64Array(active.length);
+      const left = new Float64Array(active.length);
+      let right: Float64Array | null = null;
+      const axisMin = new Float64Array(m),
+        axisMax = new Float64Array(m),
+        axisMed = new Float64Array(m),
+        allFinite = new Uint8Array(m);
+      for (let p = 0; p < m; p++) {
+        const col = values[p]!;
+        let lo = Infinity,
+          hi = -Infinity,
+          ok = 1;
+        for (let i = 0; i < active.length; i++) {
+          const v = col[active[i]!]!;
+          if (v !== v || v === Infinity || v === -Infinity) {
+            ok = 0;
+            break;
+          }
+          left[i] = v;
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+        if (ok && active.length) {
+          allFinite[p] = 1;
+          axisMin[p] = lo;
+          axisMax[p] = hi;
+          axisMed[p] = medianOf(left, active.length);
+        }
+      }
       for (let p = 0; p + 1 < m; p++) {
-        const a = values[p]!,
-          b = values[p + 1]!;
-        let n = 0,
-          minL = Infinity,
+        let minL = Infinity,
           maxL = -Infinity,
           minR = Infinity,
-          maxR = -Infinity;
-        for (let i = 0; i < active.length; i++) {
-          const r = active[i]!,
-            u = a[r]!,
-            v = b[r]!;
-          if (!Number.isFinite(u) || !Number.isFinite(v)) continue;
-          left[n] = u;
-          right[n++] = v;
-          minL = Math.min(minL, u);
-          maxL = Math.max(maxL, u);
-          minR = Math.min(minR, v);
-          maxR = Math.max(maxR, v);
+          maxR = -Infinity,
+          medL = 0,
+          medR = 0;
+        if (allFinite[p] && allFinite[p + 1]) {
+          minL = axisMin[p]!;
+          maxL = axisMax[p]!;
+          medL = axisMed[p]!;
+          minR = axisMin[p + 1]!;
+          maxR = axisMax[p + 1]!;
+          medR = axisMed[p + 1]!;
+        } else {
+          const a = values[p]!,
+            b = values[p + 1]!;
+          right ??= new Float64Array(active.length);
+          let n = 0;
+          for (let i = 0; i < active.length; i++) {
+            const r = active[i]!,
+              u = a[r]!,
+              v = b[r]!;
+            if (!Number.isFinite(u) || !Number.isFinite(v)) continue;
+            left[n] = u;
+            right[n++] = v;
+            if (u < minL) minL = u;
+            if (u > maxL) maxL = u;
+            if (v < minR) minR = v;
+            if (v > maxR) maxR = v;
+          }
+          if (!n) continue;
+          medL = medianOf(left, n);
+          medR = medianOf(right, n);
         }
-        if (!n) continue;
         const x0 = screenX[p]!,
           x1 = screenX[p + 1]!,
           dl = order[p]!,
@@ -452,7 +492,7 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
         const ra = axisY(s, plot, dr, minR),
           rb = axisY(s, plot, dr, maxR);
         band += `M${x0},${Math.max(la, lb)}L${x1},${Math.max(ra, rb)}L${x1},${Math.min(ra, rb)}L${x0},${Math.min(la, lb)}Z`;
-        median += `M${x0},${axisY(s, plot, dl, medianOf(left, n))}L${x1},${axisY(s, plot, dr, medianOf(right, n))}`;
+        median += `M${x0},${axisY(s, plot, dl, medL)}L${x1},${axisY(s, plot, dr, medR)}`;
       }
       svgChild(g, "path", {
         class: "axylo-band axylo-area",
