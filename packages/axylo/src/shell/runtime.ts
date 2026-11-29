@@ -96,7 +96,7 @@ export function mountChart<Options, State, Point, Delta>(
   let options = mountOptions.options;
   let dirty = DIRTY_ALL;
   let focusIndex = -1;
-  let width = 0, height = 0, fixedWidth: number | undefined, fixedHeight: number | undefined;
+  let width = 0, height = 0, lastWidth = -1, lastHeight = -1, fixedWidth: number | undefined, fixedHeight: number | undefined;
   let destroyed = false, painted = false, scheduled = false;
   const ended = new Set<() => void>();
   let lookup: LookupIndex | null = null;
@@ -141,6 +141,8 @@ export function mountChart<Options, State, Point, Delta>(
         // Hit-testing depends on layout as well as state, so any geometry-bearing render stales the index.
         if (mask & ~DIRTY_FOCUS) lookup = null;
         driver.measureAndRender(state, { width, height, theme: tokens!, locale: doc.documentElement.lang || 'en' }, svg, mask);
+        lastWidth = width;
+        lastHeight = height;
       }
       if (mask & DIRTY_DATA) {
         const nextLabel = figureLabel(options);
@@ -327,7 +329,12 @@ export function mountChart<Options, State, Point, Delta>(
     svg.addEventListener('pointerdown', onPointer);
     cleanups.push(() => { svg.removeEventListener('keydown', onKey); svg.removeEventListener('pointerdown', onPointer); });
     // Invalidate before notifying, so a throwing listener cannot skip this chart's own resize.
-    cleanups.push(services.observeSize(element, () => { invalidate(DIRTY_SIZE); emit('resize', null); }));
+    // Skip the browser's spec-mandated initial ResizeObserver fire when the painted box did not change.
+    cleanups.push(services.observeSize(element, (rect) => {
+      if (rect && painted && fixedWidth === undefined && fixedHeight === undefined && element.clientWidth === lastWidth && element.clientHeight === lastHeight) return;
+      invalidate(DIRTY_SIZE);
+      emit('resize', null);
+    }));
     cleanups.push(theme.subscribe(() => invalidate(DIRTY_THEME)));
     cleanups.push(services.watchDetach(element, () => chart.destroy()));
     for (const feature of features) {

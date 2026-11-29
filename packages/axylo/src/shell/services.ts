@@ -28,7 +28,7 @@ export interface SharedTheme extends ThemeRoot {
 }
 
 export interface DocumentServices {
-  observeSize(target: Element, listener: () => void): () => void;
+  observeSize(target: Element, listener: (rect?: DOMRectReadOnly) => void): () => void;
   /** The shared theme for an element, or a shared cache and invalidation fan-out over a supplied root. */
   theme(root: Element | ThemeRoot): SharedTheme;
   /** Calls `listener` once when a target that has been connected leaves the document. */
@@ -50,7 +50,7 @@ export function servicesFor(doc: Document): DocumentServices {
 
 function create(doc: Document): DocumentServices {
   const view = doc.defaultView;
-  const sizeTargets = new Map<Element, Set<() => void>>();
+  const sizeTargets = new Map<Element, Set<(rect?: DOMRectReadOnly) => void>>();
   let resizeObserver: ResizeObserver | null = null;
   const themes = new Map<Element | ThemeRoot, SharedTheme & { count(): number }>();
   let themeSubscribers = 0;
@@ -117,7 +117,7 @@ function create(doc: Document): DocumentServices {
       if (!set) {
         // Record the target only once observe() succeeded, and drop an observer nobody else holds.
         const observer = (resizeObserver ??= new Observer((entries) => {
-          for (const entry of entries) for (const l of [...(sizeTargets.get(entry.target) ?? [])]) try { l(); } catch (error) { report(error); }
+          for (const entry of entries) for (const l of [...(sizeTargets.get(entry.target) ?? [])]) try { l(entry.contentRect); } catch (error) { report(error); }
         }));
         try { observer.observe(target); } catch (error) {
           if (!sizeTargets.size) { resizeObserver = null; observer.disconnect(); }

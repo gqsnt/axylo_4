@@ -115,9 +115,15 @@ export function linearTicks(min: number, max: number, count: number): number[] {
   return out;
 }
 
+let cachedLocale: string | undefined;
+let cachedFmt: Intl.NumberFormat | null = null;
 /** Short number text: grouping via Intl, at most six significant digits, so no locale tables ship. */
 export function formatNumber(v: number, locale?: string): string {
-  return new Intl.NumberFormat(locale, { maximumSignificantDigits: 6 }).format(v);
+  if (!cachedFmt || locale !== cachedLocale) {
+    cachedLocale = locale;
+    cachedFmt = new Intl.NumberFormat(locale, { maximumSignificantDigits: 6 });
+  }
+  return cachedFmt.format(v);
 }
 
 /** Finite plot rectangle, or null when the box is too small to draw anything in. */
@@ -168,6 +174,8 @@ export function encodeLinePath(
   // Include immediate edge neighbors to preserve boundary crossings and NaN gaps at the edges.
   const start = Math.max(0, visLo - 1);
   const end = Math.min(n, visHi + 1);
+  const plotLeft = plot.left,
+    plotBottom = plot.top + plot.height;
   const kx = plot.width / (x1 - x0),
     ky = plot.height / (y1 - y0);
   const decimate = end - start > 2 * plot.width;
@@ -177,11 +185,15 @@ export function encodeLinePath(
     fI = -1,
     mnI = -1,
     mxI = -1,
-    lI = -1;
-  const px = (i: number): number => plot.left + (x[i]! - x0) * kx;
-  const py = (i: number): number => plot.top + plot.height - (y[i]! - y0) * ky;
+    lI = -1,
+    mnV = Infinity,
+    mxV = -Infinity;
   const put = (i: number): void => {
-    d += (pen ? "L" : "M") + Math.round(px(i) * 10) / 10 + "," + Math.round(py(i) * 10) / 10;
+    d +=
+      (pen ? "L" : "M") +
+      Math.round((plotLeft + (x[i]! - x0) * kx) * 10) / 10 +
+      "," +
+      Math.round((plotBottom - (y[i]! - y0) * ky) * 10) / 10;
     pen = true;
   };
   const flush = (): void => {
@@ -194,14 +206,14 @@ export function encodeLinePath(
       b = c;
       c = t;
     }
-    put(at(a));
-    if (b !== a) put(at(b));
-    if (c !== b && c !== a) put(at(c));
-    if (lI !== c && lI !== b && lI !== a) put(at(lI));
+    put(order ? order[a]! : a);
+    if (b !== a) put(order ? order[b]! : b);
+    if (c !== b && c !== a) put(order ? order[c]! : c);
+    if (lI !== c && lI !== b && lI !== a) put(order ? order[lI]! : lI);
     fI = -1;
   };
   for (let k = start; k < end; k++) {
-    const i = at(k);
+    const i = order ? order[k]! : k;
     const v = y[i]!;
     if (!(v === v && v !== Infinity && v !== -Infinity)) {
       if (decimate) flush();
@@ -213,15 +225,22 @@ export function encodeLinePath(
       put(i);
       continue;
     }
-    const c = Math.floor(px(i));
+    const c = Math.floor(plotLeft + (x[i]! - x0) * kx);
     if (c !== col) {
       flush();
       col = c;
       fI = mnI = mxI = lI = k;
+      mnV = mxV = v;
       continue;
     }
-    if (v < y[at(mnI)]!) mnI = k;
-    if (v > y[at(mxI)]!) mxI = k;
+    if (v < mnV) {
+      mnV = v;
+      mnI = k;
+    }
+    if (v > mxV) {
+      mxV = v;
+      mxI = k;
+    }
     lI = k;
   }
   if (decimate) flush();

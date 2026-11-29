@@ -77,6 +77,9 @@ export interface LineState {
   readonly colors: readonly string[];
   xDomain: readonly [number, number];
   readonly yDomain: readonly [number, number];
+  readonly dataYMin: number;
+  readonly dataYMax: number;
+  readonly gaps: number;
   plot: Plot | null;
   spec: FrameSpec | null;
 }
@@ -100,30 +103,11 @@ function invalidDomain(sink: DiagnosticSink, field: string): void {
 function prepare(
   options: LineOptions,
   sink: DiagnosticSink,
+  prev?: LineState,
 ): ReturnType<ChartDriver<LineOptions, LineState, LinePoint>["prepare"]> {
   const { x, series } = options.data;
   const n = x.length;
   let failed = false;
-  for (let s = 0; s < series.length; s++)
-    if (series[s]!.values.length !== n) {
-      sink.report(
-        __DEV__
-          ? {
-              code: "AX100",
-              severity: "error",
-              field: `series[${s}].values`,
-              count: series[s]!.values.length,
-              message: `x has ${n} values but series[${s}] has ${series[s]!.values.length}.`,
-            }
-          : {
-              code: "AX100",
-              severity: "error",
-              field: `series[${s}].values`,
-              count: series[s]!.values.length,
-            },
-      );
-      failed = true;
-    }
   if (options.xDomain && !isFinitePair(options.xDomain)) {
     invalidDomain(sink, "xDomain");
     failed = true;
@@ -132,18 +116,58 @@ function prepare(
     invalidDomain(sink, "yDomain");
     failed = true;
   }
-  if (failed) return { ok: false };
-  const order = xOrder(x, sink);
-  if (order === false) return { ok: false };
-  const ext: Extent = { min: 0, max: 0, count: 0 };
-  let ymin = Infinity,
-    ymax = -Infinity,
+  // O(1) reuse when borrowed columns are identical (zoom, pan, axis/label updates).
+  const sameData =
+    !!prev &&
+    prev.x === x &&
+    prev.n === n &&
+    prev.ys.length === series.length &&
+    series.every((s, i) => s.values === prev.ys[i]);
+  let order: Uint32Array | null,
+    ymin: number,
+    ymax: number,
+    gaps: number;
+  if (sameData) {
+    if (failed) return { ok: false };
+    order = prev.order;
+    ymin = prev.dataYMin;
+    ymax = prev.dataYMax;
+    gaps = prev.gaps;
+  } else {
+    for (let s = 0; s < series.length; s++)
+      if (series[s]!.values.length !== n) {
+        sink.report(
+          __DEV__
+            ? {
+                code: "AX100",
+                severity: "error",
+                field: `series[${s}].values`,
+                count: series[s]!.values.length,
+                message: `x has ${n} values but series[${s}] has ${series[s]!.values.length}.`,
+              }
+            : {
+                code: "AX100",
+                severity: "error",
+                field: `series[${s}].values`,
+                count: series[s]!.values.length,
+              },
+        );
+        failed = true;
+      }
+    if (failed) return { ok: false };
+    const ord = xOrder(x, sink);
+    if (ord === false) return { ok: false };
+    order = ord;
+    const ext: Extent = { min: 0, max: 0, count: 0 };
+    ymin = Infinity;
+    ymax = -Infinity;
     gaps = 0;
-  for (const s of series) {
-    scanExtent(s.values, null, ext);
-    ymin = Math.min(ymin, ext.min);
-    ymax = Math.max(ymax, ext.max);
-    gaps += ext.count;
+    for (const s of series) {
+      scanExtent(s.values, null, ext);
+      ymin = Math.min(ymin, ext.min);
+      ymax = Math.max(ymax, ext.max);
+      gaps += ext.count;
+    }
   }
   if (gaps) {
     sink.report(
@@ -163,23 +187,32 @@ function prepare(
     last = n ? x[order ? order[n - 1]! : n - 1]! : 1;
   const xDomain =
     options.xDomain ?? (n > 1 ? ([first, last] as const) : ([first - 1, first + 1] as const));
-  const yDomain = options.yDomain ?? (ymax >= ymin ? niceDomain(ymin, ymax, 5) : [0, 1]);
+  const yDomain =
+    options.yDomain ??
+    (sameData && prev.options.yDomain === undefined
+      ? prev.yDomain
+      : ymax >= ymin
+        ? niceDomain(ymin, ymax, 5)
+        : [0, 1]);
   return {
     ok: true,
-    dirty: 31,
+    dirty: sameData ? 1 : 31,
     state: {
       options,
       sink,
       x,
-      ys: series.map((s) => s.values),
+      ys: sameData ? prev.ys : series.map((s) => s.values),
       order,
       n,
       names: series.map((s, i) => s.name ?? `Series ${i + 1}`),
       colors: series.map((s, i) => s.color ?? color(i)),
       xDomain,
       yDomain,
-      plot: null,
-      spec: null,
+      dataYMin: ymin,
+      dataYMax: ymax,
+      gaps,
+      plot: sameData ? prev.plot : null,
+      spec: sameData ? prev.spec : null,
     },
   };
 }
@@ -345,8 +378,9 @@ export function ownSvg(element: Element, options: unknown, host?: object): SVGSV
 export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStreamDelta> = {
   kind: "line",
   prepare,
-  measureAndRender(state, env, svg) {
+  measureAndRender(state, env, svg, dirty) {
     accepted.set(svg, state);
+    if (!(dirty & 7) && state.plot) return;
     const w = env.width,
       h = env.height;
     const plot: Plot = { left: 48, top: 12, width: w - 60, height: h - 40 };
@@ -354,6 +388,49 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       state.plot = null;
       state.spec = null;
       while (svg.lastElementChild) svg.lastElementChild.remove();
+      return;
+    }
+    const prevPlot = state.plot,
+      prevSpec = state.spec;
+    const xg = svg.children[2],
+      sg = svg.children[4];
+    // Fast X-only update (zoom / pan): keep clipPath, grid, and Y axis untouched.
+    if (
+      dirty === 1 &&
+      prevPlot &&
+      prevSpec &&
+      xg &&
+      sg &&
+      sg.children.length === state.ys.length &&
+      prevPlot.width === plot.width &&
+      prevPlot.height === plot.height &&
+      prevSpec.yDomain[0] === state.yDomain[0] &&
+      prevSpec.yDomain[1] === state.yDomain[1] &&
+      prevSpec.y.label === state.options.yAxis?.label &&
+      !state.options.yAxis?.format &&
+      prevSpec.colors.length === state.colors.length &&
+      prevSpec.colors.every((c, i) => c === state.colors[i])
+    ) {
+      const [x0, x1] = state.xDomain,
+        [y0, y1] = state.yDomain;
+      const paths = state.ys.map((y) =>
+        encodeLinePath(state.x, y, state.order, state.n, x0, x1, y0, y1, prevPlot),
+      );
+      for (let s = 0; s < paths.length; s++) sg.children[s]!.setAttribute("d", paths[s]!);
+      const xCount = Math.max(2, Math.floor(prevPlot.width / 80));
+      const fmt = (v: number): string => formatNumber(v, env.locale);
+      const nextSpec: FrameSpec = {
+        ...prevSpec,
+        xDomain: state.xDomain,
+        paths,
+        x: {
+          ticks: safeTicks(state.options.xAxis?.ticks, x0, x1, xCount, state.sink),
+          format: safeFormat(state.options.xAxis?.format, fmt, state.sink, "xAxis.format"),
+          label: state.options.xAxis?.label,
+        },
+      };
+      state.spec = nextSpec;
+      renderXTicks(xg, nextSpec);
       return;
     }
     svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
