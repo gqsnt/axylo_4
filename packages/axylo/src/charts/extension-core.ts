@@ -1,7 +1,24 @@
-import type { DiagnosticSink, LookupIndex, RenderEnv } from "../shell/contracts.js";
-import { noHit, report } from "./basic-core.js";
-import { axes, plotFor, type CartesianOptions } from "./basic-cartesian.js";
+import type {
+  ChartGeometry,
+  DiagnosticSink,
+  FocusCoords,
+  LookupIndex,
+  RenderEnv,
+} from "../shell/contracts.js";
+import { dotFocus, labelKeyOf, noHit, report, resolveLabel } from "./basic-core.js";
+import {
+  axes,
+  inPlot,
+  inRange,
+  numberText,
+  plotFor,
+  plotGeometry,
+  round,
+  type CartesianOptions,
+} from "./basic-cartesian.js";
 import type { Domain, Plot } from "./cartesian-core.js";
+import { project } from "./cartesian-core.js";
+export { inRange, labelKeyOf, numberText, resolveLabel, round };
 
 /** State every extension chart keeps so the shared frame and lookup can find their geometry. */
 export interface ExtensionState {
@@ -14,23 +31,30 @@ export interface ExtensionState {
   bounds?: Float64Array;
 }
 
-/** Draws the plot frame for a category × value chart; null when there is no room to draw. */
+export const nanArray = (n: number): Float64Array => new Float64Array(n).fill(NaN);
+
+export const signedText = (v: number): string =>
+  Number.isFinite(v) ? (v > 0 ? "+" : "") + numberText(v) : "No data";
+
+/** Draws the plot frame and returns [group, plot, along, catStart, valueProject]; null when skipped or too small. */
 export function categoryFrame(
   s: ExtensionState,
-  svg: SVGSVGElement,
   env: RenderEnv,
+  svg: SVGSVGElement,
+  dirty: number,
   options: CartesianOptions,
   categories: readonly string[] | undefined,
   categoryDomain: Domain,
   valueDomain: Domain,
   horizontal: boolean,
-): Element | null {
-  const plot = (s.plot = plotFor(svg, env));
-  if (!plot) {
-    report(s.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
-    return null;
-  }
-  return axes(
+): readonly [Element, Plot, number, number, (v: number) => number] | null {
+  if (!(dirty & 3) && s.plot) return null;
+  s.cx.fill(NaN);
+  s.cy.fill(NaN);
+  s.bounds?.fill(NaN);
+  const plot = (s.plot = plotFor(svg, env, s.sink));
+  if (!plot) return null;
+  const group = axes(
     svg,
     env,
     plot,
@@ -43,28 +67,34 @@ export function categoryFrame(
     horizontal ? "x" : "y",
     horizontal,
   );
+  const [lo, hi] = valueDomain,
+    valStart = horizontal ? plot.left : plot.top + plot.height,
+    valSpan = horizontal ? plot.width : -plot.height;
+  return [
+    group,
+    plot,
+    horizontal ? plot.height : plot.width,
+    horizontal ? plot.top : plot.left,
+    (v: number): number => project(Math.min(hi, Math.max(lo, v)), valueDomain, valStart, valSpan),
+  ];
 }
 
 /** Nearest drawn centre within `radius` px; skips non-finite (missing) entries. */
 export function nearestLookup(s: ExtensionState, radius = 24): LookupIndex {
-  const { cx, cy } = s;
-  if (!s.plot || !cx.length) return { hit: noHit };
-  const plot = s.plot;
+  const { cx, cy, plot } = s;
+  if (!plot || !cx.length) return { hit: noHit };
+  const maxD2 = radius * radius;
   return {
     hit(x, y) {
-      if (x < plot.left - radius || x > plot.left + plot.width + radius || y < plot.top - radius || y > plot.top + plot.height + radius)
-        return null;
+      if (!inPlot(plot, x, y, radius)) return null;
       let best = -1,
-        bestD = radius * radius;
+        bestD = maxD2;
       for (let i = 0; i < cx.length; i++) {
         const mx = cx[i]!,
           my = cy[i]!;
         if (!Number.isFinite(mx) || !Number.isFinite(my)) continue;
         const d = (mx - x) ** 2 + (my - y) ** 2;
-        if (d <= bestD) {
-          bestD = d;
-          best = i;
-        }
+        if (d <= bestD) (bestD = d), (best = i);
       }
       return best < 0 ? null : { index: best, distance: Math.sqrt(bestD) };
     },
@@ -74,29 +104,25 @@ export function nearestLookup(s: ExtensionState, radius = 24): LookupIndex {
 /** Geometry-aware hit-test against rendered mark boxes [x0, y0, x1, y1] within `radius` px; skips NaN gaps. */
 export function boxLookup(s: ExtensionState, radius = 8): LookupIndex {
   const { bounds, plot } = s;
-  if (!plot || !bounds || !bounds.length) return { hit: noHit };
-  const n = bounds.length >>> 2;
-  const maxD2 = radius * radius;
+  if (!plot || !bounds?.length) return { hit: noHit };
+  const n = bounds.length >>> 2,
+    maxD2 = radius * radius;
   return {
     hit(x, y) {
-      if (x < plot.left - radius || x > plot.left + plot.width + radius || y < plot.top - radius || y > plot.top + plot.height + radius)
-        return null;
+      if (!inPlot(plot, x, y, radius)) return null;
       let best = -1,
         bestD2 = maxD2;
       for (let i = 0; i < n; i++) {
-        const o = i << 2;
-        const x0 = bounds[o]!;
+        const o = i << 2,
+          x0 = bounds[o]!;
         if (!Number.isFinite(x0)) continue;
         const y0 = bounds[o + 1]!,
           x1 = bounds[o + 2]!,
-          y1 = bounds[o + 3]!;
-        const dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0;
-        const dy = y < y0 ? y0 - y : y > y1 ? y - y1 : 0;
-        const d2 = dx * dx + dy * dy;
-        if (d2 <= bestD2) {
-          bestD2 = d2;
-          best = i;
-        }
+          y1 = bounds[o + 3]!,
+          dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0,
+          dy = y < y0 ? y0 - y : y > y1 ? y - y1 : 0,
+          d2 = dx * dx + dy * dy;
+        if (d2 <= bestD2) (bestD2 = d2), (best = i);
       }
       return best < 0 ? null : { index: best, distance: Math.sqrt(bestD2) };
     },
@@ -106,27 +132,50 @@ export function boxLookup(s: ExtensionState, radius = 8): LookupIndex {
 /** Stores a rendered mark bounding box at `index` (normalized so x0 <= x1, y0 <= y1). */
 export function setBox(bounds: Float64Array, index: number, x0: number, y0: number, x1: number, y1: number): void {
   const o = index << 2;
-  bounds[o] = x0 < x1 ? x0 : x1;
-  bounds[o + 1] = y0 < y1 ? y0 : y1;
-  bounds[o + 2] = x0 < x1 ? x1 : x0;
-  bounds[o + 3] = y0 < y1 ? y1 : y0;
+  bounds[o] = Math.min(x0, x1);
+  bounds[o + 1] = Math.min(y0, y1);
+  bounds[o + 2] = Math.max(x0, x1);
+  bounds[o + 3] = Math.max(y0, y1);
 }
 
-/** Reports a value that is NaN or infinite once per field; it is left as a gap, never drawn as zero. */
-export function reportGaps(sink: DiagnosticSink, field: string, values: ArrayLike<number>, length = values.length): number {
+/** Reports non-finite values once per field and optionally updates `[min, max]` extent in the same pass. */
+export function reportGaps(
+  sink: DiagnosticSink,
+  field: string,
+  values: ArrayLike<number>,
+  length = values.length,
+  extent?: [number, number],
+): number {
   let count = 0,
     first = -1;
-  for (let i = 0; i < length; i++)
-    if (!Number.isFinite(values[i])) {
-      if (first < 0) first = i;
-      count++;
+  for (let i = 0; i < length; i++) {
+    const v = values[i]!;
+    if (!Number.isFinite(v)) {
+      if (!count++) first = i;
+    } else if (extent) {
+      if (v < extent[0]) extent[0] = v;
+      if (v > extent[1]) extent[1] = v;
     }
+  }
   if (count)
-    report(sink, { code: "AX103", severity: "warning", field, index: first, count }, __DEV__ ? `${field}: values that are missing or not finite are gaps.` : "");
+    report(
+      sink,
+      { code: "AX103", severity: "warning", field, index: first, count },
+      __DEV__ ? `${field}: values that are missing or not finite are gaps.` : "",
+    );
   return count;
 }
 
 /** Category slots run from -0.5 to n - 0.5 so every slot has the same band. */
 export const slotDomain = (n: number): Domain => [-0.5, Math.max(0.5, n - 0.5)];
 
-export const round = (v: number): number => Math.round(v * 100) / 100;
+export const categoryGeometry = (
+  plot: Plot | null,
+  categoryDomain: Domain,
+  valueDomain: Domain,
+  horizontal: boolean,
+): ChartGeometry | null =>
+  plotGeometry(plot, horizontal ? valueDomain : categoryDomain, horizontal ? categoryDomain : valueDomain);
+
+export const extensionFocusCoords = (s: ExtensionState, index: number, r = 5): FocusCoords | null =>
+  s.plot && inRange(index, s.cx.length) ? dotFocus(s.cx[index]!, s.cy[index]!, r) : null;

@@ -2,11 +2,11 @@
 import type { AnyFeature, CapabilitiesOf, FeatureIdCheck, MountOptions, ShellChart, ShellHost } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { TableDriver } from "../shell/runtime.js";
-import { subtreeEnd } from "../hierarchy/tree.js";
 import {
-  COMPOUND_THRESHOLD, PALETTE, SEPARATOR, colorSlots, fillForSlot,
-  hierarchyLookup, hierarchyNavigate, hierarchyPoint, hierarchySummary, hierarchyTable,
-  isEmptyView, prepareHierarchy, prepareSvg, renderEmpty,
+  COMPOUND_THRESHOLD, PALETTE, SEPARATOR, emitBatchedPaths, fillForSlot,
+  hierarchyFocusCoords, hierarchyGeometry, hierarchyKeyOf, hierarchyLookup, hierarchyNavigate,
+  hierarchyPoint, hierarchyResolveKey, hierarchySummary, hierarchyTable,
+  prepareHierarchy, renderHierarchy, svgAdd,
   type HierarchyOptions, type HierarchyPoint, type HierarchyState,
 } from "./hierarchy-core.js";
 import { layoutSunburst, pickSunburst, sectorPath } from "../hierarchy/sunburst/layout.js";
@@ -18,57 +18,41 @@ export type SunburstState = HierarchyState<SunburstOptions>;
 export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, SunburstPoint> = {
   cssTheme: true,
   kind: "sunburst",
+  defaultLookupMode: "nearest",
   prepare: prepareHierarchy,
-  measureAndRender(state, env, svg, dirtyMask) {
-    if ((dirtyMask & 3) === 0 && state.pick !== null) return;
-    const m = state.model, root = state.rootIndex;
-    const el = prepareSvg(svg, env.width, env.height);
-    if (isEmptyView(m, root)) {
-      renderEmpty(svg, env.width, env.height, el);
-      state.pick = () => -1;
-      return;
+  measureAndRender: (state, env, svg, dirtyMask) => renderHierarchy(state, env, svg, dirtyMask, (s, e, out, m, root, end, drawn, slots) => {
+    const cx = e.width / 2, cy = e.height / 2, rad = Math.min(cx, cy);
+    const g = layoutSunburst(m, root, cx, cy, rad);
+    const paths = end - root > COMPOUND_THRESHOLD ? new Array<string>(PALETTE.length + 1).fill("") : null;
+    for (let i = root; i < end; i++) {
+      const a0 = g.a0[i]!, a1 = g.a1[i]!, r0 = g.r0[i]!, r1 = g.r1[i]!;
+      if (!(r1 > r0 && a1 > a0 && (a1 - a0) * r1 >= 0.5)) continue;
+      drawn[i] = 1;
+      const d = sectorPath(cx, cy, r0, r1, a0, a1), slot = slots[i - root]!;
+      if (paths) paths[slot] += d;
+      else svgAdd(out, "path", { d, fill: fillForSlot(slot), stroke: SEPARATOR, "stroke-width": 1, "data-index": i, class: "axylo-arc" });
     }
-    const cx = env.width / 2, cy = env.height / 2;
-    const g = layoutSunburst(m, root, cx, cy, Math.max(0, Math.min(cx, cy)));
-    const drawn = new Uint8Array(m.count);
-    const end = subtreeEnd(m, root);
-    const slots = colorSlots(m, root, end);
-    if (end - root <= COMPOUND_THRESHOLD) {
-      for (let i = root; i < end; i++) {
-        const a0 = g.a0[i]!, a1 = g.a1[i]!, r0 = g.r0[i]!, r1 = g.r1[i]!;
-        if (!(r1 > r0) || !(a1 - a0 > 0) || !((a1 - a0) * r1 >= 0.5)) continue;
-        drawn[i] = 1;
-        svg.insertBefore(el("path", {
-          d: sectorPath(cx, cy, r0, r1, a0, a1),
-          fill: fillForSlot(slots[i - root]!), stroke: SEPARATOR, "stroke-width": 1,
-          "data-index": i, class: "axylo-arc",
-        }), null);
-      }
-    } else {
-      const slotCount = PALETTE.length + 1;
-      const paths = new Array<string>(slotCount).fill("");
-      for (let i = root; i < end; i++) {
-        const a0 = g.a0[i]!, a1 = g.a1[i]!, r0 = g.r0[i]!, r1 = g.r1[i]!;
-        if (!(r1 > r0) || !(a1 - a0 > 0) || !((a1 - a0) * r1 >= 0.5)) continue;
-        drawn[i] = 1;
-        paths[slots[i - root]!] += sectorPath(cx, cy, r0, r1, a0, a1);
-      }
-      for (let s = 0; s < slotCount; s++) {
-        if (!paths[s]) continue;
-        svg.insertBefore(el("path", { d: paths[s]!, fill: fillForSlot(s), stroke: SEPARATOR, "stroke-width": 1, class: "axylo-arc" }), null);
-      }
-    }
-    // Never fall back to a parent in a different ring: a miss in a skipped sliver must miss.
-    state.pick = (x, y) => {
+    if (paths) emitBatchedPaths(out, paths, "axylo-arc");
+    if (drawn[root]) s.plot = { left: cx - rad, top: cy - rad, width: rad * 2, height: rad * 2 };
+    s.focusAt = (i) => {
+      if (!drawn[i]) return null;
+      const a0 = g.a0[i]!, a1 = g.a1[i]!, r0 = g.r0[i]!, r = !r0 && a1 - a0 >= 6.283 ? 0 : (r0 + g.r1[i]!) / 2, a = (a0 + a1) / 2;
+      return { x: cx + Math.sin(a) * r, y: cy - Math.cos(a) * r, r: 6 };
+    };
+    s.pick = (x, y) => {
       const i = pickSunburst(m, g, x, y);
       return i >= 0 && drawn[i] ? i : -1;
     };
-  },
+  }),
   summary: (state) => hierarchySummary("Sunburst", state),
   readPoint: hierarchyPoint,
   navigate: (state, index, key) => hierarchyNavigate(state, index, key, "sunburst"),
   table: hierarchyTable,
   createLookup: hierarchyLookup,
+  geometry: hierarchyGeometry,
+  focusCoords: hierarchyFocusCoords,
+  keyOf: hierarchyKeyOf,
+  resolveKey: hierarchyResolveKey,
 };
 
 export type SunburstHost = ShellHost<SunburstOptions, SunburstPoint>;

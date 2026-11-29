@@ -1,0 +1,81 @@
+# `@axylo/web-components`
+
+Standards-based, zero-dependency, strict-CSP Custom Element (`<axylo-chart>`) wrapper for [`axylo`](../axylo).
+
+## Highlights
+
+- **Zero import-time side effects & SSR-safe** — importing `@axylo/web-components` never touches `HTMLElement`, `window`, or `customElements`, and a bare import tree-shakes to `0 B`.
+- **Explicit registration** — call `registerAxyloChart()` (idempotent, supports custom tag names and custom registries).
+- **Tree-shaking first** — `<axylo-chart>` never imports any chart drivers; pass only the drivers and features your page uses.
+- **Strict-CSP compliant** — defaults to Light DOM for effortless CSS custom-property inheritance, with opt-in `shadow` mode adopting Axylo's stylesheet through cached per-realm Constructable Stylesheets (`adoptedStyleSheets`, zero `<style>` tags).
+- **Batched lifecycle** — synchronous property and attribute updates coalesce into a single microtask; `options` updates run in-place via `chart.update()`, `size`/`width`/`height` updates call `chart.resize()`, and synchronous DOM reparenting never tears down the chart.
+
+## Usage
+
+```ts
+import { registerAxyloChart, type AxyloChartElement } from '@axylo/web-components';
+import { lineDriver } from 'axylo/charts/line';
+import { tooltip } from 'axylo/features/tooltip';
+import 'axylo/style.css';
+
+registerAxyloChart();
+
+const el = document.querySelector('axylo-chart') as AxyloChartElement;
+el.driver = lineDriver;
+el.options = {
+  label: 'Monthly revenue',
+  data: { x: [1, 2, 3], series: [{ name: 'Revenue', values: [10, 24, 19] }] },
+};
+el.features = [tooltip()];
+
+el.addEventListener('axylo-focus', (event) => {
+  console.log('focused point:', (event as CustomEvent).detail);
+});
+
+await el.ready;
+```
+
+### Opt-in Shadow DOM (Strict CSP)
+
+```html
+<axylo-chart shadow width="640" height="360"></axylo-chart>
+```
+
+When `shadow` is set, `<axylo-chart>` creates an open `ShadowRoot`, adopts Axylo's stylesheet via `adoptedStyleSheets` (cached once per realm), and mounts inside `<div class="axylo-wc-host">`.
+
+## API
+
+### Exports
+
+- `registerAxyloChart(tagName = 'axylo-chart', registry?, Base?)` — registers the custom element if not already defined and returns its constructor.
+- `createAxyloChartElement(Base?)` — creates the `<axylo-chart>` class without registering it.
+- Types: `AxyloChartElement`, `AxyloChartElementConstructor`, `AxyloChartEventMap`, `AxyloChartSize`.
+
+### Element Properties & Attributes
+
+| Property | Attribute | Description |
+| --- | --- | --- |
+| `driver` | — | Any Axylo `ChartDriver` (or `null` to unmount). |
+| `options` | — | Driver options object (updated in-place via `chart.update()`). |
+| `features` | — | Optional array of Axylo feature plugins. |
+| `theme` | — | Optional `Element` or `ThemeRoot` for token resolution. |
+| `focusable` | — | Set `false` for non-interactive compact charts. |
+| `size` | `width`, `height` | Fixed CSS pixel dimensions (`{ width, height }`). |
+| `shadow` | `shadow` | Boolean; defaults to `false` (Light DOM). |
+| `chart` | — | Readonly active `ShellChartBase` handle (or `null`). |
+| `ready` | — | Readonly `Promise<void>` resolving after the current mount paints. |
+
+### Methods
+
+- `openTable(page?: number)`
+- `closeTable()`
+- `focusPoint(index?: number)`
+- `resize(width?: number, height?: number)`
+
+### Events (`{ bubbles: true, composed: true, detail }`)
+
+- `axylo-focus`
+- `axylo-select`
+- `axylo-hover`
+- `axylo-view`
+- `axylo-diagnostic`

@@ -1,6 +1,7 @@
 // axylo/features/stream: a circular-buffer sliding window submitted via dual preallocated delta banks.
 import type { FeaturePlugin, ShellHost } from "../shell/contracts.js";
-import { internalsOf, lookupOf } from "../shell/runtime.js";
+import { internalsOf } from "../shell/runtime.js";
+import { report } from "../charts/basic-core.js";
 import { brandStreamDelta, inLineCallback } from "../charts/line-bridge.js";
 import type { LineOptions, LinePoint, LineState, LineStreamDelta } from "../charts/line.js";
 import { coordinate } from "../charts/cartesian-core.js";
@@ -230,22 +231,12 @@ export function stream(
     setup(host) {
       const mount = internalsOf(host.chart);
       const trustedSubmit = mount && mount.host === (host as unknown) ? (mount.host.submit as typeof host.submit) : undefined;
-      let svg = trustedSubmit && mount?.svg;
-      let checkHost = !trustedSubmit && mount?.kind === "line" && mount.element === host.element;
+      const svg = trustedSubmit && mount?.svg;
       const submitDelta = trustedSubmit ?? host.submit.bind(host);
       let keep = 600;
       if (opts.keep !== undefined) {
         if (!Number.isInteger(opts.keep) || opts.keep < 2) {
-          host.sink.report(
-            __DEV__
-              ? {
-                  code: "AX199",
-                  severity: "error",
-                  field: "keep",
-                  message: `stream keep must be an integer >= 2; received ${String(opts.keep)}.`,
-                }
-              : { code: "AX199", severity: "error", field: "keep" },
-          );
+          report(host.sink, { code: "AX199", severity: "error", field: "keep" }, __DEV__ ? `stream keep must be an integer >= 2; received ${String(opts.keep)}.` : "");
           keep = Number.isFinite(opts.keep) ? Math.max(2, Math.floor(opts.keep)) : 600;
         } else {
           keep = opts.keep;
@@ -455,14 +446,6 @@ export function stream(
         replacement = undefined;
         let rebuilt = false;
         let synchronous = true;
-        if (checkHost) {
-          const state = mount!.state() as LineState;
-          if (state.plot) {
-            // Direct mounts have no line() setup wrapper. Authenticate the runtime host once.
-            checkHost = false;
-            if (state.sink === host.sink && lookupOf(host)) svg = mount!.svg;
-          }
-        }
         if (svg && appended) {
           brandStreamDelta(delta, {
             svg,
@@ -509,17 +492,7 @@ export function stream(
         capability: {
           append(xv, ...values) {
             if (xv - xv !== 0) {
-              host.sink.report(
-                __DEV__
-                  ? {
-                      code: "AX103",
-                      severity: "error",
-                      field: "x",
-                      index: 0,
-                      message: "x[0] is not a finite number; x positions cannot have gaps.",
-                    }
-                  : { code: "AX103", severity: "error", field: "x", index: 0 },
-              );
+              report(host.sink, { code: "AX103", severity: "error", field: "x", index: 0 }, __DEV__ ? "x[0] is not a finite number; x positions cannot have gaps." : "");
               return;
             }
             const retain = Math.min(count, keep - 1);

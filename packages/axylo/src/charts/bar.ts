@@ -9,7 +9,7 @@ import type {
 import { mount } from "../shell/index.js";
 import type { TableDriver } from "../shell/runtime.js";
 import { svgChild, report, noHit } from "./basic-core.js";
-import { axes, plotFor, numberText, type CartesianOptions } from "./basic-cartesian.js";
+import { axes, boxPath, inPlot, inRange, numberText, plotFor, pointFocusCoords, type CartesianOptions } from "./basic-cartesian.js";
 import {
   align,
   alignedFocusCoords,
@@ -78,15 +78,8 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
   },
   measureAndRender(s, env, svg, dirty) {
     if (!(dirty & 3) && s.plot) return;
-    const plot = (s.plot = plotFor(svg, env));
-    if (!plot) {
-      report(
-        s.sink,
-        { code: "AX142", severity: "hint" },
-        __DEV__ ? "The plot is too small to draw." : "",
-      );
-      return;
-    }
+    const plot = (s.plot = plotFor(svg, env, s.sink));
+    if (!plot) return;
     const horizontal = s.options.orientation === "horizontal";
     const { categoryDomain, yDomain, options, categories } = s;
     const xDomain = horizontal ? yDomain : categoryDomain;
@@ -150,8 +143,8 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
       const a = valuePixel(Math.min(yDomain[1], Math.max(yDomain[0], start)));
       const b = valuePixel(Math.min(yDomain[1], Math.max(yDomain[0], end)));
       return horizontal
-        ? box(Math.min(a, b), lo, Math.abs(b - a), hi - lo)
-        : box(lo, Math.min(a, b), hi - lo, Math.abs(b - a));
+        ? boxPath(Math.min(a, b), lo, Math.abs(b - a), hi - lo)
+        : boxPath(lo, Math.min(a, b), hi - lo, Math.abs(b - a));
     };
     // Keep signs separate so a column never fills an empty interval across zero. Reuse the
     // envelopes across series because only one series is encoded at a time.
@@ -219,13 +212,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         : s.band / 2 / (categoryDomain[1] / 2 - categoryDomain[0] / 2));
     return {
       hit(x, y, mode) {
-        if (
-          x < plot.left ||
-          x > plot.left + plot.width ||
-          y < plot.top ||
-          y > plot.top + plot.height
-        )
-          return null;
+        if (!inPlot(plot, x, y)) return null;
         const cat = horizontal ? y : x;
         const value = horizontal ? x : y;
         const n = s.x.length;
@@ -265,17 +252,19 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
     s.options.orientation === "horizontal"
       ? alignedGeometry(s, s.yDomain, s.categoryDomain)
       : alignedGeometry(s, s.categoryDomain, s.yDomain),
-  focusCoords: (s, index) =>
-    s.options.orientation === "horizontal"
-      ? null
-      : alignedFocusCoords(s, index, s.categoryDomain),
+  focusCoords(s, index) {
+    if (s.options.orientation !== "horizontal") return alignedFocusCoords(s, index, s.categoryDomain);
+    const c = s.ys.length;
+    if (!c || !inRange(index, s.x.length * c)) return null;
+    const i = sourceIndex(s, (index / c) | 0);
+    return pointFocusCoords(s.plot, s.bands[index % c]!.end[i]!, s.x[i]!, s.yDomain, [
+      s.categoryDomain[1],
+      s.categoryDomain[0],
+    ]);
+  },
   keyOf: alignedKeyOf,
   resolveKey: alignedResolveKey,
 };
-
-function box(x: number, y: number, width: number, height: number): string {
-  return `M${x},${y}h${width}v${height}h${-width}Z`;
-}
 
 export type BarHost = ShellHost<BarOptions, BarPoint>;
 type BarFeature = AnyFeature<BarHost>;

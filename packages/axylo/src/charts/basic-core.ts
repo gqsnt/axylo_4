@@ -1,4 +1,14 @@
-import type { Diagnostic, DiagnosticSink, NavigationKey, TablePage } from "../shell/contracts.js";
+import type {
+  ChartGeometry,
+  Diagnostic,
+  DiagnosticSink,
+  FocusCoords,
+  NavigationKey,
+  PlotRect,
+  Prepared,
+  SyncKey,
+  TablePage,
+} from "../shell/contracts.js";
 
 export interface BasicOptions {
   readonly label?: string;
@@ -70,9 +80,11 @@ export function svgChild(
   parent: Element,
   tag: string,
   attrs: Record<string, string | number>,
+  text?: string,
 ): SVGElement {
   const node = parent.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const key in attrs) node.setAttribute(key, String(attrs[key]));
+  if (text !== undefined) node.textContent = text;
   parent.appendChild(node);
   return node;
 }
@@ -82,3 +94,33 @@ export function clearSvg(node: Element): void {
 }
 
 export const noHit = (): null => null;
+
+export const inRange = (i: number, n: number): boolean => i >= 0 && i < n && (i | 0) === i;
+export const clampIndex = (n: number, i?: number): number =>
+  Math.min(n - 1, Math.max(0, typeof i === "number" && Number.isFinite(i) ? Math.floor(i) : 0));
+export const round = (v: number): number => (Math.abs(v) < 1e14 ? Math.round(v * 100) / 100 : v);
+export const boxPath = (x: number, y: number, w: number, h: number): string =>
+  `M${x},${y}h${w}v${h}h${-w}Z`;
+export const diskPath = (left: number, y: number, r: number): string => {
+  const a = `a${r},${r} 0 1 0 `,
+    d = 2 * r;
+  return `M${left},${y}${a}${d},0${a}${-d},0Z`;
+};
+export const dotFocus = (x: number, y: number, r = 5): FocusCoords | null =>
+  Number.isFinite(x + y) ? { x, y, r } : null;
+export const rectFocus = (x: number, y: number, width: number, height: number): FocusCoords | null =>
+  width > 0 && height > 0 && Number.isFinite(x + y + width + height) ? { x, y, width, height } : null;
+export const plotOf = (s: { readonly plot: PlotRect | null }): ChartGeometry | null =>
+  s.plot ? { plot: s.plot } : null;
+export const wrapPrepared = <S>(state: S | null): Prepared<S> =>
+  state ? { ok: true, dirty: 31, state } : { ok: false };
+export const labelKeyOf = (labels: readonly string[], i: number): SyncKey | null =>
+  inRange(i, labels.length) ? labels[i]! : null;
+export const resolveLabel = (labels: readonly string[], key: SyncKey): number =>
+  typeof key === "string" ? labels.indexOf(key) : -1;
+export const beginSvg = (svg: SVGSVGElement, width: number, height: number): boolean => {
+  clearSvg(svg);
+  if (!(width > 0 && height > 0 && Number.isFinite(width + height))) return false;
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  return true;
+};

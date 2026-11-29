@@ -203,42 +203,20 @@ function encodeCompactPath(
     lastXStr = "";
 
   if (!decimate) {
-    if (!isArea) {
-      for (let i = 0; i < n; i++) {
-        const v = values[i]!;
-        if (isFiniteNum(v)) {
-          const xStr = fmt(padX + i * xScale);
-          const yStr = fmt(yOff - v * ky);
-          if (!inRun) {
-            d += `M${xStr},${yStr}`;
-            inRun = true;
-          } else {
-            d += `L${xStr},${yStr}`;
-          }
-        } else {
-          inRun = false;
-        }
-      }
-      return d;
-    }
     for (let i = 0; i < n; i++) {
       const v = values[i]!;
       if (isFiniteNum(v)) {
-        const xStr = fmt(padX + i * xScale);
-        const yStr = fmt(yOff - v * ky);
-        if (!inRun) {
-          d += `M${xStr},${baseYStr}L${xStr},${yStr}`;
-          inRun = true;
-        } else {
-          d += `L${xStr},${yStr}`;
-        }
+        const xStr = fmt(padX + i * xScale),
+          yStr = fmt(yOff - v * ky);
+        d += inRun ? `L${xStr},${yStr}` : isArea ? `M${xStr},${baseYStr}L${xStr},${yStr}` : `M${xStr},${yStr}`;
+        inRun = true;
         lastXStr = xStr;
       } else if (inRun) {
-        d += `L${lastXStr},${baseYStr}Z`;
+        if (isArea) d += `L${lastXStr},${baseYStr}Z`;
         inRun = false;
       }
     }
-    if (inRun) d += `L${lastXStr},${baseYStr}Z`;
+    if (inRun && isArea) d += `L${lastXStr},${baseYStr}Z`;
     return d;
   }
 

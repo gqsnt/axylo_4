@@ -14,8 +14,8 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { clearSvg, color, nameOf, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
-import { DASHES, TURN, finite, numberFormat, polarPoint, polygonPoints, type Centre } from "./polar-core.js";
+import { color, inRange, nameOf, navigateIndex, noHit, pageOf, report, resolveLabel, svgChild, type BasicOptions } from "./basic-core.js";
+import { DASHES, GRID_INK, TURN, beginSvg, circleGeom, clamp, clampSeries, finite, numberFormat, polarFocus, polarPoint, polygonPoints, readOf, wrapPrepared, type Centre } from "./polar-core.js";
 
 export interface RadarAxis {
   readonly name: string;
@@ -54,43 +54,25 @@ export interface RadarState {
 }
 
 export function prepareRadar(options: RadarOptions, sink: DiagnosticSink): RadarState | null {
-  const n = options.axes.length;
-  if (n < 3) {
-    report(sink, { code: "AX199", severity: "error", field: "axes", count: n }, __DEV__ ? "A radar chart needs at least three axes." : "");
-    return null;
-  }
-  const names: string[] = [];
-  const min = new Float64Array(n),
-    max = new Float64Array(n);
-  let bad = 0,
-    first = -1,
-    clipped = 0,
-    firstClipped = -1;
+  const n = options.axes.length, series = options.series;
+  if (n < 3) return (report(sink, { code: "AX199", severity: "error", field: "axes", count: n }, __DEV__ ? "A radar chart needs at least three axes." : ""), null);
+  const names: string[] = [], min = new Float64Array(n), max = new Float64Array(n);
+  let bad = 0, first = -1, clipped = 0, firstClipped = -1;
   for (let a = 0; a < n; a++) {
-    const axis = options.axes[a]!;
-    const spec: RadarAxis = typeof axis === "string" ? { name: axis } : axis;
+    const axis = options.axes[a]!, spec: RadarAxis = typeof axis === "string" ? { name: axis } : axis;
     names.push(spec.name);
     let high = -Infinity;
-    for (let s = 0; s < options.series.length; s++) {
-      const v = options.series[s]!.values[a];
+    for (let s = 0; s < series.length; s++) {
+      const vals = series[s]!.values, v = vals[a];
       if (finite(v)) high = Math.max(high, v);
-      else if (a < options.series[s]!.values.length) {
-        if (!bad) first = s;
-        bad++;
-      }
+      else if (a < vals.length && !bad++) first = s;
     }
-    min[a] = spec.min ?? 0;
-    max[a] = spec.max ?? (high > min[a]! ? high : min[a]! + 1);
-    if (!(Number.isFinite(min[a]!) && Number.isFinite(max[a]!) && max[a]! > min[a]!)) {
-      report(sink, { code: "AX150", severity: "error", field: "axes", index: a }, __DEV__ ? "A radar axis needs a finite minimum below its maximum." : "");
-      return null;
-    }
-    for (let s = 0; s < options.series.length; s++) {
-      const v = options.series[s]!.values[a];
-      if (finite(v) && (v < min[a]! || v > max[a]!)) {
-        if (!clipped) firstClipped = s;
-        clipped++;
-      }
+    const lo = min[a] = spec.min ?? 0, hi = max[a] = spec.max ?? (high > lo ? high : lo + 1);
+    if (!(finite(lo) && finite(hi) && hi > lo))
+      return (report(sink, { code: "AX150", severity: "error", field: "axes", index: a }, __DEV__ ? "A radar axis needs a finite minimum below its maximum." : ""), null);
+    for (let s = 0; s < series.length; s++) {
+      const v = series[s]!.values[a];
+      if (finite(v) && (v < lo || v > hi) && !clipped++) firstClipped = s;
     }
   }
   if (bad) {
@@ -101,104 +83,61 @@ export function prepareRadar(options: RadarOptions, sink: DiagnosticSink): Radar
     report(sink, { code: "AX150", severity: "warning", field: "values", index: firstClipped, count: clipped }, __DEV__ ? "Radar values outside an axis range are clipped." : "");
     if (options.strict) return null;
   }
-  const levels = Math.max(1, Math.min(10, Math.floor(options.levels ?? 4) || 4));
-  return { options, names, min, max, levels, values: numberFormat(options.locale), geometry: null };
+  return { options, names, min, max, levels: clamp(Math.floor(options.levels ?? 4) || 4, 1, 10), values: numberFormat(options.locale), geometry: null };
 }
 
 const valueAt = (s: RadarState, series: number, axis: number): number | null => {
   const v = s.options.series[series]!.values[axis];
   return finite(v) ? v : null;
 };
-/** Fraction of the axis range, clamped to the plot so an out-of-range value sits on the rim, never outside. */
 const fraction = (s: RadarState, axis: number, v: number): number =>
-  Math.max(0, Math.min(1, (v - s.min[axis]!) / (s.max[axis]! - s.min[axis]!)));
+  clamp((v - s.min[axis]!) / (s.max[axis]! - s.min[axis]!), 0, 1);
 const angleOf = (s: RadarState, axis: number): number => (axis * TURN) / s.names.length;
 
 function pointOf(s: RadarState, index: number): RadarPoint {
-  const n = s.names.length,
-    series = Math.floor(index / n),
-    axis = index % n;
-  return {
-    index,
-    series,
-    axis,
-    seriesName: nameOf(s.options.series[series]!.name, series),
-    axisName: s.names[axis]!,
-    value: valueAt(s, series, axis),
-  };
+  const n = s.names.length, series = (index / n) | 0, axis = index % n;
+  return { index, series, axis, seriesName: nameOf(s.options.series[series]!.name, series), axisName: s.names[axis]!, value: valueAt(s, series, axis) };
 }
 const pointText = (s: RadarState, p: RadarPoint): string =>
   `${p.seriesName}, ${p.axisName}: ${p.value === null ? "No data" : s.values.format(p.value)}`;
 
 export function radarRender(s: RadarState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
   if (!(dirty & 3) && s.geometry) return;
-  clearSvg(svg);
   s.geometry = null;
-  if (!(width > 0 && height > 0 && Number.isFinite(width + height))) return;
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  const c = { x: width / 2, y: height / 2 };
-  const radius = Math.min(c.x, c.y) - 28;
+  if (!beginSvg(svg, width, height)) return;
+  const c = { x: width / 2, y: height / 2 }, radius = Math.min(c.x, c.y) - 28;
   if (!(radius > 0)) return;
-  const g = { ...c, radius };
-  s.geometry = g;
+  s.geometry = { ...c, radius };
   const n = s.names.length;
   for (let level = 1; level <= s.levels; level++) {
     const r = (radius * level) / s.levels;
-    if (s.options.grid === "circle")
-      svgChild(svg, "circle", { cx: c.x, cy: c.y, r, class: "axylo-grid", fill: "none", stroke: "var(--axylo-grid, var(--axylo-default-grid, #ddd))" });
-    else svgChild(svg, "polygon", { points: polygonPoints(c, n, 0, () => r), class: "axylo-grid", fill: "none", stroke: "var(--axylo-grid, var(--axylo-default-grid, #ddd))" });
+    svgChild(svg, s.options.grid === "circle" ? "circle" : "polygon", s.options.grid === "circle"
+      ? { cx: c.x, cy: c.y, r, class: "axylo-grid", fill: "none", stroke: GRID_INK }
+      : { points: polygonPoints(c, n, 0, () => r), class: "axylo-grid", fill: "none", stroke: GRID_INK });
   }
   for (let a = 0; a < n; a++) {
-    const [x, y] = polarPoint(c, radius, angleOf(s, a));
-    svgChild(svg, "line", { x1: c.x, y1: c.y, x2: x, y2: y, class: "axylo-axis", stroke: "var(--axylo-grid, var(--axylo-default-grid, #ddd))" });
-    const [lx, ly] = polarPoint(c, radius + 14, angleOf(s, a));
+    const ang = angleOf(s, a), [x, y] = polarPoint(c, radius, ang), [lx, ly] = polarPoint(c, radius + 14, ang);
+    svgChild(svg, "line", { x1: c.x, y1: c.y, x2: x, y2: y, class: "axylo-axis", stroke: GRID_INK });
     svgChild(svg, "text", {
-      x: lx,
-      y: ly,
-      "text-anchor": Math.abs(lx - c.x) < 1 ? "middle" : lx > c.x ? "start" : "end",
-      "dominant-baseline": "middle",
-      class: "axylo-axis-label",
-    }).textContent = s.names[a]!;
+      x: lx, y: ly, "text-anchor": Math.abs(lx - c.x) < 1 ? "middle" : lx > c.x ? "start" : "end",
+      "dominant-baseline": "middle", class: "axylo-axis-label",
+    }, s.names[a]!);
   }
   s.options.series.forEach((series, k) => {
-    const paint = series.color ?? color(k);
-    const opacity = series.fillOpacity ?? 0.2;
-    let complete = true;
-    for (let a = 0; a < n; a++) if (valueAt(s, k, a) === null) complete = false;
-    if (complete) {
-      svgChild(svg, "polygon", {
-        points: polygonPoints(c, n, 0, (a) => fraction(s, a, valueAt(s, k, a)!) * radius),
-        class: "axylo-area",
-        "data-series": k,
-        fill: paint,
-        "fill-opacity": Number.isFinite(opacity) ? Math.max(0, Math.min(1, opacity)) : 0.2,
-        stroke: paint,
-        "stroke-dasharray": DASHES[k % DASHES.length]!,
-      });
-    } else {
-      // Missing vertices break the outline instead of inventing a zero point at the centre.
-      let d = "",
-        pen = false;
-      for (let a = 0; a < n; a++) {
-        const v = valueAt(s, k, a);
-        if (v === null) {
-          pen = false;
-          continue;
-        }
-        const [x, y] = polarPoint(c, fraction(s, a, v) * radius, angleOf(s, a));
-        d += `${pen ? "L" : "M"}${x},${y}`;
-        pen = true;
-      }
-      if (d)
-        svgChild(svg, "path", {
-          d,
-          class: "axylo-area",
-          "data-series": k,
-          fill: "none",
-          stroke: paint,
-          "stroke-dasharray": DASHES[k % DASHES.length]!,
-        });
+    const paint = series.color ?? color(k), opacity = series.fillOpacity ?? 0.2, dash = DASHES[k % DASHES.length]!;
+    let complete = true, d = "", pts = "", pen = false;
+    for (let a = 0; a < n; a++) {
+      const v = valueAt(s, k, a);
+      if (v === null) { complete = pen = false; continue; }
+      const [x, y] = polarPoint(c, fraction(s, a, v) * radius, angleOf(s, a));
+      pts += (a ? " " : "") + `${x},${y}`;
+      d += `${pen ? "L" : "M"}${x},${y}`;
+      pen = true;
     }
+    if (complete)
+      svgChild(svg, "polygon", { points: pts, class: "axylo-area", "data-series": k, fill: paint, "fill-opacity": finite(opacity) ? clamp(opacity, 0, 1) : 0.2, stroke: paint, "stroke-dasharray": dash });
+    else if (d)
+      svgChild(svg, "path", { d, class: "axylo-area", "data-series": k, fill: "none", stroke: paint, "stroke-dasharray": dash });
     for (let a = 0; a < n; a++) {
       const v = valueAt(s, k, a);
       if (v === null || v < s.min[a]! || v > s.max[a]!) continue;
@@ -209,54 +148,36 @@ export function radarRender(s: RadarState, { width, height }: RenderEnv, svg: SV
 }
 
 export function radarSummary(s: RadarState): string {
-  const label = s.options.label ?? "Radar chart";
   const series = s.options.series.map((x, k) => nameOf(x.name, k));
-  return `${label}: ${series.length} series across ${s.names.length} axes (${s.names.join(", ")}).${series.length ? ` Series: ${series.join(", ")}.` : ""}`;
+  return `${s.options.label ?? "Radar chart"}: ${series.length} series across ${s.names.length} axes (${s.names.join(", ")}).${series.length ? ` Series: ${series.join(", ")}.` : ""}`;
 }
-export function radarRead(s: RadarState, index: number): KeyboardReading<RadarPoint> | null {
-  if (!Number.isInteger(index) || index < 0 || index >= s.names.length * s.options.series.length) return null;
-  const point = pointOf(s, index);
-  return { index, point, text: pointText(s, point) };
-}
+export const radarRead = (s: RadarState, index: number): KeyboardReading<RadarPoint> | null =>
+  readOf(s.names.length * s.options.series.length, index, s, pointOf, pointText);
 /** Left/Right walk the axes of one series (wrapping, as the axes form a ring); Up/Down switch series on the same axis. */
 export function radarNavigate(s: RadarState, index: number, key: NavigationKey): number {
-  const n = s.names.length,
-    m = s.options.series.length;
+  const n = s.names.length, m = s.options.series.length;
   if (!m) return -1;
   if (index < 0) return 0;
-  const series = Math.floor(index / n),
-    axis = index % n;
-  switch (key) {
-    case "ArrowRight":
-      return series * n + ((axis + 1) % n);
-    case "ArrowLeft":
-      return series * n + ((axis + n - 1) % n);
-    case "ArrowDown":
-      return Math.min(m - 1, series + 1) * n + axis;
-    case "ArrowUp":
-      return Math.max(0, series - 1) * n + axis;
-    default:
-      return navigateIndex(n * m, index, key);
-  }
+  const series = (index / n) | 0, axis = index % n;
+  if (key === "ArrowRight" || key === "ArrowLeft") return series * n + ((axis + (key === "ArrowRight" ? 1 : n - 1)) % n);
+  if (key === "ArrowDown" || key === "ArrowUp") return clamp(series + (key === "ArrowDown" ? 1 : -1), 0, m - 1) * n + axis;
+  return navigateIndex(n * m, index, key);
 }
 export function radarTable(s: RadarState, page: number, size: number, format?: NumberText): TablePage {
-  const columns = ["Axis", ...s.options.series.map((x, k) => nameOf(x.name, k))];
-  return pageOf(columns, s.names.length, page, size, (a) => [
+  return pageOf(["Axis", ...s.options.series.map((x, k) => nameOf(x.name, k))], s.names.length, page, size, (a) => [
     s.names[a]!,
     ...s.options.series.map((_, k) => {
       const v = valueAt(s, k, a);
-      return format ? (v === null ? "" : format(v)) : v === null ? "No data" : s.values.format(v);
+      return v === null ? (format ? "" : "No data") : format ? format(v) : s.values.format(v);
     }),
   ]);
 }
 /** Nearest drawn vertex within a small radius; missing values have no mark and cannot be hit. */
 export function radarLookup(s: RadarState): LookupIndex {
-  const g = s.geometry;
-  const n = s.names.length;
-  if (!g || !s.options.series.length) return { hit: noHit };
-  const xs = new Float64Array(n * s.options.series.length).fill(NaN),
-    ys = new Float64Array(xs.length).fill(NaN);
-  for (let k = 0; k < s.options.series.length; k++)
+  const g = s.geometry, n = s.names.length, m = s.options.series.length;
+  if (!g || !m) return { hit: noHit };
+  const xs = new Float64Array(n * m).fill(NaN), ys = new Float64Array(n * m).fill(NaN);
+  for (let k = 0; k < m; k++)
     for (let a = 0; a < n; a++) {
       const v = valueAt(s, k, a);
       if (v === null || v < s.min[a]! || v > s.max[a]!) continue;
@@ -264,14 +185,10 @@ export function radarLookup(s: RadarState): LookupIndex {
     }
   return {
     hit(x, y) {
-      let best = -1,
-        bestD = 10;
+      let best = -1, bestD = 10;
       for (let i = 0; i < xs.length; i++) {
         const d = Math.hypot(x - xs[i]!, y - ys[i]!);
-        if (d <= bestD) {
-          best = i;
-          bestD = d;
-        }
+        if (d <= bestD) ((best = i), (bestD = d));
       }
       return best < 0 ? null : { index: best, distance: bestD };
     },
@@ -281,16 +198,26 @@ export function radarLookup(s: RadarState): LookupIndex {
 export const radarDriver: TableDriver<RadarOptions, RadarState, RadarPoint> = {
   cssTheme: true,
   kind: "radar",
-  prepare(options, sink) {
-    const state = prepareRadar(options, sink);
-    return state ? { ok: true, dirty: 31, state } : { ok: false };
-  },
+  defaultLookupMode: "nearest",
+  prepare: (options, sink) => wrapPrepared(prepareRadar(options, sink)),
   measureAndRender: radarRender,
   summary: radarSummary,
   readPoint: radarRead,
   navigate: radarNavigate,
   table: radarTable,
   createLookup: radarLookup,
+  geometry: circleGeom,
+  focusCoords(s, index) {
+    const g = s.geometry, n = s.names.length;
+    if (!g || !inRange(index, n * s.options.series.length)) return null;
+    const axis = index % n, v = valueAt(s, (index / n) | 0, axis);
+    return v === null ? null : polarFocus(g, fraction(s, axis, v) * g.radius, angleOf(s, axis), 5);
+  },
+  keyOf: (s, index) => (inRange(index, s.names.length * s.options.series.length) ? s.names[index % s.names.length]! : null),
+  resolveKey(s, key, seriesIndex) {
+    const m = s.options.series.length, axis = resolveLabel(s.names, key);
+    return m && axis >= 0 ? clampSeries(m, seriesIndex) * s.names.length + axis : -1;
+  },
 };
 
 export type RadarHost = ShellHost<RadarOptions, RadarPoint>;

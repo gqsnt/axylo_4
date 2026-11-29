@@ -1,0 +1,23 @@
+{
+  "name": "@axylo/web-components",
+  "version": "0.0.0",
+  "description": "Standards-based, zero-dependency, strict-CSP Custom Element (<axylo-chart>) wrapper for axylo.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "peerDependencies": {
+    "axylo": "*"
+  },
+  "files": [
+    "dist/prod",
+    "dist/dev",
+    "dist/*.d.ts"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "development": "./dist/dev/index.js",
+      "default": "./dist/prod/index.js"
+    }
+  }
+}

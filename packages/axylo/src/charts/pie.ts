@@ -15,11 +15,15 @@ import {
   polarNavigate,
   polarTable,
   polarLookup,
+  polarFocusCoords,
+  polarKeyOf,
+  polarResolveKey,
   preparePolar,
   type DonutSlice,
   type PolarOptions,
   type PolarState,
 } from "./donut.js";
+import { circleGeom, wrapPrepared } from "./polar-core.js";
 
 export interface PieOptions extends PolarOptions {}
 export interface PieSlice extends DonutSlice {}
@@ -27,16 +31,18 @@ export interface PieSlice extends DonutSlice {}
 export const pieDriver: TableDriver<PieOptions, PolarState<PieOptions>, PieSlice> = {
   cssTheme: true,
   kind: "pie",
-  prepare(options, sink) {
-    const state = preparePolar(options, sink, 0, "pie");
-    return state ? { ok: true, dirty: 31, state } : { ok: false };
-  },
+  defaultLookupMode: "nearest",
+  prepare: (options, sink) => wrapPrepared(preparePolar(options, sink, 0, "pie")),
   measureAndRender: polarRender,
   summary: polarSummary,
   readPoint: polarRead,
   navigate: polarNavigate,
   table: polarTable,
   createLookup: polarLookup,
+  geometry: circleGeom,
+  focusCoords: polarFocusCoords,
+  keyOf: polarKeyOf,
+  resolveKey: polarResolveKey,
 };
 
 export type PieHost = ShellHost<PieOptions, PieSlice>;

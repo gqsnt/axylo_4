@@ -1,16 +1,20 @@
 // Shared vNext hierarchy driver helpers on axylo/shell. Pure at import: DOM is only touched inside render.
 import type {
+  ChartGeometry,
   Diagnostic,
   DiagnosticSink,
+  FocusCoords,
   KeyboardReading,
   LookupIndex,
   NavigationKey,
   NavigationResult,
+  PlotRect,
   Prepared,
+  SyncKey,
   TablePage,
 } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
-import type { DiagnosticInput, DiagnosticSink as LegacySink } from "../hierarchy/types.js";
+import type { DiagnosticInput } from "../hierarchy/types.js";
 import {
   BRANCH,
   LEAF_INVALID,
@@ -24,6 +28,7 @@ import {
 } from "../hierarchy/tree.js";
 import { navigate as navigateTree, type HierarchyKey } from "../hierarchy/nav.js";
 import { formatExact, formatPercent1 } from "../format/fast.js";
+import { SERIES_PAINT, clearSvg, inRange, pageOf, plotOf } from "./basic-core.js";
 
 export interface HierarchyOptions {
   readonly data: unknown;
@@ -68,6 +73,8 @@ export interface HierarchyState<O extends HierarchyOptions = HierarchyOptions> {
   rootIndex: number;
   /** Laid-out geometry of the last render, read by the lazy lookup. */
   pick: ((x: number, y: number) => number) | null;
+  plot: PlotRect | null;
+  focusAt: ((index: number) => FocusCoords | null) | null;
 }
 
 const DIRTY_DATA = 1;
@@ -76,52 +83,36 @@ export const DIRTY_PAINT = 7;
 /** Subtrees larger than this batch marks into compound paths grouped by depth and palette slot. */
 export const COMPOUND_THRESHOLD = 200;
 
-export const PALETTE = [
-  "var(--axylo-series-1, var(--axylo-default-series-1, #1f77b4))",
-  "var(--axylo-series-2, var(--axylo-default-series-2, #d62728))",
-  "var(--axylo-series-3, var(--axylo-default-series-3, #2ca02c))",
-  "var(--axylo-series-4, var(--axylo-default-series-4, #9467bd))",
-  "var(--axylo-series-5, var(--axylo-default-series-5, #b65308))",
-  "var(--axylo-series-6, var(--axylo-default-series-6, #087e8b))",
-] as const;
+export const PALETTE = { length: 6 } as const;
 export const ROOT_FILL = "var(--axylo-surface-muted, #f3f4f6)";
 export const SEPARATOR = "var(--axylo-surface, #ffffff)";
 const EMPTY_INK = "var(--axylo-ink-muted, #555555)";
 const EMPTY_TEXT = "No data to show.";
 
-/** Bridges buildHierarchy's legacy `add` to the shell's `report`, keeping code-first fields only. */
-function bridge(sink: DiagnosticSink, seen: { errors: number }): LegacySink {
-  return {
+export function prepareHierarchy<O extends HierarchyOptions>(options: O, sink: DiagnosticSink, previous?: HierarchyState<O>): Prepared<HierarchyState<O>> {
+  let errors = 0;
+  // Strict charts buffer diagnostics so a rejection reports them without ever adopting a partial model.
+  const model = buildHierarchy(options.data, options.label ?? "", {
     add(d: DiagnosticInput) {
       const out: { -readonly [K in keyof Diagnostic]: Diagnostic[K] } = { code: d.code as Diagnostic["code"], severity: d.level };
       if (d.field !== undefined) out.field = d.field;
-      if (d.rows && d.rows.length) out.index = d.rows[0];
+      if (d.rows?.length) out.index = d.rows[0];
       if (d.count !== undefined) out.count = d.count;
       if (__DEV__) out.message = d.message;
-      seen.errors++;
+      errors++;
       sink.report(out);
     },
-  };
-}
-
-export function prepareHierarchy<O extends HierarchyOptions>(options: O, sink: DiagnosticSink, previous?: HierarchyState<O>): Prepared<HierarchyState<O>> {
-  const seen = { errors: 0 };
-  // Strict charts buffer diagnostics so a rejection reports them without ever adopting a partial model.
-  const model = buildHierarchy(options.data, options.label ?? "", bridge(sink, seen));
-  if (options.strict && seen.errors > 0) return { ok: false };
-  const restored = previous ? restoreIndex(previous.model, previous.rootIndex, model) : 0;
-  const keep = restored >= 0 && restored < model.count ? restored : 0;
-  const state: HierarchyState<O> = { options, model, rootIndex: keep, pick: null };
-  return { ok: true, state, dirty: 31 };
+  });
+  if (options.strict && errors) return { ok: false };
+  const r = previous ? restoreIndex(previous.model, previous.rootIndex, model) : 0;
+  return { ok: true, state: { options, model, rootIndex: r >= 0 && r < model.count ? r : 0, pick: null, plot: null, focusAt: null }, dirty: 31 };
 }
 
 const valueText = (state: HierarchyState, i: number): string => {
-  const m = state.model;
-  const s = m.state[i]!;
+  const m = state.model, s = m.state[i]!;
   if (s === LEAF_MISSING) return "No data";
   if (s === LEAF_INVALID) return "Not shown: invalid value";
-  const locale = state.options.locale ?? "en";
-  const v = m.value[i]!;
+  const locale = state.options.locale ?? "en", v = m.value[i]!;
   return s === BRANCH && v === Infinity ? `more than ${formatExact(Number.MAX_VALUE, locale)}` : formatExact(v, locale);
 };
 const shareOf = (state: HierarchyState, i: number): string => {
@@ -131,69 +122,76 @@ const shareOf = (state: HierarchyState, i: number): string => {
 
 export function hierarchySummary(kind: string, state: HierarchyState): string {
   const m = state.model, root = state.rootIndex;
-  if (m.count === 0) return `${kind}: 0 nodes, 0 leaves, total 0.`;
+  if (!m.count) return `${kind}: 0 nodes, 0 leaves, total 0.`;
   const end = subtreeEnd(m, root);
   let leaves = 0;
   for (let i = root; i < end; i++) if (m.childStart[i + 1] === m.childStart[i]) leaves++;
   return `${kind}: ${end - root} nodes, ${leaves} leaves, total ${valueText(state, root)}, root ${pathOf(m, root).join(" / ") || m.labels[root]}.`;
 }
 
+const inSubtree = (s: HierarchyState, i: number): boolean =>
+  s.model.count > 0 && inRange(i, subtreeEnd(s.model, s.rootIndex)) && i >= s.rootIndex;
+
 export function hierarchyPoint(state: HierarchyState, i: number): KeyboardReading<HierarchyPoint> | null {
-  const m = state.model, root = state.rootIndex;
-  if (m.count === 0 || !Number.isInteger(i) || i < root || i >= subtreeEnd(m, root)) return null;
-  const path = pathOf(m, i).join(" / ");
-  const point: HierarchyPoint = { index: i, id: m.ids[i]!, label: m.labels[i]!, path, depth: m.depth[i]!, value: m.value[i]! };
-  return { index: i, point, text: `${path}: ${valueText(state, i)}, ${shareOf(state, i)}.` };
+  if (!inSubtree(state, i)) return null;
+  const m = state.model, path = pathOf(m, i).join(" / ");
+  return { index: i, point: { index: i, id: m.ids[i]!, label: m.labels[i]!, path, depth: m.depth[i]!, value: m.value[i]! }, text: `${path}: ${valueText(state, i)}, ${shareOf(state, i)}.` };
 }
 
 export function hierarchyNavigate(state: HierarchyState, current: number, key: NavigationKey, mode: "treemap" | "sunburst"): NavigationResult {
   const m = state.model, root = state.rootIndex;
-  if (m.count === 0) return { focus: -1, select: false };
+  if (!m.count) return { focus: -1, select: false };
   if (key === "PageUp" || key === "PageDown") return current;
-  const end = subtreeEnd(m, root);
-  const focus = Number.isInteger(current) && current >= root && current < end ? current : root;
+  const focus = inSubtree(state, current) ? current : root;
+  const drill = (nextRoot: number, nextFocus: number, select: boolean): NavigationResult => {
+    state.rootIndex = nextRoot;
+    state.pick = state.plot = state.focusAt = null;
+    return { focus: nextFocus, select, rootChanged: true, dirtyMask: DIRTY_DATA };
+  };
   if (key === "Escape") {
-    // The pilot's Escape always leaves the drilled view, from any descendant, to the root's parent.
     const p = m.parent[root]!;
-    if (p < 0) return focus === root ? root : { focus: root, select: false };
-    state.rootIndex = p;
-    state.pick = null;
-    return { focus: root, select: false, rootChanged: true, dirtyMask: DIRTY_DATA };
+    return p < 0 ? (focus === root ? root : { focus: root, select: false }) : drill(p, root, false);
   }
   const next = navigateTree(m, { root, focus }, key as HierarchyKey, mode);
-  if (next.root !== root) {
-    state.rootIndex = next.root;
-    state.pick = null;
-    // Pilot requires selection on downward branch activation (drill-down) only, never on upward drill-out.
-    const drillDown = (key === "Enter" || key === " ") && m.depth[next.root]! > m.depth[root]!;
-    return { focus: next.focus, select: drillDown, rootChanged: true, dirtyMask: DIRTY_DATA };
-  }
-  if (key === "Enter" || key === " ") return { focus: next.focus, select: next.select };
-  return next.select ? { focus: next.focus, select: true } : next.focus;
+  if (next.root !== root) return drill(next.root, next.focus, (key === "Enter" || key === " ") && m.depth[next.root]! > m.depth[root]!);
+  return key === "Enter" || key === " " || next.select ? { focus: next.focus, select: next.select } : next.focus;
 }
 
 export function hierarchyTable(state: HierarchyState, page: number, pageSize: number, format?: NumberText): TablePage {
   const m = state.model, root = state.rootIndex;
-  if (m.count === 0) return { columns: ["Path", "Label", "Value", "Share"], rows: [], page: 0, pageSize: Math.max(1, Math.floor(pageSize) || 1), total: 0 };
-  const end = subtreeEnd(m, root), total = end - root;
-  const size = Math.max(1, Math.floor(pageSize) || 1);
-  const p = Math.max(0, Math.floor(page) || 0);
-  const rows: string[][] = [];
-  for (let i = root + p * size; i < end && rows.length < size; i++) {
-    rows.push(format
-      ? [pathOf(m, i).join(" / "), m.labels[i]!, format(m.value[i]!), format(ratio(m, i, root) ?? NaN)]
-      : [pathOf(m, i).join(" / "), m.labels[i]!, valueText(state, i), shareOf(state, i)]);
-  }
-  return { columns: ["Path", "Label", "Value", "Share"], rows, page: p, pageSize: size, total };
+  return pageOf(["Path", "Label", "Value", "Share"], m.count ? subtreeEnd(m, root) - root : 0, page, pageSize, (k) => {
+    const i = root + k;
+    return [pathOf(m, i).join(" / "), m.labels[i]!, format ? format(m.value[i]!) : valueText(state, i), format ? format(ratio(m, i, root) ?? NaN) : shareOf(state, i)];
+  });
 }
 
-export function hierarchyLookup(state: HierarchyState): LookupIndex {
-  return {
-    hit(x, y) {
-      const i = state.pick ? state.pick(x, y) : -1;
-      return i < 0 ? null : { index: i, distance: 0 };
-    },
-  };
+export const hierarchyLookup = (state: HierarchyState): LookupIndex => ({
+  hit(x, y) {
+    const i = state.pick ? state.pick(x, y) : -1;
+    return i < 0 ? null : { index: i, distance: 0 };
+  },
+});
+
+export const hierarchyGeometry: (state: HierarchyState) => ChartGeometry | null = plotOf;
+
+export const hierarchyFocusCoords = (state: HierarchyState, index: number): FocusCoords | null =>
+  state.plot && state.focusAt && inSubtree(state, index) ? state.focusAt(index) : null;
+
+export function hierarchyKeyOf(state: HierarchyState, index: number): SyncKey | null {
+  if (!inSubtree(state, index)) return null;
+  const m = state.model;
+  return (m.idKind[index]! <= 1 ? m.ids[index] : m.labels[index]) || m.labels[index] || m.ids[index] || null;
+}
+
+export function hierarchyResolveKey(state: HierarchyState, key: SyncKey): number {
+  const m = state.model, root = state.rootIndex;
+  if (typeof key !== "string" || !m.count) return -1;
+  let fb = -1;
+  for (let i = root, end = subtreeEnd(m, root); i < end; i++) {
+    if (m.ids[i] === key) return i;
+    if (fb < 0 && m.labels[i] === key) fb = i;
+  }
+  return fb;
 }
 
 /** Preorder color slots indexed relative to `root`: 0 for root, 1..PALETTE.length for each top-level family. */
@@ -206,41 +204,57 @@ export function colorSlots(m: HierarchyModel, root: number, end: number): Uint8A
   return slots;
 }
 
-export const fillForSlot = (slot: number): string => (slot === 0 ? ROOT_FILL : PALETTE[slot - 1]!);
+export const fillForSlot = (slot: number): string => (slot ? SERIES_PAINT[slot - 1]! : ROOT_FILL);
 
-/** Sets the SVG viewport to match render dimensions, clears it, and returns an element factory. */
-export function prepareSvg(svg: SVGSVGElement, width: number, height: number): (tag: string, attrs: Record<string, string | number>) => SVGElement {
+export function svgAdd(
+  parent: Element,
+  tag: string,
+  attrs: Record<string, string | number>,
+  text?: string,
+  before: Node | null = null,
+): SVGElement {
+  const el = parent.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) el.setAttribute(k, String(attrs[k]));
+  if (text !== undefined) el.textContent = text;
+  parent.insertBefore(el, before);
+  return el;
+}
+
+/** Sets the SVG viewport to match render dimensions and clears it. */
+export function prepareSvg(svg: SVGSVGElement, width: number, height: number): void {
   svg.setAttribute("width", String(width));
   svg.setAttribute("height", String(height));
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  while (svg.lastElementChild) svg.lastElementChild.remove();
-  const doc = svg.ownerDocument;
-  return (tag, attrs) => {
-    const el = doc.createElementNS("http://www.w3.org/2000/svg", tag);
-    for (const k in attrs) el.setAttribute(k, String(attrs[k]));
-    return el;
-  };
+  clearSvg(svg);
 }
 
 /** Renders the AX192 empty-state message with zero hittable marks when the active root has no positive value. */
-export function isEmptyView(m: HierarchyModel, root: number): boolean {
-  return m.count === 0 || !isPositive(m, root);
+export const isEmptyView = (m: HierarchyModel, root: number): boolean => !m.count || !isPositive(m, root);
+
+export function emitBatchedPaths(svg: SVGSVGElement, paths: readonly string[], cls: string): void {
+  for (let s = 0; s < paths.length; s++)
+    if (paths[s]) svgAdd(svg, "path", { d: paths[s]!, fill: fillForSlot(s), stroke: SEPARATOR, "stroke-width": 1, class: cls });
 }
 
-export function renderEmpty(
+export function renderEmpty(svg: SVGSVGElement, width: number, height: number): void {
+  svgAdd(svg, "text", {
+    x: width / 2, y: height / 2, "text-anchor": "middle", "dominant-baseline": "central", fill: EMPTY_INK, class: "axylo-empty",
+  }, EMPTY_TEXT);
+}
+
+export function renderHierarchy(
+  state: HierarchyState,
+  env: { readonly width: number; readonly height: number },
   svg: SVGSVGElement,
-  width: number,
-  height: number,
-  el: (tag: string, attrs: Record<string, string | number>) => SVGElement,
+  dirtyMask: number,
+  draw: (state: HierarchyState, env: { readonly width: number; readonly height: number }, svg: SVGSVGElement, m: HierarchyModel, root: number, end: number, drawn: Uint8Array, slots: Uint8Array) => void,
 ): void {
-  const t = el("text", {
-    x: width / 2,
-    y: height / 2,
-    "text-anchor": "middle",
-    "dominant-baseline": "central",
-    fill: EMPTY_INK,
-    class: "axylo-empty",
-  });
-  t.textContent = EMPTY_TEXT;
-  svg.insertBefore(t, null);
+  if (!(dirtyMask & 3) && state.pick) return;
+  const m = state.model, root = state.rootIndex;
+  state.plot = state.focusAt = null;
+  prepareSvg(svg, env.width, env.height);
+  if (isEmptyView(m, root)) return (renderEmpty(svg, env.width, env.height), void (state.pick = () => -1));
+  if (!(env.width > 0 && env.height > 0 && Number.isFinite(env.width + env.height))) return void (state.pick = () => -1);
+  const end = subtreeEnd(m, root);
+  draw(state, env, svg, m, root, end, new Uint8Array(m.count), colorSlots(m, root, end));
 }

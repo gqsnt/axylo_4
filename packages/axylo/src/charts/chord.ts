@@ -14,8 +14,8 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { clearSvg, color, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
-import { TURN, angleWithin, finite, numberFormat, percentFormat, polarPoint, sectorPath, toPolar } from "./polar-core.js";
+import { color, inRange, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
+import { BG_INK, TURN, angleWithin, beginSvg, circleGeom, dotFocus, edgeKeyOf, edgeResolveKey, finite, indexNodes, numberFormat, percentFormat, polarFocus, polarPoint, polarXY, readOf, sectorPath, toPolar, wrapPrepared, type Centre } from "./polar-core.js";
 
 export interface ChordLink {
   /** A string is a node id; a number is a node index. With `nodes` omitted, every reference is an id (numbers as `String(n)`). */
@@ -59,6 +59,7 @@ export interface ChordPoint {
 }
 interface ChordState {
   readonly options: ChordOptions;
+  readonly ids: readonly string[];
   readonly labels: readonly string[];
   readonly colors: readonly (string | undefined)[];
   readonly n: number;
@@ -74,8 +75,8 @@ interface ChordState {
   /** Group [from, to] per group, then chord [s0, s1, t0, t1] per chord, in radians from 12 o'clock. */
   readonly groupAngle: Float64Array;
   readonly chordAngle: Float64Array;
-  /** cx, cy, inner, outer once rendered. */
-  frame: Float64Array | null;
+  /** Centre and radii once rendered. */
+  geometry: (Centre & { readonly inner: number; readonly outer: number }) | null;
 }
 
 const bad = (sink: DiagnosticSink, code: "AX100" | "AX103" | "AX120" | "AX199", field: string, index: number, message: string): null => {
@@ -84,162 +85,90 @@ const bad = (sink: DiagnosticSink, code: "AX100" | "AX103" | "AX120" | "AX199", 
 };
 
 export function prepareChord(options: ChordOptions, sink: DiagnosticSink): ChordState | null {
-  const labels: string[] = [];
-  const colors: (string | undefined)[] = [];
-  let flow: Float64Array;
+  let ids: string[], labels: string[], colors: (string | undefined)[], flow: Float64Array;
   const check = (v: number, field: string, i: number): boolean =>
     finite(v)
       ? v < 0
-        ? (bad(sink, "AX120", field, i, __DEV__ ? "Chord flows cannot be negative." : "") ?? false)
+        ? (bad(sink, "AX120", field, i, __DEV__ ? "Chord flows cannot be negative." : ""), false)
         : true
-      : (bad(sink, "AX103", field, i, __DEV__ ? "Chord flows must be finite numbers." : "") ??
-        false);
-  // Matrix and link-list input are exclusive: mixing them or giving neither is ambiguous, so reject rather than guess.
-  if (
-    !!options.matrix === !!options.links ||
-    (options.matrix && !Array.isArray(options.matrix)) ||
-    (options.links && !Array.isArray(options.links))
-  )
-    return bad(
-      sink,
-      "AX100",
-      "matrix",
-      -1,
-      __DEV__ ? "A chord diagram takes either a matrix or a link list, not both." : "",
-    );
+      : (bad(sink, "AX103", field, i, __DEV__ ? "Chord flows must be finite numbers." : ""), false);
+  if (!!options.matrix === !!options.links || (options.matrix && !Array.isArray(options.matrix)) || (options.links && !Array.isArray(options.links)))
+    return bad(sink, "AX100", "matrix", -1, __DEV__ ? "A chord diagram takes either a matrix or a link list, not both." : "");
   if (options.matrix) {
-    const rows = options.matrix,
-      n = rows.length;
-    for (let i = 0; i < n; i++)
-      (labels.push(options.labels?.[i] ?? `Group ${i + 1}`), colors.push(options.colors?.[i]));
+    const rows = options.matrix, n = rows.length;
     if (options.labels && options.labels.length !== n)
-      return bad(
-        sink,
-        "AX100",
-        "labels",
-        -1,
-        __DEV__ ? "The chord matrix needs one label per row." : "",
-      );
+      return bad(sink, "AX100", "labels", -1, __DEV__ ? "The chord matrix needs one label per row." : "");
+    labels = Array.from({ length: n }, (_, i) => options.labels?.[i] ?? `Group ${i + 1}`);
+    ids = labels;
+    colors = Array.from({ length: n }, (_, i) => options.colors?.[i]);
     flow = new Float64Array(n * n);
     for (let i = 0; i < n; i++) {
       const row = rows[i]!;
-      if (row.length !== n)
-        return bad(sink, "AX100", "matrix", i, __DEV__ ? "The chord matrix must be square." : "");
+      if (row.length !== n) return bad(sink, "AX100", "matrix", i, __DEV__ ? "The chord matrix must be square." : "");
       for (let j = 0; j < n; j++) {
         if (!check(row[j]!, "matrix", i * n + j)) return null;
         flow[i * n + j] = row[j]!;
       }
     }
   } else {
-    const links = options.links ?? [],
-      given = options.nodes,
-      ids = new Map<string, number>();
-    const add = (id: string, label?: string, paint?: string): void => {
-      if (ids.has(id)) return;
-      ids.set(id, labels.length);
-      labels.push(label ?? id);
-      colors.push(paint);
-    };
-    if (given) for (const g of given) typeof g === "string" ? add(g) : add(g.id, g.label, g.color);
-    else for (const l of links) (add(String(l.source)), add(String(l.target)));
+    const links = options.links ?? [], idx = indexNodes(options.nodes, links);
+    ({ ids, labels, colors } = idx);
     const n = labels.length;
-    const resolve = (ref: string | number): number =>
-      given && typeof ref === "number"
-        ? Number.isInteger(ref) && ref >= 0 && ref < n
-          ? ref
-          : -1
-        : (ids.get(String(ref)) ?? -1);
     flow = new Float64Array(n * n);
     for (let i = 0; i < links.length; i++) {
       const l = links[i]!;
       if (!check(l.value, "links", i)) return null;
-      const s = resolve(l.source),
-        t = resolve(l.target);
-      if (s < 0 || t < 0)
-        return bad(
-          sink,
-          "AX199",
-          "links",
-          i,
-          __DEV__ ? "A chord link names a group that does not exist." : "",
-        );
-      flow[s * n + t] = flow[s * n + t]! + l.value;
+      const s = idx.resolve(l.source), t = idx.resolve(l.target);
+      if (s < 0 || t < 0) return bad(sink, "AX199", "links", i, __DEV__ ? "A chord link names a group that does not exist." : "");
+      flow[s * n + t]! += l.value;
     }
   }
-  const n = labels.length;
-  const outTotal = new Float64Array(n),
-    inTotal = new Float64Array(n),
-    size = new Float64Array(n);
-  let total = 0,
-    peak = 0;
+  const n = labels.length, outTotal = new Float64Array(n), inTotal = new Float64Array(n), size = new Float64Array(n);
+  let total = 0, peak = 0, arcTotal = 0;
   for (let i = 0; i < n * n; i++) peak = Math.max(peak, flow[i]!);
   for (let i = 0; i < n; i++)
     for (let j = 0; j < n; j++) {
-      const v = flow[i * n + j]!;
-      outTotal[i] = outTotal[i]! + v;
-      inTotal[j] = inTotal[j]! + v;
-      // Perimeter weight is normalized by the largest entry so 1e308 cannot overflow; self-flow needs two end spans.
-      const w = peak > 0 ? v / peak : 0;
-      size[i] = size[i]! + w;
-      size[j] = size[j]! + w;
+      const v = flow[i * n + j]!, w = peak > 0 ? v / peak : 0;
+      outTotal[i]! += v;
+      inTotal[j]! += v;
+      size[i]! += w;
+      size[j]! += w;
       total += v;
     }
-  if (!Number.isFinite(total))
-    return bad(sink, "AX103", "matrix", -1, __DEV__ ? "The total chord flow overflows." : "");
-  if (!(total > 0))
-    return bad(
-      sink,
-      "AX120",
-      "matrix",
-      -1,
-      __DEV__ ? "A chord diagram needs a positive total flow." : "",
-    );
-  let arcTotal = 0;
+  if (!finite(total)) return bad(sink, "AX103", "matrix", -1, __DEV__ ? "The total chord flow overflows." : "");
+  if (!(total > 0)) return bad(sink, "AX120", "matrix", -1, __DEV__ ? "A chord diagram needs a positive total flow." : "");
   for (let i = 0; i < n; i++) arcTotal += size[i]!;
-  // Each unordered pair is indexed once so allocation stays O(n²) on dense matrices.
-  const pairIndex = new Int32Array(n * n).fill(-1);
-  const pairList: number[] = [];
+  const pairIndex = new Int32Array(n * n).fill(-1), pairList: number[] = [];
   for (let i = 0; i < n; i++)
     for (let j = i; j < n; j++)
-      if (flow[i * n + j]! + flow[j * n + i]! > 0)
-        ((pairIndex[i * n + j] = pairList.length / 2), pairList.push(i, j));
-  const pairs = Int32Array.from(pairList),
-    count = pairs.length / 2;
+      if (flow[i * n + j]! + flow[j * n + i]! > 0) ((pairIndex[i * n + j] = pairList.length >> 1), pairList.push(i, j));
+  const pairs = Int32Array.from(pairList), count = pairs.length >> 1;
   const padInput = options.padAngle ?? 0.04;
-  const pad = Math.min(finite(padInput) && padInput >= 0 ? padInput : 0.04, TURN / (2 * n));
-  const span = TURN - n * pad;
-  const groupAngle = new Float64Array(n * 2),
-    chordAngle = new Float64Array(count * 4);
-  let at = 0,
-    last = -1;
+  const pad = Math.min(finite(padInput) && padInput >= 0 ? padInput : 0.04, TURN / (2 * n)), span = TURN - n * pad;
+  const groupAngle = new Float64Array(n * 2), chordAngle = new Float64Array(count * 4);
+  let at = 0, last = -1;
   for (let i = 0; i < n; i++) {
     groupAngle[i * 2] = at;
     let sub = at;
-    // Sub-arcs run in order of the other group, so the partition is contiguous and conserves the group's flow.
     for (let j = 0; j < n; j++) {
       const c = pairIndex[i <= j ? i * n + j : j * n + i]!;
-      // A tiny pair may normalize to zero yet still owns a (zero-width) span.
       if (c < 0) continue;
-      const w =
-        i === j ? 2 * (flow[i * n + i]! / peak) : (flow[i * n + j]! + flow[j * n + i]!) / peak;
+      const w = (i === j ? 2 * flow[i * n + i]! : flow[i * n + j]! + flow[j * n + i]!) / peak;
+      const end = sub + (w / arcTotal) * span, b = c * 4;
       if (i === j) {
-        // Self-flow gets distinct contiguous source and target spans.
-        const mid = sub + (w / 2 / arcTotal) * span,
-          end = sub + (w / arcTotal) * span;
-        ((chordAngle[c * 4] = sub),
-          (chordAngle[c * 4 + 1] = mid),
-          (chordAngle[c * 4 + 2] = mid),
-          (chordAngle[c * 4 + 3] = end));
-        ((sub = end), (last = c * 4 + 3));
-        continue;
+        const mid = sub + (w / 2 / arcTotal) * span;
+        chordAngle[b] = sub;
+        chordAngle[b + 1] = chordAngle[b + 2] = mid;
+        chordAngle[b + 3] = end;
+        last = b + 3;
+      } else {
+        const slot = b + (i < j ? 0 : 2);
+        chordAngle[slot] = sub;
+        chordAngle[slot + 1] = end;
+        last = slot + 1;
       }
-      const end = sub + (w / arcTotal) * span;
-      const slot = i < j ? 0 : 2;
-      chordAngle[c * 4 + slot] = sub;
-      chordAngle[c * 4 + slot + 1] = end;
-      ((sub = end), (last = c * 4 + slot + 1));
+      sub = end;
     }
-    // Close the partition explicitly: the last arc plus the final gap ends exactly at TURN.
     if (i === n - 1) {
       const close = TURN - pad;
       if (last >= 0 && chordAngle[last] === sub) chordAngle[last] = close;
@@ -249,104 +178,50 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
     at = sub + pad;
   }
   return {
-    options,
-    labels,
-    colors,
-    n,
-    flow,
-    outTotal,
-    inTotal,
-    pairs,
-    total,
-    values: numberFormat(options.locale),
-    percents: percentFormat(options.locale),
-    groupAngle,
-    chordAngle,
-    frame: null,
+    options, ids, labels, colors, n, flow, outTotal, inTotal, pairs, total,
+    values: numberFormat(options.locale), percents: percentFormat(options.locale),
+    groupAngle, chordAngle, geometry: null,
   };
 }
 
-function ribbonPoint(cx: number, cy: number, r: number, angle: number): string {
-  return `${cx + Math.sin(angle) * r},${cy - Math.cos(angle) * r}`;
-}
-
-export function chordRibbonPath(
-  cx: number,
-  cy: number,
-  r: number,
-  s0: number,
-  s1: number,
-  t0: number,
-  t1: number,
-): string {
-  // Match the ring's full-precision endpoints so small spans stay distinct.
-  const start = ribbonPoint(cx, cy, r, s0),
-    centre = `${cx},${cy}`,
-    radius = `${r},${r}`;
-  return `M${start}A${radius} 0 ${+(s1 - s0 > Math.PI)} 1 ${ribbonPoint(cx, cy, r, s1)}Q${centre} ${ribbonPoint(cx, cy, r, t0)}A${radius} 0 ${+(t1 - t0 > Math.PI)} 1 ${ribbonPoint(cx, cy, r, t1)}Q${centre} ${start}Z`;
+export function chordRibbonPath(cx: number, cy: number, r: number, s0: number, s1: number, t0: number, t1: number): string {
+  const c = { x: cx, y: cy }, start = polarXY(c, r, s0), centre = `${cx},${cy}`, radius = `${r},${r}`;
+  return `M${start}A${radius} 0 ${+(s1 - s0 > Math.PI)} 1 ${polarXY(c, r, s1)}Q${centre} ${polarXY(c, r, t0)}A${radius} 0 ${+(t1 - t0 > Math.PI)} 1 ${polarXY(c, r, t1)}Q${centre} ${start}Z`;
 }
 
 export function chordRender(s: ChordState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
-  if (!(dirty & 3) && s.frame) return;
-  clearSvg(svg);
-  s.frame = null;
-  if (!(width > 0 && height > 0 && Number.isFinite(width + height)) || !s.n) return;
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  if (!(dirty & 3) && s.geometry) return;
+  s.geometry = null;
+  if (!beginSvg(svg, width, height) || !s.n) return;
   const outer = Math.min(width, height) / 2 - 40;
   if (!(outer > 0)) return;
-  const ratio = s.options.innerRadiusRatio,
-    inner = outer * (finite(ratio) && ratio > 0 && ratio < 1 ? ratio : 0.9),
-    cx = width / 2,
-    cy = height / 2,
-    c = { x: cx, y: cy };
-  s.frame = Float64Array.of(cx, cy, inner, outer);
-  const g = s.groupAngle,
-    a = s.chordAngle;
-  for (let k = 0; k < s.pairs.length / 2; k++) {
-    const i = s.pairs[k * 2]!,
-      paint = s.colors[i] ?? color(i);
+  const ratio = s.options.innerRadiusRatio, inner = outer * (finite(ratio) && ratio > 0 && ratio < 1 ? ratio : 0.9);
+  const cx = width / 2, cy = height / 2, c = { x: cx, y: cy };
+  s.geometry = { x: cx, y: cy, inner, outer };
+  const g = s.groupAngle, a = s.chordAngle;
+  for (let k = 0; k < s.pairs.length >> 1; k++) {
+    const i = s.pairs[k * 2]!, paint = s.colors[i] ?? color(i), o = k * 4;
     svgChild(svg, "path", {
-      d: chordRibbonPath(cx, cy, inner, a[k * 4]!, a[k * 4 + 1]!, a[k * 4 + 2]!, a[k * 4 + 3]!),
-      class: "axylo-ribbon axylo-area",
-      "data-index": s.n + k,
-      fill: paint,
-      "fill-opacity": 0.55,
-      stroke: paint,
-      "stroke-width": 0.5,
+      d: chordRibbonPath(cx, cy, inner, a[o]!, a[o + 1]!, a[o + 2]!, a[o + 3]!),
+      class: "axylo-ribbon axylo-area", "data-index": s.n + k, fill: paint, "fill-opacity": 0.55, stroke: paint, "stroke-width": 0.5,
     });
   }
   for (let i = 0; i < s.n; i++) {
-    const from = g[i * 2]!,
-      to = g[i * 2 + 1]!;
+    const from = g[i * 2]!, to = g[i * 2 + 1]!;
     if (to > from)
       svgChild(svg, "path", {
-        d: sectorPath(c, inner, outer, from, to),
-        class: "axylo-arc axylo-slice",
-        "fill-rule": "evenodd",
-        "data-index": i,
-        fill: s.colors[i] ?? color(i),
-        stroke: "var(--axylo-background, var(--axylo-default-background, #fff))",
+        d: sectorPath(c, inner, outer, from, to), class: "axylo-arc axylo-slice", "fill-rule": "evenodd",
+        "data-index": i, fill: s.colors[i] ?? color(i), stroke: BG_INK,
       });
-    const mid = (from + to) / 2,
-      [x, y] = polarPoint(c, outer + 8, mid);
-    svgChild(svg, "text", {
-      x,
-      y,
-      "dominant-baseline": "middle",
-      "text-anchor": mid < Math.PI ? "start" : "end",
-      class: "axylo-slice-label",
-    }).textContent = s.labels[i]!;
+    const mid = (from + to) / 2, [x, y] = polarPoint(c, outer + 8, mid);
+    svgChild(svg, "text", { x, y, "dominant-baseline": "middle", "text-anchor": mid < Math.PI ? "start" : "end", class: "axylo-slice-label" }, s.labels[i]!);
   }
 }
 
 function pointOf(s: ChordState, index: number): ChordPoint {
   if (index < s.n)
     return { index, kind: "group", label: s.labels[index]!, value: s.outTotal[index]!, reverse: s.inTotal[index]!, share: s.outTotal[index]! / s.total };
-  const k = index - s.n,
-    i = s.pairs[k * 2]!,
-    j = s.pairs[k * 2 + 1]!,
-    value = s.flow[i * s.n + j]!,
-    reverse = i === j ? 0 : s.flow[j * s.n + i]!;
+  const k = index - s.n, i = s.pairs[k * 2]!, j = s.pairs[k * 2 + 1]!, value = s.flow[i * s.n + j]!, reverse = i === j ? 0 : s.flow[j * s.n + i]!;
   return { index, kind: "chord", label: `${s.labels[i]} ↔ ${s.labels[j]}`, value, reverse, source: s.labels[i]!, target: s.labels[j]!, share: (value + reverse) / s.total };
 }
 const text = (s: ChordState, p: ChordPoint): string =>
@@ -357,47 +232,39 @@ const text = (s: ChordState, p: ChordPoint): string =>
       : `${p.source} → ${p.target}: ${s.values.format(p.value)}, ${p.target} → ${p.source}: ${s.values.format(p.reverse)}`;
 
 export function chordSummary(s: ChordState): string {
-  const label = s.options.label ?? "Chord diagram";
-  return `${label}: ${s.n} groups, ${s.pairs.length / 2} chords, total flow ${s.values.format(s.total)}.`;
+  return `${s.options.label ?? "Chord diagram"}: ${s.n} groups, ${s.pairs.length >> 1} chords, total flow ${s.values.format(s.total)}.`;
 }
-export function chordRead(s: ChordState, index: number): KeyboardReading<ChordPoint> | null {
-  if (!Number.isInteger(index) || index < 0 || index >= s.n + s.pairs.length / 2) return null;
-  const point = pointOf(s, index);
-  return { index, point, text: text(s, point) };
-}
-export function chordNavigate(s: ChordState, index: number, key: NavigationKey): number {
-  return navigateIndex(s.n + s.pairs.length / 2, index, key);
-}
+export const chordRead = (s: ChordState, index: number): KeyboardReading<ChordPoint> | null =>
+  readOf(s.n + (s.pairs.length >> 1), index, s, pointOf, text);
+export const chordNavigate = (s: ChordState, index: number, key: NavigationKey): number =>
+  navigateIndex(s.n + (s.pairs.length >> 1), index, key);
 export function chordTable(s: ChordState, page: number, size: number, format?: NumberText): TablePage {
-  return pageOf(["Source", "Target", "Value", "Reverse"], s.pairs.length / 2, page, size, (k) => {
-    const p = pointOf(s, s.n + k),
-      f = format ?? ((v: number) => s.values.format(v));
+  return pageOf(["Source", "Target", "Value", "Reverse"], s.pairs.length >> 1, page, size, (k) => {
+    const p = pointOf(s, s.n + k), f = format ?? ((v: number) => s.values.format(v));
     return [p.source!, p.target!, f(p.value), f(p.reverse)];
   });
 }
-/** Outer ring by (r, θ) against the group arcs; inside the ring, the chord whose sub-arc holds the angle. */
 export function chordLookup(s: ChordState): LookupIndex {
-  const f = s.frame;
+  const f = s.geometry;
   if (!f) return { hit: noHit };
-  const c = { x: f[0]!, y: f[1]! },
-    inner = f[2]!,
-    outer = f[3]!;
+  const { inner, outer } = f;
   return {
     hit(x, y) {
-      const [r, angle] = toPolar(c, x, y, 0);
+      const [r, angle] = toPolar(f, x, y, 0);
       if (r > outer) return null;
       if (r >= inner) {
         for (let i = 0; i < s.n; i++) {
-          const a = s.groupAngle[i * 2]!,
-            b = s.groupAngle[i * 2 + 1]!;
+          const a = s.groupAngle[i * 2]!, b = s.groupAngle[i * 2 + 1]!;
           if (b > a && angleWithin(angle, a, b)) return { index: i, distance: 0 };
         }
         return null;
       }
       const a = s.chordAngle;
-      for (let k = 0; k < s.pairs.length / 2; k++)
-        if ((a[k * 4 + 1]! > a[k * 4]! && angleWithin(angle, a[k * 4]!, a[k * 4 + 1]!)) || (a[k * 4 + 3]! > a[k * 4 + 2]! && angleWithin(angle, a[k * 4 + 2]!, a[k * 4 + 3]!)))
+      for (let k = 0; k < s.pairs.length >> 1; k++) {
+        const o = k * 4;
+        if ((a[o + 1]! > a[o]! && angleWithin(angle, a[o]!, a[o + 1]!)) || (a[o + 3]! > a[o + 2]! && angleWithin(angle, a[o + 2]!, a[o + 3]!)))
           return { index: s.n + k, distance: inner - r };
+      }
       return null;
     },
   };
@@ -406,16 +273,29 @@ export function chordLookup(s: ChordState): LookupIndex {
 export const chordDriver: TableDriver<ChordOptions, ChordState, ChordPoint> = {
   cssTheme: true,
   kind: "chord",
-  prepare(options, sink) {
-    const state = prepareChord(options, sink);
-    return state ? { ok: true, dirty: 31, state } : { ok: false };
-  },
+  defaultLookupMode: "nearest",
+  prepare: (options, sink) => wrapPrepared(prepareChord(options, sink)),
   measureAndRender: chordRender,
   summary: chordSummary,
   readPoint: chordRead,
   navigate: chordNavigate,
   table: chordTable,
   createLookup: chordLookup,
+  geometry: circleGeom,
+  focusCoords(s, index) {
+    const f = s.geometry;
+    if (!f || !inRange(index, s.n + (s.pairs.length >> 1))) return null;
+    if (index < s.n) {
+      const from = s.groupAngle[index * 2]!, to = s.groupAngle[index * 2 + 1]!;
+      return to > from ? polarFocus(f, (f.inner + f.outer) / 2, (from + to) / 2, 6) : null;
+    }
+    const k = (index - s.n) * 4, a = s.chordAngle;
+    if (!(a[k + 1]! > a[k]! || a[k + 3]! > a[k + 2]!)) return null;
+    const [x1, y1] = polarPoint(f, f.inner, (a[k]! + a[k + 1]!) / 2), [x2, y2] = polarPoint(f, f.inner, (a[k + 2]! + a[k + 3]!) / 2);
+    return dotFocus((x1 + x2) / 4 + f.x / 2, (y1 + y2) / 4 + f.y / 2);
+  },
+  keyOf: edgeKeyOf,
+  resolveKey: edgeResolveKey,
 };
 
 export type ChordHost = ShellHost<ChordOptions, ChordPoint>;

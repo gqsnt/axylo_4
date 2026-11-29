@@ -3,6 +3,7 @@ import type {
   CapabilitiesOf,
   DiagnosticSink,
   FeatureIdCheck,
+  FocusCoords,
   KeyboardReading,
   LookupIndex,
   MountOptions,
@@ -14,8 +15,8 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { clearSvg, color, nameOf, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
-import { TURN, angleWithin, finite, numberFormat, polarPoint, sectorPath, toPolar, type Centre } from "./polar-core.js";
+import { color, inRange, nameOf, navigateIndex, noHit, pageOf, report, resolveLabel, svgChild, type BasicOptions } from "./basic-core.js";
+import { GRID_INK, TURN, angleWithin, beginSvg, circleGeom, clampSeries, finite, numberFormat, polarFocus, polarPoint, readOf, sectorPath, toPolar, wrapPrepared, type Centre } from "./polar-core.js";
 
 export interface PolarBarSeries {
   readonly name?: string;
@@ -52,39 +53,24 @@ export interface PolarBarState {
 }
 
 export function preparePolarBar(options: PolarBarOptions, sink: DiagnosticSink): PolarBarState | null {
-  const series = options.series ?? (options.values ? [{ values: options.values }] : []);
-  const mode = options.mode ?? "radial";
-  const n = options.categories.length;
-  let max = 0,
-    bad = 0,
-    first = -1;
+  const series = options.series ?? (options.values ? [{ values: options.values }] : []), mode = options.mode ?? "radial", n = options.categories.length;
+  let max = 0, bad = 0, first = -1;
   const stack = new Float64Array(n);
   for (let k = 0; k < series.length; k++) {
-    if (series[k]!.values.length !== n) {
-      report(sink, { code: "AX100", severity: "error", field: "values", index: k }, __DEV__ ? "Each polar bar series must have one value per category." : "");
-      return null;
-    }
+    const vals = series[k]!.values;
+    if (vals.length !== n) return (report(sink, { code: "AX100", severity: "error", field: "values", index: k }, __DEV__ ? "Each polar bar series must have one value per category." : ""), null);
     for (let c = 0; c < n; c++) {
-      const v = series[k]!.values[c];
-      if (!finite(v)) {
-        if (!bad) first = c;
-        bad++;
-        continue;
-      }
-      if (v < 0) {
-        report(sink, { code: "AX120", severity: "error", field: "values", index: c }, __DEV__ ? "Polar bar values cannot be negative." : "");
-        return null;
-      }
-      stack[c] = stack[c]! + v;
-      max = Math.max(max, mode === "stacked" ? stack[c]! : v);
+      const v = vals[c];
+      if (!finite(v)) { if (!bad++) first = c; continue; }
+      if (v < 0) return (report(sink, { code: "AX120", severity: "error", field: "values", index: c }, __DEV__ ? "Polar bar values cannot be negative." : ""), null);
+      max = Math.max(max, mode === "stacked" ? (stack[c]! += v) : v);
     }
   }
   if (bad) {
     report(sink, { code: "AX103", severity: "warning", field: "values", index: first, count: bad }, __DEV__ ? "Non-finite polar bar values are listed as No data." : "");
     if (options.strict) return null;
   }
-  const start = finite(options.startAngle) ? options.startAngle : 0;
-  return { options, series, mode, max, start, values: numberFormat(options.locale), geometry: null };
+  return { options, series, mode, max, start: finite(options.startAngle) ? options.startAngle : 0, values: numberFormat(options.locale), geometry: null };
 }
 
 const valueAt = (s: PolarBarState, k: number, c: number): number | null => {
@@ -92,132 +78,95 @@ const valueAt = (s: PolarBarState, k: number, c: number): number | null => {
   return finite(v) ? v : null;
 };
 const radiusOf = (s: PolarBarState, v: number, R: number): number =>
-  s.max > 0 ? (s.options.scale === "radius" ? (v / s.max) * R : Math.sqrt(v / s.max) * R) : 0;
+  s.max > 0 ? (s.options.scale === "radius" ? v / s.max : Math.sqrt(v / s.max)) * R : 0;
 
-/**
- * Every mark as (index, inner, outer, from, to), angles relative to the start. Rose and stacked slots end
- * exactly on the next slot's start and the last on TURN, so the sweep closes with no float gap.
- */
 export function polarBarMarks(
   s: PolarBarState,
   R: number,
   visit: (index: number, inner: number, outer: number, from: number, to: number) => void,
 ): void {
-  const n = s.options.categories.length,
-    m = s.series.length;
+  const n = s.options.categories.length, m = s.series.length;
   if (!n || !m) return;
   if (s.mode === "radial") {
-    const hole = R * 0.25,
-      band = (R - hole) / (n * m);
+    const hole = R * 0.25, band = (R - hole) / (n * m);
     for (let i = 0; i < n * m; i++) {
-      const v = valueAt(s, i % m, Math.floor(i / m));
-      if (v === null) continue;
-      const inner = hole + i * band;
-      visit(i, inner + band * 0.1, inner + band * 0.9, 0, s.max > 0 ? (v / s.max) * TURN * 0.75 : 0);
+      const v = valueAt(s, i % m, (i / m) | 0);
+      if (v !== null) {
+        const inner = hole + i * band;
+        visit(i, inner + band * 0.1, inner + band * 0.9, 0, s.max > 0 ? (v / s.max) * TURN * 0.75 : 0);
+      }
     }
     return;
   }
   for (let c = 0; c < n; c++) {
-    const from = (c * TURN) / n,
-      to = c + 1 === n ? TURN : ((c + 1) * TURN) / n;
+    const from = (c * TURN) / n, to = c + 1 === n ? TURN : ((c + 1) * TURN) / n;
     let below = 0;
     for (let k = 0; k < m; k++) {
       const v = valueAt(s, k, c);
       if (v === null) continue;
       if (s.mode === "stacked") {
-        visit(c * m + k, radiusOf(s, below, R), radiusOf(s, below + v, R), from, to);
-        below += v;
+        visit(c * m + k, radiusOf(s, below, R), radiusOf(s, (below += v), R), from, to);
       } else {
-        const a = from + ((to - from) * k) / m,
-          b = k + 1 === m ? to : from + ((to - from) * (k + 1)) / m;
-        visit(c * m + k, 0, radiusOf(s, v, R), a, b);
+        visit(c * m + k, 0, radiusOf(s, v, R), from + ((to - from) * k) / m, k + 1 === m ? to : from + ((to - from) * (k + 1)) / m);
       }
     }
   }
 }
 
 function pointOf(s: PolarBarState, index: number): PolarBarPoint {
-  const m = s.series.length,
-    category = Math.floor(index / m),
-    series = index % m;
-  return {
-    index,
-    category,
-    series,
-    categoryName: s.options.categories[category]!,
-    seriesName: nameOf(s.series[series]!.name, series),
-    value: valueAt(s, series, category),
-  };
+  const m = s.series.length, category = (index / m) | 0, series = index % m;
+  return { index, category, series, categoryName: s.options.categories[category]!, seriesName: nameOf(s.series[series]!.name, series), value: valueAt(s, series, category) };
 }
 const text = (s: PolarBarState, p: PolarBarPoint): string =>
   `${s.series.length > 1 ? `${p.seriesName}, ` : ""}${p.categoryName}: ${p.value === null ? "No data" : s.values.format(p.value)}`;
 
 export function polarBarRender(s: PolarBarState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
   if (!(dirty & 3) && s.geometry) return;
-  clearSvg(svg);
   s.geometry = null;
-  if (!(width > 0 && height > 0 && Number.isFinite(width + height))) return;
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  const c = { x: width / 2, y: height / 2 };
-  const R = Math.min(c.x, c.y) - 24;
+  if (!beginSvg(svg, width, height)) return;
+  const c = { x: width / 2, y: height / 2 }, R = Math.min(c.x, c.y) - 24;
   if (!(R > 0)) return;
   s.geometry = { ...c, radius: R };
   for (let ring = 1; ring <= 4; ring++)
-    svgChild(svg, "circle", { cx: c.x, cy: c.y, r: (R * ring) / 4, class: "axylo-grid", fill: "none", stroke: "var(--axylo-grid, var(--axylo-default-grid, #ddd))" });
-  const m = s.series.length;
+    svgChild(svg, "circle", { cx: c.x, cy: c.y, r: (R * ring) / 4, class: "axylo-grid", fill: "none", stroke: GRID_INK });
+  const m = s.series.length, radial = s.mode === "radial";
   polarBarMarks(s, R, (i, inner, outer, from, to) => {
-    if (!(outer > inner && to > from)) return;
-    const k = i % m;
-    svgChild(svg, "path", {
-      d: sectorPath(c, inner, outer, s.start + from, s.start + to),
-      class: "axylo-slice axylo-arc",
-      "data-index": i,
-      fill: s.series[k]!.color ?? color(s.mode !== "radial" && m === 1 ? Math.floor(i / m) : k),
-      "fill-rule": "evenodd",
-    });
+    if (outer > inner && to > from) {
+      const k = i % m;
+      svgChild(svg, "path", {
+        d: sectorPath(c, inner, outer, s.start + from, s.start + to), class: "axylo-slice axylo-arc",
+        "data-index": i, fill: s.series[k]!.color ?? color(!radial && m === 1 ? (i / m) | 0 : k), "fill-rule": "evenodd",
+      });
+    }
   });
   const n = s.options.categories.length;
-  if (!n || (s.mode === "radial" && !m)) return;
+  if (!n || (radial && !m)) return;
   for (let cat = 0; cat < n; cat++) {
-    const [x, y] =
-      s.mode === "radial"
-        ? [c.x - 4, c.y - (R * 0.25 + ((cat * m + m / 2) * (R * 0.75)) / (n * m))]
-        : polarPoint(c, R + 12, s.start + ((cat + 0.5) * TURN) / n);
-    svgChild(svg, "text", {
-      x,
-      y,
-      "text-anchor": s.mode === "radial" ? "end" : "middle",
-      "dominant-baseline": "middle",
-      class: "axylo-axis-label",
-    }).textContent = s.options.categories[cat]!;
+    const [x, y] = radial
+      ? [c.x - 4, c.y - (R * 0.25 + ((cat * m + m / 2) * (R * 0.75)) / (n * m))]
+      : polarPoint(c, R + 12, s.start + ((cat + 0.5) * TURN) / n);
+    svgChild(svg, "text", { x, y, "text-anchor": radial ? "end" : "middle", "dominant-baseline": "middle", class: "axylo-axis-label" }, s.options.categories[cat]!);
   }
 }
 
 export function polarBarSummary(s: PolarBarState): string {
-  const label = s.options.label ?? (s.mode === "rose" ? "Rose chart" : "Polar bar chart");
-  const n = s.options.categories.length;
-  const parts: string[] = [];
-  for (let i = 0; i < n * s.series.length; i++) parts.push(text(s, pointOf(s, i)));
-  return `${label}: ${n} categories, ${s.series.length} series.${parts.length ? " " + parts.join(". ") + "." : ""}`;
+  const n = s.options.categories.length, m = s.series.length, parts: string[] = [];
+  for (let i = 0; i < n * m; i++) parts.push(text(s, pointOf(s, i)));
+  return `${s.options.label ?? (s.mode === "rose" ? "Rose chart" : "Polar bar chart")}: ${n} categories, ${m} series.${parts.length ? " " + parts.join(". ") + "." : ""}`;
 }
-export function polarBarRead(s: PolarBarState, index: number): KeyboardReading<PolarBarPoint> | null {
-  if (!Number.isInteger(index) || index < 0 || index >= s.options.categories.length * s.series.length) return null;
-  const point = pointOf(s, index);
-  return { index, point, text: text(s, point) };
-}
-export function polarBarNavigate(s: PolarBarState, index: number, key: NavigationKey): number {
-  return navigateIndex(s.options.categories.length * s.series.length, index, key);
-}
+export const polarBarRead = (s: PolarBarState, index: number): KeyboardReading<PolarBarPoint> | null =>
+  readOf(s.options.categories.length * s.series.length, index, s, pointOf, text);
+export const polarBarNavigate = (s: PolarBarState, index: number, key: NavigationKey): number =>
+  navigateIndex(s.options.categories.length * s.series.length, index, key);
 export function polarBarTable(s: PolarBarState, page: number, size: number, format?: NumberText): TablePage {
   return pageOf(["Category", ...s.series.map((x, k) => nameOf(x.name, k))], s.options.categories.length, page, size, (c) => [
     s.options.categories[c]!,
     ...s.series.map((_, k) => {
       const v = valueAt(s, k, c);
-      return format ? (v === null ? "" : format(v)) : v === null ? "No data" : s.values.format(v);
+      return v === null ? (format ? "" : "No data") : format ? format(v) : s.values.format(v);
     }),
   ]);
 }
-/** Exact sector test: radius within the drawn ring (1 px tolerance) and angle inside the drawn sweep. */
 export function polarBarLookup(s: PolarBarState): LookupIndex {
   const g = s.geometry;
   if (!g) return { hit: noHit };
@@ -229,10 +178,9 @@ export function polarBarLookup(s: PolarBarState): LookupIndex {
   return {
     hit(x, y) {
       const [r, a] = toPolar(g, x, y, s.start);
-      for (let at = 0; at < packed.length; at += 5) {
-        if (r < packed[at + 1]! - 1 || r > packed[at + 2]! + 1) continue;
-        if (angleWithin(a, packed[at + 3]!, packed[at + 4]!)) return { index: packed[at]!, distance: 0 };
-      }
+      for (let at = 0; at < packed.length; at += 5)
+        if (r >= packed[at + 1]! - 1 && r <= packed[at + 2]! + 1 && angleWithin(a, packed[at + 3]!, packed[at + 4]!))
+          return { index: packed[at]!, distance: 0 };
       return null;
     },
   };
@@ -241,16 +189,29 @@ export function polarBarLookup(s: PolarBarState): LookupIndex {
 export const polarBarDriver: TableDriver<PolarBarOptions, PolarBarState, PolarBarPoint> = {
   cssTheme: true,
   kind: "polarBar",
-  prepare(options, sink) {
-    const state = preparePolarBar(options, sink);
-    return state ? { ok: true, dirty: 31, state } : { ok: false };
-  },
+  defaultLookupMode: "nearest",
+  prepare: (options, sink) => wrapPrepared(preparePolarBar(options, sink)),
   measureAndRender: polarBarRender,
   summary: polarBarSummary,
   readPoint: polarBarRead,
   navigate: polarBarNavigate,
   table: polarBarTable,
   createLookup: polarBarLookup,
+  geometry: circleGeom,
+  focusCoords(s, index) {
+    const g = s.geometry;
+    if (!g || !inRange(index, s.options.categories.length * s.series.length)) return null;
+    let out: FocusCoords | null = null;
+    polarBarMarks(s, g.radius, (i, inner, outer, from, to) => {
+      if (i === index && outer > inner && to > from) out = polarFocus(g, (inner + outer) / 2, s.start + (from + to) / 2, 5);
+    });
+    return out;
+  },
+  keyOf: (s, index) => (inRange(index, s.options.categories.length * s.series.length) ? s.options.categories[(index / s.series.length) | 0]! : null),
+  resolveKey(s, key, seriesIndex) {
+    const m = s.series.length, cat = resolveLabel(s.options.categories, key);
+    return m && cat >= 0 ? cat * m + clampSeries(m, seriesIndex) : -1;
+  },
 };
 
 export type PolarBarHost = ShellHost<PolarBarOptions, PolarBarPoint>;

@@ -1,0 +1,171 @@
+// @axylo/ssr: zero-DOM, zero-dependency, strict-CSP server-side rendering for axylo drivers.
+import type { ChartDriver, Diagnostic, DiagnosticSink, RenderEnv } from 'axylo/shell';
+import { compact, type CompactOptions } from 'axylo/charts/compact';
+import { buildTableElement, prepareDriver, renderTableHtml, resolveFigureLabel, type TableHtmlOptions } from './table.js';
+import { SVG_NS, VirtualDocument, VirtualElement } from './vdom.js';
+
+export { renderTableHtml, VirtualDocument, VirtualElement };
+export type { TableHtmlOptions };
+export type { VirtualBBox, VirtualClassList, VirtualDocumentOptions, VirtualRect, VirtualStyle } from './vdom.js';
+
+const DIRTY_ALL = 31;
+let ssrIdCounter = 0;
+
+export interface SsrOptions {
+  readonly width?: number;
+  readonly height?: number;
+  readonly dpr?: number;
+  readonly locale?: string;
+  readonly forcedColors?: boolean;
+  readonly themeValues?: Readonly<Record<string, string>>;
+  readonly includeTable?: boolean;
+  readonly maxTableRows?: number;
+  readonly idPrefix?: string;
+  readonly sink?: DiagnosticSink;
+}
+
+export interface SsrResult {
+  readonly html: string;
+  readonly svg: string;
+  readonly summary: string;
+  readonly diagnostics: readonly Diagnostic[];
+}
+
+/** Rewrites driver-generated SVG IDs (e.g. clipPath) to deterministic prefix-scoped IDs. */
+function normalizeSvgIds(root: VirtualElement, prefix: string): void {
+  const idMap = new Map<string, string>();
+  const nodes: VirtualElement[] = [];
+  const walk = (el: VirtualElement): void => {
+    nodes.push(el);
+    const id = el.getAttribute('id');
+    if (id && !idMap.has(id)) {
+      const next = `${prefix}-id-${idMap.size}`;
+      idMap.set(id, next);
+      el.setAttribute('id', next);
+    }
+    for (let i = 0; i < el.children.length; i++) walk(el.children[i]!);
+  };
+  walk(root);
+  if (idMap.size === 0) return;
+
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i]!;
+    for (const [key, value] of [...el.attrEntries()]) {
+      if (key === 'id') continue;
+      if ((key === 'href' || key === 'xlink:href') && value.startsWith('#')) {
+        const mapped = idMap.get(value.slice(1));
+        if (mapped) el.setAttribute(key, `#${mapped}`);
+      } else if (value.includes('url(#')) {
+        const replaced = value.replace(/url\(#([^)]+)\)/g, (m, ref: string) => {
+          const mapped = idMap.get(ref);
+          return mapped ? `url(#${mapped})` : m;
+        });
+        if (replaced !== value) el.setAttribute(key, replaced);
+      }
+    }
+  }
+}
+
+export function renderToString<O, S, P, D = never>(
+  driver: ChartDriver<O, S, P, D>,
+  options: O,
+  ssrOpts?: SsrOptions,
+): SsrResult {
+  const { state, diagnostics } = prepareDriver(driver, options, ssrOpts?.sink);
+
+  const width = ssrOpts?.width ?? 640;
+  const height = ssrOpts?.height ?? 360;
+  const dpr = ssrOpts?.dpr ?? 1;
+  const locale = ssrOpts?.locale ?? 'en';
+  const forcedColors = ssrOpts?.forcedColors ?? false;
+  const themeValues = ssrOpts?.themeValues ?? {};
+  const idPrefix = ssrOpts?.idPrefix;
+  const summaryId = idPrefix !== undefined ? `${idPrefix}-summary` : `axylo-ssr-${++ssrIdCounter}`;
+
+  const doc = new VirtualDocument({ locale, dpr });
+  const label = resolveFigureLabel(options, driver.kind);
+  const summaryText = driver.summary(state);
+
+  const figure = doc.createElement('figure');
+  figure.className = 'axylo axylo-figure';
+  figure.setAttribute('role', 'figure');
+  figure.setAttribute('aria-label', label);
+  figure.setAttribute('aria-describedby', summaryId);
+  figure.setAttribute('data-axylo-ssr', '1');
+
+  const summaryEl = doc.createElement('p');
+  summaryEl.className = 'axylo-sr axylo-visually-hidden';
+  summaryEl.id = summaryId;
+  summaryEl.textContent = summaryText;
+
+  const stage = doc.createElement('div');
+  stage.className = 'axylo-stage';
+
+  const svg = doc.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'axylo-svg');
+  svg.setAttribute('tabindex', '0');
+  svg.setAttribute('role', 'application');
+  svg.setAttribute('aria-roledescription', 'chart');
+  svg.clientWidth = width;
+  svg.clientHeight = height;
+
+  const live = doc.createElement('div');
+  live.className = 'axylo-sr axylo-visually-hidden';
+  live.setAttribute('aria-live', 'polite');
+  live.setAttribute('aria-atomic', 'true');
+
+  stage.append(svg);
+
+  const env: RenderEnv = {
+    width,
+    height,
+    dpr,
+    locale,
+    theme: { values: themeValues, forcedColors },
+  };
+  driver.measureAndRender(state, env, svg as unknown as SVGSVGElement, DIRTY_ALL);
+
+  svg.setAttribute('xmlns', SVG_NS);
+  if (!svg.hasAttribute('width')) svg.setAttribute('width', String(width));
+  if (!svg.hasAttribute('height')) svg.setAttribute('height', String(height));
+  if (!svg.hasAttribute('viewBox')) svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+
+  if (idPrefix !== undefined) normalizeSvgIds(svg, idPrefix);
+
+  if (ssrOpts?.includeTable) {
+    const table = buildTableElement(
+      doc,
+      driver,
+      state,
+      `${label} data`,
+      ssrOpts.maxTableRows ?? 500,
+      'axylo-sr axylo-visually-hidden',
+    );
+    figure.append(summaryEl, stage, table, live);
+  } else {
+    figure.append(summaryEl, stage, live);
+  }
+
+  return {
+    html: figure.toHTML(),
+    svg: svg.toHTML(),
+    summary: summaryText,
+    diagnostics,
+  };
+}
+
+export function renderCompactToString(
+  options: CompactOptions,
+  ssrOpts?: { readonly dpr?: number },
+): string {
+  const doc = new VirtualDocument({ dpr: ssrOpts?.dpr ?? 1 });
+  const host = doc.createElement('div');
+  host.clientWidth = options.width ?? 120;
+  host.clientHeight = options.height ?? 32;
+  const handle = compact(host as unknown as HTMLElement, options);
+  const svg = host.firstElementChild;
+  if (svg) svg.setAttribute('xmlns', SVG_NS);
+  const html = svg ? svg.toHTML() : '';
+  handle.destroy();
+  return html;
+}

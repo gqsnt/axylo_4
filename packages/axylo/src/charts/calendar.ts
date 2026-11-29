@@ -1,20 +1,18 @@
 import type {
   AnyFeature,
   CapabilitiesOf,
-  ChartDriver,
+  Diagnostic,
   DiagnosticSink,
   FeatureIdCheck,
   MountOptions,
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
-import type { NumberText } from "../shell/runtime.js";
+import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
-import type { TableDriver } from "../shell/runtime.js";
-import { clearSvg, navigateIndex, noHit, pageOf, report, svgChild, SERIES_PAINT, type BasicOptions } from "./basic-core.js";
-import { numberText, plotFor } from "./basic-cartesian.js";
+import { navigateIndex, noHit, pageOf, report, svgChild, SERIES_PAINT, type BasicOptions } from "./basic-core.js";
+import { inRange, numberText, plotFor, plotGeometry, reuseLayer, round } from "./basic-cartesian.js";
 import type { Plot } from "./cartesian-core.js";
-import { round } from "./extension-core.js";
 
 type CalendarData =
   | { readonly dates: readonly string[]; readonly values: ArrayLike<number>; readonly entries?: never }
@@ -38,15 +36,12 @@ export interface CalendarPoint {
 interface CalendarState {
   readonly options: CalendarOptions;
   readonly sink: DiagnosticSink;
-  /** Days since 1970-01-01 of the first cell. */
   readonly first: number;
   readonly values: Float64Array;
   readonly lead: number;
   readonly weeks: number;
-  /** Observed finite extrema for summary text. */
   readonly dataLow: number;
   readonly dataHigh: number;
-  /** Colour-ramp bounds (validated colorRange or observed extrema). */
   readonly scaleLow: number;
   readonly scaleHigh: number;
   readonly active: number;
@@ -54,254 +49,234 @@ interface CalendarState {
   group: Element | null;
 }
 
-/** Days since 1970-01-01 of a proleptic Gregorian civil date: integer arithmetic only, so no time zone or DST
- * rule can shift a day (Hinnant's days_from_civil). */
+/** Days since 1970-01-01 of a proleptic Gregorian civil date (Hinnant's days_from_civil). */
 export function daysFromCivil(y: number, m: number, d: number): number {
+  const fl = Math.floor;
   y -= m <= 2 ? 1 : 0;
-  const era = Math.floor(y / 400);
-  const yoe = y - era * 400;
-  const doy = Math.floor((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1;
-  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
-  return era * 146097 + doe - 719468;
+  const era = fl(y / 400),
+    yoe = y - era * 400,
+    doy = fl((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1;
+  return era * 146097 + yoe * 365 + fl(yoe / 4) - fl(yoe / 100) + doy - 719468;
 }
 export function civilFromDays(z: number): readonly [number, number, number] {
+  const fl = Math.floor;
   z += 719468;
-  const era = Math.floor(z / 146097);
-  const doe = z - era * 146097;
-  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
-  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
-  const mp = Math.floor((5 * doy + 2) / 153);
-  const d = doy - Math.floor((153 * mp + 2) / 5) + 1;
-  const m = mp < 10 ? mp + 3 : mp - 9;
-  return [yoe + era * 400 + (m <= 2 ? 1 : 0), m, d];
+  const era = fl(z / 146097),
+    doe = z - era * 146097,
+    yoe = fl((doe - fl(doe / 1460) + fl(doe / 36524) - fl(doe / 146096)) / 365),
+    doy = doe - (365 * yoe + fl(yoe / 4) - fl(yoe / 100)),
+    mp = fl((5 * doy + 2) / 153),
+    m = mp < 10 ? mp + 3 : mp - 9;
+  return [yoe + era * 400 + (m <= 2 ? 1 : 0), m, doy - fl((153 * mp + 2) / 5) + 1];
 }
-const leap = (y: number): boolean => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
 /** Days since 1970-01-01, or null unless `text` is a real `YYYY-MM-DD` date. */
 export function parseCivilDate(text: string): number | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
   if (!match) return null;
   const y = +match[1]!,
     m = +match[2]!,
-    d = +match[3]!;
-  const length = m === 2 ? (leap(y) ? 29 : 28) : m === 4 || m === 6 || m === 9 || m === 11 ? 30 : 31;
-  return m >= 1 && m <= 12 && d >= 1 && d <= length ? daysFromCivil(y, m, d) : null;
+    d = +match[3]!,
+    len = m === 2 ? (y % 4 || (!(y % 100) && y % 400) ? 28 : 29) : (2640 >> m) & 1 ? 30 : 31;
+  return m >= 1 && m <= 12 && d >= 1 && d <= len ? daysFromCivil(y, m, d) : null;
 }
 /** 0 = Sunday; 1970-01-01 was a Thursday. */
 export const weekdayOf = (days: number): number => (((days + 4) % 7) + 7) % 7;
-const pad = (n: number, w: number): string => String(n).padStart(w, "0");
+const pad = (n: number, w = 2): string => String(n).padStart(w, "0");
 export const civilText = (days: number): string => {
   const [y, m, d] = civilFromDays(days);
-  return `${pad(y, 4)}-${pad(m, 2)}-${pad(d, 2)}`;
+  return `${pad(y, 4)}-${pad(m)}-${pad(d)}`;
 };
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MAX_DAYS = 36600;
+const MONTHS = "JanFebMarAprMayJunJulAugSepOctNovDec";
+const WEEKDAYS = "SunMonTueWedThuFriSat";
 const round3 = (v: number): number => Math.round(v * 1000) / 1000;
-
-function prepare(options: CalendarOptions, sink: DiagnosticSink): ReturnType<ChartDriver<CalendarOptions, CalendarState, CalendarPoint>["prepare"]> {
-  const data = "data" in options ? options.data : options;
-  const n = data.entries ? data.entries.length : data.dates.length;
-  if (!data.entries && data.values.length !== n) {
-    report(sink, { code: "AX100", severity: "error", field: "values" }, __DEV__ ? `dates has ${n} entries and values ${data.values.length}.` : "");
-    return { ok: false };
-  }
-  const range = options.colorRange;
-  if (range !== undefined && (!Number.isFinite(range[0]) || !Number.isFinite(range[1]) || !(range[0] < range[1]))) {
-    report(sink, { code: "AX199", severity: "error", field: "colorRange" }, __DEV__ ? "colorRange must be two finite numbers in increasing order." : "");
-    return { ok: false };
-  }
-  const days = new Float64Array(n);
-  let lo = Infinity,
-    hi = -Infinity;
-  for (let i = 0; i < n; i++) {
-    const text = data.entries ? data.entries[i]!.date : data.dates[i]!;
-    const day = parseCivilDate(text);
-    if (day === null) {
-      report(sink, { code: "AX199", severity: "error", field: "dates", index: i }, __DEV__ ? `"${text}" is not a valid YYYY-MM-DD calendar date.` : "");
-      return { ok: false };
-    }
-    days[i] = day;
-    lo = Math.min(lo, day);
-    hi = Math.max(hi, day);
-  }
-  for (const field of ["startDate", "endDate"] as const) {
-    const text = options[field];
-    if (text === undefined) continue;
-    const day = parseCivilDate(text);
-    if (day === null) {
-      report(sink, { code: "AX199", severity: "error", field }, __DEV__ ? `${field} "${text}" is not a valid YYYY-MM-DD calendar date.` : "");
-      return { ok: false };
-    }
-    if (field === "startDate") lo = day;
-    else hi = day;
-  }
-  if (!(lo <= hi) || hi - lo >= MAX_DAYS) {
-    report(sink, { code: "AX199", severity: "error", field: "dates" }, __DEV__ ? "The calendar needs a date range of 1 day to 100 years." : "");
-    return { ok: false };
-  }
-  const values = new Float64Array(hi - lo + 1).fill(NaN);
-  // A missing first value leaves NaN behind, so repeats are tracked separately from values.
-  const seen = new Uint8Array(values.length);
-  let outside = 0,
-    duplicate = -1,
-    gaps = 0;
-  for (let i = 0; i < n; i++) {
-    const at = days[i]! - lo;
-    const v = data.entries ? data.entries[i]!.value : data.values[i]!;
-    if (at < 0 || at >= values.length) {
-      outside++;
-      continue;
-    }
-    if (seen[at] && duplicate < 0) duplicate = i;
-    seen[at] = 1;
-    if (!Number.isFinite(v)) gaps++;
-    values[at] = Number.isFinite(v) ? v : NaN;
-  }
-  if (duplicate >= 0) {
-    report(sink, { code: "AX108", severity: "error", field: "dates", index: duplicate }, __DEV__ ? "A date appears more than once." : "");
-    return { ok: false };
-  }
-  if (gaps) report(sink, { code: "AX103", severity: "warning", field: "values", count: gaps }, __DEV__ ? "Values that are not finite are drawn as empty days." : "");
-  if (outside)
-    report(sink, { code: "AX199", severity: "warning", field: "dates", count: outside }, __DEV__ ? "Dates outside startDate–endDate are not drawn." : "");
-  let dataLow = Infinity,
-    dataHigh = -Infinity,
-    active = 0;
-  for (let i = 0; i < values.length; i++) {
-    const v = values[i]!;
-    if (Number.isNaN(v)) continue;
-    active++;
-    dataLow = Math.min(dataLow, v);
-    dataHigh = Math.max(dataHigh, v);
-  }
-  const lead = (weekdayOf(lo) - (options.weekStart ?? 0) + 7) % 7;
-  return {
-    ok: true,
-    dirty: 31,
-    state: {
-      options,
-      sink,
-      first: lo,
-      values,
-      lead,
-      weeks: Math.ceil((values.length + lead) / 7),
-      dataLow,
-      dataHigh,
-      scaleLow: range ? range[0] : dataLow,
-      scaleHigh: range ? range[1] : dataHigh,
-      active,
-      plot: null,
-      group: null,
-    },
-  };
-}
+const cellOf = (size: number): number => Math.max(0.25, size - Math.min(2, size * 0.2));
 
 const pointOf = (s: CalendarState, index: number): CalendarPoint => {
   const v = s.values[index]!;
   return { index, date: civilText(s.first + index), weekday: weekdayOf(s.first + index), value: Number.isNaN(v) ? null : v };
 };
-const valueText = (v: number | null): string => (v === null ? "No data" : numberText(v));
 
 export const calendarDriver: TableDriver<CalendarOptions, CalendarState, CalendarPoint> = {
   cssTheme: true,
   kind: "calendar",
-  prepare,
+  defaultLookupMode: "nearest",
+  prepare(options, sink) {
+    const fail = (code: Diagnostic["code"], field: string, msg: string, index?: number): { ok: false } => {
+      report(sink, index === undefined ? { code, severity: "error", field } : { code, severity: "error", field, index }, msg);
+      return { ok: false };
+    };
+    const data = "data" in options ? options.data : options,
+      n = data.entries ? data.entries.length : data.dates.length;
+    if (!data.entries && data.values.length !== n)
+      return fail("AX100", "values", __DEV__ ? `dates has ${n} entries and values ${data.values.length}.` : "");
+    const range = options.colorRange;
+    if (range !== undefined && (!Number.isFinite(range[0]) || !Number.isFinite(range[1]) || !(range[0] < range[1])))
+      return fail("AX199", "colorRange", __DEV__ ? "colorRange must be two finite numbers in increasing order." : "");
+    const days = new Float64Array(n);
+    let lo = Infinity,
+      hi = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const text = data.entries ? data.entries[i]!.date : data.dates[i]!,
+        day = parseCivilDate(text);
+      if (day === null)
+        return fail("AX199", "dates", __DEV__ ? `"${text}" is not a valid YYYY-MM-DD calendar date.` : "", i);
+      days[i] = day;
+      if (day < lo) lo = day;
+      if (day > hi) hi = day;
+    }
+    for (const field of ["startDate", "endDate"] as const) {
+      const text = options[field];
+      if (text === undefined) continue;
+      const day = parseCivilDate(text);
+      if (day === null)
+        return fail("AX199", field, __DEV__ ? `${field} "${text}" is not a valid YYYY-MM-DD calendar date.` : "");
+      if (field === "startDate") lo = day;
+      else hi = day;
+    }
+    if (!(lo <= hi) || hi - lo >= 36600)
+      return fail("AX199", "dates", __DEV__ ? "The calendar needs a date range of 1 day to 100 years." : "");
+    const values = new Float64Array(hi - lo + 1).fill(NaN),
+      seen = new Uint8Array(values.length);
+    let outside = 0,
+      duplicate = -1,
+      gaps = 0;
+    for (let i = 0; i < n; i++) {
+      const at = days[i]! - lo,
+        v = data.entries ? data.entries[i]!.value : data.values[i]!;
+      if (at < 0 || at >= values.length) {
+        outside++;
+        continue;
+      }
+      if (seen[at] && duplicate < 0) duplicate = i;
+      seen[at] = 1;
+      if (!Number.isFinite(v)) gaps++;
+      values[at] = Number.isFinite(v) ? v : NaN;
+    }
+    if (duplicate >= 0) return fail("AX108", "dates", __DEV__ ? "A date appears more than once." : "", duplicate);
+    if (gaps)
+      report(sink, { code: "AX103", severity: "warning", field: "values", count: gaps }, __DEV__ ? "Values that are not finite are drawn as empty days." : "");
+    if (outside)
+      report(sink, { code: "AX199", severity: "warning", field: "dates", count: outside }, __DEV__ ? "Dates outside startDate–endDate are not drawn." : "");
+    let dataLow = Infinity,
+      dataHigh = -Infinity,
+      active = 0;
+    for (let i = 0; i < values.length; i++) {
+      const v = values[i]!;
+      if (Number.isNaN(v)) continue;
+      active++;
+      if (v < dataLow) dataLow = v;
+      if (v > dataHigh) dataHigh = v;
+    }
+    const lead = (weekdayOf(lo) - (options.weekStart ?? 0) + 7) % 7;
+    return {
+      ok: true,
+      dirty: 31,
+      state: {
+        options,
+        sink,
+        first: lo,
+        values,
+        lead,
+        weeks: Math.ceil((values.length + lead) / 7),
+        dataLow,
+        dataHigh,
+        scaleLow: range ? range[0] : dataLow,
+        scaleHigh: range ? range[1] : dataHigh,
+        active,
+        plot: null,
+        group: null,
+      },
+    };
+  },
   measureAndRender(s, env, svg, dirty) {
     if (!(dirty & 3) && s.plot) return;
-    const outer = plotFor(svg, env);
-    if (!outer) {
+    if (!plotFor(svg, env, s.sink)) {
       s.plot = null;
-      report(s.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
       return;
     }
-    const availW = env.width - 40,
-      availH = env.height - 24;
-    const size = Math.min(availW / s.weeks, availH / 7);
+    const size = Math.min((env.width - 40) / s.weeks, (env.height - 24) / 7);
     if (!(size > 0)) {
       s.plot = null;
       report(s.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
       return;
     }
-    if (s.group?.parentNode !== svg) {
-      let prior: Element | null = null;
-      for (const node of Array.from(svg.children)) if (node.getAttribute("class") === "axylo-calendar") prior = node;
-      s.group = prior ?? svgChild(svg, "g", { class: "axylo-calendar" });
-    }
-    const group = s.group;
-    clearSvg(group);
-    // Square cells sized strictly inside the viewport with a proportional gap so dense multi-year grids keep positive widths.
-    const gap = Math.min(2, size * 0.2);
-    const cell = Math.max(0.25, size - gap);
-    const inset = (size - cell) / 2;
-    const plot = (s.plot = { left: 32, top: 18, width: size * s.weeks, height: size * 7 });
-    const start = s.options.weekStart ?? 0;
+    const group = (s.group = reuseLayer(svg, s.group, "axylo-calendar")),
+      cell = cellOf(size),
+      inset = (size - cell) / 2,
+      sz = round3(cell),
+      plot = (s.plot = { left: 32, top: 18, width: size * s.weeks, height: size * 7 }),
+      start = s.options.weekStart ?? 0;
     let lastRowY = -Infinity;
     for (let r = 0; r < 7; r += 2) {
       const y = plot.top + (r + 0.5) * size;
       if (y - lastRowY < 12) continue;
       lastRowY = y;
-      svgChild(group, "text", { class: "axylo-tick", x: 28, y: round(y), "text-anchor": "end", "dominant-baseline": "central" }).textContent =
-        WEEKDAYS[(r + start) % 7]!;
+      const w = (r + start) % 7;
+      svgChild(
+        group,
+        "text",
+        { class: "axylo-tick", x: 28, y: round(y), "text-anchor": "end", "dominant-baseline": "central" },
+        WEEKDAYS.slice(w * 3, w * 3 + 3),
+      );
     }
-    const cells = svgChild(group, "g", { class: "axylo-series" });
-    const span = s.scaleHigh - s.scaleLow;
+    const cells = svgChild(group, "g", { class: "axylo-series" }),
+      span = s.scaleHigh - s.scaleLow;
     let lastMonthX = -Infinity;
     for (let i = 0; i < s.values.length; i++) {
       const at = i + s.lead,
-        col = Math.floor(at / 7),
-        row = at - col * 7;
-      const [, month, d] = civilFromDays(s.first + i);
-      if (d === 1 || i === 0) {
+        col = (at / 7) | 0,
+        row = at - col * 7,
+        [, month, d] = civilFromDays(s.first + i);
+      if (d === 1 || !i) {
         const mx = plot.left + col * size;
         if (mx - lastMonthX >= 28 && mx + 20 <= env.width) {
           lastMonthX = mx;
-          svgChild(group, "text", { class: "axylo-tick", x: round(mx), y: 12 }).textContent = MONTHS[month - 1]!;
+          svgChild(group, "text", { class: "axylo-tick", x: round(mx), y: 12 }, MONTHS.slice(month * 3 - 3, month * 3));
         }
       }
-      const v = s.values[i]!;
-      const base = {
-        class: "axylo-cell",
-        x: round3(plot.left + col * size + inset),
-        y: round3(plot.top + row * size + inset),
-        width: round3(cell),
-        height: round3(cell),
-      };
-      if (Number.isNaN(v)) svgChild(cells, "rect", { ...base, fill: "none", stroke: "currentColor", "stroke-opacity": 0.2 });
-      else {
-        const t = span > 0 ? Math.min(1, Math.max(0, (v - s.scaleLow) / span)) : 1;
-        svgChild(cells, "rect", { ...base, fill: SERIES_PAINT[0], "fill-opacity": round(0.15 + 0.85 * t) });
-      }
+      const v = s.values[i]!,
+        attrs: Record<string, string | number> = {
+          class: "axylo-cell",
+          x: round3(plot.left + col * size + inset),
+          y: round3(plot.top + row * size + inset),
+          width: sz,
+          height: sz,
+        };
+      if (Number.isNaN(v)) Object.assign(attrs, { fill: "none", stroke: "currentColor", "stroke-opacity": 0.2 });
+      else
+        Object.assign(attrs, {
+          fill: SERIES_PAINT[0],
+          "fill-opacity": round(0.15 + 0.85 * (span > 0 ? Math.min(1, Math.max(0, (v - s.scaleLow) / span)) : 1)),
+        });
+      svgChild(cells, "rect", attrs);
     }
   },
   summary: (s) =>
     `${s.options.label ?? "Calendar heatmap"}: ${civilText(s.first)} to ${civilText(s.first + s.values.length - 1)}, ${s.active} days with data` +
     (s.active ? `, values from ${numberText(s.dataLow)} to ${numberText(s.dataHigh)}.` : "."),
   readPoint(s, index) {
-    if (!Number.isInteger(index) || index < 0 || index >= s.values.length) return null;
+    if (!inRange(index, s.values.length)) return null;
     const point = pointOf(s, index);
-    return { index, point, text: `${WEEKDAYS[point.weekday]} ${point.date}: ${valueText(point.value)}` };
+    return {
+      index,
+      point,
+      text: `${WEEKDAYS.slice(point.weekday * 3, point.weekday * 3 + 3)} ${point.date}: ${numberText(point.value ?? NaN)}`,
+    };
   },
   navigate(s, index, key) {
     const count = s.values.length;
     if (index < 0) return navigateIndex(count, index, key);
-    const move = (to: number): number => (to >= 0 && to < count ? to : index);
-    switch (key) {
-      case "ArrowLeft":
-        return move(index - 7);
-      case "ArrowRight":
-        return move(index + 7);
-      case "ArrowUp":
-        return move(index - 1);
-      case "ArrowDown":
-        return move(index + 1);
-      default:
-        return navigateIndex(count, index, key);
+    const d = key === "ArrowLeft" ? -7 : key === "ArrowRight" ? 7 : key === "ArrowUp" ? -1 : key === "ArrowDown" ? 1 : 0;
+    if (d) {
+      const to = index + d;
+      return to >= 0 && to < count ? to : index;
     }
+    return navigateIndex(count, index, key);
   },
-  table: (s, page, size, raw?: NumberText) =>
+  table: (s, page, size, raw: NumberText = numberText) =>
     pageOf(["Date", "Value"], s.values.length, page, size, (i) => {
       const p = pointOf(s, i);
-      return [p.date, raw ? raw(p.value ?? NaN) : valueText(p.value)];
+      return [p.date, raw(p.value ?? NaN)];
     }),
   createLookup(s) {
     const plot = s.plot;
@@ -311,11 +286,28 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
       hit(x, y) {
         if (x < plot.left || x >= plot.left + plot.width || y < plot.top || y >= plot.top + plot.height) return null;
         const col = Math.floor((x - plot.left) / size),
-          row = Math.floor((y - plot.top) / size);
-        const index = col * 7 + row - s.lead;
-        return row >= 0 && row < 7 && col >= 0 && col < s.weeks && index >= 0 && index < s.values.length ? { index, distance: 0 } : null;
+          row = Math.floor((y - plot.top) / size),
+          index = col * 7 + row - s.lead;
+        return row >= 0 && row < 7 && col >= 0 && col < s.weeks && index >= 0 && index < s.values.length
+          ? { index, distance: 0 }
+          : null;
       },
     };
+  },
+  geometry: (s) => plotGeometry(s.plot),
+  focusCoords(s, i) {
+    const p = s.plot;
+    if (!p || !inRange(i, s.values.length)) return null;
+    const size = p.height / 7,
+      cell = cellOf(size),
+      inset = (size - cell) / 2,
+      at = i + s.lead;
+    return { x: p.left + ((at / 7) | 0) * size + inset, y: p.top + (at % 7) * size + inset, width: cell, height: cell };
+  },
+  keyOf: (s, i) => (inRange(i, s.values.length) ? civilText(s.first + i) : null),
+  resolveKey(s, key) {
+    const d = typeof key === "string" ? parseCivilDate(key) : null;
+    return d !== null && d >= s.first && d < s.first + s.values.length ? d - s.first : -1;
   },
 };
 

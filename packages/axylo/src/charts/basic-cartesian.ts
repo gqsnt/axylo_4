@@ -1,12 +1,37 @@
 import { formatExact, formatSig6 } from "../format/fast.js";
-import type { DiagnosticSink, LookupIndex, RenderEnv } from "../shell/contracts.js";
-import { clearSvg, report, type BasicOptions } from "./basic-core.js";
+import type {
+  ChartGeometry,
+  DiagnosticSink,
+  FocusCoords,
+  LookupIndex,
+  RenderEnv,
+  SyncKey,
+} from "../shell/contracts.js";
+import {
+  boxPath,
+  clampIndex,
+  clearSvg,
+  color,
+  diskPath,
+  dotFocus,
+  inRange,
+  nameOf,
+  noHit,
+  report,
+  round,
+  svgChild,
+  type BasicOptions,
+} from "./basic-core.js";
+export { boxPath, clampIndex, diskPath, inRange, round };
 import {
   type Domain,
   type FrameAxis,
   type Plot,
+  domainOf,
   linearTicks,
+  project,
   renderCartesianFrame,
+  resolveNumericX,
 } from "./cartesian-core.js";
 
 export interface AxisOptions {
@@ -46,6 +71,49 @@ export function zeroDomain(domain: Domain | undefined, sink: DiagnosticSink): Do
   return [Math.min(0, domain[0]), Math.max(0, domain[1])];
 }
 
+export function safeFormat(
+  format: ((value: number) => string) | undefined,
+  sink: DiagnosticSink,
+  field: string,
+  fallback: (value: number) => string,
+): (value: number) => string {
+  if (!format) return fallback;
+  let warned = false;
+  return (v) => {
+    try {
+      return format(v);
+    } catch {
+      if (!warned) {
+        warned = true;
+        report(
+          sink,
+          { code: "AX160", severity: "warning", field },
+          __DEV__ ? "The axis formatter threw. Default formatting is used." : "",
+        );
+      }
+      return fallback(v);
+    }
+  };
+}
+
+export function sortFiniteX(x: ArrayLike<number>): Uint32Array | null {
+  const n = x.length;
+  let sorted = true;
+  for (let i = 1; sorted && i < n; i++) {
+    const a = x[i - 1]!,
+      b = x[i]!;
+    sorted = Number.isFinite(a) ? !Number.isFinite(b) || a <= b : !Number.isFinite(b);
+  }
+  if (sorted) return null;
+  const order = Uint32Array.from({ length: n }, (_, i) => i);
+  order.sort((a, b) => {
+    const av = x[a]!,
+      bv = x[b]!;
+    return Number.isFinite(av) ? (Number.isFinite(bv) ? av - bv : -1) : Number.isFinite(bv) ? 1 : 0;
+  });
+  return order;
+}
+
 export function axes(
   svg: SVGSVGElement,
   env: RenderEnv,
@@ -68,32 +136,21 @@ export function axes(
     categories?: readonly string[],
   ): FrameAxis => {
     const count = Math.max(2, Math.floor(span / space));
-    const step = categories ? Math.max(1, Math.ceil(categories.length / count)) : 1;
     const ticks: number[] = categories ? [] : linearTicks(domain[0], domain[1], count);
-    if (categories) for (let i = 0; i < categories.length; i += step) ticks.push(i);
+    if (categories)
+      for (let i = 0, step = Math.max(1, Math.ceil(categories.length / count)); i < categories.length; i += step)
+        ticks.push(i);
     if ((field === "xAxis" ? zero === "x" : zero === "y") && !ticks.includes(0)) {
       ticks.push(0);
       ticks.sort((a, b) => a - b);
     }
-    let warned = false;
-    const format = (value: number): string => {
-      if (categories) return categories[value] ?? "";
-      if (opt?.format) {
-        try {
-          return opt.format(value);
-        } catch {
-          if (!warned)
-            report(
-              sink,
-              { code: "AX160", severity: "warning", field },
-              __DEV__ ? "The axis formatter threw. Default formatting is used." : "",
-            );
-          warned = true;
-        }
-      }
-      return formatSig6(value, env.locale);
+    return {
+      label: opt?.label,
+      ticks,
+      format: categories
+        ? (v) => categories[v] ?? ""
+        : safeFormat(opt?.format, sink, field, (v) => formatSig6(v, env.locale)),
     };
-    return { label: opt?.label, ticks, format };
   };
   renderCartesianFrame(svg, {
     plot,
@@ -108,14 +165,33 @@ export function axes(
   return svg.children[4]!;
 }
 
-export function plotFor(svg: SVGSVGElement, { width, height }: RenderEnv): Plot | null {
+export function plotFor(svg: SVGSVGElement, { width, height }: RenderEnv, sink?: DiagnosticSink): Plot | null {
   const plot = { left: 48, top: 12, width: width - 60, height: height - 40 };
   if (!(plot.width > 1 && plot.height > 1) || !Number.isFinite(width + height)) {
     clearSvg(svg);
+    if (sink) report(sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
     return null;
   }
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   return plot;
+}
+
+export const inPlot = (p: Plot, x: number, y: number, r = 0): boolean =>
+  Number.isFinite(x + y + r) &&
+  x + r >= p.left &&
+  x - r <= p.left + p.width &&
+  y + r >= p.top &&
+  y - r <= p.top + p.height;
+
+export function reuseLayer(svg: SVGSVGElement, current: Element | null, cls: string): SVGGElement {
+  if (current?.parentNode !== svg) {
+    current = null;
+    for (let i = svg.children.length; i-- > 0 && !current; )
+      if (svg.children[i]!.getAttribute("class") === cls) current = svg.children[i]!;
+    current ??= svgChild(svg, "g", { class: cls });
+  }
+  clearSvg(current);
+  return current as SVGGElement;
 }
 
 export const numberText = (value: number): string =>
@@ -126,11 +202,40 @@ export const opaquePaint = (paint: string): boolean =>
 
 export interface PointCloudState {
   readonly count: number;
-  readonly series: readonly { readonly name: string; readonly x: ArrayLike<number>; readonly y: ArrayLike<number> }[];
+  readonly series: readonly {
+    readonly name: string;
+    readonly x: ArrayLike<number>;
+    readonly y: ArrayLike<number>;
+    readonly labels?: readonly string[];
+  }[];
   readonly seriesAt: Uint32Array | null;
   readonly rowAt: Uint32Array | null;
   order: Uint32Array | null;
   orderDirty: boolean;
+}
+
+export function packCloud<
+  T extends { readonly x: ArrayLike<number>; readonly y: ArrayLike<number> },
+>(
+  series: readonly T[],
+  total: number,
+  hasGaps: boolean,
+  ok: (item: T, i: number) => boolean,
+): readonly [Uint32Array | null, Uint32Array | null] {
+  const seriesAt = series.length > 1 ? new Uint32Array(total) : null;
+  const rowAt = seriesAt || hasGaps ? new Uint32Array(total) : null;
+  if (rowAt) {
+    let n = 0;
+    for (let s = 0; s < series.length; s++) {
+      const item = series[s]!;
+      for (let i = 0; i < item.x.length; i++) {
+        if (!ok(item, i)) continue;
+        if (seriesAt) seriesAt[n] = s;
+        rowAt[n++] = i;
+      }
+    }
+  }
+  return [seriesAt, rowAt];
 }
 
 export function ensurePointOrder(s: PointCloudState): Uint32Array | null {
@@ -178,9 +283,7 @@ export function pointGridLookup(
   populate: (add: (rank: number, px: number, py: number) => void) => void,
   radius = 24,
 ): LookupIndex {
-  const { left, top, width, height } = plot,
-    right = left + width,
-    bottom = top + height;
+  const { left, top, width, height } = plot;
   const cols = Math.floor(width / radius) + 1,
     rows = Math.floor(height / radius) + 1;
   const heads = new Int32Array(cols * rows).fill(-1),
@@ -189,7 +292,7 @@ export function pointGridLookup(
   const xs = new Arr(count),
     ys = new Arr(count);
   populate((rank, px, py) => {
-    if (!(px >= left && px <= right && py >= top && py <= bottom)) return;
+    if (!inPlot(plot, px, py)) return;
     const cell = Math.floor((py - top) / radius) * cols + Math.floor((px - left) / radius);
     xs[rank] = px;
     ys[rank] = py;
@@ -198,7 +301,7 @@ export function pointGridLookup(
   });
   return {
     hit(x, y) {
-      if (!(x >= left && x <= right && y >= top && y <= bottom)) return null;
+      if (!inPlot(plot, x, y)) return null;
       const cx = Math.floor((x - left) / radius),
         cy = Math.floor((y - top) / radius);
       let best = -1,
@@ -217,4 +320,279 @@ export function pointGridLookup(
       return best < 0 ? null : { index: best, distance: Math.sqrt(distance) };
     },
   };
+}
+
+export const plotGeometry = (
+  plot: Plot | null,
+  xDomain?: Domain,
+  yDomain?: Domain,
+): ChartGeometry | null => (plot ? (xDomain ? { plot, xDomain, yDomain } : { plot }) : null);
+
+export function pointFocusCoords(
+  plot: Plot | null,
+  x: number,
+  y: number,
+  xDomain: Domain,
+  yDomain: Domain,
+  r = 5,
+): FocusCoords | null {
+  if (!plot || !Number.isFinite(x + y)) return null;
+  return dotFocus(
+    project(x, xDomain, plot.left, plot.width),
+    project(y, yDomain, plot.top + plot.height, -plot.height),
+    r,
+  );
+}
+
+export function resolveOrderedX(
+  x: ArrayLike<number>,
+  order: Uint32Array | null,
+  len: number,
+  key: SyncKey,
+): number {
+  while (len > 0 && !Number.isFinite(x[order ? order[len - 1]! : len - 1]!)) len--;
+  return resolveNumericX(x, order, len, key);
+}
+
+export function pointKeyOf(s: PointCloudState, index: number): SyncKey | null {
+  if (!inRange(index, s.count)) return null;
+  const [, item, row] = cloudPoint(s, index);
+  return item.labels?.[row] ?? item.x[row]!;
+}
+
+export function cloudPoint<T extends PointCloudState["series"][number]>(
+  s: PointCloudState & { readonly series: readonly T[] },
+  rank: number,
+): readonly [number, T, number] {
+  const at = ensurePointOrder(s)?.[rank] ?? rank,
+    si = s.seriesAt?.[at] ?? 0;
+  return [si, s.series[si]!, s.rowAt?.[at] ?? at];
+}
+
+export function cloudLookup<
+  S extends PointCloudState & { readonly xDomain: Domain; readonly yDomain: Domain; plot: Plot | null },
+>(
+  s: S,
+  skip: (rank: number, item: S["series"][number], row: number, x: number, y: number) => boolean,
+): LookupIndex {
+  const plot = s.plot;
+  if (!plot) return { hit: noHit };
+  const order = ensurePointOrder(s),
+    { left, top, width, height } = plot,
+    bottom = top + height;
+  return pointGridLookup(plot, s.count, order, (add) => {
+    for (let rank = 0; rank < s.count; rank++) {
+      const at = order?.[rank] ?? rank,
+        item = s.series[s.seriesAt?.[at] ?? 0]!,
+        row = s.rowAt?.[at] ?? at,
+        x = item.x[row]!,
+        y = item.y[row]!;
+      if (!skip(rank, item, row, x, y))
+        add(rank, project(x, s.xDomain, left, width), project(y, s.yDomain, bottom, -height));
+    }
+  });
+}
+
+export interface CloudInputSeries {
+  readonly name?: string;
+  readonly x: ArrayLike<number>;
+  readonly y: ArrayLike<number>;
+  readonly size?: ArrayLike<number>;
+  readonly labels?: readonly string[];
+  readonly color?: string;
+  readonly radius?: number;
+  readonly opacity?: number;
+}
+
+export function prepareCloud<O extends CartesianOptions & { readonly series: readonly CloudInputSeries[] }, T>(
+  options: O,
+  sink: DiagnosticSink,
+  isBubble: boolean,
+) {
+  if (!validDomains(options, sink)) return null;
+  const fin = Number.isFinite;
+  let xmin = Infinity,
+    xmax = -Infinity,
+    ymin = Infinity,
+    ymax = -Infinity,
+    sorted = true,
+    lastX = -Infinity,
+    lastY = -Infinity,
+    total = 0,
+    bad = 0,
+    first = -1,
+    field = "",
+    invalidStyle = false,
+    neg = 0,
+    firstNeg = "",
+    firstNegIdx = 0,
+    maxSize = 0;
+  const series: T[] = [];
+  for (let s = 0; s < options.series.length; s++) {
+    const entry = options.series[s]!,
+      { x, y, size: sz, radius = 3, opacity = 1 } = entry,
+      sf = `series[${s}]`;
+    if (x.length !== y.length || (isBubble && x.length !== sz!.length)) {
+      report(
+        sink,
+        { code: "AX100", severity: "error", field: sf },
+        __DEV__
+          ? isBubble
+            ? "The x, y and size columns must have the same length."
+            : "The x and y columns must have the same length."
+          : "",
+      );
+      return null;
+    }
+    const opOk = fin(opacity) && opacity >= 0 && opacity <= 1;
+    if (isBubble ? !opOk : !(radius > 0 && fin(radius) && opOk)) {
+      invalidStyle = true;
+      report(
+        sink,
+        { code: "AX150", severity: "warning", field: sf },
+        __DEV__
+          ? isBubble
+            ? "Use an opacity between zero and one."
+            : "Use a finite positive radius and an opacity between zero and one."
+          : "",
+      );
+    }
+    const paint = entry.color ?? color(s);
+    let alpha = fin(opacity) ? Math.max(0, Math.min(1, opacity)) : 1;
+    if (isBubble) {
+      // Only literal hex has a fixed alpha at the mark. CSS paints stay live.
+      const hex = /^#(?:[\da-f]{3,4}|[\da-f]{6}(?:[\da-f]{2})?)$/i.exec(paint.trim())?.[0];
+      let rgb = paint;
+      if (hex?.length === 5 || hex?.length === 9) {
+        const s4 = hex.length === 5;
+        rgb = hex.slice(0, s4 ? 4 : 7);
+        alpha *= parseInt(hex.slice(rgb.length), 16) / (s4 ? 15 : 255);
+      }
+      series.push({ ...entry, name: nameOf(entry.name, s), paint: rgb, literal: !!hex, alpha } as T);
+    } else
+      series.push({
+        ...entry,
+        name: nameOf(entry.name, s),
+        color: paint,
+        radius: fin(radius) && radius > 0 ? radius : 3,
+        opacity: alpha,
+      } as T);
+    for (let i = 0; i < x.length; i++) {
+      const a = x[i]!,
+        b = y[i]!;
+      if (isBubble) {
+        const z = sz![i]!;
+        if (!(fin(z) && z >= 0)) {
+          if (!neg++) (firstNeg = `${sf}.size`), (firstNegIdx = i);
+          continue;
+        }
+        if (fin(a) && fin(b) && z > maxSize) maxSize = z;
+      }
+      if (!(fin(a) && fin(b))) {
+        if (!bad++) (first = i), (field = `${sf}.${fin(a) ? "y" : "x"}`);
+        continue;
+      }
+      if (a < lastX || (a === lastX && b < lastY)) sorted = false;
+      lastX = a;
+      lastY = b;
+      if (a < xmin) xmin = a;
+      if (a > xmax) xmax = a;
+      if (b < ymin) ymin = b;
+      if (b > ymax) ymax = b;
+      total++;
+    }
+  }
+  if (bad)
+    report(
+      sink,
+      { code: "AX103", severity: "warning", field, index: first, count: bad },
+      __DEV__ ? "Points with a non-finite coordinate are omitted." : "",
+    );
+  if (neg)
+    report(
+      sink,
+      { code: "AX187", severity: "warning", field: firstNeg, index: firstNegIdx, count: neg },
+      __DEV__ ? `${neg} bubbles have a negative or non-finite size and are not drawn.` : "",
+    );
+  if (isBubble && total && !maxSize)
+    report(
+      sink,
+      { code: "AX188", severity: "warning" },
+      __DEV__ ? "Every bubble size is zero; check that the size field is the one intended." : "",
+    );
+  if (isBubble && total > 10_000)
+    report(
+      sink,
+      { code: "AX189", severity: "hint", count: total },
+      __DEV__ ? "More than 10,000 bubbles cover each other; consider aggregating, filtering or a heatmap." : "",
+    );
+  if (series.length > 8)
+    report(
+      sink,
+      { code: "AX130", severity: "warning", count: series.length },
+      __DEV__ ? "The chart has more than eight series." : "",
+    );
+  if (total > 50_000)
+    report(
+      sink,
+      { code: "AX133", severity: "hint", count: total },
+      __DEV__ ? "Drawing more than 50,000 points may be slow." : "",
+    );
+  if (options.strict && (bad || neg || invalidStyle || series.length > 8)) return null;
+  const [seriesAt, rowAt] = packCloud(
+    series as unknown as readonly CloudInputSeries[],
+    total,
+    bad + neg > 0,
+    (item, i) =>
+      fin(item.x[i]) && fin(item.y[i]) && (!isBubble || (fin(item.size![i]) && item.size![i]! >= 0)),
+  );
+  return {
+    options,
+    sink,
+    series,
+    count: total,
+    seriesAt,
+    rowAt,
+    order: null as Uint32Array | null,
+    orderDirty: !sorted,
+    plot: null as Plot | null,
+    xDomain: options.xDomain ?? domainOf(xmin, xmax),
+    yDomain: options.yDomain ?? domainOf(ymin, ymax),
+    maxSize,
+    omitted: bad + neg,
+  };
+}
+
+export function resolvePointKey(s: PointCloudState, key: SyncKey, si?: number): number {
+  const n = s.count,
+    str = typeof key === "string";
+  if (!n || (!str && typeof key !== "number")) return -1;
+  const order = ensurePointOrder(s),
+    t = si == null ? -1 : clampIndex(s.series.length, si);
+  let best = -1,
+    bestD = Infinity,
+    lo = Infinity,
+    hi = -Infinity;
+  for (let r = 0; r < n; r++) {
+    const at = order?.[r] ?? r,
+      k = s.seriesAt?.[at] ?? 0,
+      row = s.rowAt?.[at] ?? at,
+      item = s.series[k]!;
+    if (str) {
+      if (item.labels?.[row] === key) {
+        if (t < 0 || k === t) return r;
+        if (best < 0) best = r;
+      }
+    } else {
+      const xv = item.x[row]!,
+        d = Math.abs(xv - key);
+      if (xv < lo) lo = xv;
+      if (xv > hi) hi = xv;
+      if (d < bestD || (d === bestD && k === t)) {
+        bestD = d;
+        best = r;
+      }
+    }
+  }
+  return str || (key >= lo && key <= hi) ? best : -1;
 }

@@ -1,0 +1,28 @@
+{
+  "name": "@axylo/ssr",
+  "version": "0.0.0",
+  "description": "Zero-DOM, strict-CSP server-side rendering and zero-flash hydration for axylo.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "peerDependencies": {
+    "axylo": "*"
+  },
+  "files": [
+    "dist/prod",
+    "dist/dev",
+    "dist/*.d.ts"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "development": "./dist/dev/index.js",
+      "default": "./dist/prod/index.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "development": "./dist/dev/client.js",
+      "default": "./dist/prod/client.js"
+    }
+  }
+}
