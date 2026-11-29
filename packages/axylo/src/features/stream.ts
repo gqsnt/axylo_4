@@ -44,19 +44,23 @@ class Extrema {
     const keep = slots.length;
     // A slot is reused only when it is the oldest sample, which can only be at the deque head.
     if (this.size && slots[this.head] === slot) {
-      this.head = (this.head + 1) % keep;
+      if (++this.head === keep) this.head = 0;
       this.size--;
     }
     if (!finite) return;
     while (this.size) {
-      const last = y[slots[(this.head + this.size - 1) % keep]!]!;
+      let idx = this.head + this.size - 1;
+      if (idx >= keep) idx -= keep;
+      const last = y[slots[idx]!]!;
       // Signed zero ties follow Math.min/Math.max so expiry preserves their exact result.
       if (last === 0 && value === 0) {
         if (this.min ? 1 / last <= 1 / value : 1 / last >= 1 / value) break;
       } else if (this.min ? last <= value : last >= value) break;
       this.size--;
     }
-    slots[(this.head + this.size++) % keep] = slot;
+    let tail = this.head + this.size++;
+    if (tail >= keep) tail -= keep;
+    slots[tail] = slot;
   }
 
   value(y: Float64Array): number {
@@ -82,6 +86,7 @@ const SVG = "http://www.w3.org/2000/svg";
 interface Tail {
   readonly group: Element;
   path?: Element;
+  spare?: Element;
   d: string;
   point: string;
 }
@@ -92,6 +97,7 @@ interface Chunks {
   readonly kx: number;
   lastMin: number;
   used: number;
+  transform: string;
 }
 
 // Key by a child group so clearing the canonical frame also releases all detached chunk state.
@@ -142,21 +148,30 @@ function paintChunks(
       parent.insertBefore(group, null);
       return { group, path: paths[s], d: "", point: "" };
     });
-    chunks = { tails, ends: [], origin: x0, kx, lastMin: x0, used: CHUNK };
+    chunks = { tails, ends: [], origin: x0, kx, lastMin: x0, used: CHUNK, transform: "" };
     groups.set(tails[0]!.group, chunks);
     start = 0;
     shift = 0;
   }
 
-  const { tails, ends, origin } = chunks;
+  const { tails, ends, origin, kx: kxC } = chunks;
   const transform = `translate(${coordinate(shift)},0)`;
-  for (const { group } of tails) group.setAttribute("transform", transform);
+  if (transform !== chunks.transform) {
+    chunks.transform = transform;
+    for (const { group } of tails) group.setAttribute("transform", transform);
+  }
   while (ends[0]! < x0) {
     ends.shift();
-    for (const { group } of tails) group.children[0]!.remove();
+    for (const tail of tails) {
+      const dead = tail.group.children[0]!;
+      dead.remove();
+      tail.spare = dead;
+    }
   }
 
   const bottom = plot.top + plot.height;
+  const plotLeft = plot.left;
+  const xArr = delta.x;
   for (let i = start; i < n;) {
     const fresh = chunks.used === CHUNK;
     if (fresh) chunks.used = 0;
@@ -169,9 +184,9 @@ function paintChunks(
       const y = delta.series[s]!;
       for (let k = i; k < end; k++) {
         const v = y[k]!;
-        if (Number.isFinite(v)) {
+        if (v - v === 0) {
           const next =
-            coordinate(plot.left + (delta.x[k]! - origin) * chunks.kx) +
+            coordinate(plotLeft + (xArr[k]! - origin) * kxC) +
             "," +
             coordinate(bottom - (v - y0) * ky);
           d += (point ? "L" : "M") + next;
@@ -179,27 +194,35 @@ function paintChunks(
         } else point = "";
       }
       if (fresh) {
-        const old = tail.path;
-        const p =
-          old?.localName === "path" && !old.parentNode
-            ? old
-            : tail.group.ownerDocument.createElementNS(SVG, "path");
-        if (p === old) p.removeAttribute("data-series");
-        p.setAttribute("class", "axylo-line");
-        p.setAttribute("fill", "none");
-        p.setAttribute("stroke", colors[s]!);
-        p.setAttribute("stroke-width", "2");
-        p.setAttribute("stroke-linejoin", "round");
-        p.setAttribute("stroke-linecap", "round");
-        tail.path = p;
-        p.setAttribute("d", d);
-        tail.group.insertBefore(p, null);
+        const spare = tail.spare;
+        if (spare) {
+          tail.spare = undefined;
+          tail.path = spare;
+          spare.setAttribute("d", d);
+          tail.group.insertBefore(spare, null);
+        } else {
+          const old = tail.path;
+          const p =
+            old?.localName === "path" && !old.parentNode
+              ? old
+              : tail.group.ownerDocument.createElementNS(SVG, "path");
+          if (p === old) p.removeAttribute("data-series");
+          p.setAttribute("class", "axylo-line");
+          p.setAttribute("fill", "none");
+          p.setAttribute("stroke", colors[s]!);
+          p.setAttribute("stroke-width", "2");
+          p.setAttribute("stroke-linejoin", "round");
+          p.setAttribute("stroke-linecap", "round");
+          tail.path = p;
+          p.setAttribute("d", d);
+          tail.group.insertBefore(p, null);
+        }
       } else if (d !== tail.d) tail.path!.setAttribute("d", d);
       tail.d = d;
       tail.point = point;
     }
     chunks.used += end - i;
-    if (chunks.used === CHUNK) ends.push(delta.x[end - 1]!);
+    if (chunks.used === CHUNK) ends.push(xArr[end - 1]!);
     i = end;
   }
   chunks.lastMin = x0;
@@ -268,20 +291,21 @@ export function stream(
 
       const pushX = (value: number): number => {
         const full = count === keep;
-        const slot = full ? head : (head + count) % keep;
+        let slot = full ? head : head + count;
+        if (slot >= keep) slot -= keep;
         if (full) {
-          head = (head + 1) % keep;
+          if (++head === keep) head = 0;
           if (ringX[slot]! >= ringX[head]!) inversions--;
         }
-        if (count && ringX[(slot + keep - 1) % keep]! >= value) inversions++;
+        if (count && ringX[slot ? slot - 1 : keep - 1]! >= value) inversions++;
         if (!full) count++;
         ringX[slot] = value;
         return slot;
       };
       const pushY = (s: number, slot: number, value: number, expired: boolean): void => {
         const y = ringYs[s]!;
-        if (expired && !Number.isFinite(y[slot]!)) gaps--;
-        const finite = Number.isFinite(value);
+        if (expired && y[slot]! - y[slot]! !== 0) gaps--;
+        const finite = value - value === 0;
         if (!finite) gaps++;
         lows[s]!.push(slot, y, value, finite);
         highs[s]!.push(slot, y, value, finite);
@@ -491,7 +515,7 @@ export function stream(
       return {
         capability: {
           append(xv, ...values) {
-            if (!Number.isFinite(xv)) {
+            if (xv - xv !== 0) {
               host.sink.report(
                 __DEV__
                   ? {
@@ -519,7 +543,9 @@ export function stream(
             }
 
             if (retain > 0) {
-              const lastOld = ringX[(head + count - 1) % keep]!;
+              let lastIdx = head + count - 1;
+              if (lastIdx >= keep) lastIdx -= keep;
+              const lastOld = ringX[lastIdx]!;
               if (inversions || xv <= lastOld) {
                 // Shuffled or non-increasing X: bounded check over final keep-window.
                 for (let i = 0; i < retain; i++) scratchX[i] = ringX[(head + drop + i) % keep]!;

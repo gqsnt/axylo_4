@@ -1,5 +1,5 @@
 import { formatExact, formatSig6 } from "../format/fast.js";
-import type { DiagnosticSink, RenderEnv } from "../shell/contracts.js";
+import type { DiagnosticSink, LookupIndex, RenderEnv } from "../shell/contracts.js";
 import { clearSvg, report, type BasicOptions } from "./basic-core.js";
 import {
   type Domain,
@@ -120,3 +120,101 @@ export function plotFor(svg: SVGSVGElement, { width, height }: RenderEnv): Plot 
 
 export const numberText = (value: number): string =>
   Number.isFinite(value) ? formatExact(value) : "No data";
+
+export const opaquePaint = (paint: string): boolean =>
+  /^#(?:[\da-f]{3}f?|[\da-f]{6}(?:ff)?)$/i.test(paint.trim());
+
+export interface PointCloudState {
+  readonly count: number;
+  readonly series: readonly { readonly name: string; readonly x: ArrayLike<number>; readonly y: ArrayLike<number> }[];
+  readonly seriesAt: Uint32Array | null;
+  readonly rowAt: Uint32Array | null;
+  order: Uint32Array | null;
+  orderDirty: boolean;
+}
+
+export function ensurePointOrder(s: PointCloudState): Uint32Array | null {
+  if (!s.orderDirty) return s.order;
+  const { count, series, seriesAt, rowAt } = s;
+  const order = new Uint32Array(count);
+  for (let i = 0; i < count; i++) order[i] = i;
+  order.sort((a, b) => {
+    const A = series[seriesAt?.[a] ?? 0]!,
+      B = series[seriesAt?.[b] ?? 0]!;
+    const i = rowAt?.[a] ?? a,
+      j = rowAt?.[b] ?? b;
+    return A.x[i]! - B.x[j]! || A.y[i]! - B.y[j]! || a - b;
+  });
+  s.order = order;
+  s.orderDirty = false;
+  return order;
+}
+
+export function coincidentAt(s: PointCloudState, x: number, y: number, rank: number): boolean {
+  const at = s.order?.[rank] ?? rank,
+    series = s.series[s.seriesAt?.[at] ?? 0]!,
+    row = s.rowAt?.[at] ?? at;
+  return series.x[row] === x && series.y[row] === y;
+}
+
+export function coincidentSuffix(s: PointCloudState, x: number, y: number, index: number): string {
+  const coincident: string[] = [];
+  let first = 0,
+    last = index;
+  while (first < last) {
+    const mid = first + Math.floor((last - first) / 2);
+    if (coincidentAt(s, x, y, mid)) last = mid;
+    else first = mid + 1;
+  }
+  for (let i = first; i < s.count && coincident.length < 8 && coincidentAt(s, x, y, i); i++)
+    if (i !== index) coincident.push(s.series[s.seriesAt?.[s.order?.[i] ?? i] ?? 0]!.name);
+  return coincident.length ? `. Also at this position: ${coincident.join(", ")}.` : "";
+}
+
+export function pointGridLookup(
+  plot: Plot,
+  count: number,
+  order: Uint32Array | null,
+  populate: (add: (rank: number, px: number, py: number) => void) => void,
+  radius = 24,
+): LookupIndex {
+  const { left, top, width, height } = plot,
+    right = left + width,
+    bottom = top + height;
+  const cols = Math.floor(width / radius) + 1,
+    rows = Math.floor(height / radius) + 1;
+  const heads = new Int32Array(cols * rows).fill(-1),
+    next = new Int32Array(count);
+  const Arr = count > 4096 ? Float32Array : Float64Array;
+  const xs = new Arr(count),
+    ys = new Arr(count);
+  populate((rank, px, py) => {
+    if (!(px >= left && px <= right && py >= top && py <= bottom)) return;
+    const cell = Math.floor((py - top) / radius) * cols + Math.floor((px - left) / radius);
+    xs[rank] = px;
+    ys[rank] = py;
+    next[rank] = heads[cell]!;
+    heads[cell] = rank;
+  });
+  return {
+    hit(x, y) {
+      if (!(x >= left && x <= right && y >= top && y <= bottom)) return null;
+      const cx = Math.floor((x - left) / radius),
+        cy = Math.floor((y - top) / radius);
+      let best = -1,
+        distance = radius * radius;
+      for (let gy = Math.max(0, cy - 1); gy <= Math.min(rows - 1, cy + 1); gy++)
+        for (let gx = Math.max(0, cx - 1); gx <= Math.min(cols - 1, cx + 1); gx++)
+          for (let i = heads[gy * cols + gx]!; i >= 0; i = next[i]!) {
+            const dx = x - xs[i]!,
+              dy = y - ys[i]!,
+              d = dx * dx + dy * dy;
+            if (d < distance || (d === distance && (best < 0 || (order?.[i] ?? i) > (order?.[best] ?? best)))) {
+              distance = d;
+              best = i;
+            }
+          }
+      return best < 0 ? null : { index: best, distance: Math.sqrt(distance) };
+    },
+  };
+}

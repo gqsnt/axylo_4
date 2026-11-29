@@ -70,54 +70,23 @@ function extent(x: ArrayLike<number>): [number, number] | null {
 }
 
 function fallbackExtent(o: unknown): Domain | null {
-  const opts = o as {
-    readonly data?: { readonly x?: ArrayLike<number> };
-    readonly x?: ArrayLike<number>;
-    readonly series?: readonly { readonly x?: ArrayLike<number> }[];
-    readonly layers?: readonly { readonly x?: ArrayLike<number> }[];
-  };
-  if (opts.data?.x) return extent(opts.data.x);
-  if (opts.x) return extent(opts.x);
-  const list = opts.series ?? opts.layers;
-  if (list) {
-    let lo = Infinity,
-      hi = -Infinity;
-    for (const item of list) {
-      if (!item.x) continue;
-      const e = extent(item.x);
-      if (e) {
-        if (e[0] < lo) lo = e[0];
-        if (e[1] > hi) hi = e[1];
-      }
-    }
-    if (hi > lo) return [lo, hi];
+  const opts = o as { data?: { x?: ArrayLike<number> }; x?: ArrayLike<number>; series?: readonly { x?: ArrayLike<number> }[]; layers?: readonly { x?: ArrayLike<number> }[] };
+  const single = opts.data?.x ?? opts.x;
+  if (single) return extent(single);
+  let lo = Infinity, hi = -Infinity;
+  for (const item of opts.series ?? opts.layers ?? []) {
+    const e = item.x && extent(item.x);
+    if (e) { if (e[0] < lo) lo = e[0]; if (e[1] > hi) hi = e[1]; }
   }
-  return null;
+  return hi > lo ? [lo, hi] : null;
 }
 
-// The columns a line mount last committed, as views cut to the logical length. The shell's options() only
-// advances on a full prepare, so rebuilding options from it would discard what a fast stream patch adopted.
-function committedState(chart: object): LineState | null {
+function committedData(chart: object): LineOptions["data"] | null {
   const st = internalsOf(chart)?.state() as LineState | null | undefined;
-  return st && st.x && st.ys && st.options && typeof st.n === "number" && Array.isArray(st.options.data?.series)
-    ? st
-    : null;
-}
-
-function committedData(st: LineState | null): LineOptions["data"] | null {
-  if (!st) return null;
-  const n = st.n,
-    cut = (c: ArrayLike<number>): ArrayLike<number> =>
-      c.length === n
-        ? c
-        : c instanceof Float64Array
-          ? c.subarray(0, n)
-          : Array.prototype.slice.call(c, 0, n);
-  const given = st.options.data.series;
-  return {
-    x: cut(st.x),
-    series: st.ys.map((values, i) => ({ name: st.names[i], values: cut(values), color: given[i]?.color })),
-  };
+  if (!st?.x || !st.ys || !Array.isArray(st.options?.data?.series)) return null;
+  const n = st.n, cut = (c: ArrayLike<number>): ArrayLike<number> =>
+    c.length === n ? c : c instanceof Float64Array ? c.subarray(0, n) : Array.prototype.slice.call(c, 0, n);
+  return { x: cut(st.x), series: st.ys.map((values, i) => ({ name: st.names[i], values: cut(values), color: st.options.data.series[i]?.color })) };
 }
 
 export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapability, "zoom"> {
@@ -141,11 +110,16 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
       const offResize = host.chart.on?.("resize", invalidateRect);
       const offRender = host.chart.on?.("render", invalidateRect);
 
-      const getRect = (): Rect => {
-        if (rect) return rect;
-        const b = svg!.getBoundingClientRect();
-        if (b.width > 0 || b.height > 0) rect = b;
-        return b;
+      const getBox = (): { left: number; width: number } => {
+        const b = rect ?? svg!.getBoundingClientRect();
+        if (!rect && (b.width > 0 || b.height > 0)) rect = b;
+        const p = host.geometry?.()?.plot;
+        return b.width > 0 ? { left: b.left, width: b.width } : { left: p?.left ?? b.left, width: p?.width || 1 };
+      };
+
+      const scaleDomain = (d: Domain, f: number, k: number): void => {
+        const pivot = d[0] + (d[1] - d[0]) * Math.min(1, Math.max(0, f));
+        apply([pivot - (pivot - d[0]) * k, pivot + (d[1] - pivot) * k]);
       };
 
       const apply = (d: Domain | undefined): void => {
@@ -155,7 +129,7 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
         const fast = !!d && !!host.viewFast?.(d);
         if (!fast) {
           const o = host.options();
-          const data = committedData(committedState(host.chart));
+          const data = committedData(host.chart);
           (host.chart.update as (next: unknown) => void)(data ? { ...o, data, xDomain: d } : { ...o, xDomain: d });
           host.emit?.("view", current);
         }
@@ -166,58 +140,35 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
         if (current) return current;
         const gd = host.geometry?.()?.xDomain;
         if (gd && Number.isFinite(gd[0]) && Number.isFinite(gd[1]) && gd[1] > gd[0]) return gd;
-        const st = committedState(host.chart),
-          data = committedData(st);
-        // A committed stream can hold a single x; its prepared x domain is then the only extent there is.
-        if (data) return extent(data.x) ?? (st!.xDomain[1] > st!.xDomain[0] ? st!.xDomain : null);
+        const data = committedData(host.chart);
+        const st = data ? (internalsOf(host.chart)?.state() as LineState | null | undefined) : null;
+        if (data) return extent(data.x) ?? (st && st.xDomain[1] > st.xDomain[0] ? st.xDomain : null);
         return fallbackExtent(host.options());
       };
 
       const wheel = (e: WheelEvent): void => {
-        if (!svg) return;
-        if (opts.requireModifier) {
-          const active = svg.ownerDocument.activeElement;
-          if (!e.ctrlKey && !e.metaKey && active !== svg) return;
-        }
+        if (!svg || (opts.requireModifier && !e.ctrlKey && !e.metaKey && svg.ownerDocument.activeElement !== svg)) return;
         const d = base();
         if (!d) return;
         e.preventDefault();
-        const box = getRect();
-        const geom = host.geometry?.();
-        const left = box.width > 0 ? box.left : (geom?.plot.left ?? box.left);
-        const span = box.width > 0 ? box.width : (geom?.plot.width || 1);
-        const k = e.deltaY > 0 ? factor : 1 / factor;
-        const f = Math.min(1, Math.max(0, (e.clientX - left) / span));
-        const pivot = d[0] + (d[1] - d[0]) * f;
-        apply([pivot - (pivot - d[0]) * k, pivot + (d[1] - pivot) * k]);
+        const { left, width } = getBox();
+        scaleDomain(d, (e.clientX - left) / width, e.deltaY > 0 ? factor : 1 / factor);
       };
 
       const down = (e: PointerEvent): void => {
         if (!svg) return;
         const id = e.pointerId ?? 0;
         pointers.set(id, { x: e.clientX, y: e.clientY ?? 0 });
-        if (e.pointerId !== undefined) {
-          try {
-            svg.setPointerCapture?.(e.pointerId);
-          } catch {
-            // Synthetic events without an active browser pointer cannot be captured.
-          }
-        }
+        if (e.pointerId !== undefined) try { svg.setPointerCapture?.(e.pointerId); } catch {}
         const d = base();
         if (!d) return;
-        const box = getRect();
-        const geom = host.geometry?.();
-        const span = box.width > 0 ? box.width : (geom?.plot.width || 1);
+        const { left, width } = getBox();
         if (pointers.size === 2) {
           drag = null;
-          const entries = [...pointers.entries()];
-          const [id0, p0] = entries[0]!;
-          const [id1, p1] = entries[1]!;
-          const dist = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-          const left = box.width > 0 ? box.left : (geom?.plot.left ?? box.left);
-          pinch = { ids: [id0, id1], dist, midX: (p0.x + p1.x) / 2, d, left, width: span };
+          const [[id0, p0], [id1, p1]] = [...pointers.entries()] as [[number, { x: number; y: number }], [number, { x: number; y: number }]];
+          pinch = { ids: [id0, id1], dist: Math.hypot(p1.x - p0.x, p1.y - p0.y), midX: (p0.x + p1.x) / 2, d, left, width };
         } else if (pointers.size === 1) {
-          drag = { id, x: e.clientX, d, span };
+          drag = { id, x: e.clientX, d, span: width };
         }
       };
 
@@ -225,16 +176,9 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
         const id = e.pointerId ?? 0;
         if (pointers.has(id)) pointers.set(id, { x: e.clientX, y: e.clientY ?? 0 });
         if (pinch) {
-          const a = pointers.get(pinch.ids[0]);
-          const b = pointers.get(pinch.ids[1]);
-          if (!a || !b) return;
-          const dist = Math.hypot(b.x - a.x, b.y - a.y);
-          if (pinch.dist > 0 && dist > 0) {
-            const k = pinch.dist / dist;
-            const f = Math.min(1, Math.max(0, (pinch.midX - pinch.left) / pinch.width));
-            const pivot = pinch.d[0] + (pinch.d[1] - pinch.d[0]) * f;
-            apply([pivot - (pivot - pinch.d[0]) * k, pivot + (pinch.d[1] - pivot) * k]);
-          }
+          const a = pointers.get(pinch.ids[0]), b = pointers.get(pinch.ids[1]);
+          const dist = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
+          if (pinch.dist > 0 && dist > 0) scaleDomain(pinch.d, (pinch.midX - pinch.left) / pinch.width, pinch.dist / dist);
           return;
         }
         if (!drag || id !== drag.id) return;
@@ -245,15 +189,9 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
       const endPointer = (e: PointerEvent): void => {
         const id = e.pointerId ?? 0;
         pointers.delete(id);
-        if (e.pointerId !== undefined) {
-          try {
-            svg?.releasePointerCapture?.(e.pointerId);
-          } catch {
-            // Ignore when pointer was not captured.
-          }
-        }
+        if (e.pointerId !== undefined) try { svg?.releasePointerCapture?.(e.pointerId); } catch {}
         if (pointers.size < 2) pinch = null;
-        if (drag && drag.id === id) drag = null;
+        if (drag?.id === id) drag = null;
       };
 
       const keydown = (e: KeyboardEvent): void => {
@@ -261,42 +199,34 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
         const active = svg.ownerDocument.activeElement;
         if (active != null && active !== svg) return;
         const key = e.key;
-        if (key === "0") {
-          e.preventDefault?.();
-          apply(initial);
-          return;
-        }
+        if (key === "0") { e.preventDefault?.(); apply(initial); return; }
         const d = base();
         if (!d) return;
-        const span = d[1] - d[0];
-        if (key === "+" || key === "=") {
+        if (key === "+" || key === "=" || key === "-" || key === "_") {
           e.preventDefault?.();
-          const mid = (d[0] + d[1]) / 2;
-          const half = span / (2 * factor);
-          apply([mid - half, mid + half]);
-        } else if (key === "-" || key === "_") {
-          e.preventDefault?.();
-          const mid = (d[0] + d[1]) / 2;
-          const half = (span * factor) / 2;
-          apply([mid - half, mid + half]);
+          scaleDomain(d, 0.5, key === "+" || key === "=" ? 1 / factor : factor);
         } else if (e.shiftKey && (key === "ArrowLeft" || key === "ArrowRight")) {
           e.preventDefault?.();
-          const step = span * 0.1 * (key === "ArrowRight" ? 1 : -1);
+          const step = (d[1] - d[0]) * 0.1 * (key === "ArrowRight" ? 1 : -1);
           apply([d[0] + step, d[1] + step]);
         }
       };
+
+      const svgEvents: readonly [string, EventListener, AddEventListenerOptions?][] = [
+        ["wheel", wheel as EventListener, { passive: false }],
+        ["pointerdown", down as EventListener],
+        ["pointermove", move as EventListener],
+        ["pointerup", endPointer as EventListener],
+        ["pointercancel", endPointer as EventListener],
+        ["keydown", keydown as EventListener],
+      ];
 
       host.chart.ready.then(
         () => {
           if (gone) return;
           svg = host.svg ?? svgOf(host.chart);
           if (!svg) return;
-          svg.addEventListener("wheel", wheel, { passive: false });
-          svg.addEventListener("pointerdown", down);
-          svg.addEventListener("pointermove", move);
-          svg.addEventListener("pointerup", endPointer);
-          svg.addEventListener("pointercancel", endPointer);
-          svg.addEventListener("keydown", keydown);
+          for (const [ev, fn, opt] of svgEvents) svg.addEventListener(ev, fn, opt);
           const v = svg.ownerDocument.defaultView;
           if (v && typeof v.addEventListener === "function") {
             view = v;
@@ -325,12 +255,7 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
             view.removeEventListener("resize", invalidateRect);
             view = null;
           }
-          svg?.removeEventListener("wheel", wheel);
-          svg?.removeEventListener("pointerdown", down);
-          svg?.removeEventListener("pointermove", move);
-          svg?.removeEventListener("pointerup", endPointer);
-          svg?.removeEventListener("pointercancel", endPointer);
-          svg?.removeEventListener("keydown", keydown);
+          if (svg) for (const [ev, fn] of svgEvents) svg.removeEventListener(ev, fn);
           pointers.clear();
           drag = pinch = null;
           svg = rect = null;

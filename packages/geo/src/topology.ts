@@ -521,10 +521,13 @@ export function projectTopologyVertices(
   const px = new Float32Array(n);
   const py = new Float32Array(n);
   const pt: [number, number] = [0, 0];
+  const proj = fitted.projection;
+  const { scale, tx, ty } = fitted;
+  const { lon, lat } = topology;
   for (let i = 0; i < n; i++) {
-    if (fitted.project(topology.lon[i]!, topology.lat[i]!, pt)) {
-      px[i] = pt[0];
-      py[i] = pt[1];
+    if (proj.project(lon[i]!, lat[i]!, pt)) {
+      px[i] = pt[0] * scale + tx;
+      py[i] = pt[1] * scale + ty;
     } else {
       px[i] = py[i] = NaN;
     }
@@ -533,31 +536,50 @@ export function projectTopologyVertices(
 }
 
 /** Computes projected `[minX, minY, maxX, maxY]` per feature (`4 * featureCount`). */
-export function computeProjectedBboxes(topology: GeoTopology, px: Float32Array, py: Float32Array): Float32Array {
+export function computeProjectedBboxes(
+  topology: GeoTopology,
+  px: Float32Array,
+  py: Float32Array,
+  arcBbox?: Float32Array,
+): Float32Array {
   const fN = topology.featureCount;
   const out = new Float32Array(fN * 4);
+  const { featureRingStarts, ringStarts, ringArcs, arcStarts } = topology;
   for (let f = 0; f < fN; f++) {
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
-    for (let r = topology.featureRingStarts[f]!; r < topology.featureRingStarts[f + 1]!; r++) {
-      for (let ra = topology.ringStarts[r]!; ra < topology.ringStarts[r + 1]!; ra++) {
-        const raw = topology.ringArcs[ra]!;
+    for (let r = featureRingStarts[f]!, rEnd = featureRingStarts[f + 1]!; r < rEnd; r++) {
+      for (let ra = ringStarts[r]!, raEnd = ringStarts[r + 1]!; ra < raEnd; ra++) {
+        const raw = ringArcs[ra]!;
         const arc = raw < 0 ? ~raw : raw;
-        for (let vi = topology.arcStarts[arc]!; vi < topology.arcStarts[arc + 1]!; vi++) {
-          const x = px[vi]!;
-          const y = py[vi]!;
-          if (!Number.isFinite(x + y)) continue;
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
+        if (arcBbox) {
+          const ab = arc * 4;
+          const x0 = arcBbox[ab]!;
+          if (x0 !== x0) continue;
+          const y0 = arcBbox[ab + 1]!;
+          const x1 = arcBbox[ab + 2]!;
+          const y1 = arcBbox[ab + 3]!;
+          if (x0 < minX) minX = x0;
+          if (y0 < minY) minY = y0;
+          if (x1 > maxX) maxX = x1;
+          if (y1 > maxY) maxY = y1;
+        } else {
+          for (let vi = arcStarts[arc]!, aEnd = arcStarts[arc + 1]!; vi < aEnd; vi++) {
+            const x = px[vi]!;
+            const y = py[vi]!;
+            if (!Number.isFinite(x + y)) continue;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
         }
       }
     }
     const b = f * 4;
-    if (Number.isFinite(minX)) {
+    if (minX <= maxX) {
       out[b] = minX;
       out[b + 1] = minY;
       out[b + 2] = maxX;
@@ -578,7 +600,159 @@ export function computeMinArea(fitted: FittedProjection, dpr: number, toleranceP
   return tolerancePx2 * unit * unit;
 }
 
-const r1 = (v: number): number => Math.round(v * 10) / 10;
+function fmtTenthInt(n: number): string {
+  const d = n % 10;
+  return d ? (n > 0 ? `${(n - d) / 10}.${d}` : `-${(-n + d) / 10}.${-d}`) : String(n / 10);
+}
+
+export function fmtTenth(v: number): string {
+  return fmtTenthInt(Math.round(v * 10));
+}
+
+/** Pre-encoded shared-arc projection cache: each unique arc is projected, simplified, and quantized ONCE. */
+export interface ProjectedArcCache {
+  readonly arcBbox: Float32Array;
+  readonly fwd: string[];
+  readonly rev: string[];
+  readonly skipLen: Uint8Array;
+  readonly ptCount: Int32Array;
+}
+
+function flushMeshRun(meshParts: string[], ptBuf: string[], start: number, end: number): void {
+  if (end - start < 2) return;
+  let ms = `M${ptBuf[start]!.slice(1)}`;
+  for (let i = start + 1; i < end; i++) ms += ptBuf[i]!;
+  meshParts.push(ms);
+}
+
+/**
+ * Encodes every unique shared arc ONCE into tenth-pixel forward/reverse slices and per-arc bboxes.
+ * When `meshParts` is supplied, also appends each unique arc's border stroke segment in the same pass.
+ */
+export function encodeArcCache(
+  topology: GeoTopology,
+  px: Float32Array,
+  py: Float32Array,
+  minArea: number,
+  meshParts?: string[],
+): ProjectedArcCache {
+  const arcN = topology.arcCount;
+  const { arcStarts } = topology;
+  const weights = minArea > 0 ? topology.arcWeights : undefined;
+
+  const arcBbox = new Float32Array(arcN * 4);
+  const fwd: string[] = new Array(arcN);
+  const rev: string[] = new Array(arcN);
+  const skipLen = new Uint8Array(arcN * 2);
+  const ptCount = new Int32Array(arcN);
+  const ptBuf: string[] = [];
+
+  for (let a = 0; a < arcN; a++) {
+    const aStart = arcStarts[a]!;
+    const aEnd = arcStarts[a + 1]!;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let m = 0;
+    let startKept = false;
+    let endKept = false;
+    let prevQx = NaN;
+    let prevQy = NaN;
+    let runStart = 0;
+
+    for (let vi = aStart; vi < aEnd; vi++) {
+      const x = px[vi]!;
+      const y = py[vi]!;
+      if (!Number.isFinite(x + y)) {
+        if (m > runStart) {
+          if (meshParts) flushMeshRun(meshParts, ptBuf, runStart, m);
+          runStart = m;
+          prevQx = NaN;
+        }
+        continue;
+      }
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+
+      if (weights && weights[vi]! < minArea) continue;
+      const qx = Math.round(x * 10);
+      const qy = Math.round(y * 10);
+      if (vi === aStart) startKept = true;
+      if (vi === aEnd - 1) endKept = true;
+      if (qx === prevQx && qy === prevQy) continue;
+      prevQx = qx;
+      prevQy = qy;
+      ptBuf[m++] = `L${fmtTenthInt(qx)},${fmtTenthInt(qy)}`;
+    }
+
+    const ab = a * 4;
+    if (minX <= maxX) {
+      arcBbox[ab] = minX;
+      arcBbox[ab + 1] = minY;
+      arcBbox[ab + 2] = maxX;
+      arcBbox[ab + 3] = maxY;
+    } else {
+      arcBbox[ab] = NaN;
+    }
+
+    ptCount[a] = m;
+    if (!m) {
+      fwd[a] = rev[a] = '';
+      continue;
+    }
+
+    let fStr = '';
+    for (let i = 0; i < m; i++) fStr += ptBuf[i]!;
+    let rStr = '';
+    for (let i = m - 1; i >= 0; i--) rStr += ptBuf[i]!;
+    fwd[a] = fStr;
+    rev[a] = rStr;
+    if (startKept) skipLen[a * 2] = ptBuf[0]!.length;
+    if (endKept) skipLen[a * 2 + 1] = ptBuf[m - 1]!.length;
+
+    if (meshParts && m - runStart >= 2) {
+      if (runStart === 0) meshParts.push(`M${fStr.slice(1)}`);
+      else flushMeshRun(meshParts, ptBuf, runStart, m);
+    }
+  }
+
+  return { arcBbox, fwd, rev, skipLen, ptCount };
+}
+
+/** Appends a single feature's rings straight from a pre-encoded `ProjectedArcCache`. */
+export function appendCachedFeaturePath(
+  parts: string[],
+  topology: GeoTopology,
+  featureIndex: number,
+  cache: ProjectedArcCache,
+): void {
+  const { ringStarts, ringArcs, featureRingStarts } = topology;
+  const { fwd, rev, skipLen, ptCount } = cache;
+  for (let r = featureRingStarts[featureIndex]!, rEnd = featureRingStarts[featureIndex + 1]!; r < rEnd; r++) {
+    const raStart = ringStarts[r]!;
+    const raEnd = ringStarts[r + 1]!;
+    let seg = '';
+    let n = 0;
+    for (let ra = raStart; ra < raEnd; ra++) {
+      const raw = ringArcs[ra]!;
+      const isRev = raw < 0;
+      const arc = isRev ? ~raw : raw;
+      const m = ptCount[arc]!;
+      if (!m) continue;
+      const skip = ra === raStart ? 0 : skipLen[arc * 2 + (isRev ? 1 : 0)]!;
+      const add = skip ? m - 1 : m;
+      if (add > 0) {
+        const str = isRev ? rev[arc]! : fwd[arc]!;
+        seg += n ? (skip ? str.slice(skip) : str) : `M${str.slice(skip + 1)}`;
+        n += add;
+      }
+    }
+    if (n >= 3) parts.push(`${seg}Z`);
+  }
+}
 
 /** Appends a single feature's projected rings to `parts` using shared-arc VW simplification. */
 export function appendFeaturePath(
@@ -590,17 +764,32 @@ export function appendFeaturePath(
   minArea: number,
 ): void {
   const weights = minArea > 0 ? topology.arcWeights : undefined;
-  for (let r = topology.featureRingStarts[featureIndex]!; r < topology.featureRingStarts[featureIndex + 1]!; r++) {
+  const { featureRingStarts, ringStarts, ringArcs, arcStarts } = topology;
+  const rEnd = featureRingStarts[featureIndex + 1]!;
+  for (let r = featureRingStarts[featureIndex]!; r < rEnd; r++) {
     let seg = '';
     let n = 0;
-    walkRing(topology.arcStarts, topology.ringArcs, topology.ringStarts[r]!, topology.ringStarts[r + 1]!, (vi) => {
-      if (weights && weights[vi]! < minArea) return;
-      const x = px[vi]!;
-      const y = py[vi]!;
-      if (!Number.isFinite(x + y)) return;
-      seg += `${n++ === 0 ? 'M' : 'L'}${r1(x)},${r1(y)}`;
-    });
-    if (n >= 3) parts.push(seg + 'Z');
+    const raStart = ringStarts[r]!;
+    const raEnd = ringStarts[r + 1]!;
+    for (let ra = raStart; ra < raEnd; ra++) {
+      const raw = ringArcs[ra]!;
+      const rev = raw < 0;
+      const arc = rev ? ~raw : raw;
+      const aStart = arcStarts[arc]!;
+      const aEnd = arcStarts[arc + 1]!;
+      const step = rev ? -1 : 1;
+      const from = rev ? aEnd - 1 : aStart;
+      const count = aEnd - aStart;
+      for (let k = ra > raStart ? 1 : 0; k < count; k++) {
+        const vi = from + k * step;
+        if (weights && weights[vi]! < minArea) continue;
+        const x = px[vi]!;
+        const y = py[vi]!;
+        if (!Number.isFinite(x + y)) continue;
+        seg += `${n++ === 0 ? 'M' : 'L'}${fmtTenth(x)},${fmtTenth(y)}`;
+      }
+    }
+    if (n >= 3) parts.push(`${seg}Z`);
   }
 }
 
@@ -608,10 +797,12 @@ export function appendFeaturePath(
 export function encodeMeshPath(topology: GeoTopology, px: Float32Array, py: Float32Array, minArea: number): string {
   const parts: string[] = [];
   const weights = minArea > 0 ? topology.arcWeights : undefined;
-  for (let a = 0; a < topology.arcCount; a++) {
+  const { arcStarts, arcCount } = topology;
+  for (let a = 0; a < arcCount; a++) {
     let seg = '';
     let n = 0;
-    for (let vi = topology.arcStarts[a]!; vi < topology.arcStarts[a + 1]!; vi++) {
+    const aEnd = arcStarts[a + 1]!;
+    for (let vi = arcStarts[a]!; vi < aEnd; vi++) {
       if (weights && weights[vi]! < minArea) continue;
       const x = px[vi]!;
       const y = py[vi]!;
@@ -621,7 +812,7 @@ export function encodeMeshPath(topology: GeoTopology, px: Float32Array, py: Floa
         n = 0;
         continue;
       }
-      seg += `${n++ === 0 ? 'M' : 'L'}${r1(x)},${r1(y)}`;
+      seg += `${n++ === 0 ? 'M' : 'L'}${fmtTenth(x)},${fmtTenth(y)}`;
     }
     if (n >= 2) parts.push(seg);
   }
@@ -630,8 +821,9 @@ export function encodeMeshPath(topology: GeoTopology, px: Float32Array, py: Floa
 
 /** Encodes all features into a single compound `<path>` string (for bubble/flow base maps). */
 export function encodeBaseMapPath(topology: GeoTopology, px: Float32Array, py: Float32Array, minArea: number): string {
+  const cache = encodeArcCache(topology, px, py, minArea);
   const parts: string[] = [];
-  for (let f = 0; f < topology.featureCount; f++) appendFeaturePath(parts, topology, f, px, py, minArea);
+  for (let f = 0; f < topology.featureCount; f++) appendCachedFeaturePath(parts, topology, f, cache);
   return parts.join('');
 }
 
@@ -656,7 +848,7 @@ function pointInFeature(
     walkRing(topology.arcStarts, topology.ringArcs, topology.ringStarts[r]!, topology.ringStarts[r + 1]!, (vi) => {
       const x = px[vi]!;
       const y = py[vi]!;
-      if (!Number.isFinite(x + y)) return;
+      if (x !== x || y !== y) return;
       if (!has) {
         fx = prevX = x;
         fy = prevY = y;
@@ -672,6 +864,12 @@ function pointInFeature(
   return inside;
 }
 
+export interface GeoLookupPrecomputed {
+  readonly px: Float32Array;
+  readonly py: Float32Array;
+  readonly projBbox?: Float32Array;
+}
+
 /**
  * Lazy uniform-grid spatial lookup built ONLY on the first `hit(x, y)` call.
  * Uses flat Int32Array CSR buckets (zero string-keyed Map) + exact ray-casting PIP.
@@ -681,9 +879,12 @@ export function createGeoLookup(
   fitted: FittedProjection,
   plot: PlotRect,
   gridSize?: number,
+  precomputed?: GeoLookupPrecomputed,
 ): LookupIndex {
   let built = false;
   let G = 16;
+  let invW = 0;
+  let invH = 0;
   let px!: Float32Array;
   let py!: Float32Array;
   let projBbox!: Float32Array;
@@ -691,24 +892,29 @@ export function createGeoLookup(
   let cells!: Int32Array;
   let ptCx: Float32Array | null = null;
   let ptCy: Float32Array | null = null;
+  const clampG = (v: number): number => (v < 0 ? 0 : v >= G ? G - 1 : v);
 
   const ensureBuilt = (): void => {
     if (built) return;
     built = true;
     const fN = topology.featureCount;
-    G = gridSize ?? (fN > 256 ? 32 : 16);
-    const proj = projectTopologyVertices(topology, fitted);
-    px = proj.px;
-    py = proj.py;
-    projBbox = computeProjectedBboxes(topology, px, py);
+    G = gridSize ?? (fN > 1024 ? 64 : fN > 256 ? 32 : 16);
+    if (precomputed) {
+      px = precomputed.px;
+      py = precomputed.py;
+      projBbox = precomputed.projBbox ?? computeProjectedBboxes(topology, px, py);
+    } else {
+      const proj = projectTopologyVertices(topology, fitted);
+      px = proj.px;
+      py = proj.py;
+      projBbox = computeProjectedBboxes(topology, px, py);
+    }
 
     const counts = new Int32Array(G * G);
-    const invW = plot.width > 0 ? G / plot.width : 0;
-    const invH = plot.height > 0 ? G / plot.height : 0;
+    invW = plot.width > 0 ? G / plot.width : 0;
+    invH = plot.height > 0 ? G / plot.height : 0;
     const gBox = new Int16Array(fN * 4);
     let hasPts = false;
-
-    const clampG = (v: number): number => (v < 0 ? 0 : v >= G ? G - 1 : v);
 
     for (let f = 0; f < fN; f++) {
       const b = f * 4;
@@ -728,7 +934,8 @@ export function createGeoLookup(
       gBox[b + 2] = x1;
       gBox[b + 3] = y1;
       for (let gy = y0; gy <= y1; gy++) {
-        for (let gx = x0; gx <= x1; gx++) counts[gy * G + gx] = counts[gy * G + gx]! + 1;
+        const row = gy * G;
+        for (let gx = x0; gx <= x1; gx++) counts[row + gx] = counts[row + gx]! + 1;
       }
     }
 
@@ -743,8 +950,9 @@ export function createGeoLookup(
       const x1 = gBox[b + 2]!;
       if (x0 > x1) continue;
       for (let gy = gBox[b + 1]!; gy <= gBox[b + 3]!; gy++) {
+        const row = gy * G;
         for (let gx = x0; gx <= x1; gx++) {
-          const idx = gy * G + gx;
+          const idx = row + gx;
           cells[cur[idx]!] = f;
           cur[idx] = cur[idx]! + 1;
         }
@@ -772,10 +980,9 @@ export function createGeoLookup(
         return null;
       }
       ensureBuilt();
-      const gx = Math.max(0, Math.min(G - 1, Math.floor(((x - plot.left) / plot.width) * G)));
-      const gy = Math.max(0, Math.min(G - 1, Math.floor(((y - plot.top) / plot.height) * G)));
-      const cell = gy * G + gx;
-      for (let i = offsets[cell]!; i < offsets[cell + 1]!; i++) {
+      const cell = clampG(Math.floor((y - plot.top) * invH)) * G + clampG(Math.floor((x - plot.left) * invW));
+      const end = offsets[cell + 1]!;
+      for (let i = offsets[cell]!; i < end; i++) {
         const f = cells[i]!;
         const b = f * 4;
         if (x < projBbox[b]! || x > projBbox[b + 2]! || y < projBbox[b + 1]! || y > projBbox[b + 3]!) continue;
@@ -786,7 +993,7 @@ export function createGeoLookup(
         let bestD2 = 256;
         for (let f = 0; f < topology.featureCount; f++) {
           const cx = ptCx[f]!;
-          if (!Number.isFinite(cx)) continue;
+          if (cx !== cx) continue;
           const d2 = (x - cx) * (x - cx) + (y - ptCy[f]!) * (y - ptCy[f]!);
           if (d2 < bestD2) {
             bestD2 = d2;

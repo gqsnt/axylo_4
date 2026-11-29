@@ -52,6 +52,4 @@ export { time, timeAxis } from './features/time.js';
 export type { TimeAxis, TimeAxisOptions } from './features/time.js';
 export { fromRows } from './features/rows.js';
 export type { RowColumns, RowFields } from './features/rows.js';
-export { regularX, isRegularX } from './features/regular-x.js';
-export type { RegularX } from './features/regular-x.js';
 export { installStyles, styles } from './features/styles.js';

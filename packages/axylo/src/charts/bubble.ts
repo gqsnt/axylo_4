@@ -13,8 +13,11 @@ import type { ChartDriver, DiagnosticSink, RenderEnv } from "../shell/contracts.
 import { color, nameOf, navigateIndex, noHit, pageOf, report, svgChild } from "./basic-core.js";
 import {
   axes,
+  coincidentSuffix,
+  ensurePointOrder,
   numberText,
   plotFor,
+  pointGridLookup,
   validDomains,
   type CartesianOptions,
 } from "./basic-cartesian.js";
@@ -52,9 +55,11 @@ interface BubbleState {
   readonly options: BubbleOptions;
   readonly sink: DiagnosticSink;
   readonly series: readonly Series[];
-  readonly seriesAt: Uint32Array;
-  readonly rowAt: Uint32Array;
-  readonly order: Uint32Array;
+  readonly count: number;
+  readonly seriesAt: Uint32Array | null;
+  readonly rowAt: Uint32Array | null;
+  order: Uint32Array | null;
+  orderDirty: boolean;
   readonly xDomain: Domain;
   readonly yDomain: Domain;
   readonly maxSize: number;
@@ -200,30 +205,21 @@ function prepare(
   if (options.strict && (bad || negative || invalidStyle || series.length > 8))
     return { ok: false };
 
-  const seriesAt = new Uint32Array(total),
-    rowAt = new Uint32Array(total),
-    order = new Uint32Array(total);
-  let n = 0;
-  for (let s = 0; s < series.length; s++) {
-    const { x, y } = series[s]!;
-    for (let i = 0; i < x.length; i++) {
-      const z = series[s]!.size[i]!;
-      if (!Number.isFinite(x[i]) || !Number.isFinite(y[i]) || !(Number.isFinite(z) && z >= 0))
-        continue;
-      seriesAt[n] = s;
-      rowAt[n] = i;
-      order[n] = n;
-      n++;
+  const seriesAt = series.length > 1 ? new Uint32Array(total) : null;
+  const rowAt = seriesAt || bad || negative ? new Uint32Array(total) : null;
+  if (rowAt) {
+    let n = 0;
+    for (let s = 0; s < series.length; s++) {
+      const { x, y, size } = series[s]!;
+      for (let i = 0; i < x.length; i++) {
+        const z = size[i]!;
+        if (!Number.isFinite(x[i]) || !Number.isFinite(y[i]) || !(Number.isFinite(z) && z >= 0))
+          continue;
+        if (seriesAt) seriesAt[n] = s;
+        rowAt[n++] = i;
+      }
     }
   }
-  if (!sorted)
-    order.sort((a, b) => {
-      const A = series[seriesAt[a]!]!,
-        B = series[seriesAt[b]!]!;
-      const i = rowAt[a]!,
-        j = rowAt[b]!;
-      return A.x[i]! - B.x[j]! || A.y[i]! - B.y[j]! || a - b;
-    });
   return {
     ok: true,
     dirty: 31,
@@ -231,9 +227,11 @@ function prepare(
       options,
       sink,
       series,
+      count: total,
       seriesAt,
       rowAt,
-      order,
+      order: null,
+      orderDirty: !sorted,
       plot: null,
       xDomain: options.xDomain ?? domainOf(xmin, xmax),
       yDomain: options.yDomain ?? domainOf(ymin, ymax),
@@ -244,10 +242,13 @@ function prepare(
   };
 }
 
+const ensureOrder = ensurePointOrder;
+
 function pointOf(s: BubbleState, rank: number): BubblePoint {
-  const at = s.order[rank]!,
-    seriesIndex = s.seriesAt[at]!,
-    i = s.rowAt[at]!;
+  const order = ensureOrder(s);
+  const at = order?.[rank] ?? rank,
+    seriesIndex = s.seriesAt?.[at] ?? 0,
+    i = s.rowAt?.[at] ?? at;
   const { name, x, y, size } = s.series[seriesIndex]!;
   return { seriesIndex, seriesName: name, pointIndex: i, x: x[i]!, y: y[i]!, size: size[i]! };
 }
@@ -289,8 +290,9 @@ function visible(plot: Plot, x: number, y: number, extent: number): boolean {
   );
 }
 
-function dense(s: BubbleState, plot: Plot, group: Element, { width, height }: RenderEnv): boolean {
-  const ratio = group.ownerDocument.defaultView?.devicePixelRatio || 1;
+function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): boolean {
+  const { width, height } = env;
+  const ratio = env.dpr || group.ownerDocument.defaultView?.devicePixelRatio || 1;
   const stride = Math.ceil(width * ratio) + 1,
     rows = Math.ceil(height * ratio) + 1;
   const bytes = Math.ceil((stride * rows) / 8);
@@ -427,13 +429,15 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
       return;
     }
     const group = axes(svg, env, plot, s.options, s.sink, s.xDomain, s.yDomain) as SVGGElement;
-    if (s.order.length > 1_000) {
+    if (s.count > 1_000) {
       group.style.willChange = dense(s, plot, group, env) ? "transform" : "";
       return;
     }
-    for (const at of s.order) {
-      const item = s.series[s.seriesAt[at]!]!,
-        i = s.rowAt[at]!;
+    const order = ensureOrder(s);
+    for (let rank = 0; rank < s.count; rank++) {
+      const at = order?.[rank] ?? rank;
+      const item = s.series[s.seriesAt?.[at] ?? 0]!,
+        i = s.rowAt?.[at] ?? at;
       const x = project(item.x[i]!, s.xDomain, plot.left, plot.width);
       const y = project(item.y[i]!, s.yDomain, plot.top + plot.height, -plot.height);
       const r = bubbleRadius(item.size[i]!, s.maxSize, s.maxRadius);
@@ -442,37 +446,22 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
     }
   },
   summary: (s) =>
-    `${s.options.label ?? "Bubble chart"}: ${s.order.length} bubbles, ${s.series.length} series` +
-    (s.order.length
+    `${s.options.label ?? "Bubble chart"}: ${s.count} bubbles, ${s.series.length} series` +
+    (s.count
       ? `, x ${numberText(s.xDomain[0])} to ${numberText(s.xDomain[1])}, y ${numberText(s.yDomain[0])} to ${numberText(s.yDomain[1])}, largest size ${numberText(s.maxSize)}`
       : "") +
     (s.omitted ? `; ${s.omitted} omitted for invalid values.` : "."),
   readPoint(s, index) {
-    if (!Number.isInteger(index) || index < 0 || index >= s.order.length) return null;
+    if (!Number.isInteger(index) || index < 0 || index >= s.count) return null;
     const point = pointOf(s, index);
-    const coincident: string[] = [];
-    let first = 0,
-      last = index;
-    while (first < last) {
-      const mid = first + Math.floor((last - first) / 2);
-      if (coincidentAt(s, point.x, point.y, mid)) last = mid;
-      else first = mid + 1;
-    }
-    for (
-      let i = first;
-      i < s.order.length && coincident.length < 8 && coincidentAt(s, point.x, point.y, i);
-      i++
-    ) {
-      if (i !== index) coincident.push(s.series[s.seriesAt[s.order[i]!]!]!.name);
-    }
     const label = s.series[point.seriesIndex]!.labels?.[point.pointIndex];
     return {
       index,
       point,
-      text: `${point.seriesName}: ${label ? `${label}, ` : ""}${numberText(point.x)}, ${numberText(point.y)}, size ${numberText(point.size)}${coincident.length ? `. Also at this position: ${coincident.join(", ")}.` : ""}`,
+      text: `${point.seriesName}: ${label ? `${label}, ` : ""}${numberText(point.x)}, ${numberText(point.y)}, size ${numberText(point.size)}${coincidentSuffix(s, point.x, point.y, index)}`,
     };
   },
-  navigate: (s, index, key) => navigateIndex(s.order.length, index, key),
+  navigate: (s, index, key) => navigateIndex(s.count, index, key),
   table: (s, page, size, raw: NumberText = numberText) =>
     // Pages raw source rows (invalid ones included) straight from the borrowed columns.
     pageOf(
@@ -490,59 +479,20 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
   createLookup(s) {
     const plot = s.plot;
     if (!plot) return { hit: noHit };
-    const inside = (x: number, y: number): boolean =>
-      x >= plot.left && x <= plot.left + plot.width && y >= plot.top && y <= plot.top + plot.height;
-    const radius = 24;
-    const cells = new Map<string, number>();
-    const next = new Int32Array(s.order.length);
-    const xs = new Float64Array(s.order.length),
-      ys = new Float64Array(s.order.length);
-    for (let rank = 0; rank < s.order.length; rank++) {
-      const at = s.order[rank]!,
-        item = s.series[s.seriesAt[at]!]!,
-        row = s.rowAt[at]!;
-      const x = item.x[row]!,
-        y = item.y[row]!;
-      // Only painted disks are pickable; ties among them resolve by source order in hit().
-      if (item.alpha === 0 || (item.size[row] === 0 && s.maxSize > 0)) continue;
-      const px = project(x, s.xDomain, plot.left, plot.width);
-      const py = project(y, s.yDomain, plot.top + plot.height, -plot.height);
-      if (!inside(px, py)) continue;
-      const key = `${Math.floor(px / radius)},${Math.floor(py / radius)}`;
-      xs[rank] = px;
-      ys[rank] = py;
-      next[rank] = cells.get(key) ?? -1;
-      cells.set(key, rank);
-    }
-    return {
-      hit(x, y) {
-        if (!inside(x, y)) return null;
-        const cx = Math.floor(x / radius),
-          cy = Math.floor(y / radius);
-        let best = -1,
-          distance = radius * radius;
-        for (let dy = -1; dy <= 1; dy++)
-          for (let dx = -1; dx <= 1; dx++) {
-            for (let i = cells.get(`${cx + dx},${cy + dy}`) ?? -1; i >= 0; i = next[i]!) {
-              const d = (x - xs[i]!) ** 2 + (y - ys[i]!) ** 2;
-              if (d < distance || (d === distance && (best < 0 || s.order[i]! > s.order[best]!))) {
-                distance = d;
-                best = i;
-              }
-            }
-          }
-        return best < 0 ? null : { index: best, distance: Math.sqrt(distance) };
-      },
-    };
+    const order = ensureOrder(s);
+    const { left, top, width, height } = plot,
+      bottom = top + height;
+    return pointGridLookup(plot, s.count, order, (add) => {
+      for (let rank = 0; rank < s.count; rank++) {
+        const at = order?.[rank] ?? rank,
+          item = s.series[s.seriesAt?.[at] ?? 0]!,
+          row = s.rowAt?.[at] ?? at;
+        if (item.alpha === 0 || (item.size[row] === 0 && s.maxSize > 0)) continue;
+        add(rank, project(item.x[row]!, s.xDomain, left, width), project(item.y[row]!, s.yDomain, bottom, -height));
+      }
+    });
   },
 };
-
-function coincidentAt(s: BubbleState, x: number, y: number, rank: number): boolean {
-  const at = s.order[rank]!,
-    series = s.series[s.seriesAt[at]!]!,
-    row = s.rowAt[at]!;
-  return series.x[row] === x && series.y[row] === y;
-}
 
 export type BubbleHost = ShellHost<BubbleOptions, BubblePoint>;
 type BubbleFeature = AnyFeature<BubbleHost>;

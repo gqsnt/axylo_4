@@ -15,6 +15,7 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
+import { opaquePaint, pointGridLookup } from "./basic-cartesian.js";
 import {
   clearSvg,
   color,
@@ -803,9 +804,6 @@ function envelope(
 // Culling coincident marks is exact only for paint confirmed opaque at the mark. Only a whole
 // literal opaque hex is: a var() resolves at the SVG element, where a host ancestor may override
 // it with a translucent value that the shell's theme root never sees, so variables keep every mark.
-const opaquePaint = (paint: string): boolean =>
-  /^#(?:[\da-f]{3}f?|[\da-f]{6}(?:ff)?)$/i.test(paint.trim());
-
 function scatterPaths(
   state: CartesianState,
   layer: Layer,
@@ -1313,54 +1311,21 @@ function tableRow(state: CartesianState, index: number, raw?: NumberText): reado
 }
 
 function createLookup(state: CartesianState): LookupIndex {
-  const plot = state.plot,
-    size = 32;
+  const plot = state.plot;
   const read = (index: number): string | null => readPoint(state, index)?.text ?? null;
   if (!plot) return Object.assign({ hit: () => null }, { read });
-  const columns = Math.floor(plot.width / size) + 1;
-  const heads = new Map<number, number>(),
-    next = new Int32Array(state.total);
-  const xs = new Float64Array(state.total),
-    ys = new Float64Array(state.total);
-  for (const layer of state.layers) {
-    if (!layer.usable || !layer.opacity) continue;
-    const axis = axisOf(state, layer),
-      floor = floorOf(axis.scale);
-    for (let rank = 0; rank < layer.end - layer.start; rank++) {
-      const i = rankAt(layer, rank),
-        x = pxOf(state, plot, layer.x[i]!) - plot.left;
-      const y = yPixel(axis, plot, yAt(layer, i, floor)) - plot.top;
-      if (!(x >= 0 && x <= plot.width && y >= 0 && y <= plot.height)) continue;
-      const cell = Math.floor(y / size) * columns + Math.floor(x / size),
-        j = layer.start + rank;
-      xs[j] = x;
-      ys[j] = y;
-      next[j] = heads.get(cell) ?? -1;
-      heads.set(cell, j);
-    }
-  }
   return Object.assign(
-    {
-      hit(px: number, py: number) {
-        const x = px - plot.left,
-          y = py - plot.top;
-        if (!(x >= 0 && x <= plot.width && y >= 0 && y <= plot.height)) return null;
-        const col = Math.floor(x / size),
-          row = Math.floor(y / size);
-        let index = -1,
-          best = size * size;
-        for (let dy = -1; dy <= 1; dy++)
-          for (let xx = Math.max(0, col - 1); xx <= Math.min(columns - 1, col + 1); xx++)
-            for (let i = heads.get((row + dy) * columns + xx) ?? -1; i >= 0; i = next[i]!) {
-              const distance = (xs[i]! - x) ** 2 + (ys[i]! - y) ** 2;
-              if (distance < best || (distance === best && i > index)) {
-                index = i;
-                best = distance;
-              }
-            }
-        return index < 0 ? null : { index, distance: Math.sqrt(best) };
-      },
-    },
+    pointGridLookup(plot, state.total, null, (add) => {
+      for (const layer of state.layers) {
+        if (!layer.usable || !layer.opacity) continue;
+        const axis = axisOf(state, layer),
+          floor = floorOf(axis.scale);
+        for (let rank = 0; rank < layer.end - layer.start; rank++) {
+          const i = rankAt(layer, rank);
+          add(layer.start + rank, pxOf(state, plot, layer.x[i]!), yPixel(axis, plot, yAt(layer, i, floor)));
+        }
+      }
+    }, 32),
     { read },
   );
 }
@@ -1449,15 +1414,12 @@ export function cartesian(
       state.focus = chart.readout()?.index ?? -1;
       measureAndRender(state, env, svg, dirty);
       if (!tableButton && svg.parentElement) {
-        const button = svg.ownerDocument.createElement("button");
-        button.type = "button";
-        button.textContent = "View as table";
-        button.style.position = "absolute";
-        button.style.right = "0";
-        button.style.bottom = "0";
-        button.addEventListener("click", () => chart.openTable());
-        svg.parentElement.insertBefore(button, svg);
-        tableButton = button;
+        const b = svg.ownerDocument.createElement("button");
+        b.type = "button";
+        b.textContent = "View as table";
+        Object.assign(b.style, { position: "absolute", right: "0", bottom: "0" });
+        b.addEventListener("click", () => chart.openTable());
+        svg.parentElement.insertBefore((tableButton = b), svg);
       }
       svg.parentElement?.parentElement?.setAttribute(
         "aria-label",

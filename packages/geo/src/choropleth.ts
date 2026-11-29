@@ -22,13 +22,13 @@ import {
   type ProjectionInput,
 } from './projections.js';
 import {
-  appendFeaturePath,
+  appendCachedFeaturePath,
   azimuthNavigate,
   clearSvg,
   computeMinArea,
   computeProjectedBboxes,
   createGeoLookup,
-  encodeMeshPath,
+  encodeArcCache,
   formatNum,
   geoPlotRect,
   ingestTopology,
@@ -109,6 +109,7 @@ export interface ChoroplethState {
   readonly maxVal: number;
   plot: PlotRect | null;
   fitted: FittedProjection | null;
+  proj: { readonly px: Float32Array; readonly py: Float32Array } | null;
   projCx: Float32Array | null;
   projCy: Float32Array | null;
   projBbox: Float32Array | null;
@@ -227,6 +228,7 @@ function prepare(options: ChoroplethOptions, sink: DiagnosticSink): Prepared<Cho
       maxVal,
       plot: null,
       fitted: null,
+      proj: null,
       projCx: null,
       projCy: null,
       projBbox: null,
@@ -256,7 +258,13 @@ export const choroplethDriver: GeoDriver<ChoroplethOptions, ChoroplethState, Cho
 
     const dpr = env.dpr ?? svg.ownerDocument.defaultView?.devicePixelRatio ?? 1;
     const minArea = computeMinArea(fitted, dpr, s.options.simplifyTolerance ?? 0.25);
-    const { px, py } = projectTopologyVertices(s.topology, fitted);
+    const proj = (s.proj = projectTopologyVertices(s.topology, fitted));
+    const { px, py } = proj;
+
+    const stroke = s.options.stroke ?? 'var(--axylo-geo-stroke, #ffffff)';
+    const sw = s.options.strokeWidth ?? 0.5;
+    const meshParts = stroke !== 'none' && sw > 0 ? ([] as string[]) : undefined;
+    const cache = encodeArcCache(s.topology, px, py, minArea, meshParts);
 
     const binParts: string[][] = Array.from({ length: s.binCount }, () => []);
     const missingParts: string[] = [];
@@ -264,11 +272,12 @@ export const choroplethDriver: GeoDriver<ChoroplethOptions, ChoroplethState, Cho
     const projCx = new Float32Array(fN);
     const projCy = new Float32Array(fN);
     const pt: [number, number] = [0, 0];
+    const centroids = s.topology.featureCentroids;
 
     for (let f = 0; f < fN; f++) {
       const bin = s.bins[f]!;
-      appendFeaturePath(bin >= 0 ? binParts[bin]! : missingParts, s.topology, f, px, py, minArea);
-      if (fitted.project(s.topology.featureCentroids[f * 2]!, s.topology.featureCentroids[f * 2 + 1]!, pt)) {
+      appendCachedFeaturePath(bin >= 0 ? binParts[bin]! : missingParts, s.topology, f, cache);
+      if (fitted.project(centroids[f * 2]!, centroids[f * 2 + 1]!, pt)) {
         projCx[f] = pt[0];
         projCy[f] = pt[1];
       } else {
@@ -278,7 +287,7 @@ export const choroplethDriver: GeoDriver<ChoroplethOptions, ChoroplethState, Cho
 
     s.projCx = projCx;
     s.projCy = projCy;
-    s.projBbox = computeProjectedBboxes(s.topology, px, py);
+    s.projBbox = computeProjectedBboxes(s.topology, px, py, cache.arcBbox);
 
     clearSvg(svg);
     const layer = svgEl(svg, 'g', { class: 'axylo-geo-layer' });
@@ -305,21 +314,16 @@ export const choroplethDriver: GeoDriver<ChoroplethOptions, ChoroplethState, Cho
       });
     }
 
-    const stroke = s.options.stroke ?? 'var(--axylo-geo-stroke, #ffffff)';
-    const sw = s.options.strokeWidth ?? 0.5;
-    if (stroke !== 'none' && sw > 0) {
-      const mesh = encodeMeshPath(s.topology, px, py, minArea);
-      if (mesh) {
-        svgEl(layer, 'path', {
-          class: 'axylo-geo-borders',
-          d: mesh,
-          fill: 'none',
-          stroke,
-          'stroke-width': sw,
-          'stroke-linejoin': 'round',
-          'stroke-linecap': 'round',
-        });
-      }
+    if (meshParts && meshParts.length) {
+      svgEl(layer, 'path', {
+        class: 'axylo-geo-borders',
+        d: meshParts.join(''),
+        fill: 'none',
+        stroke,
+        'stroke-width': sw,
+        'stroke-linejoin': 'round',
+        'stroke-linecap': 'round',
+      });
     }
   },
   summary(s) {
@@ -365,7 +369,10 @@ export const choroplethDriver: GeoDriver<ChoroplethOptions, ChoroplethState, Cho
       return [s.topology.featureNames[i]!, s.topology.featureIds[i]!, Number.isFinite(v) ? fmt(v) : format ? format(NaN) : 'No data'];
     });
   },
-  createLookup: (s) => (s.fitted && s.plot ? createGeoLookup(s.topology, s.fitted, s.plot) : { hit: () => null }),
+  createLookup: (s) =>
+    s.fitted && s.plot
+      ? createGeoLookup(s.topology, s.fitted, s.plot, undefined, s.proj ? { ...s.proj, projBbox: s.projBbox ?? undefined } : undefined)
+      : { hit: () => null },
   geometry: (s) => (s.plot ? { plot: s.plot } : null),
   focusCoords(s, index): FocusCoords | null {
     if (!Number.isInteger(index) || index < 0 || index >= s.topology.featureCount) return null;

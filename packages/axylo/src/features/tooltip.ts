@@ -70,15 +70,13 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
       const offResize = host.chart.on?.("resize", invalidateRect);
       const offRender = host.chart.on?.("render", invalidateRect);
 
-      const hideTip = (): void => {
-        if (tip && !tip.hidden) tip.hidden = true;
-      };
       const clearHover = (): void => {
-        hideTip();
-        if (hovered) {
-          hovered = false;
-          host.emit?.("hover", null);
-        }
+        if (tip && !tip.hidden) tip.hidden = true;
+        if (hovered) { hovered = false; host.emit?.("hover", null); }
+      };
+      const cancelRaf = (): void => {
+        hasPending = false;
+        if (rafPending) { svg?.ownerDocument.defaultView?.cancelAnimationFrame?.(rafId); rafPending = false; rafId = 0; }
       };
 
       const apply = (clientX: number, clientY: number): void => {
@@ -154,15 +152,7 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         }
       };
 
-      const leave = (): void => {
-        hasPending = false;
-        if (rafPending) {
-          svg?.ownerDocument.defaultView?.cancelAnimationFrame?.(rafId);
-          rafPending = false;
-          rafId = 0;
-        }
-        clearHover();
-      };
+      const leave = (): void => { cancelRaf(); clearHover(); };
 
       // The figure is attached only after setup returns, so the svg is bound once the chart is ready.
       host.chart.ready.then(
@@ -184,12 +174,7 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
 
       return () => {
         gone = true;
-        hasPending = false;
-        if (rafPending) {
-          svg?.ownerDocument.defaultView?.cancelAnimationFrame?.(rafId);
-          rafPending = false;
-          rafId = 0;
-        }
+        cancelRaf();
         offResize?.();
         offRender?.();
         if (view) {

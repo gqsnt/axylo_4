@@ -88,7 +88,8 @@ const PAD = 24;
 const RADIUS = 5;
 const TOLERANCE = 3;
 const EXACT_LIMIT = 128;
-const THETA2 = 0.64;
+const DUAL_THETA2 = 2.56;
+const LEAF_MAX = 4;
 const EDGE_INK = "var(--axylo-ink-muted, #555555)";
 const INK = "var(--axylo-ink, #1f2937)";
 const SEPARATOR = "var(--axylo-surface, #ffffff)";
@@ -121,151 +122,218 @@ function force(
   const fx = new Float64Array(n),
     fy = new Float64Array(n);
   const useTree = n > EXACT_LIMIT,
-    cap = useTree ? 16 * n + 1 : 0;
-  const size = new Float64Array(cap),
+    cap = useTree ? 4 * n + 16 : 0;
+  const widthArr = new Float64Array(cap),
     mx = new Float64Array(cap),
-    my = new Float64Array(cap);
+    my = new Float64Array(cap),
+    cxArr = new Float64Array(cap),
+    cyArr = new Float64Array(cap),
+    afx = new Float64Array(cap),
+    afy = new Float64Array(cap);
   const mass = new Int32Array(cap),
     children = new Int32Array(cap);
-  const links = new Int32Array(n),
+  const links = new Int32Array(useTree ? n : 0),
     heads = new Int32Array(cap),
     tails = new Int32Array(cap);
-  const queries = new Int32Array(useTree ? 41 * n : 0),
-    order = new Int32Array(n);
-  const xy = new Float64Array(useTree ? 4 * n : 0);
-  let used = 0,
-    count = 0;
-  // Stable quadrant lists retain input order for the centroid sums. Visiting quadrants
-  // in descending order gives every ancestor a contiguous interval of query ranks.
+  let stackA = new Int32Array(useTree ? 1024 : 0),
+    stackB = new Int32Array(useTree ? 1024 : 0);
+  let used = 0;
+
   function build(c: number, x0: number, y0: number, width: number, depth: number): void {
-    const m = mass[c]!,
-      h = width / 2,
+    const mc = mass[c]!,
+      h = width * 0.5,
       midX = x0 + h,
       midY = y0 + h;
-    const base = m > 1 && depth < 40 && used + 4 <= cap ? used : 0;
+    const base = mc > LEAF_MAX && depth < 40 && used + 4 <= cap ? used : 0;
     children[c] = base;
-    size[c] = width * width;
-    if (base) {
-      used += 4;
-      mass.fill(0, base, base + 4);
-    }
+    widthArr[c] = width;
+    afx[c] = 0;
+    afy[c] = 0;
     let sumX = 0,
       sumY = 0,
       p = heads[c]!;
-    for (let i = 0; i < m; i++) {
-      const x = px[p]!,
-        y = py[p]!,
-        next = links[p]!;
-      sumX += x;
-      sumY += y;
-      if (base) {
+    if (base) {
+      used += 4;
+      mass[base] = mass[base + 1] = mass[base + 2] = mass[base + 3] = 0;
+      for (let i = 0; i < mc; i++) {
+        const x = px[p]!,
+          y = py[p]!,
+          next = links[p]!;
+        sumX += x;
+        sumY += y;
         const k = base + +(x >= midX) + 2 * +(y >= midY);
         if (mass[k]) links[tails[k]!] = p;
         else heads[k] = p;
         tails[k] = p;
         mass[k]!++;
-      } else order[count++] = p;
-      p = next;
-    }
-    mx[c] = sumX;
-    my[c] = sumY;
-    if (base)
-      for (let q = 3; q >= 0; q--) {
+        p = next;
+      }
+      mx[c] = sumX;
+      my[c] = sumY;
+      cxArr[c] = sumX / mc;
+      cyArr[c] = sumY / mc;
+      for (let q = 0; q < 4; q++) {
         if (mass[base + q]) build(base + q, q & 1 ? midX : x0, q & 2 ? midY : y0, h, depth + 1);
       }
-  }
-  // In this order a cell's descendants are one contiguous span of query ranks.
-  // That span marks exactly the queries whose own mass must be excluded.
-  function spread(c: number, start: number, end: number, lo: number): void {
-    const m = mass[c]!,
-      base = children[c]!,
-      cx = mx[c]! / m,
-      cy = my[c]! / m;
-    const next = start + n,
-      first = lo * 4,
-      span = m * 4;
-    let to = next;
-    if (base > 0) {
-      const size2 = size[c]!;
-      for (let k = start; k < end; k++) {
-        const p = queries[k]!;
-        const dx = xy[p]! - cx,
-          dy = xy[p + 1]! - cy;
-        const d2 = dx * dx + dy * dy;
-        if (size2 < THETA2 * d2 && (p - first) >>> 0 >= span) {
-          const f = m * (d2 > 1e-4 ? 1 / d2 : 1e4);
-          xy[p + 2]! += dx * f;
-          xy[p + 3]! += dy * f;
-        } else queries[to++] = p;
-      }
-      if (to === next) return;
-      // Match the original stack pop order so each query sums forces in the same order.
-      for (let j = base + 3; j >= base; j--) {
-        if (!mass[j]) continue;
-        const top = lo + mass[j]!;
-        spread(j, next, to, lo);
-        lo = top;
-      }
     } else {
-      for (let k = start; k < end; k++) {
-        const p = queries[k]!;
-        let dx = xy[p]! - cx,
-          dy = xy[p + 1]! - cy,
-          weight = m;
-        if ((p - first) >>> 0 < span) {
-          if (m === 1) continue;
-          weight--;
-          const x = xy[p]!,
-            y = xy[p + 1]!;
-          dx = x - (mx[c]! - x) / weight;
-          dy = y - (my[c]! - y) / weight;
-          if (dx === 0 && dy === 0) {
-            const stamp = order[p >> 2]! + 1;
-            dx = Math.cos(stamp);
-            dy = Math.sin(stamp);
+      for (let i = 0; i < mc; i++) {
+        sumX += px[p]!;
+        sumY += py[p]!;
+        p = links[p]!;
+      }
+      mx[c] = sumX;
+      my[c] = sumY;
+      cxArr[c] = sumX / mc;
+      cyArr[c] = sumY / mc;
+    }
+  }
+
+  function solveDual(): void {
+    let sp = 1;
+    stackA[0] = 0;
+    stackB[0] = 0;
+    while (sp > 0) {
+      if (sp + 10 > stackA.length) {
+        const nextA = new Int32Array(stackA.length * 2),
+          nextB = new Int32Array(stackB.length * 2);
+        nextA.set(stackA);
+        nextB.set(stackB);
+        stackA = nextA;
+        stackB = nextB;
+      }
+      sp--;
+      const a = stackA[sp]!,
+        b = stackB[sp]!;
+      if (a === b) {
+        const base = children[a]!;
+        if (base > 0) {
+          for (let i = 0; i < 4; i++) {
+            const ci = base + i;
+            if (!mass[ci]) continue;
+            stackA[sp] = ci;
+            stackB[sp] = ci;
+            sp++;
+            for (let j = i + 1; j < 4; j++) {
+              const cj = base + j;
+              if (mass[cj]) {
+                stackA[sp] = ci;
+                stackB[sp] = cj;
+                sp++;
+              }
+            }
+          }
+        } else {
+          const mc = mass[a]!;
+          if (mc <= 1) continue;
+          if (mc <= LEAF_MAX) {
+            for (let p = heads[a]!, i = 0; i < mc; i++, p = links[p]!) {
+              const x1 = px[p]!,
+                y1 = py[p]!;
+              for (let q = links[p]!, j = i + 1; j < mc; j++, q = links[q]!) {
+                let dx = x1 - px[q]!,
+                  dy = y1 - py[q]!;
+                if (dx === 0 && dy === 0) ((dx = Math.cos(p + q)), (dy = Math.sin(p + q)));
+                const d2 = dx * dx + dy * dy,
+                  f = d2 > 1e-4 ? 1 / d2 : 1e4;
+                fx[p]! += dx * f;
+                fy[p]! += dy * f;
+                fx[q]! -= dx * f;
+                fy[q]! -= dy * f;
+              }
+            }
+          } else {
+            const w = mc - 1,
+              sumX = mx[a]!,
+              sumY = my[a]!;
+            let p = heads[a]!;
+            for (let i = 0; i < mc; i++) {
+              const x = px[p]!,
+                y = py[p]!;
+              let dx = x - (sumX - x) / w,
+                dy = y - (sumY - y) / w;
+              if (dx === 0 && dy === 0) {
+                const stamp = p + 1;
+                dx = Math.cos(stamp);
+                dy = Math.sin(stamp);
+              }
+              const d2 = dx * dx + dy * dy,
+                f = w * (d2 > 1e-4 ? 1 / d2 : 1e4);
+              fx[p]! += dx * f;
+              fy[p]! += dy * f;
+              p = links[p]!;
+            }
           }
         }
-        const d2 = dx * dx + dy * dy,
-          f = weight * (d2 > 1e-4 ? 1 / d2 : 1e4);
-        xy[p + 2]! += dx * f;
-        xy[p + 3]! += dy * f;
+        continue;
+      }
+      const dx = cxArr[a]! - cxArr[b]!,
+        dy = cyArr[a]! - cyArr[b]!;
+      const d2 = dx * dx + dy * dy;
+      const wa = widthArr[a]!,
+        wb = widthArr[b]!;
+      const wsum = wa + wb;
+      const baseA = children[a]!,
+        baseB = children[b]!;
+      if ((baseA === 0 && baseB === 0) || wsum * wsum < DUAL_THETA2 * d2) {
+        const inv = d2 > 1e-4 ? 1 / d2 : 1e4;
+        const fA = mass[b]! * inv,
+          fB = mass[a]! * inv;
+        afx[a]! += dx * fA;
+        afy[a]! += dy * fA;
+        afx[b]! -= dx * fB;
+        afy[b]! -= dy * fB;
+      } else if (baseB === 0 || (baseA > 0 && wa >= wb)) {
+        for (let q = 0; q < 4; q++) {
+          if (mass[baseA + q]) {
+            stackA[sp] = baseA + q;
+            stackB[sp] = b;
+            sp++;
+          }
+        }
+      } else {
+        for (let q = 0; q < 4; q++) {
+          if (mass[baseB + q]) {
+            stackA[sp] = a;
+            stackB[sp] = baseB + q;
+            sp++;
+          }
+        }
       }
     }
   }
+
+  function pushDown(c: number, accX: number, accY: number): void {
+    accX += afx[c]!;
+    accY += afy[c]!;
+    const base = children[c]!;
+    if (base > 0) {
+      for (let q = 0; q < 4; q++) if (mass[base + q]) pushDown(base + q, accX, accY);
+    } else {
+      const mc = mass[c]!;
+      let p = heads[c]!;
+      for (let i = 0; i < mc; i++) {
+        fx[p]! += accX;
+        fy[p]! += accY;
+        p = links[p]!;
+      }
+    }
+  }
+
   const start = Math.sqrt(n) / 4 + 0.5;
   for (let it = 0; it < iterations; it++) {
+    fx.fill(0);
+    fy.fill(0);
     if (useTree) {
-      const [minX, maxX] = extent(px), [minY, maxY] = extent(py);
+      const [minX, maxX] = extent(px),
+        [minY, maxY] = extent(py);
       for (let i = 0; i < n; i++) links[i] = i + 1;
       used = 1;
-      count = 0;
       heads[0] = 0;
       mass[0] = n;
-
       build(0, minX, minY, Math.max(maxX - minX, maxY - minY, 1e-9), 0);
-      for (let i = 0; i < n; i++) {
-        queries[i] = i * 4;
-        const p = order[i]!;
-        xy[i * 4] = px[p]!;
-        xy[i * 4 + 2] = 0;
-        xy[i * 4 + 3] = 0;
-        xy[i * 4 + 1] = py[p]!;
-      }
-      const base = children[0]!;
-      let begin = 0;
-      for (let j = base + 3; j >= base; j--) {
-        if (!mass[j]) continue;
-        spread(j, 0, n, begin);
-        begin += mass[j]!;
-      }
-      for (let i = 0; i < n; i++) {
-        const p = order[i]!;
-        fx[p] = xy[i * 4 + 2]!;
-        fy[p] = xy[i * 4 + 3]!;
-      }
+      solveDual();
+      pushDown(0, 0, 0);
     } else {
-      fx.fill(0);
-      fy.fill(0);
       for (let i = 0; i < n; i++) {
         for (let j = i + 1; j < n; j++) {
           let dx = px[i]! - px[j]!,
@@ -653,12 +721,50 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
     emitted++;
   }
   if (emitted === cap) return;
-  const order = Array.from({ length: n }, (_, i) => i)
-    .filter((i) => s.shownNode[i])
-    .sort((a, b) => s.degree[b]! - s.degree[a]! || a - b);
+  const order = new Int32Array(s.shownNodes);
+  let oi = 0;
+  for (let i = 0; i < n; i++) if (s.shownNode[i]) order[oi++] = i;
+  order.sort((a, b) => s.degree[b]! - s.degree[a]! || a - b);
+
+  const maxLabels = Math.min(cap - emitted, 200),
+    cellW = Math.max(48, env.width / 128),
+    cellH = Math.max(16, env.height / 128),
+    gCols = Math.max(1, Math.ceil(env.width / cellW)),
+    gRows = Math.max(1, Math.ceil(env.height / cellH)),
+    heads = new Int32Array(gCols * gRows).fill(-1),
+    box = new Float32Array(maxLabels * 4),
+    entryBox: number[] = [],
+    entryNext: number[] = [];
+  let accepted = 0;
+
+  const tryPlace = (bx: number, by: number, right: number, bottom: number): boolean => {
+    if (accepted >= maxLabels || bx < 0 || by < 0 || right > env.width || bottom > env.height) return false;
+    const gx0 = Math.max(0, Math.floor(bx / cellW)), gx1 = Math.min(gCols - 1, Math.floor(right / cellW)),
+      gy0 = Math.max(0, Math.floor(by / cellH)), gy1 = Math.min(gRows - 1, Math.floor(bottom / cellH));
+    for (let gy = gy0; gy <= gy1; gy++)
+      for (let gx = gx0; gx <= gx1; gx++)
+        for (let e = heads[gy * gCols + gx]!; e >= 0; e = entryNext[e]!) {
+          const bi = entryBox[e]! * 4;
+          if (bx < box[bi + 2]! && right > box[bi]! && by < box[bi + 3]! && bottom > box[bi + 1]!) return false;
+        }
+    const id = accepted++, bi = id * 4;
+    box[bi] = bx; box[bi + 1] = by; box[bi + 2] = right; box[bi + 3] = bottom;
+    for (let gy = gy0; gy <= gy1; gy++)
+      for (let gx = gx0; gx <= gx1; gx++) {
+        const cell = gy * gCols + gx;
+        entryNext.push(heads[cell]!);
+        heads[cell] = entryBox.push(id) - 1;
+      }
+    return true;
+  };
+
+  // Pre-DOM spatial-hash culling on dense graphs avoids appending and measuring hundreds of
+  // overlapping <text> nodes; small graphs still batch-measure every label for exact glyph bounds.
+  const preCull = s.shownNodes > 64;
   const texts: SVGTextElement[] = [];
   const labelAt = (text: string, x: number, y: number, cls: string): void => {
     if (!text) return;
+    if (preCull && !tryPlace(x, y, x + Math.max(8, text.length * 6.8), y + 12)) return;
     const node = svgChild(svg, "text", {
       x,
       y: y + 10,
@@ -669,8 +775,13 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
     node.textContent = text;
     texts.push(node);
   };
-  for (const i of order) labelAt(s.labels[i]!, sx[i]! + RADIUS + 2, sy[i]! - 6, "axylo-label");
+  for (let k = 0; k < order.length; k++) {
+    if (preCull && accepted >= maxLabels) break;
+    const i = order[k]!;
+    labelAt(s.labels[i]!, sx[i]! + RADIUS + 2, sy[i]! - 6, "axylo-label");
+  }
   for (let e = 0; e < s.source.length; e++) {
+    if (preCull && accepted >= maxLabels) break;
     const label = s.edgeLabels[e]!;
     if (!label || !s.shownEdge[e]) continue;
     const a = s.source[e]!,
@@ -679,11 +790,15 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
     const my = a === b ? sy[a]! - RADIUS - 24 : round((sy[a]! + sy[b]!) / 2) - 12;
     labelAt(label, mx, my, "axylo-edge-label axylo-label");
   }
+  if (!texts.length) return;
+  const hasBBox = typeof texts[0]!.getBBox === "function";
+  if (preCull && !hasBBox) return;
   // Read real glyph bounds as a batch before any removals, while keeping the greedy priority.
-  const boxes: number[] = [],
-    rejected: SVGTextElement[] = [];
+  heads.fill(-1);
+  entryBox.length = entryNext.length = accepted = 0;
+  const rejected: SVGTextElement[] = [];
   for (const node of texts) {
-    if (emitted >= cap || boxes.length >= 800) {
+    if (accepted >= maxLabels) {
       rejected.push(node);
       continue;
     }
@@ -691,7 +806,7 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
       by = Number(node.getAttribute("y")) - 10;
     let bw = node.textContent!.length * 7.2,
       bh = 12;
-    if (typeof node.getBBox === "function") {
+    if (hasBBox) {
       try {
         const bb = node.getBBox();
         if (bb.width > 0 && bb.height > 0)
@@ -700,17 +815,7 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
         /* disconnected SVG fallback */
       }
     }
-    const right = bx + bw,
-      bottom = by + bh;
-    let clash = bx < 0 || by < 0 || right > env.width || bottom > env.height;
-    for (let b = 0; b < boxes.length && !clash; b += 4)
-      clash =
-        bx < boxes[b + 2]! && right > boxes[b]! && by < boxes[b + 3]! && bottom > boxes[b + 1]!;
-    if (clash) rejected.push(node);
-    else {
-      boxes.push(bx, by, right, bottom);
-      emitted++;
-    }
+    if (!tryPlace(bx, by, bx + bw, by + bh)) rejected.push(node);
   }
   for (const node of rejected) node.remove();
 }

@@ -29,7 +29,14 @@ export interface CompactHandle {
   destroy(): void;
 }
 
-const fmt = (v: number): string => String(Math.round(v * 10) / 10);
+let resolvedReady: Promise<void> | undefined;
+
+/** Fast integer-tenth coordinate formatter (`123.45` -> `"123.5"`, `10.02` -> `"10"`). */
+function fmt(v: number): string {
+  const n = Math.round(v * 10);
+  const d = n % 10;
+  return d ? (n > 0 ? `${(n - d) / 10}.${d}` : `-${(-n + d) / 10}.${-d}`) : String(n / 10);
+}
 
 const isFiniteNum = (v: number): boolean => v === v && v !== Infinity && v !== -Infinity;
 
@@ -86,7 +93,8 @@ function encodeCompactPath(
 
   if (kind === "bar") {
     const ky = h / (y1 - y0);
-    const baseY = h - (baseVal - y0) * ky;
+    const yOff = h + y0 * ky;
+    const baseY = yOff - baseVal * ky;
     let d = "";
     if (decimate) {
       const cols = Math.max(1, Math.floor(w * scale));
@@ -106,9 +114,12 @@ function encodeCompactPath(
           }
         }
         if (lo > hi) continue;
-        const yTop = Math.min(baseY, h - (hi - y0) * ky);
-        const yBot = Math.max(baseY, h - (lo - y0) * ky);
-        d += `M${fmt(c * bw)},${fmt(yTop)}h${bwStr}v${fmt(Math.max(0.5, yBot - yTop))}h${negBwStr}Z`;
+        const yHi = yOff - hi * ky;
+        const yLo = yOff - lo * ky;
+        const yTop = baseY < yHi ? baseY : yHi;
+        const yBot = baseY > yLo ? baseY : yLo;
+        const bh = yBot - yTop;
+        d += `M${fmt(c * bw)},${fmt(yTop)}h${bwStr}v${fmt(bh > 0.5 ? bh : 0.5)}h${negBwStr}Z`;
       }
     } else {
       const slot = w / n;
@@ -119,9 +130,10 @@ function encodeCompactPath(
       for (let i = 0; i < n; i++) {
         const v = values[i]!;
         if (!isFiniteNum(v)) continue;
-        const yv = h - (v - y0) * ky;
-        const yTop = Math.min(baseY, yv);
-        d += `M${fmt(i * slot + off)},${fmt(yTop)}h${bwStr}v${fmt(Math.max(0.5, Math.abs(baseY - yv)))}h${negBwStr}Z`;
+        const yv = yOff - v * ky;
+        const yTop = baseY < yv ? baseY : yv;
+        const diff = baseY > yv ? baseY - yv : yv - baseY;
+        d += `M${fmt(i * slot + off)},${fmt(yTop)}h${bwStr}v${fmt(diff > 0.5 ? diff : 0.5)}h${negBwStr}Z`;
       }
     }
     return d;
@@ -133,13 +145,14 @@ function encodeCompactPath(
   const plotH = Math.max(1, h - 2 * padY);
   const bottom = padY + plotH;
   const ky = plotH / (y1 - y0);
+  const yOff = bottom + y0 * ky;
   const isArea = kind === "area";
-  const baseYStr = isArea ? fmt(bottom - (baseVal - y0) * ky) : "";
+  const baseYStr = isArea ? fmt(yOff - baseVal * ky) : "";
 
   if (n === 1) {
     const v = values[0]!;
     if (!isFiniteNum(v)) return "";
-    const yStr = fmt(bottom - (v - y0) * ky);
+    const yStr = fmt(yOff - v * ky);
     return isArea
       ? `M${fmt(padX)},${baseYStr}L${fmt(padX)},${yStr}L${fmt(padX + plotW)},${yStr}L${fmt(padX + plotW)},${baseYStr}Z`
       : `M${fmt(w / 2 - 0.5)},${yStr}L${fmt(w / 2 + 0.5)},${yStr}`;
@@ -148,33 +161,63 @@ function encodeCompactPath(
   const xScale = plotW / (n - 1);
   let d = "",
     inRun = false,
-    lastX = 0;
+    lastXStr = "";
+
+  if (!decimate) {
+    if (!isArea) {
+      for (let i = 0; i < n; i++) {
+        const v = values[i]!;
+        if (isFiniteNum(v)) {
+          const xStr = fmt(padX + i * xScale);
+          const yStr = fmt(yOff - v * ky);
+          if (!inRun) {
+            d += `M${xStr},${yStr}`;
+            inRun = true;
+          } else {
+            d += `L${xStr},${yStr}`;
+          }
+        } else {
+          inRun = false;
+        }
+      }
+      return d;
+    }
+    for (let i = 0; i < n; i++) {
+      const v = values[i]!;
+      if (isFiniteNum(v)) {
+        const xStr = fmt(padX + i * xScale);
+        const yStr = fmt(yOff - v * ky);
+        if (!inRun) {
+          d += `M${xStr},${baseYStr}L${xStr},${yStr}`;
+          inRun = true;
+        } else {
+          d += `L${xStr},${yStr}`;
+        }
+        lastXStr = xStr;
+      } else if (inRun) {
+        d += `L${lastXStr},${baseYStr}Z`;
+        inRun = false;
+      }
+    }
+    if (inRun) d += `L${lastXStr},${baseYStr}Z`;
+    return d;
+  }
 
   const emit = (i: number): void => {
-    const xv = padX + i * xScale;
-    const xStr = fmt(xv);
-    const yStr = fmt(bottom - (values[i]! - y0) * ky);
+    const xStr = fmt(padX + i * xScale);
+    const yStr = fmt(yOff - values[i]! * ky);
     if (!inRun) {
       d += isArea ? `M${xStr},${baseYStr}L${xStr},${yStr}` : `M${xStr},${yStr}`;
       inRun = true;
     } else {
       d += `L${xStr},${yStr}`;
     }
-    lastX = xv;
+    lastXStr = xStr;
   };
   const closeRun = (): void => {
-    if (inRun && isArea) d += `L${fmt(lastX)},${baseYStr}Z`;
+    if (inRun && isArea) d += `L${lastXStr},${baseYStr}Z`;
     inRun = false;
   };
-
-  if (!decimate) {
-    for (let i = 0; i < n; i++) {
-      if (isFiniteNum(values[i]!)) emit(i);
-      else closeRun();
-    }
-    closeRun();
-    return d;
-  }
 
   const kxPix = xScale * scale;
   let col = -1,
@@ -248,7 +291,11 @@ export function compact(element: HTMLElement, options: CompactOptions): CompactH
   let explicitW: number | undefined;
   let explicitH: number | undefined;
   let lastW = -1,
-    lastH = -1;
+    lastH = -1,
+    prevLabel = "",
+    prevKind = "",
+    prevColor = "",
+    prevSw = -1;
   let observer: ResizeObserver | null = null;
   let destroyed = false;
 
@@ -261,29 +308,43 @@ export function compact(element: HTMLElement, options: CompactOptions): CompactH
       fh = fixedH();
     const w = fw !== undefined && Number.isFinite(fw) && fw > 0 ? fw : element.clientWidth || 120;
     const h = fh !== undefined && Number.isFinite(fh) && fh > 0 ? fh : element.clientHeight || 32;
-    lastW = w;
-    lastH = h;
     const kind = current.kind ?? "line";
     const paintColor = current.color ?? SERIES_PAINT[0];
     const sw = current.strokeWidth ?? 1.5;
     const label = current.label?.trim() || "Sparkline";
     const dpr = win?.devicePixelRatio || 1;
 
-    svg.setAttribute("aria-label", label);
-    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-    svg.setAttribute("width", String(w));
-    svg.setAttribute("height", String(h));
-
-    path.setAttribute("fill", kind === "line" ? "none" : paintColor);
-    path.setAttribute("stroke", kind === "bar" ? "none" : paintColor);
-    if (kind === "area") path.setAttribute("fill-opacity", "0.25");
-    else path.removeAttribute?.("fill-opacity");
-    if (kind === "bar") {
-      path.removeAttribute?.("stroke-width");
-    } else {
-      path.setAttribute("stroke-width", String(sw));
-      path.setAttribute("stroke-linejoin", "round");
-      if (kind === "line") path.setAttribute("stroke-linecap", "round");
+    if (label !== prevLabel) {
+      svg.setAttribute("aria-label", label);
+      prevLabel = label;
+    }
+    if (w !== lastW || h !== lastH) {
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      svg.setAttribute("width", String(w));
+      svg.setAttribute("height", String(h));
+      lastW = w;
+      lastH = h;
+    }
+    if (kind !== prevKind || paintColor !== prevColor || sw !== prevSw) {
+      path.setAttribute("fill", kind === "line" ? "none" : paintColor);
+      path.setAttribute("stroke", kind === "bar" ? "none" : paintColor);
+      if (kind === "area") path.setAttribute("fill-opacity", "0.25");
+      else if (prevKind === "area") path.removeAttribute?.("fill-opacity");
+      if (kind === "bar") {
+        if (prevKind && prevKind !== "bar") {
+          path.removeAttribute?.("stroke-width");
+          path.removeAttribute?.("stroke-linejoin");
+          path.removeAttribute?.("stroke-linecap");
+        }
+      } else {
+        path.setAttribute("stroke-width", String(sw));
+        if (prevKind !== "line" && prevKind !== "area") path.setAttribute("stroke-linejoin", "round");
+        if (kind === "line") path.setAttribute("stroke-linecap", "round");
+        else if (prevKind === "line") path.removeAttribute?.("stroke-linecap");
+      }
+      prevKind = kind;
+      prevColor = paintColor;
+      prevSw = sw;
     }
 
     path.setAttribute("d", encodeCompactPath(current.values, kind, w, h, sw, dpr, current.yDomain));
@@ -311,7 +372,7 @@ export function compact(element: HTMLElement, options: CompactOptions): CompactH
   syncObserver();
 
   return {
-    ready: Promise.resolve(),
+    ready: (resolvedReady ??= Promise.resolve()),
     update(next) {
       if (destroyed) return;
       current = next;
