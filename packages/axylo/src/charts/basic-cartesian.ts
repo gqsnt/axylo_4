@@ -28,7 +28,7 @@ export function validDomains(options: CartesianOptions, sink: DiagnosticSink): b
       report(
         sink,
         { code: "AX199", severity: "error", field },
-        `${field} must contain two increasing finite numbers.`,
+        __DEV__ ? `${field} must contain two increasing finite numbers.` : "",
       );
       return false;
     }
@@ -41,7 +41,7 @@ export function zeroDomain(domain: Domain | undefined, sink: DiagnosticSink): Do
   report(
     sink,
     { code: "AX110", severity: "warning", field: "yDomain" },
-    "The value domain was widened to include zero.",
+    __DEV__ ? "The value domain was widened to include zero." : "",
   );
   return [Math.min(0, domain[0]), Math.max(0, domain[1])];
 }
@@ -86,7 +86,7 @@ export function axes(
             report(
               sink,
               { code: "AX160", severity: "warning", field },
-              "The axis formatter threw. Default formatting is used.",
+              __DEV__ ? "The axis formatter threw. Default formatting is used." : "",
             );
           warned = true;
         }

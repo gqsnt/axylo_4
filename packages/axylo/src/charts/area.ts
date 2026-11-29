@@ -95,6 +95,7 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
         svgChild(plotGroup, "path", {
           d,
           class: "axylo-area",
+          "data-series": i,
           fill: color,
           "fill-opacity": 0.65,
           stroke: color,

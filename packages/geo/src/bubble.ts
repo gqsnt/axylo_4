@@ -210,7 +210,7 @@ export const geoBubbleDriver: GeoDriver<GeoBubbleOptions, GeoBubbleState, GeoBub
     const padding = s.options.padding ?? 8;
     const plot = (s.plot = geoPlotRect(svg, env, padding));
     if (!plot) {
-      s.fitted = null;
+      s.fitted = s.projX = s.projY = null;
       return;
     }
 
@@ -233,8 +233,8 @@ export const geoBubbleDriver: GeoDriver<GeoBubbleOptions, GeoBubbleState, GeoBub
       svgEl(layer, 'path', {
         class: 'axylo-geo-base',
         d: baseD,
-        fill: s.options.baseFill ?? 'var(--axylo-geo-base, #f1f5f9)',
-        stroke: s.options.baseStroke ?? 'var(--axylo-geo-stroke, #cbd5e1)',
+        fill: s.options.baseFill ?? 'var(--axylo-geo-base, var(--axylo-background, #f1f5f9))',
+        stroke: s.options.baseStroke ?? 'var(--axylo-geo-stroke, var(--axylo-grid, #cbd5e1))',
         'stroke-width': s.options.baseStrokeWidth ?? 0.5,
         'fill-rule': 'evenodd',
       });
@@ -244,8 +244,8 @@ export const geoBubbleDriver: GeoDriver<GeoBubbleOptions, GeoBubbleState, GeoBub
     const projX = new Float32Array(n);
     const projY = new Float32Array(n);
     const pt: [number, number] = [0, 0];
-    const defaultFill = s.options.fill ?? 'var(--axylo-series-1, #1f77b4)';
-    const defaultStroke = s.options.stroke ?? 'var(--axylo-geo-stroke, #ffffff)';
+    const defaultFill = s.options.fill ?? 'var(--axylo-series-1, var(--axylo-default-series-1, #1f77b4))';
+    const defaultStroke = s.options.stroke ?? 'var(--axylo-geo-stroke, var(--axylo-background, #ffffff))';
     const fillOpacity = s.options.fillOpacity ?? 0.72;
 
     const bubbleGroup = svgEl(layer, 'g', { class: 'axylo-geo-bubbles' });

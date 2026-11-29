@@ -10,6 +10,7 @@ import { createSkeleton } from './dom.js';
 import { clampPage, closeTable, openTable, TABLE_PAGE_SIZE, type OpenTable } from './table.js';
 
 export const DIRTY_DATA = 1, DIRTY_SIZE = 2, DIRTY_THEME = 4, DIRTY_FOCUS = 8, DIRTY_TABLE = 16, DIRTY_ALL = 31;
+const SVG_NS = 'http://www.w3.org/2000/svg';
 const SUMMARY_INTERVAL = 1000;
 const BASE_KEYS = ['ready', 'update', 'resize', 'destroy', 'focus', 'openTable', 'closeTable', 'readout', 'diagnostics', 'on'];
 const KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Enter', ' ', 'Escape'];
@@ -52,6 +53,10 @@ export interface MountInternals {
   readonly table: (page: number, pageSize: number, format?: NumberText) => TablePage;
   /** Moves the reading focus (announce, emit, repaint) without taking DOM focus. */
   readonly point: (index: number) => void;
+  /** Updates the visual highlight for pointer hover without announcing to aria-live or clobbering keyboard focus. */
+  readonly hover: (index: number) => void;
+  /** True when the driver provides keyed sync hooks (`keyOf` and `resolveKey`). */
+  readonly hasKeys: boolean;
   /** Whether the driver can read `index` (hierarchy reading indices can exceed its visible table count). */
   readonly readable: (index: number) => boolean;
   /** The driver's reading of `index` from the live committed state; null once destroyed. */
@@ -114,6 +119,7 @@ export function mountChart<Options, State, Point, Delta>(
   let options = mountOptions.options;
   let dirty = DIRTY_ALL;
   let focusIndex = -1;
+  let hoverIndex = -1;
   let fixedWidth: number | undefined = mountOptions.size?.width;
   let fixedHeight: number | undefined = mountOptions.size?.height;
   let width = fixedWidth ?? 0, height = fixedHeight ?? 0, lastWidth = -1, lastHeight = -1;
@@ -141,7 +147,7 @@ export function mountChart<Options, State, Point, Delta>(
 
   const getOverlay = (): SVGGElement => {
     if (!overlayEl) {
-      overlayEl = doc.createElementNS('http://www.w3.org/2000/svg', 'g') as SVGGElement;
+      overlayEl = doc.createElementNS(SVG_NS, 'g') as SVGGElement;
       overlayEl.setAttribute('class', 'axylo-overlay');
       overlayEl.setAttribute('pointer-events', 'none');
     }
@@ -150,13 +156,14 @@ export function mountChart<Options, State, Point, Delta>(
   };
 
   const syncFocusRing = (): void => {
-    const fc = focusIndex >= 0 ? driver.focusCoords?.(state, focusIndex) : null;
-    if (!fc || !Number.isFinite(fc.x) || !Number.isFinite(fc.y)) {
+    const active = hoverIndex >= 0 ? hoverIndex : focusIndex;
+    const fc = active >= 0 ? driver.focusCoords?.(state, active) : null;
+    if (!fc || !Number.isFinite(fc.x + fc.y)) {
       focusRingEl?.setAttribute('d', '');
       return;
     }
     if (!focusRingEl) {
-      focusRingEl = doc.createElementNS('http://www.w3.org/2000/svg', 'path') as SVGElement;
+      focusRingEl = doc.createElementNS(SVG_NS, 'path') as SVGElement;
       focusRingEl.setAttribute('data-axylo-transient', '1');
       focusRingEl.setAttribute('fill', 'none');
       focusRingEl.setAttribute('stroke', 'var(--axylo-focus, var(--axylo-default-focus, #1f5fcc))');
@@ -210,9 +217,10 @@ export function mountChart<Options, State, Point, Delta>(
         if (destroyed) return;
         syncFocusRing();
         if (overlayEl && overlayEl.parentNode !== svg) svg.append(overlayEl);
-        // The populated figure enters the live tree in one insertion, before any summary or table write.
+        // The populated figure enters the live tree in one insertion, atomically replacing any SSR markup.
         if (!painted) {
           if (connectedAtMount && !element.isConnected) { chart.destroy(); return; }
+          for (const c of Array.from(element.children ?? [])) if (c !== figure && c.getAttribute?.('data-axylo-ssr') != null) c.remove();
           if (!figure.parentNode) element.append(figure);
         }
         lastWidth = width;
@@ -297,6 +305,7 @@ export function mountChart<Options, State, Point, Delta>(
   const announce = (reading: KeyboardReading<Point> | null): void => { live.textContent = reading ? reading.text : ''; };
   const moveFocus = (index: number): KeyboardReading<Point> | null => {
     focusIndex = index;
+    hoverIndex = -1;
     const reading = driver.readPoint(state, index);
     announce(reading);
     emit('focus', reading);
@@ -308,6 +317,7 @@ export function mountChart<Options, State, Point, Delta>(
     // DOM adapters can supply a typeless event with an empty key for pointer input.
     if (event.type === 'pointerdown' || (!event.type && !key)) { svg.focus(); return; }
     if (!KEYS.includes(key)) return;
+    if ((event as KeyboardEvent).shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')) return;
     event.preventDefault();
     const result = driver.navigate(state, focusIndex, key);
     let index: number, select: boolean | undefined, root = false;
@@ -379,12 +389,11 @@ export function mountChart<Options, State, Point, Delta>(
   const geometry = (): ChartGeometry | null => (destroyed ? null : (driver.geometry?.(state) ?? null));
   const viewFast = (domain: readonly [number, number]): boolean => {
     if (destroyed || !painted || !driver.viewFast) return false;
-    if (overlayEl && overlayEl.parentNode === svg) overlayEl.remove();
     const ok = driver.viewFast(state, domain, svg);
-    if (overlayEl && overlayEl.parentNode !== svg) svg.append(overlayEl);
     if (!ok) return false;
     lookup = null;
     syncFocusRing();
+    setSummary(driver.summary(state));
     if (listeners.has('view')) emit('view', domain);
     if (listeners.has('render')) emit('render', null);
     return true;
@@ -409,6 +418,13 @@ export function mountChart<Options, State, Point, Delta>(
     kind: driver.kind, element, svg, host: host as ShellHost<unknown, unknown, unknown>, state: () => state,
     table: (page, size, format) => (driver as TableDriver<Options, State, Point, Delta>).table(state, page, size, format),
     point: (index) => { if (!destroyed) moveFocus(index); },
+    hover: (index) => {
+      if (destroyed) return;
+      hoverIndex = index;
+      syncFocusRing();
+      emit('hover', index >= 0 ? driver.readPoint(state, index) : null);
+    },
+    hasKeys: !!(driver.keyOf && driver.resolveKey),
     readable: (index) => !destroyed && driver.readPoint(state, index) !== null,
     readPoint: (index) => (destroyed ? null : driver.readPoint(state, index)),
     keyOf: (index) => (destroyed ? null : (driver.keyOf?.(state, index) ?? null)),

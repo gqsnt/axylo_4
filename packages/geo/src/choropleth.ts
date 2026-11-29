@@ -245,7 +245,7 @@ export const choroplethDriver: GeoDriver<ChoroplethOptions, ChoroplethState, Cho
     if (!(dirty & 3) && s.fitted) return;
     const plot = (s.plot = geoPlotRect(svg, env, s.options.padding ?? 8));
     if (!plot) {
-      s.fitted = null;
+      s.fitted = s.proj = s.projCx = s.projCy = s.projBbox = null;
       return;
     }
 
@@ -261,7 +261,7 @@ export const choroplethDriver: GeoDriver<ChoroplethOptions, ChoroplethState, Cho
     const proj = (s.proj = projectTopologyVertices(s.topology, fitted));
     const { px, py } = proj;
 
-    const stroke = s.options.stroke ?? 'var(--axylo-geo-stroke, #ffffff)';
+    const stroke = s.options.stroke ?? 'var(--axylo-geo-stroke, var(--axylo-background, #ffffff))';
     const sw = s.options.strokeWidth ?? 0.5;
     const meshParts = stroke !== 'none' && sw > 0 ? ([] as string[]) : undefined;
     const cache = encodeArcCache(s.topology, px, py, minArea, meshParts);
@@ -296,7 +296,7 @@ export const choroplethDriver: GeoDriver<ChoroplethOptions, ChoroplethState, Cho
       svgEl(layer, 'path', {
         class: 'axylo-geo-missing',
         d: missingParts.join(''),
-        fill: s.options.missingColor ?? 'var(--axylo-geo-missing, #e2e8f0)',
+        fill: s.options.missingColor ?? 'var(--axylo-geo-missing, var(--axylo-grid, #e2e8f0))',
         stroke: 'none',
         'fill-rule': 'evenodd',
       });

@@ -1,15 +1,8 @@
 // axylo/features/stream: a circular-buffer sliding window submitted via dual preallocated delta banks.
 import type { FeaturePlugin, ShellHost } from "../shell/contracts.js";
 import { internalsOf, lookupOf } from "../shell/runtime.js";
-import {
-  brandStreamDelta,
-  inLineCallback,
-  lineSubmit,
-  type LineOptions,
-  type LinePoint,
-  type LineState,
-  type LineStreamDelta,
-} from "../charts/line.js";
+import { brandStreamDelta, inLineCallback } from "../charts/line-bridge.js";
+import type { LineOptions, LinePoint, LineState, LineStreamDelta } from "../charts/line.js";
 import { coordinate } from "../charts/cartesian-core.js";
 
 export interface StreamOptions {
@@ -236,7 +229,7 @@ export function stream(
     id: "stream",
     setup(host) {
       const mount = internalsOf(host.chart);
-      const trustedSubmit = lineSubmit(host);
+      const trustedSubmit = mount && mount.host === (host as unknown) ? (mount.host.submit as typeof host.submit) : undefined;
       let svg = trustedSubmit && mount?.svg;
       let checkHost = !trustedSubmit && mount?.kind === "line" && mount.element === host.element;
       const submitDelta = trustedSubmit ?? host.submit.bind(host);

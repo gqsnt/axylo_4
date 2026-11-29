@@ -228,22 +228,32 @@ describe("W1: Keyed Linked Selection & Crossfilter (axylo/sync v2)", () => {
     await Promise.all([lc.ready, ac.ready]);
 
     const group = syncCharts([lc, ac]);
+    const peerHovers: unknown[] = [];
+    ac.on("hover", (r) => peerHovers.push(r));
+    // Establish keyboard focus on area first; pointer hover on line must NOT clobber it or spam aria-live.
+    ac.focus(0);
+    const acLive = Array.from(internalsOf(ac)!.svg.parentElement?.parentElement?.children ?? []).find((c) => c.getAttribute("aria-live") === "polite");
+    const liveBefore = acLive?.textContent;
     // Emit hover on line at series 1, rank 1 (x = 20 -> index 5).
     hostA.emit!("hover", { index: 5, point: { seriesIndex: 1, x: 20, y: 6 }, text: "B, 20: 6" });
     // Area row-major: rank 1 * 2 + series 1 = 3.
-    expect(ac.readout()?.index).toBe(3);
-    expect(ac.readout()?.point.x).toBe(20);
-    expect(ac.readout()?.point.seriesIndex).toBe(1);
+    const hovered = peerHovers[0] as { index: number; point: { x: number; seriesIndex: number } } | null;
+    expect(hovered?.index).toBe(3);
+    expect(hovered?.point.x).toBe(20);
+    expect(hovered?.point.seriesIndex).toBe(1);
+    expect(ac.readout()?.index).toBe(0); // Keyboard focus preserved!
+    expect(acLive?.textContent).toBe(liveBefore); // Zero aria-live spam on hover!
 
     // Clear hover.
     hostA.emit!("hover", null);
-    expect(ac.readout()).toBeNull();
+    expect(peerHovers[1]).toBeNull();
+    expect(ac.readout()?.index).toBe(0);
     group.destroy();
 
     // hover: false ignores hover events.
     const noHover = syncCharts([lc, ac], { hover: false });
     hostA.emit!("hover", { index: 5, point: { seriesIndex: 1 }, text: "" });
-    expect(ac.readout()).toBeNull();
+    expect(peerHovers.length).toBe(2);
 
     noHover.destroy();
     lc.destroy();
@@ -380,7 +390,7 @@ describe("W2: Native compact() / sparkline()", () => {
     const svg = host.children[0]!;
     const path = svg.children[0]!;
     expect(svg.localName).toBe("svg");
-    expect(svg.getAttribute("class")).toBe("axylo-compact");
+    expect(svg.getAttribute("class")).toBe("axylo axylo-compact");
     expect(svg.getAttribute("role")).toBe("img");
     expect(svg.getAttribute("aria-label")).toBe("CPU usage");
     expect(svg.getAttribute("tabindex")).toBeNull(); // Zero tab stops!

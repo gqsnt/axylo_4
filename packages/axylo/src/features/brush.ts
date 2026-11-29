@@ -1,6 +1,7 @@
 // axylo/features/brush: pointer selection and brush-to-zoom overlay in the shell's transient layer.
-import type { ChartGeometry, FeaturePlugin, PlotRect, ShellEvent } from "../shell/contracts.js";
+import type { ChartGeometry, DiagnosticSink, FeaturePlugin, PlotRect, ShellEvent } from "../shell/contracts.js";
 import { svgOf } from "../shell/runtime.js";
+import { committedLineData } from "./committed.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const FOCUS = "var(--axylo-focus, var(--axylo-default-focus, #1f5fcc))";
@@ -34,6 +35,7 @@ export interface BrushHost {
     readonly on?: (event: ShellEvent, listener: (detail: unknown) => void) => () => void;
   };
   options(): unknown;
+  readonly sink?: DiagnosticSink;
   readonly svg?: SVGSVGElement;
   readonly overlay?: () => SVGGElement;
   readonly geometry?: () => ChartGeometry | null;
@@ -249,6 +251,15 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
           return;
         }
         const geom = host.geometry?.() ?? null;
+        if (mode === "zoom" && ((wantX && !geom?.xDomain && !geom?.invertX) || (wantY && !geom?.yDomain && !geom?.invertY))) {
+          hideRect();
+          host.sink?.report(
+            __DEV__
+              ? { code: "AX199", severity: "warning", field: "brush", message: "Brush zoom requires a cartesian chart with numeric axis geometry." }
+              : { code: "AX199", severity: "warning", field: "brush" },
+          );
+          return;
+        }
         const x = wantX ? normalizePair([invertX(geom, active.plot, active.x0), invertX(geom, active.plot, active.x1)]) : undefined;
         const y = wantY ? normalizePair([invertY(geom, active.plot, active.y0), invertY(geom, active.plot, active.y1)]) : undefined;
         if ((wantX && !x) || (wantY && !y)) {
@@ -262,13 +273,16 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
           if (x && !y) {
             if (!host.viewFast?.(x)) {
               const o = host.options() as Record<string, unknown>;
-              (host.chart.update as (u: unknown) => void)({ ...o, xDomain: x });
+              const data = committedLineData(host.chart);
+              (host.chart.update as (u: unknown) => void)(data ? { ...o, data, xDomain: x } : { ...o, xDomain: x });
               host.emit?.("view", x);
             }
           } else {
             const o = host.options() as Record<string, unknown>;
+            const data = committedLineData(host.chart);
             (host.chart.update as (u: unknown) => void)({
               ...o,
+              ...(data ? { data } : {}),
               ...(x ? { xDomain: x } : {}),
               ...(y ? { yDomain: y } : {}),
             });

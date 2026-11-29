@@ -802,4 +802,40 @@ describe('@axylo/geo bundle hygiene & gzip-9 budget', () => {
     expect(standaloneGz).toBeLessThanOrEqual(14 * 1024);
     expect(totalGz).toBeLessThanOrEqual(14 * 1024);
   });
+
+  it('clears cached projected coordinates when plot shrinks too small so focusCoords returns null', () => {
+    const doc = new FakeDoc();
+    const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg') as unknown as SVGSVGElement;
+    const twoRegionGeoJson = {
+      type: 'FeatureCollection' as const,
+      features: [
+        { type: 'Feature' as const, id: 'A', properties: { name: 'Alpha' }, geometry: { type: 'Polygon' as const, coordinates: [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]] } },
+        { type: 'Feature' as const, id: 'B', properties: { name: 'Beta' }, geometry: { type: 'Polygon' as const, coordinates: [[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]] } },
+      ],
+    };
+    const envBig = { width: 400, height: 300, theme: { values: {}, forcedColors: false }, locale: 'en', dpr: 1 };
+    const envTiny = { width: 4, height: 4, theme: { values: {}, forcedColors: false }, locale: 'en', dpr: 1 };
+    const sink = { report() {} };
+
+    const cs = choroplethDriver.prepare({ topology: twoRegionGeoJson, values: { A: 10, B: 20 } }, sink);
+    if (!cs.ok) throw new Error('fail');
+    choroplethDriver.measureAndRender(cs.state, envBig, svg, 31);
+    expect(choroplethDriver.focusCoords!(cs.state, 0)).not.toBeNull();
+    choroplethDriver.measureAndRender(cs.state, envTiny, svg, 31);
+    expect(choroplethDriver.focusCoords!(cs.state, 0)).toBeNull();
+
+    const bs = geoBubbleDriver.prepare({ topology: twoRegionGeoJson, data: [{ id: 'A', value: 10 }] }, sink);
+    if (!bs.ok) throw new Error('fail');
+    geoBubbleDriver.measureAndRender(bs.state, envBig, svg, 31);
+    expect(geoBubbleDriver.focusCoords!(bs.state, 0)).not.toBeNull();
+    geoBubbleDriver.measureAndRender(bs.state, envTiny, svg, 31);
+    expect(geoBubbleDriver.focusCoords!(bs.state, 0)).toBeNull();
+
+    const fs = geoFlowDriver.prepare({ topology: twoRegionGeoJson, flows: [{ from: 'A', to: 'B', value: 10 }] }, sink);
+    if (!fs.ok) throw new Error('fail');
+    geoFlowDriver.measureAndRender(fs.state, envBig, svg, 31);
+    expect(geoFlowDriver.focusCoords!(fs.state, 0)).not.toBeNull();
+    geoFlowDriver.measureAndRender(fs.state, envTiny, svg, 31);
+    expect(geoFlowDriver.focusCoords!(fs.state, 0)).toBeNull();
+  });
 });

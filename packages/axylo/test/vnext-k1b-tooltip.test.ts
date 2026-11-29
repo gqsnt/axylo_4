@@ -229,7 +229,8 @@ describe("K1b tooltip on any chart", () => {
     c.zoom.setDomain([5, 15]);
     expect(c.zoom.domain()).toEqual([5, 15]);
     // Wheel-in at the centre with the default factor shrinks around the pivot 10.
-    svg.dispatch("wheel", { clientX: 320, deltaY: -1, preventDefault() {} });
+    // Plot rect is left=48, width=580 -> center pixel is 48 + 580/2 = 338 (x = 10 on [0, 20]).
+    svg.dispatch("wheel", { clientX: 338, deltaY: -1, preventDefault() {} });
     const d = c.zoom.domain()!;
     expect(d[0]).toBeCloseTo(10 - 5 / 1.2);
     expect(d[1]).toBeCloseTo(10 + 5 / 1.2);

@@ -80,7 +80,7 @@ function prepare(
     report(
       sink,
       { code: "AX100", severity: "error", field: "values" },
-      `The values column has ${values.length} entries; the grid needs ${cols} × ${rows}.`,
+      __DEV__ ? `The values column has ${values.length} entries; the grid needs ${cols} × ${rows}.` : "",
     );
     return { ok: false };
   }
@@ -103,7 +103,7 @@ function prepare(
     report(
       sink,
       { code: "AX183", severity: "warning", field: "values", index: first, count: invalid },
-      "Heatmap values that are not finite are crossed out.",
+      __DEV__ ? "Heatmap values that are not finite are crossed out." : "",
     );
   const color = options.color ?? {};
   const diverging = color.scheme === "diverging";
@@ -142,12 +142,12 @@ function prepare(
   const palette: string[] = [];
   for (let b = 0; b < BUCKETS; b++) palette.push(paint(b, stops));
   if (colorBad)
-    report(sink, { code: "AX184", severity: "warning", field: "color" }, "The heatmap color option cannot be used.");
+    report(sink, { code: "AX184", severity: "warning", field: "color" }, __DEV__ ? "The heatmap color option cannot be used." : "");
   if (values.length > 50_000)
     report(
       sink,
       { code: "AX186", severity: "hint", count: values.length },
-      "More than 50,000 cells: building may be slow; consider aggregating.",
+      __DEV__ ? "More than 50,000 cells: building may be slow; consider aggregating." : "",
     );
   if (options.strict && (invalid || colorBad)) return { ok: false };
   return { ok: true, dirty: 31, state: { options, sink, cols, rows, low, high, mid, diverging, palette, plot: null, group: null } };
@@ -208,7 +208,7 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env));
     if (!plot) {
-      report(s.sink, { code: "AX142", severity: "hint" }, "The plot is too small to draw.");
+      report(s.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
       return;
     }
     // Reuse one layer so a re-render replaces the cells instead of stacking them.
@@ -223,7 +223,7 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
     const w = plot.width / s.cols,
       h = plot.height / s.rows;
     if (w < 1 || h < 1)
-      report(s.sink, { code: "AX185", severity: "hint" }, "Heatmap cells are smaller than 1 CSS px and merge on screen.");
+      report(s.sink, { code: "AX185", severity: "hint" }, __DEV__ ? "Heatmap cells are smaller than 1 CSS px and merge on screen." : "");
     const values = s.options.values;
     const dense = values.length > 500;
     const paths: string[] = new Array<string>(BUCKETS).fill("");

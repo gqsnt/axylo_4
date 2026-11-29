@@ -72,7 +72,7 @@ function prepare(
     report(
       sink,
       { code: "AX100", severity: "error", field: "open" },
-      "The x, open, high, low, close and volume columns must have the same length.",
+      __DEV__ ? "The x, open, high, low, close and volume columns must have the same length." : "",
     );
     return { ok: false };
   }
@@ -135,13 +135,15 @@ function prepare(
     report(
       sink,
       { code: "AX103", severity: "warning", field: "x", index: firstBad, count: bad },
-      "Candles with a non-finite value are omitted.",
+      __DEV__ ? "Candles with a non-finite value are omitted." : "",
     );
   if (ohlc)
     report(
       sink,
       { code: "AX180", severity: "warning", field: "high", index: firstOhlc, count: ohlc },
-      `${ohlc} candles have a high below the larger of open and close, or a low above the smaller; they are left out and stay in the table.`,
+      __DEV__
+        ? `${ohlc} candles have a high below the larger of open and close, or a low above the smaller; they are left out and stay in the table.`
+        : "",
     );
   if (negative)
     report(
@@ -153,7 +155,7 @@ function prepare(
         index: firstNegative,
         count: negative,
       },
-      "Negative volume bars are left out.",
+      __DEV__ ? "Negative volume bars are left out." : "",
     );
   if (badVolume)
     report(
@@ -165,7 +167,7 @@ function prepare(
         index: firstBadVolume,
         count: badVolume,
       },
-      "Non-finite volume bars are left out.",
+      __DEV__ ? "Non-finite volume bars are left out." : "",
     );
   if (options.strict && (bad || ohlc || negative || badVolume)) return { ok: false };
   const order = new Uint32Array(n);
@@ -226,7 +228,7 @@ export const candlestickDriver: TableDriver<
     const full = plotFor(svg, env);
     s.plot = full;
     if (!full) {
-      report(s.sink, { code: "AX142", severity: "hint" }, "The plot is too small to draw.");
+      report(s.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
       return;
     }
     const o = s.options;
@@ -356,7 +358,7 @@ export const candlestickDriver: TableDriver<
       report(
         s.sink,
         { code: "AX181", severity: "warning", field: "volume", count: saturated },
-        `${saturated} volume columns sum past the largest number and are drawn at the top of the volume scale.`,
+        __DEV__ ? `${saturated} volume columns sum past the largest number and are drawn at the top of the volume scale.` : "",
       );
     if (wicks)
       svgChild(group, "path", {

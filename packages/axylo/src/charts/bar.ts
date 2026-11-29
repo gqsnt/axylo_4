@@ -189,7 +189,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
           const p = catStart + (k % columns) / ratio;
           d += rect(p, Math.min(catStart + along, p + 1 / ratio), low[k]!, high![k]!);
         }
-      if (d) svgChild(group, "path", { d, class: "axylo-bar", fill: s.colors[series]! });
+      if (d) svgChild(group, "path", { d, class: "axylo-bar", "data-series": series, fill: s.colors[series]! });
     });
   },
   summary: (s) =>

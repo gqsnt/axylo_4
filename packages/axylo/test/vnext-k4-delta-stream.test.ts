@@ -526,7 +526,7 @@ it.each([false, true])(
         expect(tracker.xDomain()).toEqual([time(i - keep + 1), time(i)]);
       }
     }
-    expect(createLookup).toHaveBeenCalledOnce();
+    expect(createLookup).toHaveBeenCalledTimes(0);
   },
 );
 

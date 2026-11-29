@@ -1,7 +1,8 @@
 // axylo/features/zoom: universal cartesian wheel zoom, drag pan, pinch zoom, and keyboard zoom/pan.
 import type { ChartGeometry, DiagnosticSink, FeaturePlugin, ShellEvent } from "../shell/contracts.js";
-import type { LineOptions, LineState } from "../charts/line.js";
+import type { LineState } from "../charts/line.js";
 import { internalsOf, svgOf } from "../shell/runtime.js";
+import { committedLineData } from "./committed.js";
 
 export interface ZoomCapability {
   reset(): void;
@@ -81,14 +82,6 @@ function fallbackExtent(o: unknown): Domain | null {
   return hi > lo ? [lo, hi] : null;
 }
 
-function committedData(chart: object): LineOptions["data"] | null {
-  const st = internalsOf(chart)?.state() as LineState | null | undefined;
-  if (!st?.x || !st.ys || !Array.isArray(st.options?.data?.series)) return null;
-  const n = st.n, cut = (c: ArrayLike<number>): ArrayLike<number> =>
-    c.length === n ? c : c instanceof Float64Array ? c.subarray(0, n) : Array.prototype.slice.call(c, 0, n);
-  return { x: cut(st.x), series: st.ys.map((values, i) => ({ name: st.names[i], values: cut(values), color: st.options.data.series[i]?.color })) };
-}
-
 export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapability, "zoom"> {
   return {
     id: "zoom",
@@ -109,12 +102,16 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
       };
       const offResize = host.chart.on?.("resize", invalidateRect);
       const offRender = host.chart.on?.("render", invalidateRect);
+      const offView = host.chart.on?.("view", (d) => {
+        if (d === null) current = initial ?? null;
+        else if (Array.isArray(d) && d.length === 2 && Number.isFinite(d[0]) && Number.isFinite(d[1]) && d[1] > d[0]) current = [d[0], d[1]];
+      });
 
       const getBox = (): { left: number; width: number } => {
         const b = rect ?? svg!.getBoundingClientRect();
         if (!rect && (b.width > 0 || b.height > 0)) rect = b;
         const p = host.geometry?.()?.plot;
-        return b.width > 0 ? { left: b.left, width: b.width } : { left: p?.left ?? b.left, width: p?.width || 1 };
+        return p && p.width > 0 ? { left: b.left + p.left, width: p.width } : { left: b.left, width: b.width || 1 };
       };
 
       const scaleDomain = (d: Domain, f: number, k: number): void => {
@@ -129,7 +126,7 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
         const fast = !!d && !!host.viewFast?.(d);
         if (!fast) {
           const o = host.options();
-          const data = committedData(host.chart);
+          const data = committedLineData(host.chart);
           (host.chart.update as (next: unknown) => void)(data ? { ...o, data, xDomain: d } : { ...o, xDomain: d });
           host.emit?.("view", current);
         }
@@ -140,7 +137,7 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
         if (current) return current;
         const gd = host.geometry?.()?.xDomain;
         if (gd && Number.isFinite(gd[0]) && Number.isFinite(gd[1]) && gd[1] > gd[0]) return gd;
-        const data = committedData(host.chart);
+        const data = committedLineData(host.chart);
         const st = data ? (internalsOf(host.chart)?.state() as LineState | null | undefined) : null;
         if (data) return extent(data.x) ?? (st && st.xDomain[1] > st.xDomain[0] ? st.xDomain : null);
         return fallbackExtent(host.options());
@@ -250,6 +247,7 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
           domainListeners?.delete(capability);
           offResize?.();
           offRender?.();
+          offView?.();
           if (view) {
             view.removeEventListener("scroll", invalidateRect, { capture: true });
             view.removeEventListener("resize", invalidateRect);

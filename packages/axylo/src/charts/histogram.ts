@@ -64,7 +64,7 @@ function prepare(
     report(
       sink,
       { code: "AX150", severity: "warning", field: "bins" },
-      "The bin count must be an integer from 1 to 100,000. Use an automatic rule for larger counts.",
+      __DEV__ ? "The bin count must be an integer from 1 to 100,000. Use an automatic rule for larger counts." : "",
     );
     return { ok: false };
   }
@@ -92,7 +92,7 @@ function prepare(
         index: first,
         count: values.length - total,
       },
-      "Non-finite samples are omitted from binning.",
+      __DEV__ ? "Non-finite samples are omitted from binning." : "",
     );
     if (options.strict) return { ok: false };
   }
@@ -140,7 +140,7 @@ function prepare(
       report(
         sink,
         { code: "AX150", severity: "warning", field: "bins", count: n },
-        "The automatic bin count was limited to 100,000.",
+        __DEV__ ? "The automatic bin count was limited to 100,000." : "",
       );
       if (options.strict) return { ok: false };
       n = MAX_BINS;
@@ -156,7 +156,7 @@ function prepare(
       report(
         sink,
         { code: "AX150", severity: "warning", field: "bins", count: n - used },
-        "Some boundaries cannot be distinguished at the precision of these values.",
+        __DEV__ ? "Some boundaries cannot be distinguished at the precision of these values." : "",
       );
       if (options.strict) return { ok: false };
     }
@@ -215,7 +215,7 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env));
     if (!plot) {
-      report(s.sink, { code: "AX142", severity: "hint" }, "The plot is too small to draw.");
+      report(s.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
       return;
     }
     const group = axes(

@@ -113,10 +113,14 @@ export function createSyncGroup(options: SyncOptions = {}): SyncGroup {
     }
   };
 
-  const propagateReading = (chart: object, srcInner: MountInternals | null, detail: unknown): void => {
+  const propagateReading = (chart: object, srcInner: MountInternals | null, detail: unknown, isHover: boolean): void => {
+    const apply = (peerInner: MountInternals, idx: number): void => {
+      if (isHover) peerInner.hover(idx);
+      else peerInner.point(idx);
+    };
     const index = indexOf(detail);
     if (index < 0) {
-      each(chart, (peer) => { internalsOf(peer)?.point(-1); });
+      each(chart, (peer) => { const p = internalsOf(peer); if (p) apply(p, -1); });
       return;
     }
     const seriesIndex = seriesOf(detail);
@@ -127,14 +131,22 @@ export function createSyncGroup(options: SyncOptions = {}): SyncGroup {
       if (keyed && key !== null) {
         const peerIdx = peerInner.resolveKey(key, seriesIndex);
         if (peerIdx >= 0) {
-          peerInner.point(peerIdx);
-        } else if (peerInner.keyOf(0) === null && peerInner.keyOf(index) === null && peerInner.readable(index)) {
+          apply(peerInner, peerIdx);
+        } else if (!peerInner.hasKeys && peerInner.readable(index)) {
           // Peer is a legacy/custom driver without keyOf/resolveKey: fall back gracefully to ordinal index.
-          peerInner.point(index);
+          apply(peerInner, index);
         }
       } else if (peerInner.readable(index)) {
-        peerInner.point(index);
+        apply(peerInner, index);
       }
+    });
+  };
+
+  const propagateDomain = (chart: object, domain: readonly [number, number] | null): void => {
+    each(chart, (peer) => {
+      const z = zoomOf(peer);
+      if (z) domain ? z.setDomain(domain) : z.reset();
+      else if (domain) internalsOf(peer)?.host.viewFast?.(domain);
     });
   };
 
@@ -152,31 +164,22 @@ export function createSyncGroup(options: SyncOptions = {}): SyncGroup {
         const offs: (() => void)[] = [];
         const inner = internalsOf(chart);
         if (options.focus !== false) {
-          offs.push(chart.on('focus', (detail) => propagateReading(chart, inner, detail)));
+          offs.push(chart.on('focus', (detail) => propagateReading(chart, inner, detail, false)));
         }
         if (options.hover !== false) {
-          offs.push(chart.on('hover', (detail) => propagateReading(chart, inner, detail)));
+          offs.push(chart.on('hover', (detail) => propagateReading(chart, inner, detail, true)));
         }
         if (options.domain !== false) {
           const zoom = zoomOf(chart);
-          if (zoom) {
-            offs.push(onZoomDomain(zoom, (domain) => each(chart, (peer) => {
-              const z = zoomOf(peer);
-              if (z) domain ? z.setDomain(domain) : z.reset();
-              else if (domain) internalsOf(peer)?.host.viewFast?.(domain);
-            })));
+          if (inner) {
+            offs.push(chart.on('view', (detail) => {
+              if (detail === null) propagateDomain(chart, null);
+              else if (isDomain(detail)) propagateDomain(chart, detail);
+            }));
+          } else if (zoom) {
+            // Mock/custom zoom host without MountInternals: fall back to zoom capability listener.
+            offs.push(onZoomDomain(zoom, (domain) => propagateDomain(chart, domain)));
           }
-          offs.push(chart.on('view', (detail) => {
-            if (detail === null) {
-              each(chart, (peer) => { zoomOf(peer)?.reset(); });
-            } else if (isDomain(detail)) {
-              each(chart, (peer) => {
-                const peerInner = internalsOf(peer);
-                if (peerInner?.host.viewFast?.(detail)) return;
-                zoomOf(peer)?.setDomain(detail);
-              });
-            }
-          }));
         }
         if (options.selection !== false) {
           offs.push(chart.on('select', (detail) => {

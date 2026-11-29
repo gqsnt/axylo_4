@@ -214,7 +214,7 @@ function sortedOrder(
         report(
           sink,
           { code: "AX108", severity: "error", field: "x", index: i },
-          "Duplicate x positions cannot be drawn in this layer.",
+          __DEV__ ? "Duplicate x positions cannot be drawn in this layer." : "",
         );
         return false;
       }
@@ -264,14 +264,14 @@ function makeAxis(
       report(
         sink,
         { code: scale === "log" ? "AX170" : "AX199", severity: "error", field: side },
-        "The axis domain needs two increasing finite values, both positive on a log scale.",
+        __DEV__ ? "The axis domain needs two increasing finite values, both positive on a log scale." : "",
       );
       pinned = undefined;
     } else if (zero && (pinned[0] > 0 || pinned[1] < 0)) {
       report(
         sink,
         { code: "AX110", severity: "warning", field: side },
-        "The value domain was widened to include zero.",
+        __DEV__ ? "The value domain was widened to include zero." : "",
       );
       pinned = [Math.min(0, pinned[0]), Math.max(0, pinned[1])];
     }
@@ -301,7 +301,7 @@ function prepare(
     report(validation, diagnostic, message);
   const scale = (value: Scale | undefined, field: string): Scale => {
     if (value !== undefined && value !== "linear" && value !== "log")
-      warn({ code: "AX174", severity: "error", field }, "The axis scale must be linear or log.");
+      warn({ code: "AX174", severity: "error", field }, __DEV__ ? "The axis scale must be linear or log." : "");
     return value === "log" ? "log" : "linear";
   };
   const scales = [scale(options.yScale, "left"), scale(options.yRightScale, "right")] as const;
@@ -323,7 +323,7 @@ function prepare(
     report(
       sink,
       { code: "AX130", severity: "warning", count: options.layers.length },
-      "More than eight layers share the chart.",
+      __DEV__ ? "More than eight layers share the chart." : "",
     );
   for (const [index, input] of options.layers.entries()) {
     const { kind } = input,
@@ -332,7 +332,7 @@ function prepare(
     if (side !== "left" && side !== "right")
       warn(
         { code: "AX174", severity: "error", field },
-        "The layer must use the left or right axis.",
+        __DEV__ ? "The layer must use the left or right axis." : "",
       );
     const axisIndex = side === "right" ? 1 : 0;
     const floor = floorOf(scales[axisIndex]);
@@ -365,12 +365,12 @@ function prepare(
             count: bad,
             index: first,
           },
-          "Non-finite values are gaps.",
+          __DEV__ ? "Non-finite values are gaps." : "",
         );
       if (nonpositive)
         warn(
           { code: "AX171", severity: "warning", field: `${field}.${key}`, count: nonpositive },
-          "A log axis only plots positive values.",
+          __DEV__ ? "A log axis only plots positive values." : "",
         );
     };
     if ("groups" in input) {
@@ -442,7 +442,7 @@ function prepare(
         if (column.length !== x.length) {
           warn(
             { code: "AX100", severity: "error", field: `${field}.${key}`, count: column.length },
-            "The layer columns must have the same length.",
+            __DEV__ ? "The layer columns must have the same length." : "",
           );
           usable = false;
         }
@@ -465,7 +465,7 @@ function prepare(
         if (floor === 0) {
           warn(
             { code: "AX173", severity: "error", field },
-            "Bar and area layers require a linear axis with a zero baseline.",
+            __DEV__ ? "Bar and area layers require a linear axis with a zero baseline." : "",
           );
           usable = false;
         }
@@ -476,7 +476,7 @@ function prepare(
       if (swapped)
         warn(
           { code: "AX176", severity: "warning", field, count: swapped },
-          "Reversed bounds are drawn in ascending order. The table retains the supplied order.",
+          __DEV__ ? "Reversed bounds are drawn in ascending order. The table retains the supplied order." : "",
         );
     }
     const order = sortedOrder(x, kind === "line" || baseline(kind), missingX, {
@@ -526,7 +526,7 @@ function prepare(
         else
           warn(
             { code: "AX150", severity: "warning", field: `${field}.radius` },
-            "Scatter radius must be finite and positive.",
+            __DEV__ ? "Scatter radius must be finite and positive." : "",
           );
       }
       if (input.opacity !== undefined) {
@@ -535,7 +535,7 @@ function prepare(
         else
           warn(
             { code: "AX150", severity: "warning", field: `${field}.opacity` },
-            "Scatter opacity must be between zero and one.",
+            __DEV__ ? "Scatter opacity must be between zero and one." : "",
           );
       }
     }
@@ -577,7 +577,7 @@ function prepare(
     if (log && !pinned && rows && !(max > 0))
       warn(
         { code: "AX172", severity: "error", field: side },
-        "A log axis needs a positive value or a positive pinned domain.",
+        __DEV__ ? "A log axis needs a positive value or a positive pinned domain." : "",
       );
     return makeAxis(
       scales[i],
@@ -596,7 +596,7 @@ function prepare(
   if (pinnedX && (!finite(pinnedX[0]) || !finite(pinnedX[1]) || pinnedX[1] <= pinnedX[0])) {
     warn(
       { code: "AX199", severity: "error", field: "xDomain" },
-      "The x domain needs two increasing finite values.",
+      __DEV__ ? "The x domain needs two increasing finite values." : "",
     );
     pinnedX = undefined;
   }
@@ -1032,7 +1032,7 @@ function frameAxis(
             report(
               sink,
               { code: "AX160", severity: "warning", field },
-              "The axis formatter threw. Default formatting is used.",
+              __DEV__ ? "The axis formatter threw. Default formatting is used." : "",
             );
           warned = true;
         }
@@ -1103,7 +1103,7 @@ function measureAndRender(
   svg.setAttribute("aria-label", state.options.label ?? "Cartesian chart");
   const narrow = plot.width < 120 || plot.height < 80;
   if (narrow && !state.narrow)
-    report(state.sink, { code: "AX142", severity: "hint" }, "The plot is too small to draw.");
+    report(state.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
   state.narrow = narrow;
   if (narrow || state.error || !state.hasData) {
     clearSvg(svg);

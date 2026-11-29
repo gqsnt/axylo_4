@@ -30,6 +30,45 @@ export interface CompactHandle {
 }
 
 let resolvedReady: Promise<void> | undefined;
+let sharedRO: WeakMap<Document, { ro: ResizeObserver; cbs: Map<Element, () => void> }> | undefined;
+
+function watchCompactSize(doc: Document, win: Window & typeof globalThis, el: Element, onResize: () => void): () => void {
+  const map = (sharedRO ??= new WeakMap());
+  let entry = map.get(doc);
+  if (!entry) {
+    const cbs = new Map<Element, () => void>();
+    const ro = new win.ResizeObserver((entries: readonly ResizeObserverEntry[]) => {
+      if (entries && entries.length) {
+        for (const e of entries) {
+          const target = e.target;
+          if (target.isConnected === false) { ro.unobserve(target); cbs.delete(target); }
+          else cbs.get(target)?.();
+        }
+      } else {
+        for (const [target, cb] of [...cbs]) {
+          if (target.isConnected === false) { ro.unobserve(target); cbs.delete(target); }
+          else cb();
+        }
+      }
+      if (!cbs.size) { ro.disconnect(); map.delete(doc); }
+    });
+    entry = { ro, cbs };
+    map.set(doc, entry);
+  }
+  entry.cbs.set(el, onResize);
+  entry.ro.observe(el);
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    entry!.cbs.delete(el);
+    entry!.ro.unobserve(el);
+    if (!entry!.cbs.size) {
+      entry!.ro.disconnect();
+      map.delete(doc);
+    }
+  };
+}
 
 /** Fast integer-tenth coordinate formatter (`123.45` -> `"123.5"`, `10.02` -> `"10"`). */
 function fmt(v: number): string {
@@ -281,7 +320,7 @@ export function compact(element: HTMLElement, options: CompactOptions): CompactH
   const doc = element.ownerDocument;
   const win = doc.defaultView;
   const svg = doc.createElementNS(SVG, "svg") as SVGSVGElement;
-  svg.setAttribute("class", "axylo-compact");
+  svg.setAttribute("class", "axylo axylo-compact");
   svg.setAttribute("role", "img");
   const path = doc.createElementNS(SVG, "path");
   svg.append(path);
@@ -296,7 +335,7 @@ export function compact(element: HTMLElement, options: CompactOptions): CompactH
     prevKind = "",
     prevColor = "",
     prevSw = -1;
-  let observer: ResizeObserver | null = null;
+  let unobserve: (() => void) | null = null;
   let destroyed = false;
 
   const fixedW = (): number | undefined => current.width ?? explicitW;
@@ -353,18 +392,17 @@ export function compact(element: HTMLElement, options: CompactOptions): CompactH
   const syncObserver = (): void => {
     const needObserver = fixedW() === undefined || fixedH() === undefined;
     if (!needObserver) {
-      observer?.disconnect();
-      observer = null;
+      unobserve?.();
+      unobserve = null;
       return;
     }
-    if (!observer && win && typeof win.ResizeObserver === "function") {
-      observer = new win.ResizeObserver(() => {
+    if (!unobserve && win && typeof win.ResizeObserver === "function") {
+      unobserve = watchCompactSize(doc, win, element, () => {
         if (destroyed) return;
         const w = fixedW() ?? (element.clientWidth || 120);
         const h = fixedH() ?? (element.clientHeight || 32);
         if (w !== lastW || h !== lastH) paint();
       });
-      observer.observe(element);
     }
   };
 
@@ -389,8 +427,8 @@ export function compact(element: HTMLElement, options: CompactOptions): CompactH
     destroy() {
       if (destroyed) return;
       destroyed = true;
-      observer?.disconnect();
-      observer = null;
+      unobserve?.();
+      unobserve = null;
       svg.remove();
     },
   };

@@ -1,5 +1,6 @@
 // axylo/charts/line: the vNext line chart driver on axylo/shell. Columns are borrowed, never copied.
-import { color } from "./basic-core.js";
+import { color, report } from "./basic-core.js";
+import { lineCallback, takeTrustedDelta } from "./line-bridge.js";
 import { isRegularX, type RegularX } from "../features/regular-x.js";
 import type {
   AnyFeature,
@@ -101,49 +102,12 @@ export interface LineState {
 const isFinitePair = (d: readonly [number, number] | undefined): d is readonly [number, number] =>
   !!d && Number.isFinite(d[0]) && Number.isFinite(d[1]) && d[1] > d[0];
 
-export interface TrustedStreamDelta {
-  readonly svg: Element;
-  readonly gaps: number;
-  paint(state: LineState, series: Element, domain: LineState["xDomain"]): boolean;
-}
-
-let trustedDeltas: WeakMap<LineStreamDelta, TrustedStreamDelta> | undefined;
-
-/** Internal: only the stream feature brands one-use trusted deltas for patchFast. */
-export function brandStreamDelta(delta: LineStreamDelta, info: TrustedStreamDelta | null): void {
-  if (info) (trustedDeltas ??= new WeakMap()).set(delta, info);
-  else trustedDeltas?.delete(delta);
-}
-
-// A callback reached from shell FIFO replay cannot submit into the frame still being written.
-let callbackSinks: DiagnosticSink[] | undefined;
-
-export function inLineCallback(sink: DiagnosticSink): boolean {
-  return !!callbackSinks?.includes(sink);
-}
-
-function lineCallback<T>(sink: DiagnosticSink, call: () => T): T {
-  const stack = (callbackSinks ??= []);
-  stack.push(sink);
-  try {
-    return call();
-  } finally {
-    stack.pop();
-  }
-}
-
 function reportGaps(sink: DiagnosticSink, count: number): void {
   lineCallback(sink, () =>
-    sink.report(
-      __DEV__
-        ? {
-            code: "AX103",
-            severity: "warning",
-            field: "series",
-            count,
-            message: `${count} values are NaN or infinite and are drawn as gaps.`,
-          }
-        : { code: "AX103", severity: "warning", field: "series", count },
+    report(
+      sink,
+      { code: "AX103", severity: "warning", field: "series", count },
+      __DEV__ ? `${count} values are NaN or infinite and are drawn as gaps.` : "",
     ),
   );
 }
@@ -159,15 +123,10 @@ function prepare(
   let failed = false;
   for (const field of ["xDomain", "yDomain"] as const)
     if (options[field] && !isFinitePair(options[field])) {
-      sink.report(
-        __DEV__
-          ? {
-              code: "AX199",
-              severity: "error",
-              field,
-              message: `${field} must be two finite numbers in increasing order.`,
-            }
-          : { code: "AX199", severity: "error", field },
+      report(
+        sink,
+        { code: "AX199", severity: "error", field },
+        __DEV__ ? `${field} must be two finite numbers in increasing order.` : "",
       );
       failed = true;
     }
@@ -186,21 +145,10 @@ function prepare(
   } else {
     for (let s = 0; s < series.length; s++)
       if (series[s]!.values.length !== n) {
-        sink.report(
-          __DEV__
-            ? {
-                code: "AX100",
-                severity: "error",
-                field: `series[${s}].values`,
-                count: series[s]!.values.length,
-                message: `x has ${n} values but series[${s}] has ${series[s]!.values.length}.`,
-              }
-            : {
-                code: "AX100",
-                severity: "error",
-                field: `series[${s}].values`,
-                count: series[s]!.values.length,
-              },
+        report(
+          sink,
+          { code: "AX100", severity: "error", field: `series[${s}].values`, count: series[s]!.values.length },
+          __DEV__ ? `x has ${n} values but series[${s}] has ${series[s]!.values.length}.` : "",
         );
         failed = true;
       }
@@ -272,15 +220,10 @@ function xTicks(state: LineState, plot: Plot, [lo, hi] = state.xDomain): readonl
     try {
       return custom(lo, hi, count);
     } catch {
-      state.sink.report(
-        __DEV__
-          ? {
-              code: "AX199",
-              severity: "warning",
-              field: "xAxis.ticks",
-              message: "xAxis.ticks threw an error; falling back to default linear ticks.",
-            }
-          : { code: "AX199", severity: "warning", field: "xAxis.ticks" },
+      report(
+        state.sink,
+        { code: "AX199", severity: "warning", field: "xAxis.ticks" },
+        __DEV__ ? "xAxis.ticks threw an error; falling back to default linear ticks." : "",
       );
       return linearTicks(lo, hi, count);
     }
@@ -305,15 +248,10 @@ function axis(state: LineState, plot: Plot, locale: string, horizontal: boolean)
               if (!reported) {
                 reported = true;
                 const field = horizontal ? "xAxis.format" : "yAxis.format";
-                state.sink.report(
-                  __DEV__
-                    ? {
-                        code: "AX160",
-                        severity: "warning",
-                        field,
-                        message: `${field} threw an error; falling back to default formatting.`,
-                      }
-                    : { code: "AX160", severity: "warning", field },
+                report(
+                  state.sink,
+                  { code: "AX160", severity: "warning", field },
+                  __DEV__ ? `${field} threw an error; falling back to default formatting.` : "",
                 );
               }
               return formatNumber(v, locale);
@@ -470,22 +408,19 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       count = state.ys.length;
     if (!n || !count) return -1;
     const c = current < 0 ? 0 : current;
-    const s = Math.floor(c / n),
-      k = c % n,
-      page = Math.max(1, Math.floor(n / 10));
-    const go = (kk: number, ss = s): number =>
-      Math.min(count - 1, Math.max(0, ss)) * n + Math.min(n - 1, Math.max(0, kk));
-    const nav: Record<string, [number, number?]> = {
-      ArrowLeft: [k - 1],
-      ArrowRight: [current < 0 ? 0 : k + 1],
-      ArrowUp: [k, s - 1],
-      ArrowDown: [k, s + 1],
-      Home: [0],
-      End: [n - 1],
-      PageUp: [k - page],
-      PageDown: [k + page],
-    };
-    return Object.hasOwn(nav, key) ? go(...nav[key]!) : c;
+    let s = Math.floor(c / n),
+      k = c % n;
+    const page = Math.max(1, Math.floor(n / 10));
+    if (key === "ArrowLeft") k--;
+    else if (key === "ArrowRight") k = current < 0 ? 0 : k + 1;
+    else if (key === "ArrowUp") s--;
+    else if (key === "ArrowDown") s++;
+    else if (key === "Home") k = 0;
+    else if (key === "End") k = n - 1;
+    else if (key === "PageUp") k -= page;
+    else if (key === "PageDown") k += page;
+    else return c;
+    return Math.min(count - 1, Math.max(0, s)) * n + Math.min(n - 1, Math.max(0, k));
   },
   table(state, page, pageSize, format = text): TablePage {
     const size = Math.max(1, Math.floor(pageSize)),
@@ -565,8 +500,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     )
       return false;
     // Caller summaries cannot stand in for validation of the active columns.
-    const raw = trustedDeltas?.get(delta);
-    const trusted = raw?.svg === svg ? (trustedDeltas!.delete(delta), raw) : undefined;
+    const trusted = takeTrustedDelta(delta, svg);
     const gaps = trusted?.gaps ?? 0;
     let ymin = yMin;
     let ymax = yMax;
@@ -616,13 +550,6 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
 export type LineHost = ShellHost<LineOptions, LinePoint, LineStreamDelta>;
 type LineFeature = AnyFeature<LineHost>;
 
-let lineSubmits: WeakMap<LineHost, LineHost["submit"]> | undefined;
-
-/** Internal: opt-in features use the submit closure captured from the real mounted host. */
-export function lineSubmit(host: LineHost): LineHost["submit"] | undefined {
-  return lineSubmits?.get(host);
-}
-
 /** Mounts a line chart; the same two overloads as `mount`, so capabilities are promised only for fixed lists. */
 export function line<const Features extends readonly LineFeature[]>(
   element: HTMLElement,
@@ -645,23 +572,5 @@ export function line(
   extra?: Omit<MountOptions<LineOptions, readonly LineFeature[] | undefined>, "options">,
 ): ShellChart<LineOptions, LinePoint> {
   // Shallow-clone so each mount has a distinct options identity even when callers reuse one object across hosts.
-  const features = extra?.features;
-  const first = features?.[0];
-  return mount(element, lineDriver, {
-    ...extra,
-    options: { ...options },
-    features: first
-      ? [
-          {
-            id: first.id,
-            setup(host: LineHost) {
-              // Capture before any feature runs, without forcing construction of the hit-test index.
-              (lineSubmits ??= new WeakMap()).set(host, host.submit);
-              return first.setup(host);
-            },
-          },
-          ...features!.slice(1),
-        ]
-      : features,
-  });
+  return mount(element, lineDriver, { ...extra, options: { ...options } });
 }

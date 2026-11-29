@@ -123,7 +123,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
   return {
     id: "legend",
     setup(host) {
-      const items = opts.items
+      let items = opts.items
         ? opts.items.map((item, i) => ({ name: item.name, color: item.color ?? defaultSeriesColor(i) }))
         : inferLegendItems(host.options());
       const state: boolean[] = items.map(() => true);
@@ -132,6 +132,65 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
       let container: HTMLDivElement | null = null;
       let svg: SVGSVGElement | null = host.svg ?? null;
       let gone = false;
+
+      const clearButtons = (): void => {
+        for (let i = 0; i < buttons.length; i++) buttons[i]!.removeEventListener("click", clickHandlers[i]!);
+        buttons.length = 0;
+        clickHandlers.length = 0;
+        if (container) while (container.lastElementChild) container.lastElementChild.remove();
+      };
+
+      const populateButtons = (): void => {
+        if (!container) return;
+        const doc = container.ownerDocument;
+        clearButtons();
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i]!;
+          const btn = doc.createElement("button");
+          btn.type = "button";
+          btn.setAttribute("type", "button");
+          btn.className = "axylo-legend-item";
+          btn.setAttribute("aria-pressed", String(state[i]!));
+          if (btn.style) {
+            btn.style.display = "inline-flex";
+            btn.style.alignItems = "center";
+            btn.style.gap = "6px";
+            btn.style.minHeight = "24px";
+            if (!state[i]) btn.style.opacity = "0.45";
+          }
+          const swatch = doc.createElement("span");
+          swatch.className = "axylo-legend-swatch";
+          swatch.setAttribute("aria-hidden", "true");
+          if (swatch.style) {
+            swatch.style.display = "inline-block";
+            swatch.style.width = "10px";
+            swatch.style.height = "10px";
+            swatch.style.borderRadius = "2px";
+            swatch.style.backgroundColor = item.color;
+          }
+          const label = doc.createElement("span");
+          label.className = "axylo-legend-label";
+          label.textContent = item.name;
+          btn.append(swatch, label);
+          const onClick = (): void => toggle(i);
+          btn.addEventListener("click", onClick);
+          buttons.push(btn);
+          clickHandlers.push(onClick);
+          container.append(btn);
+        }
+      };
+
+      const refreshItems = (): void => {
+        if (opts.items) return;
+        const next = inferLegendItems(host.options());
+        if (next.length === items.length && next.every((n, i) => n.name === items[i]!.name && n.color === items[i]!.color)) return;
+        const prevVis = new Map<string, boolean>();
+        for (let i = 0; i < items.length; i++) prevVis.set(items[i]!.name, state[i]!);
+        items = next;
+        state.length = 0;
+        for (let i = 0; i < items.length; i++) state.push(prevVis.get(items[i]!.name) ?? true);
+        populateButtons();
+      };
 
       const syncSvg = (): void => {
         const target = svg ?? host.svg ?? svgOf(host.chart);
@@ -192,39 +251,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
           container.style.alignItems = "center";
           container.style.gap = "8px";
         }
-        for (let i = 0; i < items.length; i++) {
-          const item = items[i]!;
-          const btn = doc.createElement("button");
-          btn.type = "button";
-          btn.setAttribute("type", "button");
-          btn.className = "axylo-legend-item";
-          btn.setAttribute("aria-pressed", String(state[i]!));
-          if (btn.style) {
-            btn.style.display = "inline-flex";
-            btn.style.alignItems = "center";
-            btn.style.gap = "6px";
-            if (!state[i]) btn.style.opacity = "0.45";
-          }
-          const swatch = doc.createElement("span");
-          swatch.className = "axylo-legend-swatch";
-          swatch.setAttribute("aria-hidden", "true");
-          if (swatch.style) {
-            swatch.style.display = "inline-block";
-            swatch.style.width = "10px";
-            swatch.style.height = "10px";
-            swatch.style.borderRadius = "2px";
-            swatch.style.backgroundColor = item.color;
-          }
-          const label = doc.createElement("span");
-          label.className = "axylo-legend-label";
-          label.textContent = item.name;
-          btn.append(swatch, label);
-          const onClick = (): void => toggle(i);
-          btn.addEventListener("click", onClick);
-          buttons.push(btn);
-          clickHandlers.push(onClick);
-          container.append(btn);
-        }
+        populateButtons();
         if (opts.position === "top") {
           const stage = findChildByClass(figure, "axylo-stage");
           figure.insertBefore(container, stage);
@@ -235,12 +262,16 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
 
       if (host.figure) mountLegend(host.figure);
 
-      const offRender = host.chart.on?.("render", syncSvg);
+      const offRender = host.chart.on?.("render", () => {
+        refreshItems();
+        syncSvg();
+      });
       host.chart.ready.then(
         () => {
           if (gone) return;
           svg = host.svg ?? svgOf(host.chart);
           if (!container) mountLegend(resolveFigure(host, svg));
+          refreshItems();
           syncSvg();
         },
         () => {},
@@ -257,11 +288,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         cleanup() {
           gone = true;
           offRender?.();
-          for (let i = 0; i < buttons.length; i++) {
-            buttons[i]!.removeEventListener("click", clickHandlers[i]!);
-          }
-          buttons.length = 0;
-          clickHandlers.length = 0;
+          clearButtons();
           container?.remove();
           container = svg = null;
         },
@@ -471,19 +498,23 @@ export function annotations(
         while (g.lastElementChild) g.lastElementChild.remove();
         const doc = g.ownerDocument;
         const { plot } = geom;
+        const pRight = plot.left + plot.width;
+        const pBottom = plot.top + plot.height;
+        const clampX = (v: number): number => Math.min(pRight, Math.max(plot.left, v));
+        const clampY = (v: number): number => Math.min(pBottom, Math.max(plot.top, v));
         for (const item of items) {
           const col = item.color ?? REF_COLOR;
           if (item.kind === "line") {
             if (item.axis === "x") {
               const x = projectX(geom, item.value);
-              if (!Number.isFinite(x)) continue;
+              if (!Number.isFinite(x) || x < plot.left || x > pRight) continue;
               g.append(
                 svgEl(doc, "line", {
                   class: "axylo-annotation-line",
                   x1: String(x),
                   x2: String(x),
                   y1: String(plot.top),
-                  y2: String(plot.top + plot.height),
+                  y2: String(pBottom),
                   stroke: col,
                   "stroke-width": "1",
                   "stroke-dasharray": "4 3",
@@ -496,7 +527,7 @@ export function annotations(
                     "text",
                     {
                       class: "axylo-annotation-label",
-                      x: String(x + 4),
+                      x: String(Math.min(pRight - 2, x + 4)),
                       y: String(plot.top + 12),
                       fill: col,
                       "font-size": "11",
@@ -507,12 +538,12 @@ export function annotations(
               }
             } else {
               const y = projectY(geom, item.value);
-              if (!Number.isFinite(y)) continue;
+              if (!Number.isFinite(y) || y < plot.top || y > pBottom) continue;
               g.append(
                 svgEl(doc, "line", {
                   class: "axylo-annotation-line",
                   x1: String(plot.left),
-                  x2: String(plot.left + plot.width),
+                  x2: String(pRight),
                   y1: String(y),
                   y2: String(y),
                   stroke: col,
@@ -528,7 +559,7 @@ export function annotations(
                     {
                       class: "axylo-annotation-label",
                       x: String(plot.left + 4),
-                      y: String(y - 4),
+                      y: String(Math.max(plot.top + 11, y - 4)),
                       fill: col,
                       "font-size": "11",
                     },
@@ -542,12 +573,14 @@ export function annotations(
               const a = projectX(geom, item.from);
               const b = projectX(geom, item.to);
               if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
-              const x = Math.min(a, b);
-              const w = Math.abs(b - a);
+              const x0 = clampX(Math.min(a, b));
+              const x1 = clampX(Math.max(a, b));
+              const w = x1 - x0;
+              if (!(w > 0)) continue;
               g.append(
                 svgEl(doc, "rect", {
                   class: "axylo-annotation-band",
-                  x: String(x),
+                  x: String(x0),
                   y: String(plot.top),
                   width: String(w),
                   height: String(plot.height),
@@ -562,7 +595,7 @@ export function annotations(
                     "text",
                     {
                       class: "axylo-annotation-label",
-                      x: String(x + 4),
+                      x: String(Math.min(pRight - 2, x0 + 4)),
                       y: String(plot.top + 12),
                       fill: col,
                       "font-size": "11",
@@ -575,13 +608,15 @@ export function annotations(
               const a = projectY(geom, item.from);
               const b = projectY(geom, item.to);
               if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
-              const y = Math.min(a, b);
-              const h = Math.abs(b - a);
+              const y0 = clampY(Math.min(a, b));
+              const y1 = clampY(Math.max(a, b));
+              const h = y1 - y0;
+              if (!(h > 0)) continue;
               g.append(
                 svgEl(doc, "rect", {
                   class: "axylo-annotation-band",
                   x: String(plot.left),
-                  y: String(y),
+                  y: String(y0),
                   width: String(plot.width),
                   height: String(h),
                   fill: col,
@@ -596,7 +631,7 @@ export function annotations(
                     {
                       class: "axylo-annotation-label",
                       x: String(plot.left + 4),
-                      y: String(y + 12),
+                      y: String(Math.min(pBottom - 2, y0 + 12)),
                       fill: col,
                       "font-size": "11",
                     },
@@ -608,7 +643,7 @@ export function annotations(
           } else if (item.kind === "point") {
             const x = projectX(geom, item.x);
             const y = projectY(geom, item.y);
-            if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+            if (!Number.isFinite(x) || !Number.isFinite(y) || x < plot.left || x > pRight || y < plot.top || y > pBottom) continue;
             g.append(
               svgEl(doc, "circle", {
                 class: "axylo-annotation-point",
@@ -625,8 +660,8 @@ export function annotations(
                   "text",
                   {
                     class: "axylo-annotation-label",
-                    x: String(x + 6),
-                    y: String(y - 6),
+                    x: String(Math.min(pRight - 2, x + 6)),
+                    y: String(Math.max(plot.top + 11, y - 6)),
                     fill: col,
                     "font-size": "11",
                   },

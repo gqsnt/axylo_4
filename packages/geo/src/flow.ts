@@ -280,7 +280,7 @@ export const geoFlowDriver: GeoDriver<GeoFlowOptions, GeoFlowState, GeoFlowPoint
     const padding = s.options.padding ?? 8;
     const plot = (s.plot = geoPlotRect(svg, env, padding));
     if (!plot) {
-      s.fitted = null;
+      s.fitted = s.curves = s.peakX = s.peakY = null;
       return;
     }
 
@@ -303,8 +303,8 @@ export const geoFlowDriver: GeoDriver<GeoFlowOptions, GeoFlowState, GeoFlowPoint
       svgEl(layer, 'path', {
         class: 'axylo-geo-base',
         d: baseD,
-        fill: s.options.baseFill ?? 'var(--axylo-geo-base, #f1f5f9)',
-        stroke: s.options.baseStroke ?? 'var(--axylo-geo-stroke, #cbd5e1)',
+        fill: s.options.baseFill ?? 'var(--axylo-geo-base, var(--axylo-background, #f1f5f9))',
+        stroke: s.options.baseStroke ?? 'var(--axylo-geo-stroke, var(--axylo-grid, #cbd5e1))',
         'stroke-width': s.options.baseStrokeWidth ?? 0.5,
         'fill-rule': 'evenodd',
       });
@@ -317,7 +317,7 @@ export const geoFlowDriver: GeoDriver<GeoFlowOptions, GeoFlowState, GeoFlowPoint
     const p0: [number, number] = [0, 0];
     const p1: [number, number] = [0, 0];
     const curvature = s.options.curvature ?? 0.25;
-    const defaultStroke = s.options.stroke ?? 'var(--axylo-series-1, #1f77b4)';
+    const defaultStroke = s.options.stroke ?? 'var(--axylo-series-1, var(--axylo-default-series-1, #1f77b4))';
     const strokeOpacity = s.options.strokeOpacity ?? 0.72;
 
     const flowGroup = svgEl(layer, 'g', { class: 'axylo-geo-flows' });

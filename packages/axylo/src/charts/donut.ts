@@ -101,7 +101,7 @@ export function preparePolar<O extends PolarOptions>(
     report(
       sink,
       { code: "AX150", severity: "warning", field: "innerRadiusRatio" },
-      "The inner radius ratio must be at least zero and below one. The default ratio is used.",
+      __DEV__ ? "The inner radius ratio must be at least zero and below one. The default ratio is used." : "",
     );
     if (options.strict) return null;
     ratio = 0.58;
@@ -118,7 +118,7 @@ export function preparePolar<O extends PolarOptions>(
       report(
         sink,
         { code: "AX108", severity: "error", field: "label", index: i },
-        "Polar slice labels must be unique.",
+        __DEV__ ? "Polar slice labels must be unique." : "",
       );
       return null;
     }
@@ -133,7 +133,7 @@ export function preparePolar<O extends PolarOptions>(
       report(
         sink,
         { code: "AX120", severity: "error", field: "value", index: i },
-        "Polar slices cannot have negative values.",
+        __DEV__ ? "Polar slices cannot have negative values." : "",
       );
       return null;
     }
@@ -146,13 +146,13 @@ export function preparePolar<O extends PolarOptions>(
     report(
       sink,
       { code: "AX103", severity: "warning", field: "value", index: first, count: bad },
-      "Non-finite slices are listed as No data.",
+      __DEV__ ? "Non-finite slices are listed as No data." : "",
     );
   if (positive.length > 8)
     report(
       sink,
       { code: "AX121", severity: "warning", count: positive.length },
-      "Seven largest slices are retained. The remaining positive slices are grouped as Other.",
+      __DEV__ ? "Seven largest slices are retained. The remaining positive slices are grouped as Other." : "",
     );
   // F8 specifies an empty state and the registry has no polar diagnostic for an all-zero total.
   if (
