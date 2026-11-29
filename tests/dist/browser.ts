@@ -149,7 +149,7 @@ export async function chartState(page: Page, selector: string): Promise<ChartSta
     let other = 0;
     // vNext marks carry a chart mark class (axylo-point, axylo-slice, axylo-line, ...) or sit in the
     // clipped axylo-series group; axes, grid, focus rings, notes and empty states are not data ink.
-    const mark = /^axylo-(?:line|area|band|bar|bin|point|scatter|boxplot|violin|cartesian-marker|slice|arc|tile|cell|heatmap|candle-up|candle-down|wick|volume(?:-up|-down)?|stem|connector|needle|target)$/;
+    const mark = /^axylo-(?:line|area|band|bar|bin|point|scatter|boxplot|violin|cartesian-marker|slice|arc|tile|cell|heatmap|candle-up|candle-down|wick|volume(?:-up|-down)?|stem|connector|needle|target|ribbon|node)$/;
     const chrome = '.axylo-axis, .axylo-grid, .axylo-cartesian-focus, .axylo-note, .axylo-empty, .axylo-axis-title, clipPath, defs';
     for (const el of Array.from(root.querySelectorAll<SVGGraphicsElement>('svg path, svg rect, svg circle, svg line, svg polyline, svg polygon'))) {
       const geometry = el.tagName.toLowerCase() === 'path'

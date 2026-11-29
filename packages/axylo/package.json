@@ -24,6 +24,7 @@
     "dist/export.d.ts",
     "dist/polar.d.ts",
     "dist/funnel.d.ts",
+    "dist/flow.d.ts",
     "dist/shell/index.d.ts",
     "dist/shell/contracts.d.ts",
     "dist/shell/runtime.d.ts",
@@ -85,6 +86,11 @@
       "types": "./dist/funnel.d.ts",
       "development": "./dist/dev/funnel.js",
       "default": "./dist/prod/funnel.js"
+    },
+    "./flow": {
+      "types": "./dist/flow.d.ts",
+      "development": "./dist/dev/flow.js",
+      "default": "./dist/prod/flow.js"
     },
     "./charts/line": {
       "types": "./dist/charts/line.d.ts",
@@ -200,6 +206,16 @@
       "types": "./dist/charts/funnel.d.ts",
       "development": "./dist/dev/charts/funnel.js",
       "default": "./dist/prod/charts/funnel.js"
+    },
+    "./charts/sankey": {
+      "types": "./dist/charts/sankey.d.ts",
+      "development": "./dist/dev/charts/sankey.js",
+      "default": "./dist/prod/charts/sankey.js"
+    },
+    "./charts/chord": {
+      "types": "./dist/charts/chord.d.ts",
+      "development": "./dist/dev/charts/chord.js",
+      "default": "./dist/prod/charts/chord.js"
     },
     "./features/tooltip": {
       "types": "./dist/features/tooltip.d.ts",

@@ -3,7 +3,7 @@ export { cartesian, cartesianDriver } from './charts/cartesian.js';
 export type { CartesianOptions, CartesianPoint, CartesianLayer, CartesianHost } from './charts/cartesian.js';
 export { line, lineDriver } from './charts/line.js';
 export type { LineOptions, LinePoint, LineSeries, LineStreamDelta, LineHost } from './charts/line.js';
-export { area, areaDriver } from './charts/area.js';
+export { area, areaDriver, themeRiver } from './charts/area.js';
 export type { AreaOptions, AreaPoint, AreaHost } from './charts/area.js';
 export { bar, barDriver } from './charts/bar.js';
 export type { BarOptions, BarPoint, BarHost } from './charts/bar.js';

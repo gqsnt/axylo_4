@@ -160,3 +160,24 @@ export function area(
 ): ShellChart<AreaOptions, AreaPoint> {
   return mount(element, areaDriver, { ...extra, options });
 }
+
+/** ThemeRiver: a named preset of `area`, stacked around a wiggle baseline; feature capabilities are inferred as for `area`. */
+export function themeRiver<const Features extends readonly AreaFeature[]>(
+  element: HTMLElement,
+  options: AreaOptions,
+  extra: Omit<MountOptions<AreaOptions, Features & FeatureIdCheck<Features>>, "options"> & {
+    readonly features: Features & FeatureIdCheck<Features>;
+  },
+): ShellChart<AreaOptions, AreaPoint, CapabilitiesOf<Features>>;
+export function themeRiver<const Features extends readonly AreaFeature[] | undefined = undefined>(
+  element: HTMLElement,
+  options: AreaOptions,
+  extra?: Omit<MountOptions<AreaOptions, Features & FeatureIdCheck<NonNullable<Features>>>, "options">,
+): ShellChart<AreaOptions, AreaPoint>;
+export function themeRiver(
+  element: HTMLElement,
+  options: AreaOptions,
+  extra?: Omit<MountOptions<AreaOptions, readonly AreaFeature[] | undefined>, "options">,
+): ShellChart<AreaOptions, AreaPoint> {
+  return area(element, { ...options, stacked: true, baseline: "wiggle" }, extra);
+}

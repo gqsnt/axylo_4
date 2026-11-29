@@ -27,6 +27,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/charts/cartesian-core.d.ts` | emitted from `packages/axylo/src/charts/cartesian-core.ts` | MIT |
 | `axylo` | `dist/charts/cartesian-density.d.ts` | emitted from `packages/axylo/src/charts/cartesian-density.ts` | MIT |
 | `axylo` | `dist/charts/cartesian.d.ts` | emitted from `packages/axylo/src/charts/cartesian.ts` | MIT |
+| `axylo` | `dist/charts/chord.d.ts` | emitted from `packages/axylo/src/charts/chord.ts` | MIT |
 | `axylo` | `dist/charts/donut.d.ts` | emitted from `packages/axylo/src/charts/donut.ts` | MIT |
 | `axylo` | `dist/charts/dumbbell.d.ts` | emitted from `packages/axylo/src/charts/dumbbell.ts` | MIT |
 | `axylo` | `dist/charts/extension-core.d.ts` | emitted from `packages/axylo/src/charts/extension-core.ts` | MIT |
@@ -41,6 +42,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/charts/polar-bar.d.ts` | emitted from `packages/axylo/src/charts/polar-bar.ts` | MIT |
 | `axylo` | `dist/charts/polar-core.d.ts` | emitted from `packages/axylo/src/charts/polar-core.ts` | MIT |
 | `axylo` | `dist/charts/radar.d.ts` | emitted from `packages/axylo/src/charts/radar.ts` | MIT |
+| `axylo` | `dist/charts/sankey.d.ts` | emitted from `packages/axylo/src/charts/sankey.ts` | MIT |
 | `axylo` | `dist/charts/scatter.d.ts` | emitted from `packages/axylo/src/charts/scatter.ts` | MIT |
 | `axylo` | `dist/charts/slope.d.ts` | emitted from `packages/axylo/src/charts/slope.ts` | MIT |
 | `axylo` | `dist/charts/sunburst.d.ts` | emitted from `packages/axylo/src/charts/sunburst.ts` | MIT |
@@ -54,6 +56,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/dev/charts/calendar.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/candlestick.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/cartesian.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/chord.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/donut.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/dumbbell.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/funnel.js` | built from `packages/axylo/src` | MIT |
@@ -65,6 +68,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/dev/charts/pie.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/polar-bar.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/radar.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/sankey.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/scatter.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/slope.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/sunburst.js` | built from `packages/axylo/src` | MIT |
@@ -79,6 +83,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/dev/features/tooltip.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/zoom.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/finance.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/flow.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/funnel.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/hierarchy.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/index.js` | built from `packages/axylo/src` | MIT |
@@ -95,6 +100,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/features/tooltip.d.ts` | emitted from `packages/axylo/src/features/tooltip.ts` | MIT |
 | `axylo` | `dist/features/zoom.d.ts` | emitted from `packages/axylo/src/features/zoom.ts` | MIT |
 | `axylo` | `dist/finance.d.ts` | emitted from `packages/axylo/src/finance.ts` | MIT |
+| `axylo` | `dist/flow.d.ts` | emitted from `packages/axylo/src/flow.ts` | MIT |
 | `axylo` | `dist/funnel.d.ts` | emitted from `packages/axylo/src/funnel.ts` | MIT |
 | `axylo` | `dist/hierarchy.d.ts` | emitted from `packages/axylo/src/hierarchy.ts` | MIT |
 | `axylo` | `dist/index.d.ts` | emitted from `packages/axylo/src/index.ts` | MIT |
@@ -107,6 +113,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/prod/charts/calendar.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/candlestick.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/cartesian.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/chord.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/donut.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/dumbbell.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/funnel.js` | built from `packages/axylo/src` | MIT |
@@ -118,6 +125,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/prod/charts/pie.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/polar-bar.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/radar.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/sankey.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/scatter.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/slope.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/sunburst.js` | built from `packages/axylo/src` | MIT |
@@ -132,6 +140,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/prod/features/tooltip.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/zoom.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/finance.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/flow.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/funnel.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/hierarchy.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/index.js` | built from `packages/axylo/src` | MIT |

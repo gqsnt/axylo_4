@@ -23,6 +23,7 @@ const ALL_CHARTS = [
   'cartesian', 'candlestick', 'heatmap', 'bubble',
   'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar',
   'radar', 'polarBar', 'gauge', 'bullet', 'funnel',
+  'sankey', 'chord',
 ] as const;
 // E1-A charts: each one is driven by keyboard (exact post-arrow readout + live text), figure name/summary,
 // open-table axe-core, CSV, SVG export, and forced colours on its own.
@@ -42,6 +43,13 @@ const E1B = [
   { id: 'bullet', label: 'Bullet chart', key: 'ArrowRight', expectedReadout: 'Profit: 22, target 26 of 30', cell: '26', mark: '.axylo-bar', prop: 'fill' },
   { id: 'funnel', label: 'Funnel chart', key: 'ArrowRight', expectedReadout: 'Cart: 500 (50% of top, 50% from previous)', cell: '500', mark: '.axylo-slice', prop: 'fill' },
 ] as const;
+// E2-A flow charts, with exact readouts from the fixtures below. Sankey: A → B 3, A → C 1, B → C 2, so ArrowRight
+// from node A moves to the next column's node B (in 3, out 2). Chord: A → A 1, A → B 2, B → A 3, so the second
+// group B sends 3 and receives 2.
+const E2A = [
+  { id: 'sankey', label: 'Sankey chart', key: 'ArrowRight', expectedReadout: 'B: 3 (in 3, out 2)', cell: '3', mark: '.axylo-node', prop: 'fill' },
+  { id: 'chord', label: 'Chord chart', key: 'ArrowRight', expectedReadout: 'B: outgoing 3, incoming 2', cell: '3', mark: '.axylo-arc', prop: 'fill' },
+] as const;
 
 beforeAll(async () => {
   server = await startServer();
@@ -57,6 +65,7 @@ beforeAll(async () => {
         treemap, sunburst, cartesian, candlestick, heatmap, bubble,
         waterfall, lollipop, dumbbell, slope, calendar,
         radar, polarBar, gauge, bullet, funnel,
+        sankey, chord,
         tooltip,
       } from 'axylo';
       import { createSyncGroup } from 'axylo/sync';
@@ -94,6 +103,8 @@ beforeAll(async () => {
         gauge: gauge(el('gauge'), { label: 'Gauge chart', value: 72, target: 80, zones: [{ from: 0, to: 60, label: 'Normal' }, { from: 60, to: 100, label: 'High' }] }, opts),
         bullet: bullet(el('bullet'), { label: 'Bullet chart', items: [{ label: 'Revenue', value: 270, target: 250, ranges: [150, 225, 300] }, { label: 'Profit', value: 22, target: 26, ranges: [20, 25, 30] }] }, opts),
         funnel: funnel(el('funnel'), { label: 'Funnel chart', stages: [{ name: 'Visit', value: 1000 }, { name: 'Cart', value: 500 }, { name: 'Buy', value: 250 }] }, opts),
+        sankey: sankey(el('sankey'), { label: 'Sankey chart', links: [{ source: 'A', target: 'B', value: 3 }, { source: 'A', target: 'C', value: 1 }, { source: 'B', target: 'C', value: 2 }] }, opts),
+        chord: chord(el('chord'), { label: 'Chord chart', labels: ['A', 'B', 'C'], matrix: [[1, 2, 0], [3, 0, 0], [0, 0, 0]] }, opts),
       };
       const sync = createSyncGroup();
       sync.add(charts.line);
@@ -188,7 +199,7 @@ describe(`vNext all ${ALL_CHARTS.length} charts in system Chrome under strict CS
     expect(normal).not.toBe('');
     expect(forced).not.toBe(normal);
 
-    for (const c of [...E1A.map(x => ({ ...x, prop: 'fill' as const, exact: false })), ...E1B.map(x => ({ ...x, exact: true }))]) {
+    for (const c of [...E1A.map(x => ({ ...x, prop: 'fill' as const, exact: false })), ...E1B.map(x => ({ ...x, exact: true })), ...E2A.map(x => ({ ...x, exact: true }))]) {
       const { id, label, key, expectedReadout, cell, mark, prop, exact } = c;
       await w.page.locator(`#${id} [tabindex="0"]`).first().focus();
       await w.page.keyboard.press('Home');
