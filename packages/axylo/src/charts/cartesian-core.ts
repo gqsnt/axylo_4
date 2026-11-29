@@ -191,7 +191,7 @@ interface LineCache {
   indices?: ReturnType<typeof indexLine>[] | null;
 }
 
-function coordinate(v: number): string {
+export function coordinate(v: number): string {
   const t = Math.round(v * 10),
     digit = t % 10;
   // Exact for signed 32-bit tenths, including sub-unit negatives and negative zero.
@@ -246,7 +246,11 @@ export function encodeLinePath(
     mxV = -Infinity;
   const put = (rank: number): void => {
     const i = order?.[rank] ?? rank;
-    d += pen + coordinate(plotLeft + (x[i]! - x0) * kx) + "," + coordinate(plotBottom - (y[i]! - y0) * ky);
+    d +=
+      pen +
+      coordinate(plotLeft + (x[i]! - x0) * kx) +
+      "," +
+      coordinate(plotBottom - (y[i]! - y0) * ky);
     pen = "L";
   };
   const flush = (): void => {
@@ -373,6 +377,7 @@ export interface FrameSpec {
   readonly paths: readonly string[];
   readonly colors: readonly string[];
   readonly yDescending?: boolean;
+  readonly line?: true;
 }
 
 let clipCounter = 0;
@@ -399,6 +404,7 @@ function writeAxis(
   plot: Plot,
   horizontal: boolean,
   yDescending?: boolean,
+  format?: FrameAxis["format"],
 ): string {
   const { left, top, width, height } = plot;
   const bottom = top + height;
@@ -418,7 +424,7 @@ function writeAxis(
     set(el, "x", String(horizontal ? position : title ? 12 : left - 6));
     set(el, "y", String(horizontal ? bottom + (title ? 27 : 16) : title ? position : position + 4));
     set(el, "text-anchor", horizontal || title ? "middle" : "end");
-    const label = title ? axis.label! : axis.format(value!);
+    const label = title ? axis.label! : format ? format(value!) : axis.format(value!);
     if (el.textContent !== label) el.textContent = label;
   }
   const start = horizontal ? left : yDescending ? top : bottom;
@@ -432,12 +438,53 @@ function writeAxis(
   return grid;
 }
 
+interface TickLabels {
+  readonly format: FrameAxis["format"];
+  previous: Map<number | "-0", string>;
+  scratch: Map<number | "-0", string>;
+}
+let xLabels: WeakMap<Element, TickLabels> | undefined;
+
 /** Writes x tick labels (and optional title) into the x axis group, reusing text nodes. */
 export function renderXTicks(
   group: Element,
   spec: Pick<FrameSpec, "plot" | "x" | "xDomain">,
 ): void {
-  writeAxis(group, spec.x, spec.xDomain, spec.plot, true);
+  const format = spec.x.format;
+  const groups = (xLabels ??= new WeakMap());
+  let cache = groups.get(group);
+  if (cache?.format !== format) {
+    cache = { format, previous: new Map(), scratch: new Map() };
+    groups.set(group, cache);
+  }
+  const { previous, scratch } = cache;
+  scratch.clear();
+  writeAxis(group, spec.x, spec.xDomain, spec.plot, true, undefined, (value) => {
+    const key = Object.is(value, -0) ? "-0" : value;
+    const label = scratch.get(key) ?? previous.get(key) ?? spec.x.format(value);
+    scratch.set(key, label);
+    return label;
+  });
+  cache.previous = scratch;
+  cache.scratch = previous;
+}
+
+export function renderSeriesPaths(
+  group: Element,
+  paths: readonly string[],
+  colors: readonly string[],
+  line?: true,
+): void {
+  // child inserts canonical paths ahead of any chunk groups; trim then removes those groups.
+  for (let i = 0; i < paths.length; i++) {
+    const p = child(group, "path", i, line ? "axylo-line" : undefined);
+    if (line) set(p, "data-series", String(i));
+    set(p, "d", paths[i]!);
+    set(p, "fill", "none");
+    set(p, "stroke", colors[i]!);
+    set(p, "stroke-width", line ? "2" : "1.5");
+  }
+  trim(group, paths.length);
 }
 
 /**
@@ -466,14 +513,7 @@ export function renderCartesianFrame(svg: SVGSVGElement, spec: FrameSpec): void 
   set(gp, "stroke-opacity", "0.15");
   set(gp, "fill", "none");
   renderXTicks(xg, spec);
-  for (let i = 0; i < spec.paths.length; i++) {
-    const p = child(sg, "path", i);
-    set(p, "d", spec.paths[i]!);
-    set(p, "fill", "none");
-    set(p, "stroke", spec.colors[i]!);
-    set(p, "stroke-width", "1.5");
-  }
-  trim(sg, spec.paths.length);
+  renderSeriesPaths(sg, spec.paths, spec.colors, spec.line);
   trim(svg, 5);
 }
 

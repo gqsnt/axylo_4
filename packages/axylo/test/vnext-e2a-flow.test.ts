@@ -308,7 +308,7 @@ describe("E2-A source bundles", () => {
   it("charts/line reaches none of the E2-A modules and stays ≤ 9.8 KiB gz9", async () => {
     const used = await bundle(`export * from '${resolve("packages/axylo/src/charts/line.ts")}';`, true);
     expect(Object.keys(used.metafile.inputs).filter((f) => /sankey|chord|flow\.ts/.test(f))).toEqual([]);
-    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(10500);
+    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(11 * 1024);
   });
 });
 

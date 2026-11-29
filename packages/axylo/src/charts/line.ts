@@ -23,6 +23,7 @@ import {
   linearTicks,
   niceDomain,
   renderCartesianFrame,
+  renderSeriesPaths,
   renderXTicks,
   scanExtent,
   xOrder,
@@ -82,9 +83,10 @@ export interface LineState {
   readonly colors: readonly string[];
   xDomain: readonly [number, number];
   readonly yDomain: readonly [number, number];
-  readonly dataYMin: number;
-  readonly dataYMax: number;
-  readonly gaps: number;
+  dataYMin: number;
+  dataYMax: number;
+  gaps: number;
+  delta?: LineStreamDelta | null;
   plot: Plot | null;
   spec: LineFrame | null;
   indices?: ReturnType<typeof indexLine>[] | null;
@@ -103,6 +105,55 @@ function invalidDomain(sink: DiagnosticSink, field: string): void {
           message: `${field} must be two finite numbers in increasing order.`,
         }
       : { code: "AX199", severity: "error", field },
+  );
+}
+
+export interface TrustedStreamDelta {
+  readonly svg: Element;
+  readonly gaps: number;
+  paint(state: LineState, series: Element, domain: LineState["xDomain"]): boolean;
+}
+
+let trustedDeltas: WeakMap<LineStreamDelta, TrustedStreamDelta> | undefined;
+
+/** Internal: only the stream feature brands one-use trusted deltas for patchFast. */
+export function brandStreamDelta(delta: LineStreamDelta, info: TrustedStreamDelta | null): void {
+  if (info) (trustedDeltas ??= new WeakMap()).set(delta, info);
+  else trustedDeltas?.delete(delta);
+}
+
+function takeStreamDelta(delta: LineStreamDelta, svg: Element): TrustedStreamDelta | undefined {
+  const info = trustedDeltas?.get(delta);
+  if (!info || info.svg !== svg) return;
+  trustedDeltas!.delete(delta);
+  return info;
+}
+
+// A callback reached from shell FIFO replay cannot submit into the frame still being written.
+let callbackSinks: DiagnosticSink[] | undefined;
+
+export function inLineCallback(sink: DiagnosticSink): boolean {
+  return callbackSinks?.includes(sink) ?? false;
+}
+
+function lineCallback<T>(sink: DiagnosticSink, call: () => T): T {
+  const stack = (callbackSinks ??= []);
+  stack.push(sink);
+  try {
+    return call();
+  } finally {
+    stack.pop();
+  }
+}
+
+function reportGaps(sink: DiagnosticSink, count: number): void {
+  const diagnostic = { code: "AX103", severity: "warning", field: "series", count } as const;
+  lineCallback(sink, () =>
+    sink.report(
+      __DEV__
+        ? { ...diagnostic, message: `${count} values are NaN or infinite and are drawn as gaps.` }
+        : diagnostic,
+    ),
   );
 }
 
@@ -173,17 +224,7 @@ function prepare(
     order = ord;
   }
   if (gaps) {
-    sink.report(
-      __DEV__
-        ? {
-            code: "AX103",
-            severity: "warning",
-            field: "series",
-            count: gaps,
-            message: `${gaps} values are NaN or infinite and are drawn as gaps.`,
-          }
-        : { code: "AX103", severity: "warning", field: "series", count: gaps },
-    );
+    reportGaps(sink, gaps);
     if (options.strict) return { ok: false };
   }
   const first = n ? x[order ? order[0]! : 0]! : 0,
@@ -228,7 +269,8 @@ function prepare(
 function xTicks(state: LineState, plot: Plot, [lo, hi] = state.xDomain): readonly number[] {
   const count = Math.max(2, Math.floor(plot.width / 80));
   const custom = state.options.xAxis?.ticks;
-  if (custom) {
+  if (!custom) return linearTicks(lo, hi, count);
+  return lineCallback(state.sink, () => {
     try {
       return custom(lo, hi, count);
     } catch {
@@ -241,9 +283,9 @@ function xTicks(state: LineState, plot: Plot, [lo, hi] = state.xDomain): readonl
             }
           : diagnostic,
       );
+      return linearTicks(lo, hi, count);
     }
-  }
-  return linearTicks(lo, hi, count);
+  });
 }
 
 function axis(state: LineState, plot: Plot, locale: string, horizontal: boolean): FrameAxis {
@@ -255,28 +297,29 @@ function axis(state: LineState, plot: Plot, locale: string, horizontal: boolean)
   let reported = false;
   return {
     ticks,
-    format(v) {
-      if (custom) {
-        try {
-          return String(custom(v));
-        } catch {
-          if (!reported) {
-            reported = true;
-            const field = horizontal ? "xAxis.format" : "yAxis.format";
-            const diagnostic = { code: "AX160", severity: "warning", field } as const;
-            state.sink.report(
-              __DEV__
-                ? {
-                    ...diagnostic,
-                    message: `${field} threw an error; falling back to default formatting.`,
-                  }
-                : diagnostic,
-            );
-          }
-        }
-      }
-      return formatNumber(v, locale);
-    },
+    format: custom
+      ? (v) =>
+          lineCallback(state.sink, () => {
+            try {
+              return String(custom(v));
+            } catch {
+              if (!reported) {
+                reported = true;
+                const field = horizontal ? "xAxis.format" : "yAxis.format";
+                const diagnostic = { code: "AX160", severity: "warning", field } as const;
+                state.sink.report(
+                  __DEV__
+                    ? {
+                        ...diagnostic,
+                        message: `${field} threw an error; falling back to default formatting.`,
+                      }
+                    : diagnostic,
+                );
+              }
+              return formatNumber(v, locale);
+            }
+          })
+      : (v) => formatNumber(v, locale),
     label: opts?.label,
   };
 }
@@ -300,7 +343,7 @@ function linePaths(state: LineState, plot: Plot): string[] {
 }
 
 function repaintPaths(state: LineState, plot: Plot, series: Element): void {
-  linePaths(state, plot).forEach((path, i) => series.children[i]!.setAttribute("d", path));
+  renderSeriesPaths(series, linePaths(state, plot), state.colors, true);
 }
 
 function repaintX(state: LineState, xg: Element, spec: LineFrame): void {
@@ -330,14 +373,6 @@ function readPoint(state: LineState, index: number): KeyboardReading<LinePoint> 
 // The state a stage last drew, keyed by its <svg>. The shell's options() only advances on a full prepare, so a
 // feature that rebuilds options (zoom) reads the columns a fast patch committed from here instead.
 const accepted = new WeakMap<Element, LineState>();
-// Fast-patched deltas acknowledged by patchFast, so stream can distinguish synchronous fast commit from queued.
-const acceptedDeltas = new WeakSet<LineStreamDelta>();
-
-/** Internal: true if patchFast synchronously adopted this delta. */
-export function deltaAccepted(delta: LineStreamDelta): boolean {
-  return acceptedDeltas.has(delta);
-}
-
 /** Internal: the data the given stage currently shows, as views of the committed columns. */
 export function acceptedData(svg: Element | null): LineOptions["data"] | null {
   const st = svg && accepted.get(svg);
@@ -416,7 +451,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     };
     const paths = linePaths(state, plot);
     state.spec = spec;
-    renderCartesianFrame(svg, { ...spec, paths });
+    renderCartesianFrame(svg, { ...spec, paths, line: true });
   },
   summary(state) {
     const { n, xDomain, yDomain } = state;
@@ -483,62 +518,85 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     });
   },
   patchFast(state, delta, svg) {
-    const { plot, spec } = state;
+    const {
+      plot,
+      spec,
+      yDomain: [ylo, yhi],
+    } = state;
+    const { x: dx, series: ys, count: n, xMin, xMax, yMin, yMax } = delta;
+    const fixedY = !!state.options.yDomain;
+    const inY = yMin >= ylo && yMax <= yhi;
     if (
       !plot ||
       !spec ||
-      delta.series.length !== state.ys.length ||
-      !Number.isInteger(delta.count) ||
-      delta.count <= 0
+      ys.length !== state.ys.length ||
+      !Number.isInteger(n) ||
+      n <= 0 ||
+      (!fixedY && !inY) ||
+      !(xMax >= xMin) ||
+      dx.length < n ||
+      dx[0] !== xMin ||
+      dx[n - 1] !== xMax
     )
       return false;
-    const hasExplicitY = !!state.options.yDomain;
-    const fixedY =
-      hasExplicitY || (delta.yMin >= state.yDomain[0] && delta.yMax <= state.yDomain[1]);
-    if (!fixedY || !(delta.xMax >= delta.xMin)) return false;
-    // The delta's summary fields are caller claims: re-check the active prefix before touching state or DOM,
-    // so anything a full prepare would diagnose (gaps, unsorted X, out-of-range Y) takes that validated path.
-    const dx = delta.x,
-      n = delta.count;
-    if (dx.length < n || dx[0] !== delta.xMin || dx[n - 1] !== delta.xMax) return false;
-    if (xOrder(dx, undefined, n) !== null) return false;
-    const [ylo, yhi] = state.yDomain;
-    for (const y of delta.series) {
-      if (y.length < n) return false;
-      for (let i = 0; i < n; i++) {
-        const v = y[i]!;
-        if (!Number.isFinite(v) || (!hasExplicitY && (v < ylo || v > yhi))) return false;
+    // Caller summaries cannot stand in for validation of the active columns.
+    const trusted = takeStreamDelta(delta, svg);
+    const gaps = trusted?.gaps ?? 0;
+    let ymin = yMin;
+    let ymax = yMax;
+    if (!trusted) {
+      if (xOrder(dx, undefined, n) !== null) return false;
+      ymin = Infinity;
+      ymax = -Infinity;
+      for (const y of ys) {
+        if (y.length < n) return false;
+        for (let i = 0; i < n; i++) {
+          const v = y[i]!;
+          if (!Number.isFinite(v) || (!fixedY && (v < ylo || v > yhi))) return false;
+          ymin = Math.min(ymin, v);
+          ymax = Math.max(ymax, v);
+        }
       }
     }
+    if (gaps && state.options.strict) return false;
     const series = svg.children[4],
       xg = svg.children[2];
     if (!series || !xg || series.children.length !== state.ys.length) return false;
     const xDomain =
       state.options.xDomain ??
-      (delta.xMax > delta.xMin
-        ? ([delta.xMin, delta.xMax] as const)
-        : ([delta.xMin - 1, delta.xMin + 1] as const));
+      (xMax > xMin ? ([xMin, xMax] as const) : ([xMin - 1, xMin + 1] as const));
     const nextSpec =
       xDomain[0] === spec.xDomain[0] && xDomain[1] === spec.xDomain[1]
         ? spec
         : { ...spec, xDomain, x: { ...spec.x, ticks: xTicks(state, plot, xDomain) } };
+    const chunked = inY && trusted?.paint(state, series, xDomain);
     state.x = dx;
     state.indices = null;
-    state.ys = delta.series as Float64Array[];
+    state.ys = ys as Float64Array[];
     state.order = null;
     state.n = n;
     state.xDomain = xDomain;
-    repaintPaths(state, plot, series);
-    if (nextSpec !== spec) repaintX(state, xg, nextSpec);
-    // Marks the delta as consumed so a stream knows its bank is now borrowed by the chart.
-    acceptedDeltas.add(delta);
+    state.dataYMin = ymin;
+    state.dataYMax = ymax;
+    state.gaps = gaps;
+    state.delta = trusted ? delta : null;
+    if (!chunked) repaintPaths(state, plot, series);
     accepted.set(svg, state);
+    if (nextSpec !== spec) repaintX(state, xg, nextSpec);
+    if (gaps) reportGaps(state.sink, gaps);
     return true;
   },
 };
 
 export type LineHost = ShellHost<LineOptions, LinePoint, LineStreamDelta>;
 type LineFeature = AnyFeature<LineHost>;
+
+let lineSubmits: WeakMap<LineHost, LineHost["submit"]> | undefined;
+
+/** Internal: opt-in features use the submit closure captured from the real mounted host. */
+export function lineSubmit(host: LineHost): LineHost["submit"] | undefined {
+  return lineSubmits?.get(host);
+}
 
 /** Mounts a line chart; the same two overloads as `mount`, so capabilities are promised only for fixed lists. */
 export function line<const Features extends readonly LineFeature[]>(
@@ -562,5 +620,23 @@ export function line(
   extra?: Omit<MountOptions<LineOptions, readonly LineFeature[] | undefined>, "options">,
 ): ShellChart<LineOptions, LinePoint> {
   // Shallow-clone so each mount has a distinct options identity even when callers reuse one object across hosts.
-  return mount(element, lineDriver, { ...extra, options: { ...options } });
+  const features = extra?.features;
+  const first = features?.[0];
+  return mount(element, lineDriver, {
+    ...extra,
+    options: { ...options },
+    features: first
+      ? [
+          {
+            id: first.id,
+            setup(host: LineHost) {
+              // Capture before any feature runs, without forcing construction of the hit-test index.
+              (lineSubmits ??= new WeakMap()).set(host, host.submit);
+              return first.setup(host);
+            },
+          },
+          ...features!.slice(1),
+        ]
+      : features,
+  });
 }

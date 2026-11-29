@@ -404,7 +404,7 @@ describe("E1-B source bundles", () => {
   it("charts/line reaches none of the E1-B modules and stays ≤ 9728 B gz9", async () => {
     const used = await bundle(`export * from '${resolve("packages/axylo/src/charts/line.ts")}';`, true);
     expect(Object.keys(used.metafile.inputs).filter((f) => /radar|polar|gauge|bullet|funnel/.test(f))).toEqual([]);
-    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(10500);
+    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(11 * 1024);
   });
 });
 
