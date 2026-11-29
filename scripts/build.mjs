@@ -49,7 +49,8 @@ export const PRODUCTION = { __DEV__: 'false', __BENCH__: 'false' };
 export const DEVELOPMENT = { __DEV__: 'true', __BENCH__: 'false' };
 
 /** The vNext entries, built as one shared ESM chunk graph per flavour (M1/M2 add charts/* and features/*). */
-export const VNEXT_ENTRIES = { shell: 'packages/axylo/src/shell/index.ts', 'features/styles': 'packages/axylo/src/features/styles.ts' };
+export const VNEXT_ENTRIES = { shell: 'packages/axylo/src/shell/index.ts', 'features/styles': 'packages/axylo/src/features/styles.ts',
+  ...Object.fromEntries(['charts/line', 'features/tooltip', 'features/zoom', 'features/stream', 'features/time', 'features/rows'].map(n => [n, `packages/axylo/src/${n}.ts`])) };
 
 async function main() {
   const dist = path.join(pkg, 'dist');

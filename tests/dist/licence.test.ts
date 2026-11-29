@@ -50,7 +50,13 @@ describe.each(NAMES)('%s', name => {
       const imports = Object.values(r.metafile.inputs).flatMap(i => i.imports.filter(x => x.external).map(x => x.path));
       const roots = [...new Set(imports.map(s => s.startsWith('@') ? s.split('/').slice(0, 2).join('/') : s.split('/')[0]!))].sort();
       expect(roots.filter(s => !ALLOWED_IMPORTS[name].includes(s)), `${file} imports`).toEqual([]);
-      expect(Object.keys(r.metafile.inputs), `${file} pulls in other files`).toHaveLength(1);
+      const inputs = Object.keys(r.metafile.inputs).map(p => path.resolve(repo, p));
+      if (file.startsWith('dist/prod/') || file.startsWith('dist/dev/')) {
+        const flavourRoot = installed(name, file.startsWith('dist/prod/') ? 'dist/prod' : 'dist/dev') + path.sep;
+        expect(inputs.filter(p => !p.startsWith(flavourRoot)), `${file} pulls files outside its flavour`).toEqual([]);
+      } else {
+        expect(inputs, `${file} pulls in other files`).toHaveLength(1);
+      }
     }
   });
 
@@ -93,8 +99,9 @@ describe('THIRD-PARTY-NOTICES.md', () => {
   });
 
   it('lists exactly the files of the packed tarball in its release inventory', () => {
+    const normChunk = (f: string) => f.replace(/(\/dist\/(?:prod|dev)\/chunks\/)chunk-[A-Z0-9]+\.js$/, '$1chunk-*.js');
     const listed = inventory().map(r => `${r.pkg}/${r.file}`).sort();
-    const packed = NAMES.flatMap(n => manifest().packages[n].files.map(f => `${n}/${f}`)).sort();
+    const packed = [...new Set(NAMES.flatMap(n => manifest().packages[n].files.map(f => normChunk(`${n}/${f}`))))].sort();
     expect(listed).toEqual(packed);
   });
 

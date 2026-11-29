@@ -47,6 +47,7 @@
     "dist/shell/index.d.ts",
     "dist/shell/contracts.d.ts",
     "dist/features",
+    "dist/charts",
     "dist/style.css"
   ],
   "exports": {
@@ -109,6 +110,36 @@
       "types": "./dist/features/styles.d.ts",
       "development": "./dist/dev/features/styles.js",
       "default": "./dist/prod/features/styles.js"
+    },
+    "./charts/line": {
+      "types": "./dist/charts/line.d.ts",
+      "development": "./dist/dev/charts/line.js",
+      "default": "./dist/prod/charts/line.js"
+    },
+    "./features/tooltip": {
+      "types": "./dist/features/tooltip.d.ts",
+      "development": "./dist/dev/features/tooltip.js",
+      "default": "./dist/prod/features/tooltip.js"
+    },
+    "./features/zoom": {
+      "types": "./dist/features/zoom.d.ts",
+      "development": "./dist/dev/features/zoom.js",
+      "default": "./dist/prod/features/zoom.js"
+    },
+    "./features/stream": {
+      "types": "./dist/features/stream.d.ts",
+      "development": "./dist/dev/features/stream.js",
+      "default": "./dist/prod/features/stream.js"
+    },
+    "./features/time": {
+      "types": "./dist/features/time.d.ts",
+      "development": "./dist/dev/features/time.js",
+      "default": "./dist/prod/features/time.js"
+    },
+    "./features/rows": {
+      "types": "./dist/features/rows.d.ts",
+      "development": "./dist/dev/features/rows.js",
+      "default": "./dist/prod/features/rows.js"
     },
     "./axylo.css": "./dist/axylo.css",
     "./style.css": "./dist/style.css"

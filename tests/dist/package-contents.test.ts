@@ -3,28 +3,80 @@
  * from the packed package.json (`exports`, `types`, `files`), from the declarations those entries import,
  * and from the documented script-tag files; anything else in the tarball is reported.
  */
-import { describe, expect, it } from 'vitest';
-import fs from 'node:fs';
-import path from 'node:path';
-import { build } from 'esbuild';
-import { gzipSync } from 'node:zlib';
-import { exportTargets, fixture, fixtureGuard, installed, manifest, packedJson, repo } from './paths';
+import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { build } from "esbuild";
+import { gzipSync } from "node:zlib";
+import {
+  exportTargets,
+  fixture,
+  fixtureGuard,
+  installed,
+  manifest,
+  packedJson,
+  repo,
+} from "./paths";
 
-type Name = 'axylo';
-const NAMES: Name[] = ['axylo'];
+type Name = "axylo";
+const NAMES: Name[] = ["axylo"];
 
 /** npm adds these whatever `files` says. */
-const ALWAYS = ['package.json', 'README.md', 'LICENSE'];
+const ALWAYS = ["package.json", "README.md", "LICENSE"];
 /**
  * The script-tag flavours (plan 1.6: a development and a production file; examples/first-chart/script.html
  * loads the production one). They are not in `exports`, because a bundler never imports them.
  */
-const SCRIPT_TAG: Record<Name, string[]> = { axylo: ['dist/axylo.iife.js', 'dist/axylo.iife.min.js'] };
+const SCRIPT_TAG: Record<Name, string[]> = {
+  axylo: ["dist/axylo.iife.js", "dist/axylo.iife.min.js"],
+};
 
-const strip = (p: string): string => p.replace(/^\.\//, '');
+const strip = (p: string): string => p.replace(/^\.\//, "");
 
 /** Declaration files reachable from `entry` through relative imports, and the bare specifiers they import. */
-function declarationClosure(name: Name, entry: string): { files: Set<string>; bare: Set<string>; missing: string[] } {
+const M1B1 = [
+  "charts/line",
+  "features/tooltip",
+  "features/zoom",
+  "features/stream",
+  "features/time",
+  "features/rows",
+];
+const VNEXT = ["shell", "features/styles", ...M1B1];
+
+/** Relative .js modules reachable under `tree` (`dist/prod` or `dist/dev`) from the listed vNext entries. */
+function jsClosure(
+  name: Name,
+  tree: "dist/prod" | "dist/dev",
+  entries: readonly string[],
+): { files: Set<string>; missing: string[] } {
+  const files = new Set<string>();
+  const missing: string[] = [];
+  const queue = entries.map((e) => `${tree}/${e}.js`);
+  while (queue.length) {
+    const file = queue.pop()!;
+    if (files.has(file)) continue;
+    const abs = installed(name, file);
+    if (!fs.existsSync(abs)) {
+      missing.push(file);
+      continue;
+    }
+    files.add(file);
+    const text = fs.readFileSync(abs, "utf8");
+    for (const m of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"]([^'"]+)['"]/g)) {
+      const spec = m[1]!;
+      if (!spec.startsWith(".")) continue;
+      const resolved = path.posix.join(path.posix.dirname(file), spec);
+      if (resolved.startsWith(`${tree}/`) && resolved.endsWith(".js")) queue.push(resolved);
+    }
+  }
+  return { files, missing };
+}
+
+function declarationClosure(
+  name: Name,
+  entry: string,
+): { files: Set<string>; bare: Set<string>; missing: string[] } {
   const files = new Set<string>();
   const bare = new Set<string>();
   const missing: string[] = [];
@@ -33,31 +85,39 @@ function declarationClosure(name: Name, entry: string): { files: Set<string>; ba
     const file = queue.pop()!;
     if (files.has(file)) continue;
     const abs = installed(name, file);
-    if (!fs.existsSync(abs)) { missing.push(file); continue; }
+    if (!fs.existsSync(abs)) {
+      missing.push(file);
+      continue;
+    }
     files.add(file);
-    const text = fs.readFileSync(abs, 'utf8');
+    const text = fs.readFileSync(abs, "utf8");
     for (const m of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"]([^'"]+)['"]/g)) {
       const spec = m[1]!;
-      if (!spec.startsWith('.')) { bare.add(spec); continue; }
-      const base = path.posix.join(path.posix.dirname(file), spec).replace(/\.(js|d\.ts|ts)$/, '');
+      if (!spec.startsWith(".")) {
+        bare.add(spec);
+        continue;
+      }
+      const base = path.posix.join(path.posix.dirname(file), spec).replace(/\.(js|d\.ts|ts)$/, "");
       const candidates = [`${base}.d.ts`, `${base}/index.d.ts`];
-      queue.push(candidates.find(c => fs.existsSync(installed(name, c))) ?? candidates[0]!);
+      queue.push(candidates.find((c) => fs.existsSync(installed(name, c))) ?? candidates[0]!);
     }
   }
   return { files, bare, missing };
 }
 
-describe.each(NAMES)('%s tarball', name => {
+describe.each(NAMES)("%s tarball", (name) => {
   const pkg = packedJson(name);
   const files = manifest().packages[name].files;
 
-  it('is the workspace package.json, unchanged by packing', () => {
-    const workspace = JSON.parse(fs.readFileSync(path.join(repo, manifest().packages[name].directory, 'package.json'), 'utf8'));
+  it("is the workspace package.json, unchanged by packing", () => {
+    const workspace = JSON.parse(
+      fs.readFileSync(path.join(repo, manifest().packages[name].directory, "package.json"), "utf8"),
+    );
     expect(pkg).toEqual(workspace);
-    expect(pkg.version).toBe('0.0.0');
+    expect(pkg.version).toBe("0.0.0");
   });
 
-  it('contains every file its exports map names, under every condition', () => {
+  it("contains every file its exports map names, under every condition", () => {
     const targets = exportTargets(pkg.exports);
     expect(targets.length).toBeGreaterThan(0);
     for (const { subpath, condition, target } of targets) {
@@ -65,8 +125,8 @@ describe.each(NAMES)('%s tarball', name => {
     }
   });
 
-  it('contains its top-level types, main and module entries, where declared', () => {
-    for (const field of ['types', 'main', 'module'] as const) {
+  it("contains its top-level types, main and module entries, where declared", () => {
+    for (const field of ["types", "main", "module"] as const) {
       const value = (pkg as unknown as Record<string, string | undefined>)[field];
       if (value !== undefined) expect(files, `${field}: ${value}`).toContain(strip(value));
     }
@@ -75,69 +135,126 @@ describe.each(NAMES)('%s tarball', name => {
   it('matches at least one shipped file with each "files" entry', () => {
     expect(pkg.files?.length ?? 0).toBeGreaterThan(0);
     for (const entry of pkg.files ?? []) {
-      const e = strip(entry).replace(/\/$/, '');
-      expect(files.some(f => f === e || f.startsWith(`${e}/`)), `files entry ${entry}`).toBe(true);
+      const e = strip(entry).replace(/\/$/, "");
+      expect(
+        files.some((f) => f === e || f.startsWith(`${e}/`)),
+        `files entry ${entry}`,
+      ).toBe(true);
     }
   });
 
-  it('ships a README and the MIT LICENSE', () => {
-    expect(files).toContain('README.md');
-    expect(files).toContain('LICENSE');
+  it("ships a README and the MIT LICENSE", () => {
+    expect(files).toContain("README.md");
+    expect(files).toContain("LICENSE");
   });
 
-  it('ships the declarations its types entries import, and they import no other package (it has no peers)', () => {
-    const typeEntries = exportTargets(pkg.exports).filter(t => t.condition === 'types').map(t => strip(t.target));
+  it("ships the declarations its types entries import, and they import no other package (it has no peers)", () => {
+    const typeEntries = exportTargets(pkg.exports)
+      .filter((t) => t.condition === "types")
+      .map((t) => strip(t.target));
     expect(typeEntries.length).toBeGreaterThan(0);
     for (const entry of typeEntries) {
       const { bare, missing } = declarationClosure(name, entry);
       expect(missing, `declarations imported from ${entry} but not shipped`).toEqual([]);
       const allowed = new Set(Object.keys(pkg.peerDependencies ?? {}));
       for (const spec of bare) {
-        const root = spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0]!;
-        expect(allowed.has(root), `${entry} imports ${spec}, which is not a peer dependency`).toBe(true);
+        const root = spec.startsWith("@")
+          ? spec.split("/").slice(0, 2).join("/")
+          : spec.split("/")[0]!;
+        expect(allowed.has(root), `${entry} imports ${spec}, which is not a peer dependency`).toBe(
+          true,
+        );
       }
     }
   });
 
-  it('ships nothing that is not an entry, a declaration an entry imports, a script-tag file or npm metadata', () => {
+  it("ships nothing that is not an entry, a declaration an entry imports, a script-tag file or npm metadata", () => {
     const expected = new Set<string>(ALWAYS);
     for (const { condition, target } of exportTargets(pkg.exports)) {
       expected.add(strip(target));
-      if (condition === 'types') for (const f of declarationClosure(name, strip(target)).files) expected.add(f);
+      if (condition === "types")
+        for (const f of declarationClosure(name, strip(target)).files) expected.add(f);
+    }
+    if (name === "axylo") {
+      for (const tree of ["dist/prod", "dist/dev"] as const) {
+        const { files: chunks, missing } = jsClosure(name, tree, VNEXT);
+        expect(missing, `${tree} vNext entries import unshipped chunks`).toEqual([]);
+        for (const f of chunks) expected.add(f);
+      }
     }
     for (const f of SCRIPT_TAG[name]) expected.add(f);
-    expect(files.filter(f => !expected.has(f))).toEqual([]);
+    expect(files.filter((f) => !expected.has(f))).toEqual([]);
   });
 
-  it('ships no source, tests, source maps or build state', () => {
-    const forbidden = files.filter(f =>
-      /^src\//.test(f) || /(^|\/)(test|tests|__tests__)\//.test(f) || /\.(test|spec)\./.test(f) || /\.map$/.test(f) ||
-      /\.tsbuildinfo$/.test(f) || (/\.tsx?$/.test(f) && !/\.d\.ts$/.test(f)));
+  it("ships no source, tests, source maps or build state", () => {
+    const forbidden = files.filter(
+      (f) =>
+        /^src\//.test(f) ||
+        /(^|\/)(test|tests|__tests__)\//.test(f) ||
+        /\.(test|spec)\./.test(f) ||
+        /\.map$/.test(f) ||
+        /\.tsbuildinfo$/.test(f) ||
+        (/\.tsx?$/.test(f) && !/\.d\.ts$/.test(f)),
+    );
     expect(forbidden).toEqual([]);
-    for (const f of files.filter(f => /\.js$/.test(f))) {
-      expect(fs.readFileSync(installed(name, f), 'utf8'), `${f} refers to a source map`).not.toMatch(/sourceMappingURL/);
+    for (const f of files.filter((f) => /\.js$/.test(f))) {
+      expect(
+        fs.readFileSync(installed(name, f), "utf8"),
+        `${f} refers to a source map`,
+      ).not.toMatch(/sourceMappingURL/);
     }
   });
 
-  if (name === 'axylo') {
-    it('ships both script-tag flavours', () => {
+  if (name === "axylo") {
+    it("ships both script-tag flavours", () => {
       for (const f of SCRIPT_TAG.axylo) expect(files).toContain(f);
     });
 
     // The exact inventory, written out by hand (plan M7): every subpath ships its production and development
     // files and one self-contained declaration file (W4: ./spatial and ./hierarchy), nothing more and nothing less.
-    it('ships exactly the documented inventory', () => {
-      const subpaths = ['static', 'stream', 'cartesian', 'stats', 'sync', 'export', 'finance', 'spatial', 'hierarchy'];
+    it("ships exactly the documented inventory", () => {
+      const subpaths = [
+        "static",
+        "stream",
+        "cartesian",
+        "stats",
+        "sync",
+        "export",
+        "finance",
+        "spatial",
+        "hierarchy",
+      ];
       const inventory = [
-        ...ALWAYS, ...SCRIPT_TAG.axylo, 'dist/axylo.js', 'dist/axylo.dev.js', 'dist/axylo.css', 'dist/index.d.ts', 'dist/public.d.ts',
-        ...subpaths.flatMap(n => [`dist/${n}.js`, `dist/${n}.dev.js`, `dist/${n}.d.ts`]),
+        ...ALWAYS,
+        ...SCRIPT_TAG.axylo,
+        "dist/axylo.js",
+        "dist/axylo.dev.js",
+        "dist/axylo.css",
+        "dist/index.d.ts",
+        "dist/public.d.ts",
+        ...subpaths.flatMap((n) => [`dist/${n}.js`, `dist/${n}.dev.js`, `dist/${n}.d.ts`]),
         // vNext (M0): ./shell from the shared chunk builds, its declarations, and the ./style.css alias.
-        'dist/prod/shell.js', 'dist/dev/shell.js', 'dist/shell/index.d.ts', 'dist/shell/contracts.d.ts', 'dist/style.css',
+        "dist/prod/shell.js",
+        "dist/dev/shell.js",
+        "dist/shell/index.d.ts",
+        "dist/shell/contracts.d.ts",
+        "dist/style.css",
         // M1-A: the opt-in ./features/styles entry.
-        'dist/prod/features/styles.js', 'dist/dev/features/styles.js', 'dist/features/styles.d.ts',
+        "dist/prod/features/styles.js",
+        "dist/dev/features/styles.js",
+        "dist/features/styles.d.ts",
+        // M1-B1: ./charts/line and the five line features, each with both flavours and its declarations.
+        ...M1B1.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
+        "dist/charts/cartesian-core.d.ts",
+        // Split chunks, but only those some vNext entry actually reaches: an orphan chunk fails the comparison.
+        ...(["dist/prod", "dist/dev"] as const).flatMap((tree) => {
+          const { files: chunks, missing } = jsClosure(name, tree, VNEXT);
+          expect(missing, `${tree} vNext entries import unshipped chunks`).toEqual([]);
+          return [...chunks];
+        }),
       ];
       expect([...files].sort()).toEqual([...new Set(inventory)].sort());
-      for (const n of ['spatial', 'hierarchy', 'shell/index', 'features/styles']) {
+      for (const n of ["spatial", "hierarchy", "shell/index", "features/styles", ...M1B1]) {
         const { files: closure, missing } = declarationClosure(name, `dist/${n}.d.ts`);
         expect(missing, `dist/${n}.d.ts imports unshipped declarations`).toEqual([]);
         for (const f of closure) expect(files, `${f} (from dist/${n}.d.ts)`).toContain(f);
@@ -147,19 +264,32 @@ describe.each(NAMES)('%s tarball', name => {
 });
 
 // M1-A: the packed ./shell entry as a consumer's bundler sees it, from the npm fixture root.
-describe('axylo/shell packed resolution', () => {
-  const root = fixture('npm');
-  const flavour = { development: installed('axylo', 'dist/dev'), production: installed('axylo', 'dist/prod') } as const;
-  const bundle = async (contents: string, condition: 'development' | 'production') => {
+describe("axylo/shell packed resolution", () => {
+  const root = fixture("npm");
+  const flavour = {
+    development: installed("axylo", "dist/dev"),
+    production: installed("axylo", "dist/prod"),
+  } as const;
+  const bundle = async (contents: string, condition: "development" | "production") => {
     const r = await build({
-      stdin: { contents, resolveDir: root }, bundle: true, write: false, minify: true, metafile: true, format: 'esm',
-      conditions: [condition], absWorkingDir: root, plugins: [fixtureGuard([root])], logLevel: 'silent',
+      stdin: { contents, resolveDir: root },
+      bundle: true,
+      write: false,
+      minify: true,
+      metafile: true,
+      format: "esm",
+      conditions: [condition],
+      absWorkingDir: root,
+      plugins: [fixtureGuard([root])],
+      logLevel: "silent",
     });
-    const inputs = Object.keys(r.metafile.inputs).map(p => path.resolve(root, p)).filter(p => !p.includes('<stdin>') && !p.endsWith('stdin'));
+    const inputs = Object.keys(r.metafile.inputs)
+      .map((p) => path.resolve(root, p))
+      .filter((p) => !p.includes("<stdin>") && !p.endsWith("stdin"));
     return { code: r.outputFiles[0]!.text, inputs };
   };
 
-  for (const condition of ['development', 'production'] as const) {
+  for (const condition of ["development", "production"] as const) {
     it(`resolves every module of axylo/shell from the packed ${condition} files`, async () => {
       const { inputs } = await bundle(`export * from 'axylo/shell';`, condition);
       expect(inputs.length).toBeGreaterThan(0);
@@ -172,14 +302,56 @@ describe('axylo/shell packed resolution', () => {
     });
   }
 
-  it('production drops the development stylesheet hint and stays within 14 KiB gzip-9', async () => {
-    const prod = await bundle(`export * from 'axylo/shell';`, 'production');
-    const dev = await bundle(`export * from 'axylo/shell';`, 'development');
+  it("production drops the development stylesheet hint and stays within 14 KiB gzip-9", async () => {
+    const prod = await bundle(`export * from 'axylo/shell';`, "production");
+    const dev = await bundle(`export * from 'axylo/shell';`, "development");
     // The hint reads --axylo-stylesheet only under __DEV__, so the marker is a fair witness of stripping.
-    expect(dev.code).toContain('--axylo-stylesheet');
-    expect(prod.code).not.toContain('--axylo-stylesheet');
+    expect(dev.code).toContain("--axylo-stylesheet");
+    expect(prod.code).not.toContain("--axylo-stylesheet");
     expect(prod.code).not.toContain("axylo/style.css' or install");
     expect(prod.code).not.toMatch(/\b__(DEV|BENCH)__\b/);
     expect(gzipSync(prod.code, { level: 9 }).length).toBeLessThanOrEqual(14 * 1024);
+  });
+
+  for (const subpath of M1B1) {
+    for (const condition of ["development", "production"] as const) {
+      it(`resolves used axylo/${subpath} under ${condition} from its manifest entry and selected flavour only`, async () => {
+        const tree = condition === "development" ? "dist/dev" : "dist/prod";
+        const entryRel = `${tree}/${subpath}.js`;
+        const shipped = manifest().packages.axylo.files;
+        expect(shipped).toContain(entryRel);
+        const { inputs } = await bundle(`export * from 'axylo/${subpath}';`, condition);
+        expect(inputs.length).toBeGreaterThan(0);
+        expect(inputs).toContain(installed("axylo", entryRel));
+        for (const p of inputs) expect(p.startsWith(flavour[condition] + path.sep), p).toBe(true);
+      });
+
+      it(`a bare import of axylo/${subpath} is 0 raw bytes under ${condition}`, async () => {
+        const { code } = await bundle(`import 'axylo/${subpath}';`, condition);
+        expect(code.length).toBe(0);
+      });
+    }
+  }
+
+  it("has no orphan or missing chunks across vNext dev and prod trees", () => {
+    const shipped = manifest().packages.axylo.files;
+    for (const tree of ["dist/prod", "dist/dev"] as const) {
+      const { files: reachable, missing } = jsClosure("axylo", tree, VNEXT);
+      expect(missing, `${tree} missing chunks`).toEqual([]);
+      const actual = shipped.filter((f) => f.startsWith(`${tree}/`) && f.endsWith(".js"));
+      expect(actual.sort()).toEqual([...reachable].sort());
+    }
+  });
+
+  it("keeps packed production axylo/charts/line and combined M1-B1 bundles within gzip-9 caps", async () => {
+    const lineProd = await bundle(`export * from 'axylo/charts/line';`, "production");
+    expect(gzipSync(lineProd.code, { level: 9 }).length).toBeLessThanOrEqual(30 * 1024);
+
+    const combinedSrc = [
+      ...M1B1.map((s, i) => `import * as m${i} from 'axylo/${s}';`),
+      `export { ${M1B1.map((_, i) => `m${i}`).join(", ")} };`,
+    ].join("\n");
+    const combinedProd = await bundle(combinedSrc, "production");
+    expect(gzipSync(combinedProd.code, { level: 9 }).length).toBeLessThanOrEqual(55 * 1024);
   });
 });
