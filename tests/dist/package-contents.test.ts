@@ -57,6 +57,7 @@ const M2B2 = ["charts/candlestick", "charts/heatmap", "charts/bubble"];
 const E1A = ["charts/waterfall", "charts/lollipop", "charts/dumbbell", "charts/slope", "charts/calendar"];
 const E1B = ["charts/radar", "charts/polar-bar", "charts/gauge", "charts/bullet", "charts/funnel"];
 const E2A = ["charts/sankey", "charts/chord"];
+const E2B = ["charts/tree", "charts/graph"];
 const BARRELS = [
   "index",
   "cartesian",
@@ -69,8 +70,9 @@ const BARRELS = [
   "polar",
   "funnel",
   "flow",
+  "network",
 ];
-const VNEXT = [...BARRELS, "shell", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A, ...E1B, ...E2A];
+const VNEXT = [...BARRELS, "shell", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A, ...E1B, ...E2A, ...E2B];
 
 /** Relative .js modules reachable under `tree` (`dist/prod` or `dist/dev`) from the listed vNext entries. */
 function jsClosure(
@@ -252,6 +254,7 @@ describe.each(NAMES)("%s tarball", (name) => {
         "polar",
         "funnel",
         "flow",
+        "network",
       ];
       const inventory = [
         ...ALWAYS,
@@ -280,6 +283,7 @@ describe.each(NAMES)("%s tarball", (name) => {
         ...E1A.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         ...E1B.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         ...E2A.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
+        ...E2B.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         "dist/charts/polar-core.d.ts",
         "dist/charts/extension-core.d.ts",
         "dist/charts/cartesian-density.d.ts",
@@ -369,7 +373,7 @@ describe("axylo/shell packed resolution", () => {
     expect(gzipSync(prod.code, { level: 9 }).length).toBeLessThanOrEqual(14 * 1024);
   });
 
-  for (const subpath of [...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A, ...E1B, "polar", "funnel", ...E2A, "flow"]) {
+  for (const subpath of [...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A, ...E1B, "polar", "funnel", ...E2A, "flow", ...E2B, "network"]) {
     for (const condition of ["development", "production"] as const) {
       it(`resolves used axylo/${subpath} under ${condition} from its manifest entry and selected flavour only`, async () => {
         const tree = condition === "development" ? "dist/dev" : "dist/prod";
@@ -452,6 +456,21 @@ describe("axylo/shell packed resolution", () => {
     const { code, inputs } = await bundle(`export * from 'axylo/charts/line';`, "production");
     expect(inputs.filter((f) => /sankey|chord|flow/.test(path.basename(f)))).toEqual([]);
     expect(gzipSync(code, { level: 9 }).length).toBeLessThanOrEqual(Math.floor(9.8 * 1024));
+  });
+
+  it("keeps the two packed E2-B production chart bundles and the network barrel within 18 KiB gzip-9 each, without development prose", async () => {
+    await Promise.all(
+      [...E2B, "network"].map(async (subpath) => {
+        const { code } = await bundle(`export * from 'axylo/${subpath}';`, "production");
+        expect(gzipSync(code, { level: 9 }).length, subpath).toBeLessThanOrEqual(18 * 1024);
+        expect(code).not.toMatch(/too small to draw|must be unique|does not exist|finite number|than maxElements|The hierarchy has|was skipped/);
+      }),
+    );
+  });
+
+  it("keeps packed production axylo/charts/line free of E2-B modules", async () => {
+    const { inputs } = await bundle(`export * from 'axylo/charts/line';`, "production");
+    expect(inputs.filter((f) => /^(tree|graph|network)\.js$/.test(path.basename(f)))).toEqual([]);
   });
 
   it("has no orphan or missing chunks across vNext dev and prod trees", () => {

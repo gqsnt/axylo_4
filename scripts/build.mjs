@@ -49,7 +49,7 @@ export const PRODUCTION = { __DEV__: 'false', __BENCH__: 'false' };
 export const DEVELOPMENT = { __DEV__: 'true', __BENCH__: 'false' };
 
 /** Strips AX190-AX192 remediation prose from tree.ts in the vNext production build only, keeping all metadata. */
-function vnextTreeProdPlugin() {
+export function vnextTreeProdPlugin() {
   const module = path.join(pkg, 'src/hierarchy/tree.ts');
   const pattern = /const at = rows\?\.length[\s\S]*?const message = details\.detail \?\? \([\s\S]*?\);/;
   const overflowDetailPattern = /detail:\s*`The hierarchy has \$\{overflow\}[^`]*`,/;
@@ -71,12 +71,12 @@ function vnextTreeProdPlugin() {
 }
 
 /** The top-level entries (`axylo`, `axylo/cartesian`, ...): pure re-exports of, or helpers beside, the leaves. */
-export const TOP_ENTRIES = Object.fromEntries(['index', 'cartesian', 'finance', 'spatial', 'hierarchy', 'stats', 'sync', 'export', 'polar', 'funnel', 'flow']
+export const TOP_ENTRIES = Object.fromEntries(['index', 'cartesian', 'finance', 'spatial', 'hierarchy', 'stats', 'sync', 'export', 'polar', 'funnel', 'flow', 'network']
   .map(n => [n, `packages/axylo/src/${n}.ts`]));
 
 /** Every ESM entry, built as one shared chunk graph per flavour so the subpaths share code instead of copying it. */
 export const VNEXT_ENTRIES = { ...TOP_ENTRIES, shell: 'packages/axylo/src/shell/index.ts', 'features/styles': 'packages/axylo/src/features/styles.ts',
-  ...Object.fromEntries(['charts/line', 'charts/treemap', 'charts/sunburst', 'charts/area', 'charts/bar', 'charts/histogram', 'charts/scatter', 'charts/donut', 'charts/pie', 'charts/cartesian', 'charts/candlestick', 'charts/heatmap', 'charts/bubble', 'charts/waterfall', 'charts/lollipop', 'charts/dumbbell', 'charts/slope', 'charts/calendar', 'charts/radar', 'charts/polar-bar', 'charts/gauge', 'charts/bullet', 'charts/funnel', 'charts/sankey', 'charts/chord', 'features/tooltip', 'features/zoom', 'features/stream', 'features/time', 'features/rows'].map(n => [n, `packages/axylo/src/${n}.ts`])) };
+  ...Object.fromEntries(['charts/line', 'charts/treemap', 'charts/sunburst', 'charts/area', 'charts/bar', 'charts/histogram', 'charts/scatter', 'charts/donut', 'charts/pie', 'charts/cartesian', 'charts/candlestick', 'charts/heatmap', 'charts/bubble', 'charts/waterfall', 'charts/lollipop', 'charts/dumbbell', 'charts/slope', 'charts/calendar', 'charts/radar', 'charts/polar-bar', 'charts/gauge', 'charts/bullet', 'charts/funnel', 'charts/sankey', 'charts/chord', 'charts/tree', 'charts/graph', 'features/tooltip', 'features/zoom', 'features/stream', 'features/time', 'features/rows'].map(n => [n, `packages/axylo/src/${n}.ts`])) };
 
 async function main() {
   const dist = path.join(pkg, 'dist');

@@ -40,6 +40,7 @@ export type { BubbleOptions, BubblePoint, BubbleSeries, BubbleHost } from './cha
 export * from './polar.js';
 export * from './funnel.js';
 export * from './flow.js';
+export * from './network.js';
 export { tooltip } from './features/tooltip.js';
 export type { TooltipOptions } from './features/tooltip.js';
 export { zoom } from './features/zoom.js';

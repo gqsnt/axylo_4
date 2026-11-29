@@ -50,6 +50,8 @@ const EXPECTED_EXPORTS = [
   'funnel', 'funnelDriver', 'pyramid',
   'sankey', 'sankeyDriver',
   'chord', 'chordDriver',
+  'tree', 'dendrogram', 'icicle', 'treeDriver',
+  'graph', 'graphDriver',
   'themeRiver',
 ].sort();
 

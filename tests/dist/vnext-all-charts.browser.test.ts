@@ -24,6 +24,7 @@ const ALL_CHARTS = [
   'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar',
   'radar', 'polarBar', 'gauge', 'bullet', 'funnel',
   'sankey', 'chord',
+  'tree', 'dendrogram', 'icicle', 'graph',
 ] as const;
 // E1-A charts: each one is driven by keyboard (exact post-arrow readout + live text), figure name/summary,
 // open-table axe-core, CSV, SVG export, and forced colours on its own.
@@ -50,6 +51,15 @@ const E2A = [
   { id: 'sankey', label: 'Sankey chart', key: 'ArrowRight', expectedReadout: 'B: 3 (in 3, out 2)', cell: '3', mark: '.axylo-node', prop: 'fill' },
   { id: 'chord', label: 'Chord chart', key: 'ArrowRight', expectedReadout: 'B: outgoing 3, incoming 2', cell: '3', mark: '.axylo-arc', prop: 'fill' },
 ] as const;
+// E2-B network charts. Tree modes share treeData (Root → Alpha 40, Beta 35, Gamma 25): Home focuses Root and
+// ArrowRight enters its first child Alpha (depth 1, a leaf). Graph: A – B – C, so ArrowRight from A reaches B,
+// whose degree is 2, with no direction, group or value to report.
+const E2B = [
+  { id: 'tree', label: 'Tree chart', key: 'ArrowRight', expectedReadout: 'Root / Alpha: 40, 40%, depth 1, 0 children.', cell: '40', mark: '.axylo-node', prop: 'fill', exact: true },
+  { id: 'dendrogram', label: 'Dendrogram chart', key: 'ArrowRight', expectedReadout: 'Root / Alpha: 40, 40%, depth 1, 0 children.', cell: '40', mark: '.axylo-node', prop: 'fill', exact: true },
+  { id: 'icicle', label: 'Icicle chart', key: 'ArrowRight', expectedReadout: 'Root / Alpha: 40, 40%, depth 1, 0 children.', cell: '40', mark: '.axylo-tile[data-index="1"]', prop: 'fill', exact: true },
+  { id: 'graph', label: 'Graph chart', key: 'ArrowRight', expectedReadout: 'B: degree 2.', cell: '2', mark: '.axylo-node', prop: 'fill', exact: true },
+] as const;
 
 beforeAll(async () => {
   server = await startServer();
@@ -66,6 +76,7 @@ beforeAll(async () => {
         waterfall, lollipop, dumbbell, slope, calendar,
         radar, polarBar, gauge, bullet, funnel,
         sankey, chord,
+        tree, dendrogram, icicle, graph,
         tooltip,
       } from 'axylo';
       import { createSyncGroup } from 'axylo/sync';
@@ -105,6 +116,10 @@ beforeAll(async () => {
         funnel: funnel(el('funnel'), { label: 'Funnel chart', stages: [{ name: 'Visit', value: 1000 }, { name: 'Cart', value: 500 }, { name: 'Buy', value: 250 }] }, opts),
         sankey: sankey(el('sankey'), { label: 'Sankey chart', links: [{ source: 'A', target: 'B', value: 3 }, { source: 'A', target: 'C', value: 1 }, { source: 'B', target: 'C', value: 2 }] }, opts),
         chord: chord(el('chord'), { label: 'Chord chart', labels: ['A', 'B', 'C'], matrix: [[1, 2, 0], [3, 0, 0], [0, 0, 0]] }, opts),
+        tree: tree(el('tree'), { label: 'Tree chart', data: treeData }, opts),
+        dendrogram: dendrogram(el('dendrogram'), { label: 'Dendrogram chart', data: treeData }, opts),
+        icicle: icicle(el('icicle'), { label: 'Icicle chart', data: treeData }, opts),
+        graph: graph(el('graph'), { label: 'Graph chart', nodes: [{ id: 'A' }, { id: 'B' }, { id: 'C' }], edges: [{ source: 'A', target: 'B' }, { source: 'B', target: 'C' }] }, opts),
       };
       const sync = createSyncGroup();
       sync.add(charts.line);
@@ -199,14 +214,14 @@ describe(`vNext all ${ALL_CHARTS.length} charts in system Chrome under strict CS
     expect(normal).not.toBe('');
     expect(forced).not.toBe(normal);
 
-    for (const c of [...E1A.map(x => ({ ...x, prop: 'fill' as const, exact: false })), ...E1B.map(x => ({ ...x, exact: true })), ...E2A.map(x => ({ ...x, exact: true }))]) {
+    for (const c of [...E1A.map(x => ({ ...x, prop: 'fill' as const, exact: false })), ...E1B.map(x => ({ ...x, exact: true })), ...E2A.map(x => ({ ...x, exact: true })), ...E2B]) {
       const { id, label, key, expectedReadout, cell, mark, prop, exact } = c;
       await w.page.locator(`#${id} [tabindex="0"]`).first().focus();
       await w.page.keyboard.press('Home');
       await w.page.keyboard.press(key);
       const got = await w.page.evaluate(async (id) => {
         const v = (window as unknown as { __vnext: V }).__vnext;
-        const a = (window as unknown as { axe: { run(ctx: Element): Promise<{ violations: { id: string }[] }> } }).axe;
+        const a = (window as unknown as { axe: { run(ctx: Element, opts?: Record<string, unknown>): Promise<{ violations: { id: string }[] }> } }).axe;
         const root = document.getElementById(id)!;
         const fig = root.querySelector('figure');
         const descId = fig?.getAttribute('aria-describedby') ?? '';
@@ -217,7 +232,7 @@ describe(`vNext all ${ALL_CHARTS.length} charts in system Chrome under strict CS
         chart.openTable();
         const rows = Array.from(document.querySelectorAll(`#${id} table tbody tr`)).map(r => r.textContent ?? '');
         const ths = document.querySelectorAll(`#${id} table thead th`).length;
-        const openAxe = (await a.run(root)).violations.map(x => x.id);
+        const openAxe = (await a.run(root, { rules: { 'target-size': { enabled: true } } })).violations.map(x => x.id);
         chart.closeTable();
         return {
           ariaLabel: fig?.getAttribute('aria-label') ?? '',
@@ -236,7 +251,10 @@ describe(`vNext all ${ALL_CHARTS.length} charts in system Chrome under strict CS
       expect(got.summary.length, `${id} summary`).toBeGreaterThan(10);
       expect(got.readout?.text ?? '', `${id} post-arrow readout`).toContain(expectedReadout);
       expect(got.live, `${id} live region`).toContain(expectedReadout);
-      if (exact) expect(got.readout?.text, `${id} exact readout`).toBe(expectedReadout);
+      if (exact) {
+        expect(got.readout?.text, `${id} exact readout`).toBe(expectedReadout);
+        expect(got.live, `${id} exact live region`).toBe(expectedReadout);
+      }
       expect(got.ths, `${id} table headers`).toBeGreaterThanOrEqual(2);
       expect(got.openAxe, `${id} open-table axe`).toEqual([]);
       expect(got.rows.length, `${id} table rows`).toBeGreaterThan(0);
@@ -258,10 +276,10 @@ describe(`vNext all ${ALL_CHARTS.length} charts in system Chrome under strict CS
       expect(after, `${id} forced-colors paint`).not.toBe(before);
     }
 
-    // axe-core from a same-origin external script, allowed by script-src 'self' under the strict CSP.
+    // axe-core from a same-origin external script, allowed by script-src 'self' under the strict CSP (WCAG 2.2 AA).
     const axe = await w.page.evaluate(async () => {
-      const a = (window as unknown as { axe: { run(ctx: Element): Promise<{ violations: { id: string; impact: string | null; nodes: unknown[] }[] }> } }).axe;
-      const r = await a.run(document.body);
+      const a = (window as unknown as { axe: { run(ctx: Element, opts?: Record<string, unknown>): Promise<{ violations: { id: string; impact: string | null; nodes: unknown[] }[] }> } }).axe;
+      const r = await a.run(document.body, { rules: { 'target-size': { enabled: true } } });
       return r.violations.map(v => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
     });
     expect(axe).toEqual([]);
