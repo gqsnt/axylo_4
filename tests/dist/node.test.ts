@@ -38,6 +38,11 @@ const EXPECTED_EXPORTS = [
   'tooltip',
   'treemap', 'treemapDriver',
   'zoom',
+  'waterfall', 'waterfallDriver',
+  'lollipop', 'lollipopDriver',
+  'dumbbell', 'dumbbellDriver',
+  'slope', 'slopeDriver',
+  'calendar', 'calendarDriver',
 ].sort();
 
 describe.each([[[]], [['--conditions=development']]] as const)('axylo in plain Node %j', conditions => {

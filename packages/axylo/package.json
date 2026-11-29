@@ -139,6 +139,31 @@
       "development": "./dist/dev/charts/bubble.js",
       "default": "./dist/prod/charts/bubble.js"
     },
+    "./charts/waterfall": {
+      "types": "./dist/charts/waterfall.d.ts",
+      "development": "./dist/dev/charts/waterfall.js",
+      "default": "./dist/prod/charts/waterfall.js"
+    },
+    "./charts/lollipop": {
+      "types": "./dist/charts/lollipop.d.ts",
+      "development": "./dist/dev/charts/lollipop.js",
+      "default": "./dist/prod/charts/lollipop.js"
+    },
+    "./charts/dumbbell": {
+      "types": "./dist/charts/dumbbell.d.ts",
+      "development": "./dist/dev/charts/dumbbell.js",
+      "default": "./dist/prod/charts/dumbbell.js"
+    },
+    "./charts/slope": {
+      "types": "./dist/charts/slope.d.ts",
+      "development": "./dist/dev/charts/slope.js",
+      "default": "./dist/prod/charts/slope.js"
+    },
+    "./charts/calendar": {
+      "types": "./dist/charts/calendar.d.ts",
+      "development": "./dist/dev/charts/calendar.js",
+      "default": "./dist/prod/charts/calendar.js"
+    },
     "./features/tooltip": {
       "types": "./dist/features/tooltip.d.ts",
       "development": "./dist/dev/features/tooltip.js",

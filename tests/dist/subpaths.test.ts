@@ -19,7 +19,7 @@ import { fixture, fixtureGuard, installed, out, packedJson } from './paths';
 const cwd = fixture('npm');
 const KiB = 1024;
 
-const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble'];
+const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar'];
 const FEATURES = ['tooltip', 'zoom', 'stream', 'time', 'rows', 'styles'];
 /** Export key -> its source base under dist/<flavour>/ and dist/ (declarations). */
 const SUBPATHS: Record<string, { js: string; types: string }> = {
@@ -40,6 +40,11 @@ const CAPS: Record<string, number> = {
   'axylo/charts/cartesian': 20 * KiB,
   'axylo/charts/candlestick': 15 * KiB,
   'axylo/charts/heatmap': 15 * KiB,
+  'axylo/charts/waterfall': 14 * KiB,
+  'axylo/charts/lollipop': 14 * KiB,
+  'axylo/charts/dumbbell': 14 * KiB,
+  'axylo/charts/slope': 14 * KiB,
+  'axylo/charts/calendar': 14 * KiB,
   'axylo/charts/bubble': 15 * KiB,
   axylo: 60 * KiB,
   'axylo/stats': 3.5 * KiB,
