@@ -25,7 +25,8 @@ export interface AlignedPoint {
   readonly incomplete?: boolean;
 }
 interface Band {
-  readonly start: ArrayLike<number>;
+  // Unstacked bands use the same zero at every position.
+  readonly start: ArrayLike<number> | null;
   readonly end: ArrayLike<number>;
 }
 
@@ -63,51 +64,66 @@ export function align(
   if (order === false) return null;
   let gaps = 0,
     first = -1,
-    gapField = "";
+    gapSeries = -1,
+    min = 0,
+    max = 0;
+  const stackedBands = stacked || wiggle;
   for (let s = 0; s < series.length; s++) {
     const { values } = series[s]!;
-    const field = `series[${s}].values`;
     if (values.length !== x.length) {
       report(
         sink,
-        { code: "AX100", severity: "error", field, count: values.length },
-        "Each series needs one value per x position.",
+        { code: "AX100", severity: "error", field: `series[${s}].values`, count: values.length },
+        __DEV__ ? "Each series needs one value per x position." : "",
       );
       return null;
     }
     for (let i = 0; i < values.length; i++) {
-      if (Number.isFinite(values[i])) continue;
-      if (!gaps) {
-        first = i;
-        gapField = field;
+      const value = values[i]!;
+      if (Number.isFinite(value)) {
+        if (!stackedBands) {
+          min = Math.min(min, value);
+          max = Math.max(max, value);
+        }
+      } else {
+        if (!gaps) {
+          first = i;
+          gapSeries = s;
+        }
+        gaps++;
       }
-      gaps++;
     }
   }
   if (gaps)
     report(
       sink,
-      { code: "AX103", severity: "warning", field: gapField, index: first, count: gaps },
-      "Non-finite values are drawn as gaps.",
+      {
+        code: "AX103",
+        severity: "warning",
+        field: `series[${gapSeries}].values`,
+        index: first,
+        count: gaps,
+      },
+      __DEV__ ? "Non-finite values are drawn as gaps." : "",
     );
   if (series.length > 8)
     report(
       sink,
       { code: "AX130", severity: "warning", count: series.length },
-      "The chart has more than eight series.",
+      __DEV__ ? "The chart has more than eight series." : "",
     );
   const pinnedY = zeroDomain(options.yDomain, sink);
   if (options.strict && (gaps || series.length > 8 || pinnedY !== options.yDomain)) return null;
   const n = x.length;
   const at = (rank: number): number => (order ? order[rank]! : rank);
   const ys = series.map((item) => item.values);
-  const positive = stacked || wiggle ? new Float64Array(n) : undefined;
-  const negative = stacked || wiggle ? new Float64Array(n) : undefined;
+  const positive = stackedBands ? new Float64Array(n) : undefined;
+  const negative = stackedBands ? new Float64Array(n) : undefined;
   const incomplete = positive && new Uint8Array(n);
-  const offset = new Float64Array(wiggle ? n : 0);
+  const offset = wiggle ? new Float64Array(n) : null;
   const maxNumber = Number.MAX_VALUE;
   let overflow = 0;
-  if (wiggle) {
+  if (offset) {
     // Weighted slopes in sorted x order. Scaling all magnitudes first avoids overflow in the weights.
     let scale = 0;
     for (const y of ys)
@@ -133,9 +149,6 @@ export function align(
         offset[i] = Math.max(-maxNumber, Math.min(maxNumber, value));
       }
   }
-  let min = 0,
-    max = 0;
-  const zero = positive ? null : new Float64Array(n);
   const add = (a: number, b: number): number => {
     const result = a + b;
     if (Number.isFinite(result)) return result;
@@ -143,14 +156,7 @@ export function align(
     return Math.sign(result) * maxNumber;
   };
   const bands = ys.map((y): Band => {
-    if (!positive) {
-      for (let i = 0; i < n; i++) {
-        if (!Number.isFinite(y[i])) continue;
-        min = Math.min(min, y[i]!);
-        max = Math.max(max, y[i]!);
-      }
-      return { start: zero!, end: y };
-    }
+    if (!positive) return { start: null, end: y };
     const start = new Float64Array(n),
       end = new Float64Array(n);
     for (let i = 0; i < n; i++) {
@@ -161,7 +167,7 @@ export function align(
         continue;
       }
       const totals = value < 0 ? negative! : positive;
-      const shift = offset[i] ?? 0;
+      const shift = offset ? offset[i]! : 0;
       start[i] = add(shift, totals[i]!);
       totals[i] = add(totals[i]!, value);
       end[i] = add(shift, totals[i]!);
@@ -174,7 +180,9 @@ export function align(
     report(
       sink,
       { code: "AX103", severity: "warning", field: "series", count: overflow },
-      "Some stack coordinates exceeded the numeric range and were limited to the largest finite magnitude.",
+      __DEV__
+        ? "Some stack coordinates exceeded the numeric range and were limited to the largest finite magnitude."
+        : "",
     );
     if (options.strict) return null;
   }
@@ -240,7 +248,12 @@ export function alignedNavigate(s: AlignedState, current: number, key: Navigatio
   return navigateIndex(s.x.length * s.ys.length, current, key);
 }
 
-export function alignedTable(s: AlignedState, page: number, size: number, format?: NumberText): TablePage {
+export function alignedTable(
+  s: AlignedState,
+  page: number,
+  size: number,
+  format?: NumberText,
+): TablePage {
   return pageOf(
     [s.categories ? "Category" : "X", ...s.names, ...(s.positive ? ["Stack"] : [])],
     s.x.length,
@@ -249,7 +262,7 @@ export function alignedTable(s: AlignedState, page: number, size: number, format
     (rank) => {
       const i = sourceIndex(s, rank);
       return [
-        format ? s.categories?.[i] ?? format(s.x[i]!) : xText(s, i),
+        format ? (s.categories?.[i] ?? format(s.x[i]!)) : xText(s, i),
         ...s.ys.map((y) => (format ?? numberText)(y[i]!)),
         ...(s.positive ? [stackText(s, i, format)] : []),
       ];

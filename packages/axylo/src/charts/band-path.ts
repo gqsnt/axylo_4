@@ -34,13 +34,13 @@ export function encodeBandPath(
   // one), each keeping <= 6 witnesses; each viewport neighbour adds one witness. That fits in
   // 6*ceil(width*dpr+2). Non-finite or unsorted x can defeat the bound, hence growth on demand.
   const bound = 6 * Math.ceil(plot.width * pixelRatio + 2);
-  let kept = new Uint32Array(dense && bound < span ? bound : span);
-  const extrema = new Uint32Array(6);
+  let kept = dense ? new Uint32Array(Math.min(bound, span)) : null;
+  const extrema = dense ? new Uint32Array(6) : null;
   let column = NaN,
     used = 0,
     group = false;
   const flush = (): void => {
-    if (!group) return;
+    if (!group || !kept || !extrema) return;
     extrema.sort();
     let unique = 1;
     for (let i = 1; i < extrema.length; i++) if (extrema[i] !== extrema[i - 1]) unique++;
@@ -55,15 +55,16 @@ export function encodeBandPath(
     }
     group = false;
   };
-  const close = (): void => {
+  const close = (stop: number): void => {
     flush();
     if (!used) return;
-    for (let j = 0; j < used; j++) {
-      const i = at(kept[j]!);
-      d += (j ? "L" : "M") + coord(i, high[i]!);
-    }
+    if (kept)
+      for (let j = 0; j < used; j++) {
+        const i = at(kept[j]!);
+        d += (j ? "L" : "M") + coord(i, high[i]!);
+      }
     for (let j = used - 1; j >= 0; j--) {
-      const i = at(kept[j]!);
+      const i = at(kept ? kept[j]! : stop - used + j);
       d += "L" + coord(i, base(i));
     }
     d += "Z";
@@ -72,16 +73,18 @@ export function encodeBandPath(
   let previousSign = 0;
   for (let k = start; k < end; k++) {
     const i = at(k);
-    if (!Number.isFinite(high[i])) {
-      close();
+    const value = high[i]!;
+    if (!Number.isFinite(value)) {
+      close(k);
       previousSign = 0;
       continue;
     }
     const direction = sign?.[i] ?? 0;
-    if (previousSign * direction < 0) close();
+    if (previousSign * direction < 0) close(k);
     if (direction) previousSign = direction;
-    if (!dense) {
-      kept[used++] = k;
+    if (!extrema) {
+      // A sparse run can retrace its contiguous ranks without a witness buffer.
+      d += (used++ ? "L" : "M") + coord(i, value);
       continue;
     }
     const c = Math.floor(px(i) * pixelRatio);
@@ -92,12 +95,15 @@ export function encodeBandPath(
       group = true;
       continue;
     }
-    if (base(i) < base(at(extrema[1]!))) extrema[1] = k;
-    if (base(i) > base(at(extrema[2]!))) extrema[2] = k;
-    if (high[i]! < high[at(extrema[3]!)]!) extrema[3] = k;
-    if (high[i]! > high[at(extrema[4]!)]!) extrema[4] = k;
+    if (low) {
+      const baseline = low[i]!;
+      if (baseline < low[at(extrema[1]!)]!) extrema[1] = k;
+      if (baseline > low[at(extrema[2]!)]!) extrema[2] = k;
+    }
+    if (value < high[at(extrema[3]!)]!) extrema[3] = k;
+    if (value > high[at(extrema[4]!)]!) extrema[4] = k;
     extrema[5] = k;
   }
-  close();
+  close(end);
   return d;
 }

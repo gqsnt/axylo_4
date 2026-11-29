@@ -8,7 +8,6 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { TableDriver } from "../shell/runtime.js";
-import type { ChartDriver } from "../shell/contracts.js";
 import { svgChild, report, noHit } from "./basic-core.js";
 import { axes, plotFor, numberText, type CartesianOptions } from "./basic-cartesian.js";
 import {
@@ -53,7 +52,11 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
     if (!(dirty & 3) && state.plot) return;
     const plot = (state.plot = plotFor(svg, env));
     if (!plot) {
-      report(state.sink, { code: "AX142", severity: "hint" }, "The plot is too small to draw.");
+      report(
+        state.sink,
+        { code: "AX142", severity: "hint" },
+        __DEV__ ? "The plot is too small to draw." : "",
+      );
       return;
     }
     const { x, order, xDomain, yDomain, bands, options, colors } = state;
@@ -175,7 +178,10 @@ export function themeRiver<const Features extends readonly AreaFeature[]>(
 export function themeRiver<const Features extends readonly AreaFeature[] | undefined = undefined>(
   element: HTMLElement,
   options: AreaOptions,
-  extra?: Omit<MountOptions<AreaOptions, Features & FeatureIdCheck<NonNullable<Features>>>, "options">,
+  extra?: Omit<
+    MountOptions<AreaOptions, Features & FeatureIdCheck<NonNullable<Features>>>,
+    "options"
+  >,
 ): ShellChart<AreaOptions, AreaPoint>;
 export function themeRiver(
   element: HTMLElement,

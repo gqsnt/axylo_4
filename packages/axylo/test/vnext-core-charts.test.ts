@@ -80,7 +80,7 @@ describe("vNext area", () => {
       stacked: true,
       data: { x: [0, 1], series: [{ values: [3, NaN] }, { values: [-2, 8] }, { values: [5, 4] }] },
     });
-    expect(s.bands.map((b) => [b.start[0], b.end[0]])).toEqual([
+    expect(s.bands.map((b) => [b.start![0], b.end[0]])).toEqual([
       [0, 3],
       [0, -2],
       [3, 8],
@@ -99,8 +99,8 @@ describe("vNext area", () => {
       baseline: "wiggle",
       data: { x: [0, 1], series: [{ values: [2, 4] }, { values: [2, 2] }] },
     });
-    expect(s.bands[0]!.start[1]).toBeCloseTo(-4 / 3);
-    expect(s.bands[1]!.end[1]! - s.bands[1]!.start[1]!).toBeCloseTo(2);
+    expect(s.bands[0]!.start![1]).toBeCloseTo(-4 / 3);
+    expect(s.bands[1]!.end[1]! - s.bands[1]!.start![1]!).toBeCloseTo(2);
     expect(s.yDomain[0]).toBeLessThanOrEqual(0);
   });
 

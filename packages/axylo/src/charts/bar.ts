@@ -8,7 +8,6 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { TableDriver } from "../shell/runtime.js";
-import type { ChartDriver } from "../shell/contracts.js";
 import { svgChild, report, noHit } from "./basic-core.js";
 import { axes, plotFor, numberText, type CartesianOptions } from "./basic-cartesian.js";
 import {
@@ -76,7 +75,11 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env));
     if (!plot) {
-      report(s.sink, { code: "AX142", severity: "hint" }, "The plot is too small to draw.");
+      report(
+        s.sink,
+        { code: "AX142", severity: "hint" },
+        __DEV__ ? "The plot is too small to draw." : "",
+      );
       return;
     }
     const horizontal = s.options.orientation === "horizontal";
@@ -115,7 +118,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
       report(
         s.sink,
         { code: "AX132", severity: "hint" },
-        "Bars share device columns. Each column shows the range of its bars.",
+        __DEV__ ? "Bars share device columns. Each column shows the range of its bars." : "",
       );
     s.dense = dense;
     const baseline = valuePixel(0);
@@ -145,11 +148,14 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         ? box(Math.min(a, b), lo, Math.abs(b - a), hi - lo)
         : box(lo, Math.min(a, b), hi - lo, Math.abs(b - a));
     };
+    // Keep signs separate so a column never fills an empty interval across zero. Reuse the
+    // envelopes across series because only one series is encoded at a time.
+    const low = dense && s.bands.length ? new Float64Array(columns * 2) : null;
+    const high = low && new Float64Array(low.length);
     s.bands.forEach(({ start, end }, series) => {
       let d = "";
-      // Keep positive and negative envelopes separate so an empty interval across zero is never filled.
-      const low = dense ? new Float64Array(columns * 2).fill(Infinity) : null;
-      const high = dense ? new Float64Array(columns * 2).fill(-Infinity) : null;
+      low?.fill(Infinity);
+      high?.fill(-Infinity);
       for (let rank = 0; rank < s.x.length; rank++) {
         const i = sourceIndex(s, rank);
         const value = end[i]!;
@@ -158,8 +164,9 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         const left = center - band / 2 + (s.positive ? 0 : series * width);
         const right = left + width;
         if (right <= catStart || left >= catStart + along) continue;
+        const base = start ? start[i]! : 0;
         if (!low) {
-          d += rect(left, right, start[i]!, value);
+          d += rect(left, right, base, value);
           continue;
         }
         const first = Math.max(0, Math.floor((left - catStart) * ratio));
@@ -167,8 +174,8 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         const sign = s.ys[series]![i]! < 0 ? columns : 0;
         for (let column = first; column < last; column++) {
           const k = column + sign;
-          low[k] = Math.min(low[k]!, start[i]!, value);
-          high![k] = Math.max(high![k]!, start[i]!, value);
+          low[k] = Math.min(low[k]!, base, value);
+          high![k] = Math.max(high![k]!, base, value);
         }
       }
       if (low)
@@ -228,7 +235,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
           if (!Number.isFinite(end[i])) continue;
           const from = horizontal ? plot.left : plot.top + plot.height;
           const size = horizontal ? plot.width : -plot.height;
-          const a = project(start[i]!, yDomain, from, size),
+          const a = project(start ? start[i]! : 0, yDomain, from, size),
             b = project(end[i]!, yDomain, from, size);
           const delta = Math.max(0, Math.min(a, b) - value, value - Math.max(a, b));
           const group = s.positive

@@ -1,10 +1,10 @@
 {
- "date": "2026-11-29T12:18:21.950Z",
+ "date": "2026-11-29T12:19:49.859Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-11-29T12:18:20.644Z",
-  "axylo": "sha512-Yf8kMU8+PwUHBkOF4n9Y5+3RnxB16aRaUNMMdof0T141/3lxf0H7nk/f9ceriK4o1OrmY+nCnFxFnyI41Io9Sg==",
-  "commit": "975f712cae495330128b37966089df1ef2ff38af",
+  "at": "2026-11-29T12:19:48.574Z",
+  "axylo": "sha512-eHnvyrm/8PTmGPpqpqYzInuzbdvyhNog054cJbRp2pm47ugSSVQZhalHn5GIYzCisH8c2H+KCW9uFjK0K6PKJg==",
+  "commit": "7dd1c076214d10d0907e789a509ae7af29a08bb6",
   "dirty": true
  },
  "cssFileBytes": 4909,
@@ -23,11 +23,11 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 220284,
-   "jsGzipBytes": 80583,
+   "minBytes": 220001,
+   "jsGzipBytes": 80524,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 80583,
-   "totalKiB": 78.69,
+   "totalGzipBytes": 80524,
+   "totalKiB": 78.64,
    "targetKiB": 79,
    "targetBytes": 80896,
    "over": false
@@ -45,22 +45,22 @@
   },
   {
    "entry": "area (export * from 'axylo/charts/area')",
-   "minBytes": 24660,
-   "jsGzipBytes": 10869,
+   "minBytes": 24436,
+   "jsGzipBytes": 10748,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 10869,
-   "totalKiB": 10.61,
+   "totalGzipBytes": 10748,
+   "totalKiB": 10.5,
    "targetKiB": null,
    "targetBytes": null,
    "over": false
   },
   {
    "entry": "bar (export * from 'axylo/charts/bar')",
-   "minBytes": 25401,
-   "jsGzipBytes": 11130,
+   "minBytes": 25083,
+   "jsGzipBytes": 10969,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 11130,
-   "totalKiB": 10.87,
+   "totalGzipBytes": 10969,
+   "totalKiB": 10.71,
    "targetKiB": null,
    "targetBytes": null,
    "over": false
@@ -463,26 +463,26 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 220871,
-   "jsGzipBytes": 81634,
+   "minBytes": 220587,
+   "jsGzipBytes": 81539,
    "cssFileGzipBytes": 1455,
-   "totalGzipBytes": 83089,
-   "totalKiB": 81.14,
+   "totalGzipBytes": 82994,
+   "totalKiB": 81.05,
    "targetKiB": null,
    "targetBytes": null,
    "over": false
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 220316,
-  "splitRebuiltMinBytes": 220284,
+  "rebuiltMinBytes": 220032,
+  "splitRebuiltMinBytes": 220001,
   "driftBytes": 0,
-  "packedMinBytes": 220284,
+  "packedMinBytes": 220001,
   "directories": [
    {
     "directory": "charts",
-    "min B": 171768,
-    "share": "78.4%"
+    "min B": 171484,
+    "share": "78.3%"
    },
    {
     "directory": "hierarchy",
@@ -610,7 +610,7 @@
    },
    {
     "file": "charts/bar.ts",
-    "bytes": 3801
+    "bytes": 3741
    },
    {
     "file": "charts/hierarchy-core.ts",
@@ -637,16 +637,16 @@
     "bytes": 3416
    },
    {
-    "file": "charts/aligned-core.ts",
-    "bytes": 3195
-   },
-   {
     "file": "charts/dumbbell.ts",
     "bytes": 3091
    },
    {
     "file": "format/number.ts",
     "bytes": 3045
+   },
+   {
+    "file": "charts/aligned-core.ts",
+    "bytes": 2937
    },
    {
     "file": "hierarchy/reader.ts",
@@ -682,7 +682,7 @@
    },
    {
     "file": "charts/area.ts",
-    "bytes": 1458
+    "bytes": 1428
    },
    {
     "file": "charts/extension-core.ts",
@@ -697,16 +697,16 @@
     "bytes": 1244
    },
    {
+    "file": "charts/band-path.ts",
+    "bytes": 1224
+   },
+   {
     "file": "shell/dom.ts",
     "bytes": 1222
    },
    {
     "file": "charts/treemap.ts",
     "bytes": 1210
-   },
-   {
-    "file": "charts/band-path.ts",
-    "bytes": 1160
    },
    {
     "file": "charts/sunburst.ts",
