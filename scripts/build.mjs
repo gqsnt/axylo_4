@@ -78,8 +78,21 @@ export const TOP_ENTRIES = Object.fromEntries(['index', 'cartesian', 'finance', 
 export const VNEXT_ENTRIES = { ...TOP_ENTRIES, shell: 'packages/axylo/src/shell/index.ts', 'features/styles': 'packages/axylo/src/features/styles.ts',
   ...Object.fromEntries(['charts/line', 'charts/treemap', 'charts/sunburst', 'charts/area', 'charts/bar', 'charts/histogram', 'charts/scatter', 'charts/donut', 'charts/pie', 'charts/cartesian', 'charts/candlestick', 'charts/heatmap', 'charts/bubble', 'charts/waterfall', 'charts/lollipop', 'charts/dumbbell', 'charts/slope', 'charts/calendar', 'charts/radar', 'charts/polar-bar', 'charts/gauge', 'charts/bullet', 'charts/funnel', 'charts/sankey', 'charts/chord', 'charts/tree', 'charts/graph', 'charts/parallel', 'charts/compact', 'features/regular-x', 'features/tooltip', 'features/crosshair', 'features/zoom', 'features/brush', 'features/chrome', 'features/stream', 'features/time', 'features/rows'].map(n => [n, `packages/axylo/src/${n}.ts`])) };
 
-const GEO_ENTRIES = Object.fromEntries(['index', 'topology', 'projections', 'choropleth', 'bubble', 'flow']
-  .map(n => [n, `packages/geo/src/${n}.ts`]));
+const SATELLITES = [
+  {
+    dir: 'packages/geo',
+    entries: Object.fromEntries(['index', 'topology', 'projections', 'choropleth', 'bubble', 'flow']
+      .map(n => [n, `packages/geo/src/${n}.ts`])),
+  },
+  {
+    dir: 'packages/ssr',
+    entries: Object.fromEntries(['index', 'client'].map(n => [n, `packages/ssr/src/${n}.ts`])),
+  },
+  {
+    dir: 'packages/web-components',
+    entries: { index: 'packages/web-components/src/index.ts' },
+  },
+];
 
 async function main() {
   const dist = path.join(pkg, 'dist');
@@ -103,20 +116,23 @@ async function main() {
   fs.writeFileSync(path.join(dist, 'axylo.css'), minified);
   fs.writeFileSync(path.join(dist, 'style.css'), minified);
   execFileSync('npx', ['tsc', '-p', path.join(pkg, 'tsconfig.build.json')], { stdio: 'inherit', cwd: root });
-  // Internal chart helpers not re-exported by any public declaration do not ship in the tarball.
-  fs.rmSync(path.join(dist, 'charts/band-path.d.ts'), { force: true });
-  // Build @axylo/geo workspace package cleanly with axylo externalized as peer dependency.
-  const geoPkg = path.join(root, 'packages/geo');
-  if (fs.existsSync(geoPkg)) {
-    const geoDist = path.join(geoPkg, 'dist');
-    fs.rmSync(geoDist, { recursive: true, force: true });
+  // Internal chart/feature helpers not re-exported by any public declaration do not ship in the tarball.
+  for (const internalDts of ['charts/band-path.d.ts', 'charts/line-bridge.d.ts', 'features/committed.d.ts']) {
+    fs.rmSync(path.join(dist, internalDts), { force: true });
+  }
+  // Build satellite workspace packages (@axylo/geo, @axylo/ssr, @axylo/web-components) with axylo externalized.
+  for (const sat of SATELLITES) {
+    const satPkg = path.join(root, sat.dir);
+    if (!fs.existsSync(satPkg)) continue;
+    const satDist = path.join(satPkg, 'dist');
+    fs.rmSync(satDist, { recursive: true, force: true });
     await Promise.all([
-      { outdir: path.join(geoDist, 'prod'), minify: true, define: PRODUCTION },
-      { outdir: path.join(geoDist, 'dev'), define: DEVELOPMENT },
+      { outdir: path.join(satDist, 'prod'), minify: true, define: PRODUCTION },
+      { outdir: path.join(satDist, 'dev'), define: DEVELOPMENT },
     ].map(flavour => build({
-      ...common, entryPoints: GEO_ENTRIES, external: ['axylo', 'axylo/*'], splitting: true, format: 'esm', chunkNames: 'chunks/[name]-[hash]', ...flavour,
+      ...common, entryPoints: sat.entries, external: ['axylo', 'axylo/*'], splitting: true, format: 'esm', chunkNames: 'chunks/[name]-[hash]', ...flavour,
     })));
-    execFileSync('npx', ['tsc', '-p', path.join(geoPkg, 'tsconfig.build.json')], { stdio: 'inherit', cwd: root });
+    execFileSync('npx', ['tsc', '-p', path.join(satPkg, 'tsconfig.build.json')], { stdio: 'inherit', cwd: root });
   }
   console.log('built', fs.readdirSync(dist).filter(f => !fs.statSync(path.join(dist, f)).isDirectory()).join(', '));
 }

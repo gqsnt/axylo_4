@@ -46,6 +46,7 @@ const kib = bytes => +(bytes / 1024).toFixed(2);
  */
 export const SIZE_TARGETS = Object.freeze({
   "line only (export { line } from 'axylo')": 12,
+  "line (export * from 'axylo/charts/line')": 12,
   "everything (export * from 'axylo')": 80,
   "stats (export * from 'axylo/stats')": 3.5,
   "radar (export * from 'axylo/charts/radar')": 14,
@@ -66,8 +67,21 @@ export const SIZE_TARGETS = Object.freeze({
   "sync (export * from 'axylo/sync')": 3.5,
   "export (export * from 'axylo/export')": 3.5,
   "compact (export * from 'axylo/charts/compact')": 3.0,
+  "features/tooltip (export * from 'axylo/features/tooltip')": 2.0,
+  "features/crosshair (export * from 'axylo/features/crosshair')": 2.0,
+  "features/zoom (export * from 'axylo/features/zoom')": 2.5,
+  "features/brush (export * from 'axylo/features/brush')": 3.0,
+  "features/chrome (export * from 'axylo/features/chrome')": 3.5,
+  "@axylo/geo (export * from '@axylo/geo')": 14,
+  "@axylo/geo/choropleth (export * from '@axylo/geo/choropleth')": 10,
+  "@axylo/ssr (export * from '@axylo/ssr')": 3.5,
+  "@axylo/ssr/client (export * from '@axylo/ssr/client')": 0.8,
+  "@axylo/web-components (export * from '@axylo/web-components')": 2.0,
   // Exactly nothing: a bare import must bundle to zero bytes (the row measures raw bytes, not a gzip frame).
   "bare import (import 'axylo')": 0,
+  "bare import (import '@axylo/geo')": 0,
+  "bare import (import '@axylo/ssr')": 0,
+  "bare import (import '@axylo/web-components')": 0,
 });
 
 /** Whether `totalBytes` is over a target given in KiB: integer bytes against targetKiB * 1024, never rounded KiB. */
@@ -92,11 +106,14 @@ async function main() {
   const css = axyloFile('axylo.css');
 
   const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph', 'parallel', 'compact'];
-  const row = (entry, contents) => ({ entry, targetKiB: SIZE_TARGETS[entry] ?? null, cssFile: false, build: () => consumer({ cwd: npm, contents }) });
+  const FEATURES = ['tooltip', 'crosshair', 'zoom', 'brush', 'chrome', 'stream'];
+  const row = (entry, contents, external = []) => ({ entry, targetKiB: SIZE_TARGETS[entry] ?? null, cssFile: false, build: () => consumer({ cwd: npm, contents, external }) });
+  const peerExt = ['axylo', 'axylo/*'];
   const cases = [
     row("line only (export { line } from 'axylo')", "export { line } from 'axylo';"),
     row("everything (export * from 'axylo')", "export * from 'axylo';"),
     ...CHARTS.map(name => row(`${name} (export * from 'axylo/charts/${name}')`, `export * from 'axylo/charts/${name}';`)),
+    ...FEATURES.map(name => row(`features/${name} (export * from 'axylo/features/${name}')`, `export * from 'axylo/features/${name}';`)),
     row("polar (export * from 'axylo/polar')", "export * from 'axylo/polar';"),
     row("funnel (export * from 'axylo/funnel')", "export * from 'axylo/funnel';"),
     row("flow (export * from 'axylo/flow')", "export * from 'axylo/flow';"),
@@ -107,7 +124,15 @@ async function main() {
     row("sync (export * from 'axylo/sync')", "export * from 'axylo/sync';"),
     row("export (export * from 'axylo/export')", "export * from 'axylo/export';"),
     row('dashboard (line + treemap + sunburst)', "export { line } from 'axylo/charts/line'; export { treemap } from 'axylo/charts/treemap'; export { sunburst } from 'axylo/charts/sunburst';"),
+    row("@axylo/geo (export * from '@axylo/geo')", "export * from '@axylo/geo';", peerExt),
+    row("@axylo/geo/choropleth (export * from '@axylo/geo/choropleth')", "export * from '@axylo/geo/choropleth';", peerExt),
+    row("@axylo/ssr (export * from '@axylo/ssr')", "export * from '@axylo/ssr';", peerExt),
+    row("@axylo/ssr/client (export * from '@axylo/ssr/client')", "export * from '@axylo/ssr/client';", peerExt),
+    row("@axylo/web-components (export * from '@axylo/web-components')", "export * from '@axylo/web-components';", peerExt),
     row("bare import (import 'axylo')", "import 'axylo';"),
+    row("bare import (import '@axylo/geo')", "import '@axylo/geo';", peerExt),
+    row("bare import (import '@axylo/ssr')", "import '@axylo/ssr';", peerExt),
+    row("bare import (import '@axylo/web-components')", "import '@axylo/web-components';", peerExt),
     { entry: 'script tag (axylo.iife.min.js + axylo.css)', targetKiB: null, build: async () => ({ bytes: axyloFile('axylo.iife.min.js') }), cssFile: true },
   ];
 

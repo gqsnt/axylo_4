@@ -25,7 +25,12 @@ const distTests = path.join(root, 'tests/dist');
 const packed = path.join(distTests, '.packed');
 const windows = process.platform === 'win32';
 
-export const PACKAGES = { axylo: 'packages/axylo' };
+export const PACKAGES = {
+  axylo: 'packages/axylo',
+  '@axylo/geo': 'packages/geo',
+  '@axylo/ssr': 'packages/ssr',
+  '@axylo/web-components': 'packages/web-components',
+};
 
 /** The fixtures and the first-chart examples each one carries. What each installs is its own package.json. */
 export const FIXTURES = { npm: ['npm.ts'], script: ['script.html'] };
