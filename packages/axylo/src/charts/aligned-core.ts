@@ -1,13 +1,16 @@
 import type {
+  ChartGeometry,
   DiagnosticSink,
+  FocusCoords,
   KeyboardReading,
   NavigationKey,
+  SyncKey,
   TablePage,
 } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
 import { color, nameOf, navigateIndex, pageOf, report } from "./basic-core.js";
 import { numberText, validDomains, zeroDomain, type CartesianOptions } from "./basic-cartesian.js";
-import { domainOf, xOrder, type Domain, type Plot } from "./cartesian-core.js";
+import { domainOf, project, resolveNumericX, xOrder, type Domain, type Plot } from "./cartesian-core.js";
 
 export interface AlignedSeries {
   readonly name?: string;
@@ -268,4 +271,56 @@ export function alignedTable(
       ];
     },
   );
+}
+
+export function alignedGeometry(
+  s: AlignedState,
+  xDomain: Domain = s.xDomain,
+  yDomain: Domain = s.yDomain,
+): ChartGeometry | null {
+  return s.plot ? { plot: s.plot, xDomain, yDomain } : null;
+}
+
+export function alignedFocusCoords(
+  s: AlignedState,
+  index: number,
+  xDomain: Domain = s.xDomain,
+): FocusCoords | null {
+  const { plot } = s;
+  const count = s.ys.length;
+  if (!plot || !count || index < 0 || index >= s.x.length * count) return null;
+  const i = sourceIndex(s, Math.floor(index / count));
+  const xv = s.x[i]!,
+    yv = s.bands[index % count]!.end[i]!;
+  if (!Number.isFinite(xv) || !Number.isFinite(yv)) return null;
+  return {
+    x: project(xv, xDomain, plot.left, plot.width),
+    y: project(yv, s.yDomain, plot.top + plot.height, -plot.height),
+    r: 5,
+  };
+}
+
+export function alignedKeyOf(s: AlignedState, index: number): SyncKey | null {
+  const count = s.ys.length;
+  if (!count || !Number.isInteger(index) || index < 0 || index >= s.x.length * count) return null;
+  const i = sourceIndex(s, Math.floor(index / count));
+  if (s.categories) return s.categories[i] ?? null;
+  const xv = s.x[i]!;
+  return Number.isFinite(xv) ? xv : null;
+}
+
+export function alignedResolveKey(s: AlignedState, key: SyncKey, seriesIndex = 0): number {
+  const n = s.x.length,
+    count = s.ys.length;
+  if (!n || !count) return -1;
+  const series = Math.min(count - 1, Math.max(0, seriesIndex));
+  if (typeof key === "string") {
+    if (!s.categories) return -1;
+    for (let rank = 0; rank < n; rank++) {
+      if (s.categories[sourceIndex(s, rank)] === key) return rank * count + series;
+    }
+    return -1;
+  }
+  const lo = resolveNumericX(s.x, s.order, n, key);
+  return lo < 0 ? -1 : lo * count + series;
 }

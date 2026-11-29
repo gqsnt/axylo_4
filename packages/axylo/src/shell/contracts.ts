@@ -1,5 +1,5 @@
-// vNext module and public contracts for axylo/shell. Types only: this file emits no runtime code, so a bare
-// import of it costs 0 bytes. Frozen once M0 closes unless explicitly amended.
+// vNext module and public contracts for axylo/shell (v2 additive). Types only: this file emits no runtime code,
+// so a bare import of it costs 0 bytes. Re-frozen once S0 closes unless explicitly amended.
 
 /**
  * The registered codes of spec section 3.5, core and chart-specific alike. A closed literal union, so an
@@ -55,7 +55,9 @@ export interface Installed<Cap> {
 }
 export type SetupResult<Cap> = [Cap] extends [void] ? void | Cleanup : Installed<Cap>;
 
-export type FeatureId = 'tooltip' | 'zoom' | 'stream' | 'time' | 'rows' | 'styles' | (string & {});
+export type FeatureId =
+  | 'tooltip' | 'crosshair' | 'zoom' | 'brush' | 'legend' | 'title' | 'annotations'
+  | 'stream' | 'time' | 'rows' | 'styles' | (string & {});
 
 /**
  * An opt-in feature. Plugins are passed per mount; there is no global registry. `Host` is structural: a
@@ -120,6 +122,8 @@ export interface TablePage {
   readonly total: number;
 }
 
+export type LookupMode = 'x' | 'nearest';
+
 export interface LookupHit {
   readonly index: number;
   readonly distance: number;
@@ -127,8 +131,39 @@ export interface LookupHit {
 
 /** Built lazily on the first pointer or key intent; never during render or streaming. */
 export interface LookupIndex {
-  hit(x: number, y: number): LookupHit | null;
+  hit(x: number, y: number, mode?: LookupMode): LookupHit | null;
 }
+
+/** Finite plot box in SVG user coordinates. */
+export interface PlotRect {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Driver-reported plot geometry for universal zoom, brush, crosshair and annotations. */
+export interface ChartGeometry {
+  readonly plot: PlotRect;
+  readonly xDomain?: readonly [number, number];
+  readonly yDomain?: readonly [number, number];
+  readonly projectX?: (value: number) => number;
+  readonly invertX?: (px: number) => number;
+  readonly projectY?: (value: number) => number;
+  readonly invertY?: (px: number) => number;
+}
+
+/** Visual coordinates for the shell-owned keyboard focus ring in `.axylo-overlay`. */
+export interface FocusCoords {
+  readonly x: number;
+  readonly y: number;
+  readonly width?: number;
+  readonly height?: number;
+  readonly r?: number;
+}
+
+/** Domain value or feature identifier used to coordinate heterogeneous charts in `axylo/sync`. */
+export type SyncKey = number | string;
 
 export type NavigationKey = 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown' | 'Home' | 'End' | 'PageUp' | 'PageDown' | 'Enter' | ' ' | 'Escape';
 
@@ -145,6 +180,10 @@ export interface RenderEnv {
   readonly height: number;
   readonly theme: ThemeTokens;
   readonly locale: string;
+  /** Device pixel ratio of the chart's window (defaults to 1 when omitted by custom callers). */
+  readonly dpr?: number;
+  /** Optional plot inset reserved by chrome plugins. */
+  readonly inset?: { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number };
 }
 
 /**
@@ -176,9 +215,24 @@ export interface ChartDriver<Options, State, Point, Delta = never> {
    * `state` nor the DOM under `svgRoot`, and the shell falls back to a full prepare and render.
    */
   readonly patchFast?: (state: State, delta: Delta, svgRoot: SVGSVGElement) => boolean;
+  /** Preferred pointer hit-test mode ('x' for aligned cartesian charts, 'nearest' for scatter/bubble). */
+  readonly defaultLookupMode?: LookupMode;
+  /** Current plot rectangle and scale projectors/inverters from the last committed render. */
+  readonly geometry?: (state: State) => ChartGeometry | null;
+  /**
+   * Fast x-domain view update (zoom/pan/brush) bypassing a full prepare. Returning false declines
+   * cleanly without mutating state or DOM so the caller falls back to `chart.update(...)`.
+   */
+  readonly viewFast?: (state: State, domain: readonly [number, number], svgRoot: SVGSVGElement) => boolean;
+  /** Coordinates of the focused reading index for the shell-owned keyboard focus ring. */
+  readonly focusCoords?: (state: State, index: number) => FocusCoords | null;
+  /** Domain or feature key of `index` for keyed cross-chart sync (`axylo/sync` v2). */
+  readonly keyOf?: (state: State, index: number) => SyncKey | null;
+  /** Resolves a domain or feature key to this chart's reading index, or -1 if absent. */
+  readonly resolveKey?: (state: State, key: SyncKey, seriesIndex?: number) => number;
 }
 
-export type ShellEvent = 'focus' | 'select' | 'diagnostic' | 'resize';
+export type ShellEvent = 'focus' | 'select' | 'diagnostic' | 'resize' | 'render' | 'view' | 'hover';
 
 export interface ShellChartBase<Options, Point> {
   readonly ready: Promise<void>;
@@ -208,6 +262,22 @@ export interface ShellHost<Options = unknown, Point = unknown, Delta = never> {
   readonly options: () => Options;
   readonly element: HTMLElement;
   readonly sink: DiagnosticSink;
+  /** The chart's stage `<svg>` element (populated by the shell runtime). */
+  readonly svg?: SVGSVGElement;
+  /** The chart's outer `<figure>` element (populated by the shell runtime). */
+  readonly figure?: HTMLElement;
+  /** Lazily creates and returns `<g class="axylo-overlay">`, preserved on top across all driver redraws. */
+  readonly overlay?: () => SVGGElement;
+  /** Lazy hit-test index built on first intent and invalidated after geometry/state changes. */
+  readonly lookup?: () => LookupIndex | null;
+  /** Preferred hit-test mode reported by the driver. */
+  readonly defaultLookupMode?: LookupMode;
+  /** Current plot box and scale transforms reported by the driver after render. */
+  readonly geometry?: () => ChartGeometry | null;
+  /** Attempts a fast x-domain view update without a full prepare; returns false if unsupported or declined. */
+  readonly viewFast?: (domain: readonly [number, number]) => boolean;
+  /** Emits a shell-level interactive event (`view` or `hover`) to listeners on `chart.on(...)`. */
+  readonly emit?: (event: 'view' | 'hover', detail: unknown) => void;
 }
 
 /**
@@ -219,4 +289,8 @@ export interface MountOptions<Options, Features extends readonly unknown[] | und
   readonly features?: Features;
   readonly sink?: DiagnosticSink;
   readonly theme?: ThemeRoot;
+  /** Fixed CSS pixel dimensions; skips ResizeObserver registration when supplied. */
+  readonly size?: { readonly width: number; readonly height: number };
+  /** Set false for non-interactive compact/sparkline mounts that should not add tab stops. */
+  readonly focusable?: boolean;
 }

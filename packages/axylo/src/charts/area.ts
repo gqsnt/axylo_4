@@ -12,8 +12,12 @@ import { svgChild, report, noHit } from "./basic-core.js";
 import { axes, plotFor, numberText, type CartesianOptions } from "./basic-cartesian.js";
 import {
   align,
+  alignedFocusCoords,
+  alignedGeometry,
+  alignedKeyOf,
   alignedNavigate,
   alignedReading,
+  alignedResolveKey,
   alignedTable,
   type AlignedPoint,
   type AlignedSeries,
@@ -35,6 +39,7 @@ interface AreaState extends AlignedState {
 export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
   cssTheme: true,
   kind: "area",
+  defaultLookupMode: "x",
   prepare(options, sink) {
     const { data, baseline } = options;
     const state = align(
@@ -72,7 +77,7 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
       undefined,
       "y",
     );
-    const ratio = svg.ownerDocument.defaultView?.devicePixelRatio || 1;
+    const ratio = env.dpr ?? (svg.ownerDocument.defaultView?.devicePixelRatio || 1);
     bands.forEach(({ start, end }, i) => {
       const d = encodeBandPath(
         x,
@@ -115,7 +120,7 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
       plot,
     );
     return {
-      hit(px, py) {
+      hit(px, py, mode) {
         if (
           px < plot.left ||
           px > plot.left + plot.width ||
@@ -123,7 +128,7 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
           py > plot.top + plot.height
         )
           return null;
-        const hit = lookup.hit(px, py);
+        const hit = lookup.hit(px, py, mode);
         if (!hit) return null;
         const rank = hit.index % x.length;
         const source = order?.[rank] ?? rank;
@@ -139,6 +144,10 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
       },
     };
   },
+  geometry: (s) => alignedGeometry(s),
+  focusCoords: (s, index) => alignedFocusCoords(s, index),
+  keyOf: alignedKeyOf,
+  resolveKey: alignedResolveKey,
 };
 
 export type AreaHost = ShellHost<AreaOptions, AreaPoint>;

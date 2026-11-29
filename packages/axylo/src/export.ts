@@ -65,8 +65,12 @@ export function toSvgString(target: ExportTarget): string {
   const from = [svg, ...Array.from(svg.querySelectorAll('*'))];
   const to = [copy, ...Array.from(copy.querySelectorAll('*'))];
   for (let i = 0; i < from.length; i++) {
-    const style = view?.getComputedStyle(from[i]!);
     const out = to[i]!;
+    if (out.getAttribute('data-axylo-transient') != null) {
+      out.remove();
+      continue;
+    }
+    const style = view?.getComputedStyle(from[i]!);
     if (!style) continue;
     for (const name of PAINT) {
       let value = style.getPropertyValue(name).trim();

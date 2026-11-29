@@ -12,8 +12,12 @@ import { svgChild, report, noHit } from "./basic-core.js";
 import { axes, plotFor, numberText, type CartesianOptions } from "./basic-cartesian.js";
 import {
   align,
+  alignedFocusCoords,
+  alignedGeometry,
+  alignedKeyOf,
   alignedNavigate,
   alignedReading,
+  alignedResolveKey,
   alignedTable,
   sourceIndex,
   type AlignedPoint,
@@ -44,6 +48,7 @@ interface BarState extends AlignedState {
 export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
   cssTheme: true,
   kind: "bar",
+  defaultLookupMode: "x",
   prepare(options, sink) {
     const { x, categories, series } = "data" in options ? options.data : options;
     const positions = x ?? Uint32Array.from({ length: categories!.length }, (_, i) => i);
@@ -105,7 +110,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
     const valStart = horizontal ? plot.left : plot.top + plot.height;
     const valSpan = horizontal ? across : -across;
     const valuePixel = (v: number): number => project(v, yDomain, valStart, valSpan);
-    const ratio = svg.ownerDocument.defaultView?.devicePixelRatio || 1;
+    const ratio = env.dpr ?? (svg.ownerDocument.defaultView?.devicePixelRatio || 1);
     const columns = Math.ceil(along * ratio);
     const visible = Math.max(
       0,
@@ -213,7 +218,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         ? s.band / domainSpan
         : s.band / 2 / (categoryDomain[1] / 2 - categoryDomain[0] / 2));
     return {
-      hit(x, y) {
+      hit(x, y, mode) {
         if (
           x < plot.left ||
           x > plot.left + plot.width ||
@@ -226,7 +231,8 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         const n = s.x.length;
         let rank = Math.min(n - 1, lowerBound(n, cat, center));
         if (rank && cat - center(rank - 1) < center(rank) - cat) rank--;
-        if (Math.abs(center(rank) - cat) > half) return null;
+        const catDist = Math.abs(center(rank) - cat);
+        if (catDist > half) return null;
         const i = sourceIndex(s, rank);
         let distance = Infinity,
           best = -1;
@@ -249,10 +255,22 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
             best = series;
           }
         }
-        return best < 0 ? null : { index: rank * s.ys.length + best, distance };
+        return best < 0
+          ? null
+          : { index: rank * s.ys.length + best, distance: mode === "x" ? catDist : distance };
       },
     };
   },
+  geometry: (s) =>
+    s.options.orientation === "horizontal"
+      ? alignedGeometry(s, s.yDomain, s.categoryDomain)
+      : alignedGeometry(s, s.categoryDomain, s.yDomain),
+  focusCoords: (s, index) =>
+    s.options.orientation === "horizontal"
+      ? null
+      : alignedFocusCoords(s, index, s.categoryDomain),
+  keyOf: alignedKeyOf,
+  resolveKey: alignedResolveKey,
 };
 
 function box(x: number, y: number, width: number, height: number): string {

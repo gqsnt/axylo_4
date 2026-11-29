@@ -12,6 +12,9 @@ import type {
 import type { NumberText } from "../shell/runtime.js";
 import type { DiagnosticInput, DiagnosticSink as LegacySink } from "../hierarchy/types.js";
 import {
+  BRANCH,
+  LEAF_INVALID,
+  LEAF_MISSING,
   buildHierarchy,
   isPositive,
   pathOf,
@@ -20,8 +23,7 @@ import {
   subtreeEnd,
 } from "../hierarchy/tree.js";
 import { navigate as navigateTree, type HierarchyKey } from "../hierarchy/nav.js";
-import { createHierarchyReader, DEFAULT_HIERARCHY_MESSAGES, type HierarchyReader } from "../hierarchy/reader.js";
-import { shareText } from "../format/number.js";
+import { formatExact, formatPercent1 } from "../format/fast.js";
 
 export interface HierarchyOptions {
   readonly data: unknown;
@@ -79,15 +81,13 @@ export const PALETTE = [
   "var(--axylo-series-2, var(--axylo-default-series-2, #d62728))",
   "var(--axylo-series-3, var(--axylo-default-series-3, #2ca02c))",
   "var(--axylo-series-4, var(--axylo-default-series-4, #9467bd))",
-  "var(--axylo-series-5, var(--axylo-default-series-5, #ff7f0e))",
-  "var(--axylo-series-6, var(--axylo-default-series-6, #17becf))",
+  "var(--axylo-series-5, var(--axylo-default-series-5, #b65308))",
+  "var(--axylo-series-6, var(--axylo-default-series-6, #087e8b))",
 ] as const;
 export const ROOT_FILL = "var(--axylo-surface-muted, #f3f4f6)";
 export const SEPARATOR = "var(--axylo-surface, #ffffff)";
 const EMPTY_INK = "var(--axylo-ink-muted, #555555)";
-
-// Kept in a WeakMap so HierarchyReader never leaks into the shipped .d.ts declarations.
-const readers = new WeakMap<HierarchyState, HierarchyReader>();
+const EMPTY_TEXT = "No data to show.";
 
 /** Bridges buildHierarchy's legacy `add` to the shell's `report`, keeping code-first fields only. */
 function bridge(sink: DiagnosticSink, seen: { errors: number }): LegacySink {
@@ -112,14 +112,21 @@ export function prepareHierarchy<O extends HierarchyOptions>(options: O, sink: D
   const restored = previous ? restoreIndex(previous.model, previous.rootIndex, model) : 0;
   const keep = restored >= 0 && restored < model.count ? restored : 0;
   const state: HierarchyState<O> = { options, model, rootIndex: keep, pick: null };
-  readers.set(state, createHierarchyReader(model, DEFAULT_HIERARCHY_MESSAGES, options.locale ?? "en", undefined, "", "", () => {}));
   return { ok: true, state, dirty: 31 };
 }
 
-const valueText = (state: HierarchyState, i: number): string => readers.get(state)!.node(i).value;
+const valueText = (state: HierarchyState, i: number): string => {
+  const m = state.model;
+  const s = m.state[i]!;
+  if (s === LEAF_MISSING) return "No data";
+  if (s === LEAF_INVALID) return "Not shown: invalid value";
+  const locale = state.options.locale ?? "en";
+  const v = m.value[i]!;
+  return s === BRANCH && v === Infinity ? `more than ${formatExact(Number.MAX_VALUE, locale)}` : formatExact(v, locale);
+};
 const shareOf = (state: HierarchyState, i: number): string => {
   const r = ratio(state.model, i, state.rootIndex);
-  return r === null ? "—" : shareText(r, state.options.locale ?? "en");
+  return r === null ? "—" : formatPercent1(r, state.options.locale ?? "en");
 };
 
 export function hierarchySummary(kind: string, state: HierarchyState): string {
@@ -234,6 +241,6 @@ export function renderEmpty(
     fill: EMPTY_INK,
     class: "axylo-empty",
   });
-  t.textContent = DEFAULT_HIERARCHY_MESSAGES.empty;
+  t.textContent = EMPTY_TEXT;
   svg.insertBefore(t, null);
 }

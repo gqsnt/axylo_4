@@ -1,8 +1,9 @@
 // The shell runtime: one mutable record per chart with a dirty bitmask, modeled on hierarchy/chart.ts.
 // Nothing here runs at import time; every DOM touch goes through the element's own document and realm.
 import type {
-  AnyFeature, ChartDriver, Diagnostic, DiagnosticSink, KeyboardReading, LookupIndex, MountOptions,
-  NavigationKey, ShellChartBase, ShellEvent, ShellHost, TablePage, ThemeTokens,
+  AnyFeature, ChartDriver, ChartGeometry, Diagnostic, DiagnosticSink, KeyboardReading,
+  LookupIndex, MountOptions, NavigationKey, ShellChartBase, ShellEvent, ShellHost, SyncKey,
+  TablePage, ThemeTokens,
 } from './contracts.js';
 import { servicesFor, type FrameJob } from './services.js';
 import { createSkeleton } from './dom.js';
@@ -45,6 +46,7 @@ export interface MountInternals {
   readonly kind: string;
   readonly element: HTMLElement;
   readonly svg: SVGSVGElement;
+  readonly host: ShellHost<unknown, unknown, unknown>;
   /** The driver state last adopted or fast-patched; read-only for callers. */
   readonly state: () => unknown;
   readonly table: (page: number, pageSize: number, format?: NumberText) => TablePage;
@@ -54,6 +56,10 @@ export interface MountInternals {
   readonly readable: (index: number) => boolean;
   /** The driver's reading of `index` from the live committed state; null once destroyed. */
   readonly readPoint: (index: number) => KeyboardReading<unknown> | null;
+  /** Keyed sync: domain/feature key of `index` on the live committed state. */
+  readonly keyOf: (index: number) => SyncKey | null;
+  /** Keyed sync: resolves a domain/feature key to this chart's reading index (-1 if absent). */
+  readonly resolveKey: (key: SyncKey, seriesIndex?: number) => number;
   /** Runs `listener` once when this mount is destroyed; returns an unsubscribe. */
   readonly onDestroy: (listener: () => void) => () => void;
 }
@@ -108,11 +114,15 @@ export function mountChart<Options, State, Point, Delta>(
   let options = mountOptions.options;
   let dirty = DIRTY_ALL;
   let focusIndex = -1;
-  let width = 0, height = 0, lastWidth = -1, lastHeight = -1, fixedWidth: number | undefined, fixedHeight: number | undefined;
+  let fixedWidth: number | undefined = mountOptions.size?.width;
+  let fixedHeight: number | undefined = mountOptions.size?.height;
+  let width = fixedWidth ?? 0, height = fixedHeight ?? 0, lastWidth = -1, lastHeight = -1;
   let destroyed = false, painted = false, scheduled = false;
   const ended = new Set<() => void>();
   let lookup: LookupIndex | null = null;
   let table: OpenTable | null = null;
+  let overlayEl: SVGGElement | null = null;
+  let focusRingEl: SVGElement | null = null;
   let summaryTimer: ReturnType<typeof setTimeout> | 0 = 0;
   let summaryAt = 0;
   // Deltas that arrive before the first paint or behind a pending full render, applied in order after it lands.
@@ -124,9 +134,40 @@ export function mountChart<Options, State, Point, Delta>(
     return typeof label === 'string' && label.trim() ? label : driver.kind;
   };
   let currentLabel = figureLabel(mountOptions.options);
-  const { figure, summary, stage, svg, live } = createSkeleton(doc, currentLabel, driver.summary(state));
+  const focusable = mountOptions.focusable !== false;
+  const { figure, summary, stage, svg, live } = createSkeleton(doc, currentLabel, driver.summary(state), focusable);
   // The prepared revision already has a summary. An accepted update can invalidate it even if it reuses state.
   let initialSummaryCurrent = true;
+
+  const getOverlay = (): SVGGElement => {
+    if (!overlayEl) {
+      overlayEl = doc.createElementNS('http://www.w3.org/2000/svg', 'g') as SVGGElement;
+      overlayEl.setAttribute('class', 'axylo-overlay');
+      overlayEl.setAttribute('pointer-events', 'none');
+    }
+    if (overlayEl.parentNode !== svg) svg.append(overlayEl);
+    return overlayEl;
+  };
+
+  const syncFocusRing = (): void => {
+    const fc = focusIndex >= 0 ? driver.focusCoords?.(state, focusIndex) : null;
+    if (!fc || !Number.isFinite(fc.x) || !Number.isFinite(fc.y)) {
+      focusRingEl?.setAttribute('d', '');
+      return;
+    }
+    if (!focusRingEl) {
+      focusRingEl = doc.createElementNS('http://www.w3.org/2000/svg', 'path') as SVGElement;
+      focusRingEl.setAttribute('data-axylo-transient', '1');
+      focusRingEl.setAttribute('fill', 'none');
+      focusRingEl.setAttribute('stroke', 'var(--axylo-focus, var(--axylo-default-focus, #1f5fcc))');
+      focusRingEl.setAttribute('stroke-width', '2');
+      getOverlay().append(focusRingEl);
+    }
+    const r = fc.r ?? 5;
+    focusRingEl.setAttribute('d', fc.width !== undefined && fc.height !== undefined
+      ? `M${fc.x},${fc.y}h${fc.width}v${fc.height}h${-fc.width}Z`
+      : `M${fc.x - r},${fc.y}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0`);
+  };
 
   let resolveReady!: () => void;
   let rejectReady!: (error: unknown) => void;
@@ -140,8 +181,11 @@ export function mountChart<Options, State, Point, Delta>(
       if (destroyed) return;
       // A table-only refresh draws nothing from geometry or theme, so it skips the reads.
       if (painted && dirty === DIRTY_TABLE) return;
-      width = fixedWidth ?? element.clientWidth;
-      height = fixedHeight ?? element.clientHeight;
+      // Skip forced layout reads on data/zoom/focus updates when size has not changed.
+      if (!painted || dirty & DIRTY_SIZE) {
+        width = fixedWidth ?? element.clientWidth;
+        height = fixedHeight ?? element.clientHeight;
+      }
       // Initialize on demand so a bare import has no work to retain.
       tokens = theme ? theme.read() : (emptyTheme ??= Object.freeze({ values: Object.freeze({}), forcedColors: false }));
       // Keep the dev probe in the read phase even when the driver needs no snapshot.
@@ -160,8 +204,12 @@ export function mountChart<Options, State, Point, Delta>(
       if (!painted || mask !== DIRTY_TABLE) {
         // Hit-testing depends on layout as well as state, so any geometry-bearing render stales the index.
         if (mask & ~DIRTY_FOCUS) lookup = null;
-        driver.measureAndRender(state, { width, height, theme: tokens, locale: doc.documentElement.lang || 'en' }, svg, mask);
+        if (overlayEl && overlayEl.parentNode === svg) overlayEl.remove();
+        const dpr = doc.defaultView?.devicePixelRatio || 1;
+        driver.measureAndRender(state, { width, height, theme: tokens, locale: doc.documentElement.lang || 'en', dpr }, svg, mask);
         if (destroyed) return;
+        syncFocusRing();
+        if (overlayEl && overlayEl.parentNode !== svg) svg.append(overlayEl);
         // The populated figure enters the live tree in one insertion, before any summary or table write.
         if (!painted) {
           if (connectedAtMount && !element.isConnected) { chart.destroy(); return; }
@@ -169,6 +217,7 @@ export function mountChart<Options, State, Point, Delta>(
         }
         lastWidth = width;
         lastHeight = height;
+        if (listeners.has('render')) emit('render', null);
       }
       if (mask & DIRTY_DATA) {
         const nextLabel = figureLabel(options);
@@ -221,9 +270,11 @@ export function mountChart<Options, State, Point, Delta>(
   const patch = (delta: Delta): boolean => {
     if (!driver.patchFast?.(state, delta, svg)) return false;
     lookup = null;
+    if (focusRingEl) syncFocusRing();
     // Only a table the reader opened pays for streaming, and a burst of patches coalesces into one refresh.
     if (table) invalidate(DIRTY_TABLE);
     throttleSummary();
+    if (listeners.has('render')) emit('render', null);
     return true;
   };
   // FIFO: a declined delta falls back to its own options; an accepted fallback pauses replay until it renders.
@@ -295,6 +346,7 @@ export function mountChart<Options, State, Point, Delta>(
       queued = [];
       if (table) closeTable(table, svg, false);
       table = null;
+      overlayEl = focusRingEl = null;
       let failure: unknown = null;
       for (let i = cleanups.length - 1; i >= 0; i--) try { cleanups[i]!(); } catch (error) { failure ??= error; }
       cleanups.length = 0;
@@ -324,10 +376,23 @@ export function mountChart<Options, State, Point, Delta>(
     },
   };
 
+  const geometry = (): ChartGeometry | null => (destroyed ? null : (driver.geometry?.(state) ?? null));
+  const viewFast = (domain: readonly [number, number]): boolean => {
+    if (destroyed || !painted || !driver.viewFast) return false;
+    if (overlayEl && overlayEl.parentNode === svg) overlayEl.remove();
+    const ok = driver.viewFast(state, domain, svg);
+    if (overlayEl && overlayEl.parentNode !== svg) svg.append(overlayEl);
+    if (!ok) return false;
+    lookup = null;
+    syncFocusRing();
+    if (listeners.has('view')) emit('view', domain);
+    if (listeners.has('render')) emit('render', null);
+    return true;
+  };
+
   const host: RuntimeHost<Options, Point, Delta> = {
-    chart,
-    sink,
-    element,
+    chart, sink, element, svg, figure, overlay: getOverlay, defaultLookupMode: driver.defaultLookupMode,
+    geometry, viewFast, emit: (event, detail) => { if (!destroyed) emit(event, detail); },
     options: () => options,
     lookup: () => (lookup ??= driver.createLookup ? driver.createLookup(state) : null),
     submit(delta, next) {
@@ -341,11 +406,13 @@ export function mountChart<Options, State, Point, Delta>(
   };
   lookups.set(host, host.lookup);
   const inner: MountInternals = {
-    kind: driver.kind, element, svg, state: () => state,
+    kind: driver.kind, element, svg, host: host as ShellHost<unknown, unknown, unknown>, state: () => state,
     table: (page, size, format) => (driver as TableDriver<Options, State, Point, Delta>).table(state, page, size, format),
     point: (index) => { if (!destroyed) moveFocus(index); },
     readable: (index) => !destroyed && driver.readPoint(state, index) !== null,
     readPoint: (index) => (destroyed ? null : driver.readPoint(state, index)),
+    keyOf: (index) => (destroyed ? null : (driver.keyOf?.(state, index) ?? null)),
+    resolveKey: (key, seriesIndex) => (destroyed ? -1 : (driver.resolveKey?.(state, key, seriesIndex) ?? -1)),
     onDestroy: (listener) => {
       if (destroyed) return () => {};
       ended.add(listener);
@@ -360,16 +427,20 @@ export function mountChart<Options, State, Point, Delta>(
   const handle = chart as ShellChartBase<Options, Point> & Record<string, unknown>;
   try {
     // Registration is inside the rollback so a throwing observer strands nothing registered before it.
-    cleanups.push(() => { svg.removeEventListener('keydown', handleEvent); svg.removeEventListener('pointerdown', handleEvent); });
-    svg.addEventListener('keydown', handleEvent);
-    svg.addEventListener('pointerdown', handleEvent);
+    if (focusable) {
+      cleanups.push(() => { svg.removeEventListener('keydown', handleEvent); svg.removeEventListener('pointerdown', handleEvent); });
+      svg.addEventListener('keydown', handleEvent);
+      svg.addEventListener('pointerdown', handleEvent);
+    }
     // Invalidate before notifying, so a throwing listener cannot skip this chart's own resize.
     // Skip the browser's spec-mandated initial ResizeObserver fire when the painted box did not change.
-    cleanups.push(services.observeSize(element, (rect) => {
-      if (rect && painted && fixedWidth === undefined && fixedHeight === undefined && element.clientWidth === lastWidth && element.clientHeight === lastHeight) return;
-      invalidate(DIRTY_SIZE);
-      emit('resize', null);
-    }));
+    if (!mountOptions.size) {
+      cleanups.push(services.observeSize(element, (rect) => {
+        if (rect && painted && fixedWidth === undefined && fixedHeight === undefined && element.clientWidth === lastWidth && element.clientHeight === lastHeight) return;
+        invalidate(DIRTY_SIZE);
+        emit('resize', null);
+      }));
+    }
     if (theme) cleanups.push(theme.subscribe(() => invalidate(DIRTY_THEME)));
     cleanups.push(services.watchDetach(element, figure, () => chart.destroy()));
     for (const feature of features) {

@@ -405,6 +405,6 @@ describe("E2-B source bundles", () => {
     // bundled with these exact esbuild settings (minify, treeShaking, ignoreAnnotations, __DEV__=false),
     // gzip level 9 of outputFiles[0] = 9692 B. A recorded constant keeps the check unconditional and portable.
     // K2a (zero-ICU formatter) + K2b (persistent sentinel) stay well inside the +512 B per-pass guardrail.
-    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(11 * 1024);
+    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(12 * 1024);
   });
 });

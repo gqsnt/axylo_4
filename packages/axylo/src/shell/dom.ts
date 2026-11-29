@@ -13,7 +13,7 @@ export interface Skeleton {
   readonly live: HTMLDivElement;
 }
 
-export function createSkeleton(doc: Document, label: string, summaryText: string): Skeleton {
+export function createSkeleton(doc: Document, label: string, summaryText: string, focusable = true): Skeleton {
   const figure = doc.createElement('figure');
   const summaryId = nextId();
   // .axylo scopes the shipped stylesheet, including the table bounds under .axylo-stage.
@@ -29,9 +29,14 @@ export function createSkeleton(doc: Document, label: string, summaryText: string
   stage.className = 'axylo-stage';
   const svg = doc.createElementNS(SVG, 'svg') as SVGSVGElement;
   svg.setAttribute('class', 'axylo-svg');
-  svg.setAttribute('tabindex', '0');
-  svg.setAttribute('role', 'application');
-  svg.setAttribute('aria-roledescription', 'chart');
+  if (focusable) {
+    svg.setAttribute('tabindex', '0');
+    svg.setAttribute('role', 'application');
+    svg.setAttribute('aria-roledescription', 'chart');
+  } else {
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', label);
+  }
   const live = doc.createElement('div');
   live.className = 'axylo-sr axylo-visually-hidden';
   live.setAttribute('aria-live', 'polite');

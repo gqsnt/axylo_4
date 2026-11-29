@@ -63,8 +63,8 @@ line(host, { label: 'Bad option', data: lineData, stacked: true });
 donut(host, { label: 'Bad donut', data: [{ label: 'A', value: 1 }], horizontal: true });
 // @ts-expect-error update takes full options, not a partial patch
 chart.update({ label: 'Partial' });
-// @ts-expect-error 'hover' is not a shell event
-chart.on('hover', () => {});
+// @ts-expect-error 'bogus' is not a shell event
+chart.on('bogus', () => {});
 // @ts-expect-error fromRows field must be a key of the row
 fromRows([{ d: 1, v: 10 }], { x: 'missing', y: 'v' });
 // @ts-expect-error a plain chart without a fixed feature list promises no stream capability

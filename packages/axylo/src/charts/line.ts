@@ -22,9 +22,11 @@ import {
   indexLine,
   linearTicks,
   niceDomain,
+  project,
   renderCartesianFrame,
   renderSeriesPaths,
   renderXTicks,
+  resolveNumericX,
   scanExtent,
   xOrder,
   type Extent,
@@ -89,6 +91,8 @@ export interface LineState {
   delta?: LineStreamDelta | null;
   plot: Plot | null;
   spec: LineFrame | null;
+  dpr?: number;
+  locale?: string;
   indices?: ReturnType<typeof indexLine>[] | null;
 }
 
@@ -327,6 +331,7 @@ function axis(state: LineState, plot: Plot, locale: string, horizontal: boolean)
 function linePaths(state: LineState, plot: Plot): string[] {
   // A fallback stream prepare owns fresh snapshots and takes the same cold path as any replacement.
   const cache = state.spec && state.indices !== null ? state : undefined;
+  const dpr = state.dpr ?? 1;
   return state.ys.map((y, s) =>
     encodeLinePath(
       state.x,
@@ -338,6 +343,7 @@ function linePaths(state: LineState, plot: Plot): string[] {
       plot,
       cache,
       s,
+      dpr,
     ),
   );
 }
@@ -346,9 +352,10 @@ function repaintPaths(state: LineState, plot: Plot, series: Element): void {
   renderSeriesPaths(series, linePaths(state, plot), state.colors, true);
 }
 
-function repaintX(state: LineState, xg: Element, spec: LineFrame): void {
-  state.spec = spec;
-  renderXTicks(xg, spec);
+function repaintXView(state: LineState, plot: Plot, xg: Element, sg: Element, spec: LineFrame, locale: string): void {
+  repaintPaths(state, plot, sg);
+  state.spec = { ...spec, xDomain: state.xDomain, x: axis(state, plot, locale, true) };
+  renderXTicks(xg, state.spec);
 }
 
 const at = (state: LineState, k: number): number => (state.order ? state.order[k]! : k);
@@ -398,9 +405,12 @@ export function acceptedData(svg: Element | null): LineOptions["data"] | null {
 export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStreamDelta> = {
   cssTheme: true,
   kind: "line",
+  defaultLookupMode: "x",
   prepare,
   measureAndRender(state, env, svg, dirty) {
     accepted.set(svg, state);
+    state.dpr = env.dpr ?? 1;
+    state.locale = env.locale;
     if (!(dirty & 3) && state.plot) return;
     const w = env.width,
       h = env.height;
@@ -430,12 +440,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       prevSpec.colors.length === state.colors.length &&
       prevSpec.colors.every((c, i) => c === state.colors[i])
     ) {
-      repaintPaths(state, prevSpec.plot, sg);
-      repaintX(state, xg, {
-        ...prevSpec,
-        xDomain: state.xDomain,
-        x: axis(state, prevSpec.plot, env.locale, true),
-      });
+      repaintXView(state, prevSpec.plot, xg, sg, prevSpec, env.locale);
       return;
     }
     svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
@@ -517,6 +522,27 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       read: (i: number): string | null => readPoint(state, i)?.text ?? null,
     });
   },
+  geometry: (s) => (s.plot ? { plot: s.plot, xDomain: s.xDomain, yDomain: s.yDomain } : null),
+  viewFast(state, domain, svg) {
+    const { plot, spec } = state, xg = svg.children[2], sg = svg.children[4];
+    if (!isFinitePair(domain) || !plot || !spec || !xg || !sg || sg.children.length !== state.ys.length) return false;
+    state.xDomain = [domain[0], domain[1]];
+    repaintXView(state, plot, xg, sg, spec, state.locale ?? "en");
+    return true;
+  },
+  focusCoords(state, index) {
+    const { plot, n } = state;
+    if (!plot || !n || index < 0 || index >= n * state.ys.length) return null;
+    const i = at(state, index % n), xv = state.x[i]!, yv = state.ys[Math.floor(index / n)]![i]!;
+    return Number.isFinite(xv) && Number.isFinite(yv)
+      ? { x: project(xv, state.xDomain, plot.left, plot.width), y: project(yv, state.yDomain, plot.top + plot.height, -plot.height), r: 5 }
+      : null;
+  },
+  keyOf: (s, i) => (s.n && i >= 0 && i < s.n * s.ys.length && Number.isFinite(s.x[at(s, i % s.n)]!) ? s.x[at(s, i % s.n)]! : null),
+  resolveKey: (s, key, si = 0) => {
+    const k = resolveNumericX(s.x, s.order, s.n, key);
+    return k < 0 || !s.ys.length ? -1 : Math.min(s.ys.length - 1, Math.max(0, si)) * s.n + k;
+  },
   patchFast(state, delta, svg) {
     const {
       plot,
@@ -582,7 +608,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     state.delta = trusted ? delta : null;
     if (!chunked) repaintPaths(state, plot, series);
     accepted.set(svg, state);
-    if (nextSpec !== spec) repaintX(state, xg, nextSpec);
+    if (nextSpec !== spec) { state.spec = nextSpec; renderXTicks(xg, nextSpec); }
     if (gaps) reportGaps(state.sink, gaps);
     return true;
   },

@@ -1,7 +1,7 @@
 // Lean cartesian engine for vNext charts: pure column scans, linear ticks, envelope decimation and an
 // in-place SVG frame. Node-safe; the DOM is only touched through the svg root passed to the frame renderer.
 import { formatSig6 } from "../format/fast.js";
-import type { DiagnosticSink, LookupHit, LookupIndex } from "../shell/contracts.js";
+import type { DiagnosticSink, LookupHit, LookupIndex, LookupMode, SyncKey } from "../shell/contracts.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -217,6 +217,7 @@ export function encodeLinePath(
   plot: Plot,
   cache?: LineCache,
   series = 0,
+  dpr = 1,
 ): string {
   // Witnesses are held as ranks in draw order (not source indices) so shuffled x still emits them left to right.
   const xAt = (k: number): number => x[order?.[k] ?? k]!;
@@ -231,7 +232,8 @@ export function encodeLinePath(
     plotBottom = plot.top + plot.height;
   const kx = plot.width / (x1 - x0),
     ky = plot.height / (y1 - y0);
-  const decimate = end - start > 2 * plot.width;
+  const scale = dpr > 1 && Number.isFinite(dpr) ? dpr : 1;
+  const decimate = end - start > 2 * plot.width * scale;
   const step = !order && kx > 0;
   const indexed = cache && step && n >= 4096;
   let d = "",
@@ -264,6 +266,8 @@ export function encodeLinePath(
     fI = -1;
   };
   if (step && decimate) {
+    const kxPix = kx * scale;
+    const leftPix = plotLeft * scale;
     let minY: Float64Array | undefined,
       maxY: Float64Array | undefined,
       minOff: Uint8Array | undefined,
@@ -283,12 +287,12 @@ export function encodeLinePath(
       }
       const xv = x[k]!;
       if (!(xv < nextBucketX)) {
-        const c = Math.floor(plotLeft + (xv - x0) * kx);
+        const c = Math.floor(leftPix + (xv - x0) * kxPix);
         if (c !== col) {
           flush();
           col = c;
-          const bound = x0 + (c + 0.999999 - plotLeft) / kx;
-          nextBucketX = plotLeft + (bound - x0) * kx < c + 1 ? bound : -Infinity;
+          const bound = x0 + (c + 0.999999 - leftPix) / kxPix;
+          nextBucketX = leftPix + (bound - x0) * kxPix < c + 1 ? bound : -Infinity;
           fI = mnI = mxI = k;
           mnV = mxV = v;
         }
@@ -341,7 +345,7 @@ export function encodeLinePath(
       put(k);
       continue;
     }
-    const c = Math.floor(plotLeft + (x[i]! - x0) * kx);
+    const c = Math.floor((plotLeft + (x[i]! - x0) * kx) * scale);
     if (c !== col) {
       flush();
       col = c;
@@ -534,7 +538,7 @@ export function createAlignedLookup(
     ky = plot.height / (yDomain[1] - yDomain[0]);
   const at = (k: number): number => x[order ? order[k]! : k]!;
   return {
-    hit(px: number, py: number): LookupHit | null {
+    hit(px: number, py: number, mode?: LookupMode): LookupHit | null {
       if (!n) return null;
       const target = xDomain[0] + (px - plot.left) / kx;
       let lo = lowerBound(n - 1, target, at);
@@ -554,7 +558,7 @@ export function createAlignedLookup(
       if (best < 0) return null;
       const dx = (at(lo) - target) * kx;
       // Index encodes series-major position, matching the driver's readPoint numbering.
-      return { index: best * n + lo, distance: Math.hypot(dx, dist) };
+      return { index: best * n + lo, distance: mode === "x" ? Math.abs(dx) : Math.hypot(dx, dist) };
     },
   };
 }
@@ -570,6 +574,16 @@ export function unit(value: number, domain: Domain): number {
 
 export function project(value: number, domain: Domain, start: number, size: number): number {
   return start + unit(value, domain) * size;
+}
+
+/** Resolves a numeric x key to the nearest drawn rank within [first, last], or -1 if out of domain. */
+export function resolveNumericX(x: ArrayLike<number>, order: Uint32Array | null, n: number, key: SyncKey): number {
+  if (typeof key !== "number" || !Number.isFinite(key) || !n) return -1;
+  const at = (k: number): number => x[order ? order[k]! : k]!;
+  if (key < at(0) || key > at(n - 1)) return -1;
+  let lo = lowerBound(n - 1, key, at);
+  if (lo > 0 && key - at(lo - 1) < at(lo) - key) lo--;
+  return lo;
 }
 
 export function domainOf(min: number, max: number, nice = true): Domain {
