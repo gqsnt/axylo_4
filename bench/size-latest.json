@@ -1,10 +1,10 @@
 {
- "date": "2026-11-29T08:34:29.196Z",
+ "date": "2026-11-29T08:56:45.296Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-11-29T08:34:27.882Z",
+  "at": "2026-11-29T08:56:43.931Z",
   "axylo": "sha512-yY4MubckjV9SUkGxjKPB1GdK2fpaTlXhqLx1TiRZDHjTJ5PsUqXD+B9h1uM+pNvRdEBDjLv/ms08cK6VatVYgw==",
-  "commit": "a8af89cd1db1d64a3955462f326c0d28158a75b5",
+  "commit": "76084f5692bff3c6ee01150ab5bd4418e7fc03a6",
   "dirty": true
  },
  "cssFileBytes": 15128,
@@ -474,23 +474,25 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 222572,
+  "rebuiltMinBytes": 221646,
+  "splitRebuiltMinBytes": 221635,
+  "driftBytes": 0,
   "packedMinBytes": 221635,
   "directories": [
    {
     "directory": "charts",
     "min B": 169275,
-    "share": "76.4%"
+    "share": "76.8%"
    },
    {
     "directory": "theme",
     "min B": 15138,
-    "share": "6.8%"
+    "share": "6.9%"
    },
    {
     "directory": "hierarchy",
-    "min B": 14939,
-    "share": "6.7%"
+    "min B": 14013,
+    "share": "6.4%"
    },
    {
     "directory": "shell",
@@ -531,12 +533,12 @@
     "bytes": 10105
    },
    {
-    "file": "hierarchy/tree.ts",
-    "bytes": 7899
-   },
-   {
     "file": "charts/sankey.ts",
     "bytes": 7843
+   },
+   {
+    "file": "hierarchy/tree.ts",
+    "bytes": 6973
    },
    {
     "file": "charts/bubble.ts",

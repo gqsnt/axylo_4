@@ -13,6 +13,7 @@
 import { callerColumnBytes, lowerBound, workloadData, checksum, zoomSteps } from './fixtures.js';
 import { lateWindow } from './stats.js';
 import { themeMismatch } from './drawn.js';
+import { platformCounters } from './counters.js';
 
 const q = new URLSearchParams(location.search);
 const adapterId = q.get('adapter');
@@ -136,31 +137,40 @@ const ownedBytes = handles => {
 // taken after the end mark, so the admission check never runs inside the measured window.
 async function runCreate(adapter, fixtures, els) {
   const opts = { params: adapterParams, compact: workload === 'compact', dashboard: workload === 'page', kind: params.kind ?? (workload === 'scatter' ? 'scatter' : 'line'), capture };
-  await metrics('create:start');
-  const { t0, handles, tSync } = await inTask(() => {
-    const t0 = performance.now();
-    const handles = fixtures.map((f, i) => adapter.create(els[i], f, opts));
-    return { t0, handles, tSync: performance.now() };
-  });
-  await Promise.all(handles.map(h => h.ready));
-  const tReady = performance.now();
-  await raf();
-  const tReadyFrame = performance.now();
-  if (profiled) await metrics('create:ready'); // profiled runs only: splits the profile into active and settle parts
-  await sleep(settleMs);
-  await metrics('create:end');
-  const tEnd = performance.now();
-  const backing = canvasBacking();
-  if (memoryWanted) await memory('chart');
-  return {
-    timing: { syncMs: r3(tSync - t0), readyMs: r3(tReady - t0), readyFrameMs: r3(tReadyFrame - t0), windowMs: r3(tEnd - t0), settleMs },
-    canvasBacking: backing,
-    callerColumnBytes: callerColumnBytes(fixtures),
-    // P7: bytes the library holds beyond the caller's columns, counted by the library itself (after the window).
-    owned: workload === 'mem' ? ownedBytes(handles) : undefined,
-    ...(workload === 'compact' ? { compactCheck: compactCheck(els) } : {}),
-    describe: describeAll(handles),
-  };
+  // Untimed probe only; timed runs (probe '') never reach this.
+  const platform = probe === 'counters' ? platformCounters() : null;
+  try {
+    await metrics('create:start');
+    const { t0, handles, tSync } = await inTask(() => {
+      const t0 = performance.now();
+      const handles = fixtures.map((f, i) => adapter.create(els[i], f, opts));
+      return { t0, handles, tSync: performance.now() };
+    });
+    await Promise.all(handles.map(h => h.ready));
+    const tReady = performance.now();
+    await raf();
+    const tReadyFrame = performance.now();
+    platform?.stop();
+    if (profiled) await metrics('create:ready'); // profiled runs only: splits the profile into active and settle parts
+    await sleep(settleMs);
+    await metrics('create:end');
+    const tEnd = performance.now();
+    const counters = platform ? platform.read(els) : undefined;
+    const backing = canvasBacking();
+    if (memoryWanted) await memory('chart');
+    return {
+      ...(counters ? { counters } : {}),
+      timing: { syncMs: r3(tSync - t0), readyMs: r3(tReady - t0), readyFrameMs: r3(tReadyFrame - t0), windowMs: r3(tEnd - t0), settleMs },
+      canvasBacking: backing,
+      callerColumnBytes: callerColumnBytes(fixtures),
+      // P7: bytes the library holds beyond the caller's columns, counted by the library itself (after the window).
+      owned: workload === 'mem' ? ownedBytes(handles) : undefined,
+      ...(workload === 'compact' ? { compactCheck: compactCheck(els) } : {}),
+      describe: describeAll(handles),
+    };
+  } finally {
+    platform?.stop();
+  }
 }
 
 // The producer: a worker with its own timers, so samples are due on a 60 Hz schedule whatever the page's main

@@ -87,6 +87,33 @@ function snapshotPlugin(snapshot, srcDir, used) {
   };
 }
 
+/**
+ * The release recipe's source-rewriting plugins (scripts/build.mjs vnextTreeProdPlugin) bound to the snapshot. That
+ * plugin reads its module from disk and runs before the snapshot plugin, so the file it read is checked against the
+ * snapshot's bytes and recorded as used: the manifest's input hashes then still describe what was compiled.
+ */
+function snapshotProdPlugins(lib, snapshot, used) {
+  if (typeof lib.vnextTreeProdPlugin !== 'function') return [];
+  const loads = [];
+  lib.vnextTreeProdPlugin().setup({ onLoad: (options, callback) => loads.push([options, callback]) });
+  return [{
+    name: 'bench-vnext-tree-prod',
+    setup(b) {
+      for (const [options, callback] of loads) b.onLoad(options, async args => {
+        const result = await callback(args);
+        if (!result) return result;
+        const f = snapshot.get(args.path);
+        if (!f || sha256(fs.readFileSync(args.path)) !== f.sha256) throw new Error(`source ${args.path} changed after the snapshot was taken`);
+        used.set(f.rel, f.sha256);
+        return result;
+      });
+    },
+  }];
+}
+
+/** Chart kinds with a tree-shaken ESM bundle (axylo-esm adapter); bench/src/adapters/axylo-common.js lists the same. */
+export const ESM_KINDS = ['line', 'donut', 'scatter', 'bar', 'area', 'histogram'];
+
 /** Builds the artifact. Returns its manifest. */
 export async function build({ source = REPO, out = null } = {}) {
   source = path.resolve(source);
@@ -139,7 +166,7 @@ export async function build({ source = REPO, out = null } = {}) {
       const { AXYLO_CSS } = await evaluate('theme/css.ts');
       const { minifyCss } = await evaluate('theme/minify.ts');
       const minified = minifyCss(AXYLO_CSS);
-      recipe = { kind: 'scripts/build.mjs', css: minified, release: lib.PRODUCTION, bench: { ...lib.PRODUCTION, __BENCH__: 'true' }, dev: lib.DEVELOPMENT, plugins: () => [lib.stylesheetPlugin(minified)], stylesheetSha256: sha256(minified) };
+      recipe = { kind: 'scripts/build.mjs', css: minified, release: lib.PRODUCTION, bench: { ...lib.PRODUCTION, __BENCH__: 'true' }, dev: lib.DEVELOPMENT, plugins: (seen = used) => [lib.stylesheetPlugin(minified), ...snapshotProdPlugins(lib, snapshot, seen)], stylesheetSha256: sha256(minified) };
     }
   }
   const prodPlugins = () => [...recipe.plugins(), snapshotPlugin(snapshot, srcDir, used)];
@@ -148,7 +175,17 @@ export async function build({ source = REPO, out = null } = {}) {
     ...(instrumented ? [esbuild({ ...axyloCommon, minify: true, define: recipe.bench, sourcemap: 'external', outfile: path.join(dir, 'axylo/axylo.bench.iife.min.js'), plugins: prodPlugins() })] : []),
     esbuild({ ...axyloCommon, define: recipe.dev, sourcemap: 'external', outfile: path.join(dir, 'axylo/axylo.iife.js'), plugins: [snapshotPlugin(snapshot, srcDir, used)] }),
   ] : [];
+  // Tree-shaken single-chart bundles for the axylo-esm adapter: the public subpath entry modules (the sources
+  // behind package.json exports) through the same release defines and plugins as axylo.iife.min.js.
+  const esmEntries = vnext ? ESM_KINDS.filter(k => snapshot.has(path.join(srcDir, `charts/${k}.ts`))) : [];
+  const esmBuilds = esmEntries.map(kind => {
+    const from = rel => JSON.stringify(path.join(srcDir, rel).split(path.sep).join('/'));
+    const contents = [`export { ${kind === 'line' ? 'line, lineDriver' : kind} } from ${from(`charts/${kind}.ts`)};`, `export { mount } from ${from('shell/index.ts')};`,
+      ...['stream', 'zoom', 'tooltip'].filter(f => snapshot.has(path.join(srcDir, `features/${f}.ts`))).map(f => `export { ${f} } from ${from(`features/${f}.ts`)};`)].join('\n');
+    return esbuild({ stdin: { contents, resolveDir: srcDir, loader: 'js', sourcefile: `axylo-esm-${kind}.js` }, bundle: true, format: 'esm', target: 'es2022', minify: true, legalComments: 'none', logLevel: 'warning', absWorkingDir: source, define: recipe.release, outfile: path.join(dir, 'axylo-esm', `${kind}.js`), plugins: prodPlugins() });
+  });
   await Promise.all([
+    ...esmBuilds,
     esbuild({ ...common, entryPoints: [path.join(BENCH, 'src/page.js')], outfile: path.join(dir, 'page.js') }),
     ...adapters.map(a => esbuild({ ...common, entryPoints: [a.file], outfile: path.join(dir, 'adapters', `${a.id}.js`) })),
     ...axyloBuilds,
@@ -161,14 +198,15 @@ export async function build({ source = REPO, out = null } = {}) {
   let shippedOptions = 'not available: no Axylo sources';
   let distComparison = 'not available: no packages/axylo/dist/axylo.iife.min.js in the source checkout';
   if (snapshot.size) {
-    const plain = await esbuild({ ...axyloCommon, minify: true, define: recipe.release, write: false, outfile: path.join(dir, 'axylo/axylo.iife.min.js'), plugins: [...recipe.plugins(), snapshotPlugin(snapshot, srcDir, new Map())] });
+    const plain = await esbuild({ ...axyloCommon, minify: true, define: recipe.release, write: false, outfile: path.join(dir, 'axylo/axylo.iife.min.js'), plugins: [...recipe.plugins(new Map()), snapshotPlugin(snapshot, srcDir, new Map())] });
     const built = fs.readFileSync(path.join(dir, 'axylo/axylo.iife.min.js'));
     // Holds for the uninstrumented release copy only; the instrumented one differs by design (__BENCH__).
     shippedOptions = Buffer.compare(Buffer.from(plain.outputFiles[0].contents), built) === 0
       ? `identical: axylo.iife.min.js (release copy) is byte-for-byte what the ${recipe.kind} recipe produces from this snapshot`
       : 'DIFFERENT: the source-mapped release build differs from a plain build; the source map may not describe the measured bytes';
     const dist = path.join(source, 'packages/axylo/dist/axylo.iife.min.js');
-    if (fs.existsSync(dist)) distComparison = Buffer.compare(fs.readFileSync(dist), built) === 0 ? 'identical to packages/axylo/dist/axylo.iife.min.js at build time' : 'differs from packages/axylo/dist/axylo.iife.min.js at build time (that file was built from another source state)';
+    // Exactly 'identical' on success, so consumers compare a value instead of parsing prose.
+    if (fs.existsSync(dist)) distComparison = Buffer.compare(fs.readFileSync(dist), built) === 0 ? 'identical' : 'differs from packages/axylo/dist/axylo.iife.min.js at build time (that file was built from another source state)';
   }
 
   const files = {};

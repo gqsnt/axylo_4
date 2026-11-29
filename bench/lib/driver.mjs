@@ -247,6 +247,31 @@ function procMemory(pid) {
  * spec: { adapter, adapterParams?, workload, params, settleMs, timeoutMs, dpr?, slot?, probe?: 'geometry' | 'counters',
  *         profile?: { file } }
  */
+/**
+ * Which renderer process is the page's. A renderer that appeared after the page was opened, is still alive at the
+ * end and was seen in every memory sample is the page's when it is the only one. Otherwise the renderer whose CPU time
+ * grew strictly the most (and by more than zero) is taken; a tie or no growth is reported as ambiguous rather than
+ * attributing an idle spare renderer, which happens on runs shorter than one CPU-time tick.
+ */
+export function attributeRenderer({ prePids = [], finalProcs = [], memPids = [], cpu = {} }) {
+  const before = new Set(prePids);
+  let fresh = finalProcs.filter(p => p.type === 'renderer' && !before.has(p.id)).map(p => p.id);
+  for (const pids of memPids) { const seen = new Set(pids); fresh = fresh.filter(id => seen.has(id)); }
+  if (fresh.length === 1) return { pagePid: fresh[0], pidSource: 'new-renderer' };
+  const labels = Object.keys(cpu);
+  if (labels.length >= 2) {
+    const first = cpu[labels[0]], last = cpu[labels[labels.length - 1]];
+    let best = -Infinity, second = -Infinity, pid = null;
+    for (const p of finalProcs) {
+      if (p.type !== 'renderer' || !(p.id in first) || !(p.id in last)) continue;
+      const d = last[p.id] - first[p.id];
+      if (d > best) { second = best; best = d; pid = p.id; } else if (d > second) second = d;
+    }
+    if (pid !== null && best > 0 && best > second) return { pagePid: pid, pidSource: 'cpu-delta' };
+  }
+  return { pagePid: null, pidSource: 'ambiguous' };
+}
+
 export async function runOnce(browser, server, spec) {
   const started = Date.now();
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: spec.dpr ?? 1, timezoneId: 'UTC', locale: 'en-US' });
@@ -255,11 +280,14 @@ export async function runOnce(browser, server, spec) {
   const finished = new Promise(r => { settle = r; });
   let timer, bcdp;
   try {
+    // The browser session opens before the page so the renderers that already exist (initial, spare) are known:
+    // the page's renderer is then the one that appears, not a guess from CPU time.
+    bcdp = await browser.newBrowserCDPSession();
+    const processes = async () => (await bcdp.send('SystemInfo.getProcessInfo')).processInfo;
+    const prePids = (await processes()).filter(p => p.type === 'renderer').map(p => p.id);
     const page = await ctx.newPage();
     const cdp = await ctx.newCDPSession(page);
-    bcdp = await browser.newBrowserCDPSession();
     await cdp.send('Performance.enable', { timeDomain: 'timeTicks' });
-    const processes = async () => (await bcdp.send('SystemInfo.getProcessInfo')).processInfo;
     const cpuSample = async label => { cpu[label] = Object.fromEntries((await processes()).map(p => [p.id, p.cpuTime])); };
     let profiling = null;
     const startProfile = async name => {
@@ -320,24 +348,16 @@ export async function runOnce(browser, server, spec) {
       if (profiles.settle) fs.writeFileSync(spec.profile.file.replace(/\.cpuprofile$/, '.settle.cpuprofile'), JSON.stringify(profiles.settle));
     }
 
-    // The page's renderer is the renderer process that used the most CPU time over the run (the context may also
-    // hold Chrome's initial and spare renderers); the GPU process is the one process of that type.
-    const labels = Object.keys(cpu);
-    let pagePid = null;
     const finalProcs = await processes();
     const gpuPid = finalProcs.find(p => p.type === 'GPU')?.id ?? null;
-    if (labels.length >= 2) {
-      const first = cpu[labels[0]], last = cpu[labels[labels.length - 1]];
-      let best = -1;
-      for (const p of finalProcs) if (p.type === 'renderer' && p.id in first && p.id in last && last[p.id] - first[p.id] > best) { best = last[p.id] - first[p.id]; pagePid = p.id; }
-    }
+    const { pagePid, pidSource } = attributeRenderer({ prePids, finalProcs, memPids: Object.values(mem).map(m => m.processes.filter(p => p.type === 'renderer').map(p => p.pid)), cpu });
     const memory = Object.keys(mem).length ? {
-      pagePid, gpuPid,
+      pagePid, pidSource, gpuPid,
       samples: Object.fromEntries(Object.entries(mem).map(([label, m]) => [label, {
         heapUsed: m.heap.usedSize, heapTotal: m.heap.totalSize, embedderHeapUsed: m.heap.embedderHeapUsedSize,
         backingStorage: Number.isFinite(m.heap.backingStorageSize) ? m.heap.backingStorageSize : null,
         listeners: m.listeners, nodes: m.nodes,
-        renderer: m.processes.find(p => p.pid === pagePid) ?? { na: 'not available: page renderer not identified' },
+        renderer: m.processes.find(p => p.pid === pagePid) ?? { na: pidSource === 'ambiguous' ? 'not available: page renderer ambiguous' : 'not available: page renderer not identified' },
         gpu: m.processes.find(p => p.pid === gpuPid) ?? { na: 'not available: no GPU process' },
         otherRenderers: m.processes.filter(p => p.type === 'renderer' && p.pid !== pagePid).map(p => ({ pid: p.pid, pss: p.pss })),
       }])),

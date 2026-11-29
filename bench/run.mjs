@@ -19,7 +19,7 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { build, readArtifact, BENCH } from './build.mjs';
 import { startServer, launchBrowser, runOnce, machineRecord, expectedFor, rasterInfo, rasterLabel } from './lib/driver.mjs';
-import { balancedOrder, summarizeRun, analyze, parseSeed, median, DEFAULT_BOOTSTRAP_SEED } from './src/stats.js';
+import { balancedOrder, summarizeRun, analyze, parseSeed, median, DEFAULT_BOOTSTRAP_SEED, fixedMarginal } from './src/stats.js';
 import { formatAnalysis } from './lib/report.mjs';
 import { parseAdapterRef, loadNoise, controlsOf, WORKLOADS } from './lib/refs.mjs';
 import { endpointById, sessionEligibility, RENDERERS } from './src/decision.js';
@@ -194,6 +194,21 @@ export async function runSession(cfg) {
         save();
       }
     }
+    if (cfg.probe === 'counters' && cfg.workload !== 'theme') {
+      // Platform counters in their own untimed runs: one chart (P1) and the 24-chart page (P5) of the same fixture,
+      // for the fixed (per page) and marginal (per added chart) parts. Never recorded as timed samples.
+      const kind = cfg.params.kind;
+      const p1 = { fixture: 'trend', ...(kind ? { kind } : {}) }, p5 = { ...p1, charts: 24 };
+      for (const side of sides) {
+        if (record.admission[keyOf(side)].outcome !== 'ok') continue;
+        const one = await execute(spec(side, { probe: 'counters', workload: 'first', params: p1 }));
+        const page = await execute(spec(side, { probe: 'counters', workload: 'page', params: p5 }));
+        const c1 = one.result?.counters ?? null, c5 = page.result?.counters ?? null;
+        record.probes[`${keyOf(side)}:platform`] = { kind: 'platform counters: P1 (1 chart) and P5 (24 charts) of the trend fixture; fixed = P1, marginal = (P5 - P1) / 23', outcome: c1 && c5 ? 'ok' : (one.outcome !== 'ok' ? one.outcome : page.outcome), reason: one.reason ?? one.error ?? page.reason ?? page.error, p1: c1, p5: c5, summary: c1 && c5 ? fixedMarginal(c1, c5, 24) : null };
+        for (const [r, wl] of [[one, 'first'], [page, 'page']]) record.runs.push({ index: record.runs.length, phase: 'probe', side, probe: 'counters', workload: wl, adapter: r.adapter, slot: cfg[side].slot, outcome: r.outcome, durationMs: r.durationMs });
+        save();
+      }
+    }
     const blocked = sides.map(s => [keyOf(s), record.admission[keyOf(s)]]).filter(([, v]) => v.outcome !== 'ok');
     if (blocked.length) {
       record.analysis = { notCompared: blocked.map(([id, v]) => `${id}: ${v.outcome}${v.reason ? ` (${v.reason})` : ''}` ) };
@@ -282,7 +297,7 @@ async function main() {
         workload: { type: 'string', default: 'first' }, size: { type: 'string' }, kind: { type: 'string' }, bins: { type: 'string' }, fixture: { type: 'string' }, gaps: { type: 'boolean', default: false }, clustered: { type: 'boolean', default: false },
         charts: { type: 'string' }, window: { type: 'string' }, samples: { type: 'string' }, toggles: { type: 'string' }, moves: { type: 'string' }, cycles: { type: 'string' },
         blocks: { type: 'string' }, settle: { type: 'string', default: '500' }, timeout: { type: 'string', default: '120000' },
-        seed: { type: 'string' }, 'bootstrap-seed': { type: 'string' }, dpr: { type: 'string', default: '1' }, headed: { type: 'boolean', default: false },
+        seed: { type: 'string' }, 'bootstrap-seed': { type: 'string' }, dpr: { type: 'string', default: '1' }, headed: { type: 'boolean', default: false }, probe: { type: 'string' },
         noise: { type: 'string' }, 'history-dir': { type: 'string' }, artifact: { type: 'string' }, source: { type: 'string' },
         screen: { type: 'boolean', default: false }, tolerance: { type: 'string' }, 'allow-harness-difference': { type: 'boolean', default: false },
         quiet: { type: 'boolean', default: false }, isolate: { type: 'boolean', default: false }, endpoint: { type: 'string' }, gpu: { type: 'boolean', default: false },
@@ -339,7 +354,8 @@ async function main() {
   let tolerance = null;
   if (a.screen) { tolerance = Number(a.tolerance); if (a.tolerance === undefined || !Number.isFinite(tolerance)) die('--screen needs --tolerance <largest regression tolerated, in the primary metric\'s unit>; the plan has it declared per workload before measuring'); }
 
-  const cfg = { mode, A, B, artifacts, workload, params, blocks, isolate: a.isolate, gpu: a.gpu, endpoint: ep?.id, seed, bootstrapSeed, settleMs, timeoutMs, dpr, headed: a.headed, noiseIds: a.noise ? a.noise.split(',') : null, historyDir, quiet: a.quiet, command: process.argv.slice(2) };
+  const cfg = { mode, A, B, artifacts, workload, params, blocks, isolate: a.isolate, gpu: a.gpu, endpoint: ep?.id, seed, bootstrapSeed, settleMs, timeoutMs, dpr, headed: a.headed, noiseIds: a.noise ? a.noise.split(',') : null, historyDir, quiet: a.quiet, probe: a.probe ?? null, command: process.argv.slice(2) };
+  if (cfg.probe !== null && cfg.probe !== 'counters') die(`--probe must be counters, got ${cfg.probe}`);
   try {
     const first = await runSession(cfg);
     if (!a.screen) return;

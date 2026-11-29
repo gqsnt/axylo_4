@@ -33,9 +33,19 @@ function cartesianParams(workload, args) {
   return p;
 }
 
+// E2 holdout kinds (bench/src/fixtures.js holdoutKinds): fixed-size Axylo-only inputs, mounted once (W-first) or
+// as the counters probe's P1/P5 pages; no comparison library draws them natively with the same input.
+export const holdouts = ['sankey', 'chord', 'graph', 'parallel', 'mixed'];
+export const holdoutWorkloads = ['first'];
+
 export function multiParams(workload, args) {
   const { kind } = args;
   if (kind === 'cartesian') return cartesianParams(workload, args);
+  if (holdouts.includes(kind)) {
+    if (!holdoutWorkloads.includes(workload)) throw new Error(`${workload} is not available for ${kind}`);
+    if (args.size || args.fixture || args.gaps || args.clustered || args.bins !== undefined) throw new Error(`--kind ${kind} has a fixed holdout size`);
+    return { kind };
+  }
   if (!kinds.includes(kind)) throw new Error(`unknown chart kind ${kind}`);
   const defaultSize = sizes[workload]?.[kind];
   if (!defaultSize) throw new Error(`${workload} is not available for ${kind}`);
@@ -69,6 +79,10 @@ export function multiParams(workload, args) {
 export function kindAvailability(library, workload, { kind } = {}) {
   if (!kind || kind === 'line') return null;
   const unavailable = reason => ({ ok: false, reason });
+  if (holdouts.includes(kind)) {
+    if (!holdoutWorkloads.includes(workload)) return unavailable(`${kind} is not available for ${workload}`);
+    return library === 'Axylo' ? { ok: true } : unavailable(`${library} has no ${kind} holdout adapter`);
+  }
   if (kind === 'cartesian') {
     if (!cartesianWorkloads.includes(workload)) return unavailable(`cartesian is not available for ${workload}`);
     return library === 'Axylo' ? { ok: true } : unavailable(`${library} has no axylo/cartesian layers`);

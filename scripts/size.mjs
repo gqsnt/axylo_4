@@ -28,9 +28,10 @@
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { PRODUCTION, stylesheetPlugin, stylesheets } from './build.mjs';
+import { PRODUCTION, VNEXT_ENTRIES, stylesheetPlugin, stylesheets, vnextTreeProdPlugin } from './build.mjs';
 import { fixtureGuard, pack } from './pack.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -135,10 +136,20 @@ async function main() {
   const { minified } = await stylesheets();
   const rebuilt = await build({
     entryPoints: [path.join(src, 'index.ts')], bundle: true, target: 'es2022', legalComments: 'none', format: 'esm', minify: true,
-    define: PRODUCTION, plugins: [stylesheetPlugin(minified)], write: false, metafile: true, logLevel: 'silent', absWorkingDir: root,
+    define: PRODUCTION, plugins: [stylesheetPlugin(minified), vnextTreeProdPlugin()], write: false, metafile: true, logLevel: 'silent', absWorkingDir: root,
   });
   // The packed root is a split graph, so the comparison is against the consumer bundle of `export * from 'axylo'`.
   const packedProd = rows.find(r => r.entry === "everything (export * from 'axylo')").minBytes;
+  // The size check rebuilds that same path from source: the dist/prod split graph (scripts/build.mjs settings), then
+  // the consumer bundle over it. Chunk boundaries change minified names, so the one-bundle build above (which gives
+  // the per-module attribution) differs by a few bytes even from identical source.
+  const splitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'axylo-size-'));
+  let splitProd;
+  try {
+    await build({ bundle: true, target: 'es2022', legalComments: 'none', logLevel: 'silent', absWorkingDir: root, entryPoints: VNEXT_ENTRIES, splitting: true, format: 'esm', chunkNames: 'chunks/[name]-[hash]', outdir: splitDir, minify: true, define: PRODUCTION, plugins: [stylesheetPlugin(minified), vnextTreeProdPlugin()] });
+    const c = await build({ stdin: { contents: `export * from ${JSON.stringify(path.join(splitDir, 'index.js'))};`, resolveDir: splitDir, loader: 'ts', sourcefile: 'consumer.ts' }, absWorkingDir: splitDir, bundle: true, minify: true, format: 'esm', target: 'es2022', conditions: ['production'], write: false, logLevel: 'silent' });
+    splitProd = c.outputFiles[0].contents.length;
+  } finally { fs.rmSync(splitDir, { recursive: true, force: true }); }
   const out = Object.values(rebuilt.metafile.outputs)[0];
   const modules = Object.entries(out.inputs).map(([file, v]) => ({ file: path.relative(src, path.resolve(root, file)), bytes: v.bytesInOutput }))
     .sort((a, b) => b.bytes - a.bytes);
@@ -146,7 +157,7 @@ async function main() {
   const byDir = new Map();
   for (const m of modules) { const d = m.file.includes(path.sep) ? m.file.split(path.sep)[0] : '(root)'; byDir.set(d, (byDir.get(d) ?? 0) + m.bytes); }
   const dirs = [...byDir].sort((a, b) => b[1] - a[1]).map(([dir, bytes]) => ({ directory: dir, 'min B': bytes, share: `${((100 * bytes) / sum).toFixed(1)}%` }));
-  console.log(`\nPer-module breakdown of "everything" (source rebuilt with the release settings: ${rebuilt.outputFiles[0].contents.length} B minified; the packed everything row is ${packedProd} B, ${rebuilt.outputFiles[0].contents.length === packedProd ? 'identical in size' : `a difference of ${rebuilt.outputFiles[0].contents.length - packedProd} B, so dist was built from different source`}). Minified bytes before gzip; gzip does not split by module.`);
+  console.log(`\nPer-module breakdown of "everything" (source rebuilt with the release settings through the split prod graph: ${splitProd} B minified; the packed everything row is ${packedProd} B, ${splitProd === packedProd ? 'identical in size, 0 B drift' : `a difference of ${splitProd - packedProd} B, so dist was built from different source`}; the one-bundle rebuild attributed below is ${rebuilt.outputFiles[0].contents.length} B). Minified bytes before gzip; gzip does not split by module.`);
   console.table(dirs);
   console.table(modules.slice(0, 25).map(m => ({ module: m.file, 'min B': m.bytes, share: `${((100 * m.bytes) / sum).toFixed(1)}%` })));
 
@@ -158,7 +169,7 @@ async function main() {
     // pack), and the tree it was packed from.
     packed: { at: manifest.packedAt, axylo: manifest.packages.axylo.integrity, ...treeState() },
     cssFileBytes: css.length, cssFileGzipBytes: gzip(css), rows,
-    breakdown: { rebuiltMinBytes: rebuilt.outputFiles[0].contents.length, packedMinBytes: packedProd, directories: dirs, modules },
+    breakdown: { rebuiltMinBytes: rebuilt.outputFiles[0].contents.length, splitRebuiltMinBytes: splitProd, driftBytes: splitProd - packedProd, packedMinBytes: packedProd, directories: dirs, modules },
   }, null, 1));
 
   if (process.argv.includes('--check') && rows.some(r => r.over)) {

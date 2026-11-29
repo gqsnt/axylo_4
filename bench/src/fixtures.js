@@ -297,6 +297,7 @@ export function zoomSteps(fix, { zoomIn = 20, zoomOut = 20, pan = 20 } = {}) {
 
 /** The data a workload feeds to the chart(s), as a list of fixtures (one per chart). */
 export function workloadData(workload, params) {
+  if (holdoutKinds.includes(params.kind)) return holdoutData(params.kind);
   if (params.kind && params.kind !== 'line') return multiData(workload, params);
   const line = p => (p.fixture === 'trend' ? trendFixture() : lineFixture({ ...parseSize(p.size), gaps: !!p.gaps, seed: p.seed ?? 1 }));
   if (workload === 'first' || workload === 'hover' || workload === 'zoom' || workload === 'mem') return [line({ size: '3x120', ...params })];
@@ -349,6 +350,13 @@ export function expectedView(fix, visible = null) {
   if (fix.kind === 'bar') return { kind: 'bar', series: fix.ys.length, points: fix.categories.length, extreme: fix.extreme };
   if (fix.kind === 'donut') return { kind: 'donut', points: fix.values.length, total: fix.total, extreme: fix.extreme };
   if (fix.kind === 'histogram') return { kind: 'histogram', points: fix.points, counts: histogramCounts(fix), min: fix.min, max: fix.max };
+  // E2 holdouts have no x column: their view is the mark count the fixture defines, not an x/y window.
+  if (fix.kind === 'sankey') return { kind: 'sankey', holdout: true, nodes: fix.labels.length, links: fix.value.length };
+  if (fix.kind === 'chord') return { kind: 'chord', holdout: true, groups: fix.groups };
+  if (fix.kind === 'graph') return { kind: 'graph', holdout: true, nodes: fix.nodes, edges: fix.source.length };
+  if (fix.kind === 'parallel') return { kind: 'parallel', holdout: true, dims: fix.dims.length, rows: fix.dims[0].length };
+  if (fix.kind === 'radar') return { kind: 'radar', holdout: true, series: fix.ys.length, axes: fix.labels.length };
+  if (fix.kind === 'treemap') return { kind: 'treemap', holdout: true };
   const { x, ys } = heldColumns(fix);
   const visibleX = visible ? [visible[0], visible[1]] : [x[0], x[x.length - 1]];
   const i0 = visible ? lowerBound(x, visible[0]) : 0;
@@ -377,6 +385,7 @@ export function expectedView(fix, visible = null) {
 }
 
 function numericColumns(fix) {
+  if (fix.columns) return fix.columns;
   if (fix.values) return [fix.values];
   if (fix.categories) return fix.ys;
   const { x, ys } = fix.all ?? fix;
@@ -397,7 +406,11 @@ export function checksum(fixtures) {
   };
   for (const f of fixtures) {
     if (f.kind) {
-      const text = JSON.stringify([f.kind, f.categories ?? f.labels ?? null, f.names ?? null, f.bins ?? null]);
+      // Legacy fixtures keep the original four-field encoding so their pinned checksums do not move; only a
+      // fixture that carries a tree (the treemap holdout) appends it.
+      const fields = [f.kind, f.categories ?? f.labels ?? null, f.names ?? null, f.bins ?? null];
+      if (f.tree !== undefined) fields.push(f.tree);
+      const text = JSON.stringify(fields);
       feed(new TextEncoder().encode(text));
     }
     for (const c of numericColumns(f)) feed(c);
@@ -406,3 +419,72 @@ export function checksum(fixtures) {
 }
 
 export const fixtureChecksum = fix => checksum(Array.isArray(fix) ? fix : [fix]);
+
+// ── E2 holdouts (sankey, chord, graph, parallel, mixed dashboard) ───────────────────────────────
+// Deterministic inputs for the chart kinds E2 added, at fixed sizes. Numeric content lives in typed `columns`, so
+// the checksum and the caller-column byte count cover it like any other fixture.
+export const holdoutKinds = ['sankey', 'chord', 'graph', 'parallel', 'mixed'];
+
+/** 40 nodes in 5 layers of 8; 80 links, each from layer l to layer l + 1 (acyclic), values 1..100. */
+export function sankeyFixture({ nodes = 40, links = 80, seed = 41 } = {}) {
+  const r = rng(seed), layers = 5, per = nodes / layers;
+  const source = new Int32Array(links), target = new Int32Array(links), value = new Float64Array(links);
+  for (let i = 0; i < links; i++) {
+    const layer = i % (layers - 1);
+    source[i] = layer * per + Math.floor(r() * per);
+    target[i] = (layer + 1) * per + Math.floor(r() * per);
+    value[i] = 1 + Math.floor(r() * 100);
+  }
+  return { kind: 'sankey', title: 'Sankey holdout', labels: Array.from({ length: nodes }, (_, i) => `N${i}`), source, target, value, columns: [source, target, value] };
+}
+
+/** A 12 x 12 directed flow matrix, values 0..99 (row-major). */
+export function chordFixture({ groups = 12, seed = 43 } = {}) {
+  const r = rng(seed), matrix = new Float64Array(groups * groups);
+  for (let i = 0; i < matrix.length; i++) matrix[i] = Math.floor(r() * 100);
+  return { kind: 'chord', title: 'Chord holdout', labels: Array.from({ length: groups }, (_, i) => `G${i}`), groups, matrix, columns: [matrix] };
+}
+
+/** 2000 nodes, 4000 edges: a ring (every node connected) plus 2000 random chords, no self loops. */
+export function graphFixture({ nodes = 2000, edges = 4000, seed = 47 } = {}) {
+  const r = rng(seed), source = new Int32Array(edges), target = new Int32Array(edges);
+  for (let i = 0; i < edges; i++) {
+    if (i < nodes) { source[i] = i; target[i] = (i + 1) % nodes; continue; }
+    const a = Math.floor(r() * nodes);
+    source[i] = a; target[i] = (a + 1 + Math.floor(r() * (nodes - 1))) % nodes;
+  }
+  return { kind: 'graph', title: 'Graph holdout', nodes, source, target, columns: [source, target] };
+}
+
+/** 10000 rows x 8 numeric dimensions, each a column of its own. */
+export function parallelFixture({ rows = 10000, dimensions = 8, seed = 53 } = {}) {
+  const r = rng(seed);
+  const dims = Array.from({ length: dimensions }, () => Float64Array.from({ length: rows }, () => Math.round(r() * 10000) / 100));
+  return { kind: 'parallel', title: 'Parallel holdout', names: dims.map((_, i) => `D${i}`), dims, columns: dims };
+}
+
+function radarFixture({ axes = 6, series = 2, seed = 59 } = {}) {
+  const r = rng(seed);
+  const ys = Array.from({ length: series }, () => Float64Array.from({ length: axes }, () => 10 + Math.floor(r() * 90)));
+  return { kind: 'radar', title: 'Radar holdout', labels: Array.from({ length: axes }, (_, i) => `A${i}`), names: ys.map((_, i) => `S${i}`), ys, columns: ys };
+}
+
+/** Two levels: 6 groups of 8 leaves, leaf values 1..100. */
+function treemapFixture({ groups = 6, leaves = 8, seed = 61 } = {}) {
+  const r = rng(seed), values = new Float64Array(groups * leaves);
+  for (let i = 0; i < values.length; i++) values[i] = 1 + Math.floor(r() * 100);
+  const tree = { label: 'All', children: Array.from({ length: groups }, (_, g) => ({ label: `T${g}`, children: Array.from({ length: leaves }, (_, l) => ({ label: `T${g}.${l}`, value: values[g * leaves + l] })) })) };
+  return { kind: 'treemap', title: 'Treemap holdout', tree, columns: [values] };
+}
+
+/** The fixed mixed dashboard composition: line + radar + sankey + treemap + parallel, in that order. */
+export const MIXED_DASHBOARD = ['line', 'radar', 'sankey', 'treemap', 'parallel'];
+
+function holdoutData(kind) {
+  if (kind === 'sankey') return [sankeyFixture()];
+  if (kind === 'chord') return [chordFixture()];
+  if (kind === 'graph') return [graphFixture()];
+  if (kind === 'parallel') return [parallelFixture()];
+  if (kind === 'mixed') return MIXED_DASHBOARD.map(k => k === 'line' ? { ...trendFixture(), kind: 'line' } : k === 'radar' ? radarFixture() : k === 'sankey' ? sankeyFixture() : k === 'treemap' ? treemapFixture() : parallelFixture());
+  throw new Error(`unknown holdout kind ${kind}`);
+}

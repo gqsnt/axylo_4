@@ -32,7 +32,7 @@
 // Streaming uses chart.append(rows, { keep: window }), the spec's API for a moving window.
 
 import { kindAvailability } from '../multichart.js';
-import { groupedDonut, histogramCounts } from '../fixtures.js';
+import { groupedDonut, histogramCounts, MIXED_DASHBOARD } from '../fixtures.js';
 
 const NO_HOOK = 'this Axylo build has no benchmark hook (chart.__bench); use a development build or set __AXYLO_BENCH__';
 // prod = the instrumented production build (shipped recipe with __BENCH__ true: the hook exists); release = the
@@ -110,9 +110,13 @@ export function parsePolylines(d) {
 const vertexCount = polylines => polylines.reduce((s, p) => s + p.length / 2, 0);
 
 const clipRectOf = (svg, node) => {
-  const clip = /url\(["']?#([^"')]+)/.exec(node.getAttribute('clip-path') ?? '');
-  const rect = clip && svg.querySelector(`[id="${clip[1]}"] rect`);
-  return rect ? { x: +rect.getAttribute('x'), y: +rect.getAttribute('y'), width: +rect.getAttribute('width'), height: +rect.getAttribute('height') } : null;
+  for (let n = node; n && n !== svg; n = n.parentNode) {
+    const clip = /url\(["']?#([^"')]+)/.exec(n.getAttribute?.('clip-path') ?? '');
+    if (!clip) continue;
+    const rect = svg.querySelector(`[id="${clip[1]}"] rect`);
+    if (rect) return { x: +rect.getAttribute('x'), y: +rect.getAttribute('y'), width: +rect.getAttribute('width'), height: +rect.getAttribute('height') };
+  }
+  return null;
 };
 
 /**
@@ -172,18 +176,151 @@ function scatterPoints(el, capture) {
   return { plot: c.clip, centers: c.arcs };
 }
 
+/**
+ * Wraps `lineDriver` to record committed newest X and xDomain directly from the driver's own
+ * `measureAndRender` and `patchFast` commits, with zero DOM polling or MutationObserver overhead.
+ */
+export function wrapLineDriver(base) {
+  let newestX = NaN;
+  let xDomain = null;
+  const listeners = new Set();
+  const record = (state) => {
+    if (!state?.plot) return;
+    if (state.n > 0 && state.x) {
+      const x = state.x[state.n - 1];
+      if (Number.isFinite(x)) newestX = x;
+    }
+    if (state.xDomain && Number.isFinite(state.xDomain[0]) && Number.isFinite(state.xDomain[1])) {
+      xDomain = [state.xDomain[0], state.xDomain[1]];
+      for (const fn of [...listeners]) fn(xDomain);
+    }
+  };
+  const driver = {
+    ...base,
+    measureAndRender(state, env, svg, ...rest) {
+      const out = base.measureAndRender(state, env, svg, ...rest);
+      record(state);
+      return out;
+    },
+    ...(typeof base.patchFast === 'function' ? {
+      patchFast(state, delta, svg) {
+        const ok = base.patchFast(state, delta, svg);
+        if (ok) record(state);
+        return ok;
+      },
+    } : {}),
+  };
+  const matches = (d, lo, hi) => !!d
+    && Math.abs(d[0] - lo) <= 1e-6 * Math.max(1, Math.abs(lo), Math.abs(hi))
+    && Math.abs(d[1] - hi) <= 1e-6 * Math.max(1, Math.abs(lo), Math.abs(hi));
+  return {
+    driver,
+    newestX: () => newestX,
+    xDomain: () => xDomain,
+    waitForDomain(lo, hi, chart, { frames = 60 } = {}) {
+      if (matches(xDomain, lo, hi)) return Promise.resolve();
+      const raf = globalThis.requestAnimationFrame ?? (f => setTimeout(f, 16));
+      return Promise.resolve(chart.ready).then(() => {
+        if (matches(xDomain, lo, hi)) return;
+        return new Promise((resolve, reject) => {
+          let left = frames;
+          const done = (err) => {
+            listeners.delete(onCommit);
+            if (err) reject(err); else resolve();
+          };
+          const onCommit = (d) => { if (matches(d, lo, hi)) done(null); };
+          listeners.add(onCommit);
+          const tick = () => {
+            if (matches(xDomain, lo, hi)) { done(null); return; }
+            if (--left <= 0) {
+              done(Object.assign(new Error(`axylo: zoom domain [${lo}, ${hi}] was not committed within ${frames} frames (last committed: ${xDomain ? `[${xDomain[0]}, ${xDomain[1]}]` : 'none'})`), { benchNotAdmitted: true }));
+              return;
+            }
+            raf(tick);
+          };
+          raf(tick);
+        });
+      });
+    },
+  };
+}
+
+const VNEXT_MARK_SELECTORS = {
+  donut: '.axylo-slice',
+  histogram: 'path.axylo-bin',
+  bar: '.axylo-bar',
+  scatter: '.axylo-point, .axylo-series path',
+  radar: 'polygon.axylo-area, path.axylo-area, circle.axylo-point',
+  treemap: 'rect.axylo-tile, path.axylo-tile',
+  sankey: 'rect.axylo-node, path.axylo-ribbon',
+  chord: 'path.axylo-arc, path.axylo-ribbon',
+  graph: 'circle.axylo-node, path.axylo-edge',
+  parallel: 'path.axylo-line, path.axylo-band, path.axylo-median',
+};
+
+/** Counts nonempty committed mark elements for a vNext chart kind. */
+export function vnextMarkCount(svg, kind) {
+  if (!svg) return 0;
+  const selector = VNEXT_MARK_SELECTORS[kind] ?? '.axylo-series path, path.axylo-line, .axylo-area';
+  const classed = Array.from(svg.querySelectorAll(selector)).filter(n => {
+    const tag = (n.tagName ?? n.tag ?? '').toLowerCase();
+    if (tag === 'g') return false;
+    if (tag === 'path') return (n.getAttribute('d')?.length ?? 0) > 2;
+    if (tag === 'polygon') return (n.getAttribute('points')?.trim().length ?? 0) > 0;
+    if (tag === 'rect') {
+      const w = Number(n.getAttribute('width') ?? n.width?.baseVal?.value ?? 0);
+      const h = Number(n.getAttribute('height') ?? n.height?.baseVal?.value ?? 0);
+      return w > 0 && h > 0;
+    }
+    return true;
+  }).length;
+  if (classed > 0) return classed;
+  if (kind === 'donut') return svg.querySelectorAll('path[d*="A"]').length;
+  if (kind === 'bar' || kind === 'histogram') return Array.from(svg.querySelectorAll('rect')).filter(r => !r.closest('clipPath')).length;
+  return Array.from(svg.querySelectorAll('path')).filter(p => !p.closest('.axylo-axis, .axylo-grid') && (p.getAttribute('d')?.length ?? 0) > 2).length;
+}
+
+/** Sums `translate(tx, ty)` (and `translate(tx)`) transforms on `node` and its ancestors up to `svg`. */
+export function translationOf(node, svg) {
+  let tx = 0, ty = 0;
+  for (let n = node; n && n !== svg; n = n.parentNode) {
+    const t = n.getAttribute?.('transform');
+    if (!t) continue;
+    for (const m of t.matchAll(/translate\(\s*([-+.\deE]+)(?:[\s,]+([-+.\deE]+))?\s*\)/g)) { tx += Number(m[1]); ty += Number(m[2] ?? 0); }
+  }
+  return [tx, ty];
+}
+
+/** Moves flat [x0, y0, x1, y1, ...] polylines by (tx, ty); a no-op copy-free return for zero offsets. */
+export function translatePolylines(polylines, tx, ty) {
+  if (!tx && !ty) return polylines;
+  return polylines.map(line => { const out = Array.from(line); for (let i = 0; i < out.length; i += 2) { out[i] += tx; out[i + 1] += ty; } return out; });
+}
+
+// Legacy Axylo draws series into .axylo-scene; vNext into .axylo-series groups and path.axylo-line.
+const STROKE_PATHS = '.axylo-scene path, .axylo-series path, path.axylo-line';
+
 /** The series strokes and plot rectangle, from the SVG marks (no capture needed: they are in the DOM). */
-function svgStrokes(el) {
-  const svg = el.querySelector('svg.axylo-svg');
+export function svgStrokes(el, style = p => getComputedStyle(p)) {
+  const svg = el.querySelector('svg.axylo-svg') ?? el.querySelector('svg');
   if (!svg) return null;
   const strokes = [];
+  const bySeries = new Map();
   let plot = null;
-  for (const p of svg.querySelectorAll('.axylo-scene path')) {
-    const polylines = parsePolylines(p.getAttribute('d'));
-    if (!polylines) continue;
-    const cs = getComputedStyle(p);
-    if (cs.stroke === 'none' || (cs.fill !== 'none' && cs.fill !== 'transparent')) continue;
-    strokes.push({ color: cs.stroke, polylines });
+  // querySelectorAll over a selector list returns each element once, in document order (chunk order).
+  for (const p of svg.querySelectorAll(STROKE_PATHS)) {
+    if (p.closest('.axylo-grid, .axylo-axis, clipPath, defs')) continue;
+    const d = p.getAttribute('d');
+    if (!d || !d.trim()) continue;
+    const parsed = parsePolylines(d);
+    if (!parsed || !parsed.length) continue;
+    const cs = style(p);
+    if (!cs.stroke || cs.stroke === 'none' || (cs.fill && cs.fill !== 'none' && cs.fill !== 'transparent' && cs.fill !== 'rgba(0, 0, 0, 0)')) continue;
+    const [tx, ty] = translationOf(p, svg);
+    const polylines = translatePolylines(parsed, tx, ty);
+    const series = p.getAttribute('data-series') ?? p.closest('[data-series]')?.getAttribute('data-series') ?? null;
+    if (series !== null && bySeries.has(series)) bySeries.get(series).polylines.push(...polylines);
+    else { const s = { color: cs.stroke, polylines: [...polylines] }; if (series !== null) { s.series = series; bySeries.set(series, s); } strokes.push(s); }
     plot ??= clipRectOf(svg, p);
   }
   return { plot, strokes };
@@ -250,6 +387,12 @@ function donutSlices(el, plot) {
 const VNEXT_NA = 'vNext exposes no committed-view readback (no __bench hook)';
 export function vnextOptions(kind, fix, opts = {}) {
   const label = fix.title ?? 'Benchmark';
+  if (kind === 'sankey') return { label, nodes: fix.labels.map(id => ({ id })), links: Array.from(fix.value, (value, i) => ({ source: fix.source[i], target: fix.target[i], value })) };
+  if (kind === 'chord') return { label, labels: fix.labels, matrix: Array.from({ length: fix.groups }, (_, i) => Array.from(fix.matrix.subarray(i * fix.groups, (i + 1) * fix.groups))) };
+  if (kind === 'graph') return { label, nodes: Array.from({ length: fix.nodes }, (_, i) => ({ id: `n${i}` })), edges: Array.from(fix.source, (source, i) => ({ source, target: fix.target[i] })) };
+  if (kind === 'parallel') return { label, dimensions: fix.dims.map((values, i) => ({ label: fix.names[i], values })) };
+  if (kind === 'radar') return { label, axes: fix.labels, series: fix.ys.map((values, i) => ({ name: fix.names[i], values })) };
+  if (kind === 'treemap') return { label, data: fix.tree };
   if (kind === 'donut') return { label, data: Array.from(fix.labels, (l, i) => ({ label: String(l), value: fix.values[i] })) };
   if (kind === 'histogram') return { label, values: fix.values, ...(fix.bins ? { bins: fix.bins } : {}) };
   if (kind === 'scatter') return { label, series: [{ name: fix.names?.[0] ?? 'Series 1', x: fix.x, y: fix.ys[0] }] };
@@ -278,7 +421,11 @@ function createVNext(A, el, fix, opts, kind) {
     } }));
   }
   if (opts.zoom && typeof A.zoom === 'function') features.push(A.zoom());
-  const chart = A[kind](el, vnextOptions(kind, fix, opts), features.length ? { features } : undefined);
+  const options = vnextOptions(kind, fix, opts);
+  const tracker = kind === 'line' && A.lineDriver && typeof A.mount === 'function' ? wrapLineDriver(A.lineDriver) : null;
+  const chart = tracker
+    ? A.mount(el, tracker.driver, { options: { ...options }, ...(features.length ? { features } : {}) })
+    : A[kind](el, options, features.length ? { features } : undefined);
   // vNext line has no compact flag: the compact workload is a benchmark-side marks-only rendering applied after the
   // committed frame, inside ready, so its cost is timed. Marks stay visible; axes, grid, legend and controls are
   // hidden; the figure stays a named, described image with no tab stops.
@@ -296,7 +443,7 @@ function createVNext(A, el, fix, opts, kind) {
     const svg = el.querySelector('svg');
     if (svg) {
       svg.setAttribute('role', 'img');
-      svg.setAttribute('aria-label', vnextOptions(kind, fix, opts).label);
+      svg.setAttribute('aria-label', options.label);
       // Reuse the figure's own description so aria-describedby resolves to its nonempty text.
       const figure = el.querySelector('[aria-describedby]');
       const ids = figure && figure !== svg ? figure.getAttribute('aria-describedby') : null;
@@ -306,18 +453,20 @@ function createVNext(A, el, fix, opts, kind) {
     }
     compactSettled = true;
   });
-  let drawnNewest = NaN;
-  const drew = x => () => { if (!(drawnNewest >= x)) drawnNewest = x; };
-  if (opts.window) void chart.ready.then(drew(fix.x[fix.x.length - 1]), () => {});
+  let zoomCommit = null;
   return {
     chart,
-    get ready() { return compactReady && !compactSettled ? compactReady : chart.ready; },
+    get ready() { return compactReady && !compactSettled ? compactReady : zoomCommit ?? chart.ready; },
     append(x, ys) {
       chart.stream.append(x, ...ys.map(v => (v === v ? v : NaN)));
-      void chart.ready.then(drew(x), () => {});
     },
-    drawnNewestX: () => drawnNewest,
-    zoom: (lo, hi) => chart.zoom ? chart.zoom.setDomain([lo, hi]) : Promise.reject(new Error('axylo: zoom feature not installed')),
+    drawnNewestX: () => tracker ? tracker.newestX() : NaN,
+    zoom(lo, hi) {
+      if (!chart.zoom) return Promise.reject(new Error('axylo: zoom feature not installed'));
+      chart.zoom.setDomain([lo, hi]);
+      if (!tracker) return Promise.reject(Object.assign(new Error('axylo: committed zoom readback requires wrapped lineDriver'), { benchNotAdmitted: true }));
+      return (zoomCommit = tracker.waitForDomain(lo, hi, chart));
+    },
     hoverTarget: () => el.querySelector('svg') ?? el,
     hoverGeometry() {
       const svg = el.querySelector('svg');
@@ -388,31 +537,34 @@ function createVNext(A, el, fix, opts, kind) {
         : [];
       return { expected, marks };
     },
-    describe() {
+    describe({ probe } = {}) {
       const svg = el.querySelector('svg');
-      // Count nonempty mark shapes only; a group is not a mark. Histogram bins are path.axylo-bin.
-      const selector = kind === 'donut' ? '.axylo-slice' : kind === 'histogram' ? 'path.axylo-bin' : kind === 'bar' ? '.axylo-bar' : kind === 'scatter' ? '.axylo-point, .axylo-series' : '.axylo-series';
-      const classed = svg ? Array.from(svg.querySelectorAll(selector)).filter(n => n.tagName.toLowerCase() !== 'g'
-        && (n.tagName.toLowerCase() !== 'path' || (n.getAttribute('d')?.length ?? 0) > 2)).length : 0;
-      const marks = !svg ? 0
-        : classed > 0 ? classed
-        : kind === 'donut' ? svg.querySelectorAll('path[d*="A"]').length
-        : kind === 'bar' || kind === 'histogram' ? Array.from(svg.querySelectorAll('rect')).filter(r => !r.closest('clipPath')).length
-        : Array.from(svg.querySelectorAll('path')).filter(p => !p.closest('.axylo-axis, .axylo-grid') && (p.getAttribute('d')?.length ?? 0) > 2).length;
+      const marks = vnextMarkCount(svg, kind);
       return {
         vnext: true,
-        reads: 'vNext committed DOM only: chart-specific mark elements under the chart svg, stream length from the stream capability',
+        reads: 'vNext committed DOM only: chart-specific mark elements under the chart svg, stream length from the stream capability, committed xDomain from lineDriver',
         renderer: rendererIn(el), ...(fix.kind ? { kind } : {}), hasMarks: marks > 0, marks,
         ...(chart.stream ? { streamLength: chart.stream.length() } : {}),
-        // The zoom capability reports the domain it applied: a library readback, not the requested window.
-        x: chart.zoom ? chart.zoom.domain() : null, y: null, na: VNEXT_NA,
+        ...(probe === 'geometry' && (kind === 'line' || kind === 'area') ? { geometry: svgStrokes(el) } : {}),
+        // Only the committed xDomain recorded after measureAndRender / patchFast, never an uncommitted zoom request.
+        x: tracker ? tracker.xDomain() : null, y: null, na: VNEXT_NA,
       };
     },
     destroy: () => chart.destroy(),
   };
 }
 
-export function axyloAdapter(id, fixed = {}) {
+// Kinds with a tree-shaken ESM bundle (bench/build.mjs ESM_KINDS: one public chart subpath plus the stream, zoom
+// and tooltip features), for the axylo-esm adapter.
+export const ESM_KINDS = ['line', 'donut', 'scatter', 'bar', 'area', 'histogram'];
+const pageKind = () => {
+  const q = new URLSearchParams(globalThis.location?.search ?? '');
+  let params = {};
+  try { params = JSON.parse(q.get('params') ?? '{}'); } catch { /* the page reports the bad parameters itself */ }
+  return params.kind ?? (q.get('workload') === 'scatter' ? 'scatter' : 'line');
+};
+
+export function axyloAdapter(id, fixed = {}, { esm = false } = {}) {
   let hasCanvasMarks = true;
   let instrumented = true, vnext = false;
   const resolve = params => {
@@ -435,7 +587,7 @@ export function axyloAdapter(id, fixed = {}) {
         ? `${p.renderer} mark renderer (__renderer: '${p.renderer}')` : 'the public default mark renderer (no __renderer)';
       return `default options, ${renderer}, ${BUILD_LABEL[p.build]}`;
     },
-    bundleFor: params => fileFor(resolve(params).build).slice(2),
+    bundleFor: params => esm ? `axylo-esm/${pageKind()}.js (release recipe, tree-shaken subpath)` : fileFor(resolve(params).build).slice(2),
     resolvedParams: resolve,
     expectRendererFor: params => resolve(params).renderer ?? (hasCanvasMarks ? null : 'svg'),
     async load(params) {
@@ -454,15 +606,28 @@ export function axyloAdapter(id, fixed = {}) {
         const cssError = await loadStylesheet(new URL('../axylo/style.css', import.meta.url).href);
         if (cssError) { loadError = cssError; return; }
       }
+      if (esm) {
+        // Only the kind this page measures is loaded, before the timed window; the release recipe has no hook.
+        const kind = pageKind();
+        if (!vnext) { loadError = 'axylo-esm: the artifact has no vNext subpath sources'; return; }
+        if (!ESM_KINDS.includes(kind)) { loadError = `axylo-esm: no tree-shaken bundle for ${kind}`; return; }
+        try { globalThis.Axylo = { ...(await import(new URL(`../axylo-esm/${encodeURIComponent(kind)}.js`, import.meta.url).href)) }; }
+        catch (e) { loadError = `axylo-esm: could not load the ${kind} bundle (${e?.message ?? e})`; }
+        return;
+      }
       loadError = await loadScript(fileFor(p.build));
     },
     available(workload, params = {}) {
       const supported = kindAvailability('Axylo', workload, params);
       if (supported && !supported.ok) return supported;
       const kind = params.kind ?? (workload === 'scatter' ? 'scatter' : 'line');
+      if (vnext && workload === 'zoom' && kind !== 'line') {
+        return { ok: false, reason: `vNext zoom() only supports line charts, not ${kind}` };
+      }
       const A = globalThis.Axylo;
       if (!A) return { ok: false, reason: loadError ?? 'the Axylo script did not define the Axylo global' };
-      if (typeof A[kind] !== 'function') return { ok: false, reason: `the Axylo build does not export ${kind}()` };
+      // The mixed holdout dashboard mounts one chart of each listed kind.
+      for (const k of kind === 'mixed' ? MIXED_DASHBOARD : [kind]) if (typeof A[k] !== 'function') return { ok: false, reason: `the Axylo build does not export ${k}()` };
       return { ok: true };
     },
     create(el, fix, opts = {}) {

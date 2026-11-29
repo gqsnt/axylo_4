@@ -528,3 +528,18 @@ export function analyze(workload, runs, { noise = null, bootstrapSeed = DEFAULT_
   }
   return { completePairs: complete.length, blocks: blocks.size, outcomes, reliability, bootstrapSeed, level, zeroOnly: !!zeroOnly, ...(endpoint ? { endpoint } : {}), metrics };
 }
+
+/**
+ * Fixed-versus-marginal split of per-page counters measured with one chart (P1) and with `charts` charts (P5) of the
+ * same fixture: the fixed part is the P1 value (intercept), the marginal part the slope (P5 - P1) / (charts - 1).
+ * Only fields that are finite numbers on both sides are split.
+ */
+export function fixedMarginal(p1, p5, charts = 24) {
+  if (!(Number.isInteger(charts) && charts > 1)) throw new Error(`fixedMarginal: charts must be an integer above 1, got ${charts}`);
+  const out = {};
+  for (const k of Object.keys(p1)) {
+    if (!Number.isFinite(p1[k]) || !Number.isFinite(p5?.[k])) continue;
+    out[k] = { fixed: p1[k], marginal: (p5[k] - p1[k]) / (charts - 1) };
+  }
+  return out;
+}
