@@ -244,15 +244,40 @@
       "development": "./dist/dev/charts/parallel.js",
       "default": "./dist/prod/charts/parallel.js"
     },
+    "./charts/compact": {
+      "types": "./dist/charts/compact.d.ts",
+      "development": "./dist/dev/charts/compact.js",
+      "default": "./dist/prod/charts/compact.js"
+    },
+    "./features/regular-x": {
+      "types": "./dist/features/regular-x.d.ts",
+      "development": "./dist/dev/features/regular-x.js",
+      "default": "./dist/prod/features/regular-x.js"
+    },
     "./features/tooltip": {
       "types": "./dist/features/tooltip.d.ts",
       "development": "./dist/dev/features/tooltip.js",
       "default": "./dist/prod/features/tooltip.js"
     },
+    "./features/crosshair": {
+      "types": "./dist/features/crosshair.d.ts",
+      "development": "./dist/dev/features/crosshair.js",
+      "default": "./dist/prod/features/crosshair.js"
+    },
     "./features/zoom": {
       "types": "./dist/features/zoom.d.ts",
       "development": "./dist/dev/features/zoom.js",
       "default": "./dist/prod/features/zoom.js"
+    },
+    "./features/brush": {
+      "types": "./dist/features/brush.d.ts",
+      "development": "./dist/dev/features/brush.js",
+      "default": "./dist/prod/features/brush.js"
+    },
+    "./features/chrome": {
+      "types": "./dist/features/chrome.d.ts",
+      "development": "./dist/dev/features/chrome.js",
+      "default": "./dist/prod/features/chrome.js"
     },
     "./features/stream": {
       "types": "./dist/features/stream.d.ts",

@@ -1,6 +1,7 @@
 // Lean cartesian engine for vNext charts: pure column scans, linear ticks, envelope decimation and an
 // in-place SVG frame. Node-safe; the DOM is only touched through the svg root passed to the frame renderer.
 import { formatSig6 } from "../format/fast.js";
+import { isRegularX, type RegularX } from "../features/regular-x.js";
 import type { DiagnosticSink, LookupHit, LookupIndex, LookupMode, SyncKey } from "../shell/contracts.js";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -12,18 +13,23 @@ export interface Extent {
   sorted?: boolean;
 }
 
+/** Returns x[i] in O(1) arithmetic for RegularX or direct indexing for ArrayLike. */
+export function xAt(x: ArrayLike<number> | RegularX, i: number): number {
+  return isRegularX(x) ? x.start + i * x.step : x[i]!;
+}
+
 /** Finite min/max of a column; non-finite values are gaps and counted in `count` as skipped. */
 export function scanExtent(
   values: ArrayLike<number>,
   order: Uint32Array | null,
   out: Extent,
-  x?: ArrayLike<number>,
+  x?: ArrayLike<number> | RegularX,
 ): Extent {
   const n = values.length;
   let min = Infinity,
     max = -Infinity,
     bad = 0;
-  if (!order && x) {
+  if (!order && x && !isRegularX(x)) {
     let sorted = true,
       last = -Infinity;
     for (let i = 0; i < n; i++) {
@@ -47,6 +53,7 @@ export function scanExtent(
         if (v > max) max = v;
       } else bad++;
     }
+    if (!order && x) out.sorted = true;
   }
   out.min = min;
   out.max = max;
@@ -59,10 +66,11 @@ export function scanExtent(
  * when it is shuffled, or false when it holds a duplicate or non-finite value, which cannot be placed.
  */
 export function xOrder(
-  x: ArrayLike<number>,
+  x: ArrayLike<number> | RegularX,
   sink?: DiagnosticSink,
   n = x.length,
 ): Uint32Array | null | false {
+  if (isRegularX(x)) return null;
   let sorted = true;
   for (let i = 0; i < n; i++) {
     const v = x[i]!;
@@ -206,7 +214,7 @@ export function coordinate(v: number): string {
  * source order, so every extremum survives. Segments leaving the plot are kept; the clip path trims them.
  */
 export function encodeLinePath(
-  x: ArrayLike<number>,
+  x: ArrayLike<number> | RegularX,
   y: ArrayLike<number>,
   order: Uint32Array | null,
   n: number,
@@ -220,9 +228,13 @@ export function encodeLinePath(
   dpr = 1,
 ): string {
   // Witnesses are held as ranks in draw order (not source indices) so shuffled x still emits them left to right.
-  const xAt = (k: number): number => x[order?.[k] ?? k]!;
-  const visLo = lowerBound(n, x0, xAt),
-    visHi = lowerBound(n, x1, xAt, true, visLo);
+  const reg = !order && isRegularX(x);
+  const rx0 = reg ? x.start : 0,
+    rStep = reg ? x.step : 0;
+  const xOf = (i: number): number => (reg ? rx0 + i * rStep : x[i]!);
+  const atRank = (k: number): number => x[order?.[k] ?? k]!;
+  const visLo = reg ? Math.max(0, Math.min(n, Math.ceil((x0 - rx0) / rStep))) : lowerBound(n, x0, atRank),
+    visHi = reg ? Math.max(visLo, Math.min(n, Math.floor((x1 - rx0) / rStep) + 1)) : lowerBound(n, x1, atRank, true, visLo);
   // All points strictly to one side of [x0, x1] cannot cross the viewport.
   if (visHi === 0 || visLo === n) return "";
   // Include immediate edge neighbors to preserve boundary crossings and NaN gaps at the edges.
@@ -250,7 +262,7 @@ export function encodeLinePath(
     const i = order?.[rank] ?? rank;
     d +=
       pen +
-      coordinate(plotLeft + (x[i]! - x0) * kx) +
+      coordinate(plotLeft + (xOf(i) - x0) * kx) +
       "," +
       coordinate(plotBottom - (y[i]! - y0) * ky);
     pen = "L";
@@ -276,6 +288,7 @@ export function encodeLinePath(
       gapFlag: Uint8Array | undefined;
     const existing = indexed ? cache.indices?.[series] : undefined;
     if (existing) [minY, maxY, minOff, maxOff, lastOff, gapFlag] = existing;
+    let nextK = -1;
     for (let k = start; k < end; k++) {
       let v = y[k]!;
       if (v !== v || v === Infinity || v === -Infinity) {
@@ -283,21 +296,27 @@ export function encodeLinePath(
         pen = "M";
         col = NaN;
         nextBucketX = -Infinity;
+        nextK = -1;
         continue;
       }
-      const xv = x[k]!;
-      if (!(xv < nextBucketX)) {
-        const c = Math.floor(leftPix + (xv - x0) * kxPix);
+      if (reg ? !(k < nextK) : !(x[k]! < nextBucketX)) {
+        const c = Math.floor(leftPix + (xOf(k) - x0) * kxPix);
         if (c !== col) {
           flush();
           col = c;
           const bound = x0 + (c + 0.999999 - leftPix) / kxPix;
-          nextBucketX = leftPix + (bound - x0) * kxPix < c + 1 ? bound : -Infinity;
+          if (reg) nextK = Math.max(k + 1, Math.min(end, Math.ceil((bound - rx0) / rStep) || 0));
+          else nextBucketX = leftPix + (bound - x0) * kxPix < c + 1 ? bound : -Infinity;
           fI = mnI = mxI = k;
           mnV = mxV = v;
-        }
+        } else if (reg) nextK = k + 1;
       }
-      if (indexed && !(k & 31) && k + blockSize <= end && x[k + blockSize - 1]! < nextBucketX) {
+      if (
+        indexed &&
+        !(k & 31) &&
+        k + blockSize <= end &&
+        (reg ? k + blockSize <= nextK : x[k + blockSize - 1]! < nextBucketX)
+      ) {
         if (!minY) {
           const built = ((cache.indices ??= [])[series] = indexLine(y, n));
           [minY, maxY, minOff, maxOff, lastOff, gapFlag] = built;
@@ -521,12 +540,24 @@ export function renderCartesianFrame(svg: SVGSVGElement, spec: FrameSpec): void 
   trim(svg, 5);
 }
 
+function nearestX(
+  x: ArrayLike<number> | RegularX,
+  order: Uint32Array | null,
+  n: number,
+  target: number,
+  at: (k: number) => number,
+): number {
+  if (!order && isRegularX(x)) return Math.max(0, Math.min(n - 1, Math.round((target - x.start) / x.step)));
+  let lo = lowerBound(n - 1, target, at);
+  if (lo > 0 && target - at(lo - 1) < at(lo) - target) lo--;
+  return lo;
+}
+
 /**
- * Nearest point by x (binary search over the drawn order), then nearest series at that x by y. Works on
- * pixel coordinates so the shell can pass pointer positions straight through.
+ * Nearest point by x (O(1) for RegularX, binary search otherwise), then nearest series at that x by y.
  */
 export function createAlignedLookup(
-  x: ArrayLike<number>,
+  x: ArrayLike<number> | RegularX,
   ys: readonly ArrayLike<number>[],
   order: Uint32Array | null,
   n: number,
@@ -536,13 +567,12 @@ export function createAlignedLookup(
 ): LookupIndex {
   const kx = plot.width / (xDomain[1] - xDomain[0]),
     ky = plot.height / (yDomain[1] - yDomain[0]);
-  const at = (k: number): number => x[order ? order[k]! : k]!;
+  const at = (k: number): number => xAt(x, order ? order[k]! : k);
   return {
     hit(px: number, py: number, mode?: LookupMode): LookupHit | null {
       if (!n) return null;
       const target = xDomain[0] + (px - plot.left) / kx;
-      let lo = lowerBound(n - 1, target, at);
-      if (lo > 0 && target - at(lo - 1) < at(lo) - target) lo--;
+      const lo = nearestX(x, order, n, target, at);
       const i = order ? order[lo]! : lo;
       let best = -1,
         dist = Infinity;
@@ -577,13 +607,15 @@ export function project(value: number, domain: Domain, start: number, size: numb
 }
 
 /** Resolves a numeric x key to the nearest drawn rank within [first, last], or -1 if out of domain. */
-export function resolveNumericX(x: ArrayLike<number>, order: Uint32Array | null, n: number, key: SyncKey): number {
+export function resolveNumericX(
+  x: ArrayLike<number> | RegularX,
+  order: Uint32Array | null,
+  n: number,
+  key: SyncKey,
+): number {
   if (typeof key !== "number" || !Number.isFinite(key) || !n) return -1;
-  const at = (k: number): number => x[order ? order[k]! : k]!;
-  if (key < at(0) || key > at(n - 1)) return -1;
-  let lo = lowerBound(n - 1, key, at);
-  if (lo > 0 && key - at(lo - 1) < at(lo) - key) lo--;
-  return lo;
+  const at = (k: number): number => xAt(x, order ? order[k]! : k);
+  return key < at(0) || key > at(n - 1) ? -1 : nearestX(x, order, n, key, at);
 }
 
 export function domainOf(min: number, max: number, nice = true): Domain {

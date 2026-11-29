@@ -65,6 +65,7 @@ export const SIZE_TARGETS = Object.freeze({
   "parallel (export * from 'axylo/parallel')": 16,
   "sync (export * from 'axylo/sync')": 3.5,
   "export (export * from 'axylo/export')": 3.5,
+  "compact (export * from 'axylo/charts/compact')": 3.0,
   // Exactly nothing: a bare import must bundle to zero bytes (the row measures raw bytes, not a gzip frame).
   "bare import (import 'axylo')": 0,
 });
@@ -90,7 +91,7 @@ async function main() {
   const axyloFile = file => fs.readFileSync(path.join(npm, 'node_modules/axylo/dist', file));
   const css = axyloFile('axylo.css');
 
-  const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph', 'parallel'];
+  const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph', 'parallel', 'compact'];
   const row = (entry, contents) => ({ entry, targetKiB: SIZE_TARGETS[entry] ?? null, cssFile: false, build: () => consumer({ cwd: npm, contents }) });
   const cases = [
     row("line only (export { line } from 'axylo')", "export { line } from 'axylo';"),

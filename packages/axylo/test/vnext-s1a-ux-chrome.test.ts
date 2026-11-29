@@ -1,0 +1,784 @@
+// S1-A: Interactive UX (tooltip v2, crosshair, universal zoom, brush) & Composable Chrome (legend, title, annotations).
+import { describe, expect, it, vi } from "vitest";
+import path from "node:path";
+import { gzipSync } from "node:zlib";
+import { build } from "esbuild";
+import { line, lineDriver, type LineOptions } from "../src/charts/line";
+import { area, type AreaOptions } from "../src/charts/area";
+import { bar, type BarOptions } from "../src/charts/bar";
+import { scatter, type ScatterOptions } from "../src/charts/scatter";
+import { bubble, type BubbleOptions } from "../src/charts/bubble";
+import { candlestick, type CandlestickOptions } from "../src/charts/candlestick";
+import { cartesian, type CartesianOptions } from "../src/charts/cartesian";
+import { tooltip, type HoverDetail } from "../src/features/tooltip";
+import { crosshair } from "../src/features/crosshair";
+import { zoom, onZoomDomain } from "../src/features/zoom";
+import { brush, type BrushRange } from "../src/features/brush";
+import { legend, title, annotations } from "../src/features/chrome";
+import { toSvgString } from "../src/export";
+
+class DomNode {
+  children: DomNode[] = [];
+  parentNode: DomNode | null = null;
+  attrs = new Map<string, string>();
+  listeners = new Map<string, Set<(e: unknown) => void>>();
+  style: Record<string, string> & { length?: number; removeProperty?: (k: string) => void } = {};
+  textContent: string | null = "";
+  hidden = false;
+  id = "";
+  type = "";
+  tabIndex = 0;
+  clientWidth = 640;
+  clientHeight = 300;
+  rectReads = 0;
+  offsetReads = 0;
+  capturedPointers = new Set<number>();
+  releasedPointers = new Set<number>();
+  constructor(
+    readonly localName: string,
+    readonly ownerDocument: FakeDoc,
+  ) {
+    Object.defineProperty(this.style, "length", {
+      enumerable: false,
+      get: () => Object.keys(this.style).length,
+    });
+    Object.defineProperty(this.style, "removeProperty", {
+      enumerable: false,
+      value: (k: string) => {
+        delete this.style[k];
+      },
+    });
+  }
+  get tagName(): string {
+    return this.localName;
+  }
+  get parentElement(): DomNode | null {
+    return this.parentNode;
+  }
+  get offsetWidth(): number {
+    this.offsetReads++;
+    return 80;
+  }
+  get offsetHeight(): number {
+    this.offsetReads++;
+    return 24;
+  }
+  get className(): string {
+    return this.attrs.get("class") ?? "";
+  }
+  set className(v: string) {
+    this.attrs.set("class", v);
+  }
+  setAttribute(k: string, v: string): void {
+    this.attrs.set(k, v);
+    if (k === "id") this.id = v;
+  }
+  getAttribute(k: string): string | null {
+    return this.attrs.get(k) ?? null;
+  }
+  hasAttribute(k: string): boolean {
+    return this.attrs.has(k);
+  }
+  removeAttribute(k: string): void {
+    this.attrs.delete(k);
+    if (k === "id") this.id = "";
+  }
+  append(...nodes: (DomNode | string)[]): void {
+    for (const n of nodes) {
+      if (typeof n === "string") this.textContent = (this.textContent ?? "") + n;
+      else {
+        if (n.parentNode) n.remove();
+        n.parentNode = this;
+        this.children.push(n);
+      }
+    }
+  }
+  appendChild(n: DomNode): DomNode {
+    if (n.parentNode) n.remove();
+    n.parentNode = this;
+    this.children.push(n);
+    return n;
+  }
+  insertBefore(n: DomNode, ref: DomNode | null): DomNode {
+    if (n.parentNode) n.remove();
+    n.parentNode = this;
+    const i = ref ? this.children.indexOf(ref) : -1;
+    if (i < 0) this.children.push(n);
+    else this.children.splice(i, 0, n);
+    return n;
+  }
+  replaceChildren(...nodes: DomNode[]): void {
+    for (const c of this.children) c.parentNode = null;
+    this.children = [];
+    for (const n of nodes) this.appendChild(n);
+  }
+  get lastElementChild(): DomNode | null {
+    return this.children[this.children.length - 1] ?? null;
+  }
+  remove(): void {
+    if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+    this.parentNode = null;
+  }
+  closest(tag: string): DomNode | null {
+    let cur: DomNode | null = this;
+    while (cur) {
+      if (cur.localName === tag) return cur;
+      cur = cur.parentNode;
+    }
+    return null;
+  }
+  querySelectorAll(sel: string): DomNode[] {
+    const out: DomNode[] = [];
+    const walk = (n: DomNode): void => {
+      for (const c of n.children) {
+        if (sel === "*") out.push(c);
+        else if (sel === "svg.axylo-svg" && c.localName === "svg" && c.className.split(/\s+/).includes("axylo-svg"))
+          out.push(c);
+        else if (sel.startsWith(".") && c.className.split(/\s+/).includes(sel.slice(1))) out.push(c);
+        else if (c.localName === sel) out.push(c);
+        walk(c);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  cloneNode(deep?: boolean): DomNode {
+    const copy = new DomNode(this.localName, this.ownerDocument);
+    for (const [k, v] of this.attrs) copy.attrs.set(k, v);
+    copy.textContent = this.textContent;
+    copy.id = this.id;
+    Object.assign(copy.style, this.style);
+    if (deep) for (const c of this.children) copy.appendChild(c.cloneNode(true));
+    return copy;
+  }
+  getBoundingClientRect(): { left: number; top: number; width: number; height: number } {
+    this.rectReads++;
+    return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight };
+  }
+  setPointerCapture(id: number): void {
+    this.capturedPointers.add(id);
+  }
+  releasePointerCapture(id: number): void {
+    this.releasedPointers.add(id);
+  }
+  focus(): void {
+    this.ownerDocument.activeElement = this;
+  }
+  addEventListener(type: string, fn: (e: unknown) => void): void {
+    let set = this.listeners.get(type);
+    if (!set) this.listeners.set(type, (set = new Set()));
+    set.add(fn);
+  }
+  removeEventListener(type: string, fn: (e: unknown) => void): void {
+    this.listeners.get(type)?.delete(fn);
+  }
+  dispatch(type: string, ev: Record<string, unknown> = {}): void {
+    for (const fn of [...(this.listeners.get(type) ?? [])]) fn(ev);
+  }
+  totalListeners(): number {
+    let n = 0;
+    for (const s of this.listeners.values()) n += s.size;
+    for (const c of this.children) n += c.totalListeners();
+    return n;
+  }
+}
+
+function serializeXml(node: DomNode): string {
+  const attrs = [...node.attrs.entries()].map(([k, v]) => ` ${k}="${v}"`).join("");
+  const inner = node.children.map(serializeXml).join("") + (node.textContent ?? "");
+  return `<${node.localName}${attrs}>${inner}</${node.localName}>`;
+}
+
+class FakeDoc {
+  URL = "https://app.test/";
+  activeElement: DomNode | null = null;
+  documentElement = new DomNode("html", this);
+  windowListeners = new Map<string, Set<(e: unknown) => void>>();
+  rafQueue: { id: number; cb: () => void }[] = [];
+  private nextRaf = 1;
+  syncRaf = true;
+  defaultView: Record<string, unknown>;
+  constructor() {
+    this.defaultView = {
+      devicePixelRatio: 1,
+      getComputedStyle: () => ({ getPropertyValue: () => "" }),
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      requestAnimationFrame: (cb: () => void) => {
+        if (this.syncRaf) {
+          cb();
+          return 0;
+        }
+        const id = this.nextRaf++;
+        this.rafQueue.push({ id, cb });
+        return id;
+      },
+      cancelAnimationFrame: (id: number) => {
+        this.rafQueue = this.rafQueue.filter((item) => item.id !== id);
+      },
+      addEventListener: (type: string, fn: (e: unknown) => void) => {
+        let set = this.windowListeners.get(type);
+        if (!set) this.windowListeners.set(type, (set = new Set()));
+        set.add(fn);
+      },
+      removeEventListener: (type: string, fn: (e: unknown) => void) => {
+        this.windowListeners.get(type)?.delete(fn);
+      },
+      XMLSerializer: class {
+        serializeToString(n: DomNode): string {
+          return serializeXml(n);
+        }
+      },
+    };
+  }
+  dispatchWindow(type: string): void {
+    for (const fn of [...(this.windowListeners.get(type) ?? [])]) fn({});
+  }
+  flushRaf(): void {
+    const batch = this.rafQueue.splice(0);
+    for (const item of batch) item.cb();
+  }
+  totalWindowListeners(): number {
+    let n = 0;
+    for (const s of this.windowListeners.values()) n += s.size;
+    return n;
+  }
+  createElement(tag: string): DomNode {
+    return new DomNode(tag, this);
+  }
+  createElementNS(_ns: string, tag: string): DomNode {
+    return new DomNode(tag, this);
+  }
+}
+
+const asEl = (n: DomNode): HTMLElement => n as unknown as HTMLElement;
+
+describe("S1-A tooltip v2: mode, 100k mid-height sweep, zero-FSL, rAF coalescing, hover emit", () => {
+  it("hits 100k line chart on mid-height sweep in default 'auto' (-> 'x') mode and misses in 'nearest' mode when vertically far", async () => {
+    const doc = new FakeDoc();
+    const el = doc.createElement("div");
+    const n = 100_000;
+    const x = new Float64Array(n);
+    const y = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      x[i] = i;
+      y[i] = 100; // pinned at the top edge of plot (y=100, far from mid-height y=50)
+    }
+    const c = line(asEl(el), { data: { x, series: [{ name: "Top", values: y }] }, yDomain: [0, 100] }, { features: [tooltip()] });
+    await c.ready;
+    const svg = el.querySelectorAll("svg.axylo-svg")[0]!;
+    const hovers: (HoverDetail | null)[] = [];
+    c.on("hover", (d) => hovers.push(d as HoverDetail | null));
+
+    // Mid-height sweep (py=150) is >120px away vertically from y=100, yet 'x' mode hits cleanly!
+    svg.dispatch("pointermove", { clientX: 338, clientY: 150 });
+    const tip = svg.closest("figure")!.querySelectorAll(".axylo-tooltip")[0]!;
+    expect(tip).toBeDefined();
+    expect(tip.hidden).toBe(false);
+    expect(tip.textContent).toContain("Top");
+    expect(hovers.length).toBe(1);
+    expect(hovers[0]!.label).toBe(tip.textContent);
+    expect(tip.offsetReads).toBe(0); // zero forced synchronous layout reads!
+
+    // Subsequent moves reuse cached bounding rect (0 additional rect reads!)
+    const readsAfterFirst = svg.rectReads;
+    for (let px = 100; px <= 500; px += 20) svg.dispatch("pointermove", { clientX: px, clientY: 150 });
+    expect(svg.rectReads).toBe(readsAfterFirst);
+    expect(tip.offsetReads).toBe(0);
+
+    // Window scroll invalidates cached rect -> next move refreshes once
+    doc.dispatchWindow("scroll");
+    svg.dispatch("pointermove", { clientX: 300, clientY: 150 });
+    expect(svg.rectReads).toBe(readsAfterFirst + 1);
+
+    // pointerleave emits hover: null and hides tooltip
+    svg.dispatch("pointerleave");
+    expect(tip.hidden).toBe(true);
+    expect(hovers.at(-1)).toBeNull();
+
+    c.destroy();
+    expect(svg.totalListeners()).toBe(0);
+    expect(doc.totalWindowListeners()).toBe(0);
+
+    // Explicit mode: 'nearest' ignores vertically distant mid-height sweep with radius 40
+    const el2 = doc.createElement("div");
+    const c2 = line(asEl(el2), { data: { x, series: [{ name: "Top", values: y }] }, yDomain: [0, 100] }, { features: [tooltip({ mode: "nearest", radius: 40 })] });
+    await c2.ready;
+    const svg2 = el2.querySelectorAll("svg.axylo-svg")[0]!;
+    svg2.dispatch("pointermove", { clientX: 338, clientY: 150 });
+    expect(svg2.closest("figure")!.querySelectorAll(".axylo-tooltip").length).toBe(0);
+    c2.destroy();
+  });
+
+  it("coalesces burst pointermoves via requestAnimationFrame", async () => {
+    const doc = new FakeDoc();
+    doc.syncRaf = false;
+    const el = doc.createElement("div");
+    const c = line(
+      asEl(el),
+      { data: { x: [0, 10, 20, 30, 40], series: [{ name: "S", values: [5, 5, 5, 5, 5] }] }, yDomain: [0, 10] },
+      { features: [tooltip()] },
+    );
+    doc.flushRaf();
+    await c.ready;
+    const svg = el.querySelectorAll("svg.axylo-svg")[0]!;
+    const hovers: (HoverDetail | null)[] = [];
+    c.on("hover", (d) => hovers.push(d as HoverDetail | null));
+
+    // Burst 10 moves inside a single animation frame: 1 leading + 1 coalesced trailing on flush
+    for (let i = 0; i < 10; i++) svg.dispatch("pointermove", { clientX: 60 + i * 50, clientY: 140 });
+    expect(hovers.length).toBe(1);
+    doc.flushRaf();
+    expect(hovers.length).toBe(2);
+    expect(hovers[1]!.px).toBe(60 + 9 * 50);
+    expect(svg.rectReads).toBe(1);
+
+    c.destroy();
+    expect(doc.rafQueue.length).toBe(0);
+    expect(doc.totalWindowListeners()).toBe(0);
+  });
+});
+
+describe("S1-A crosshair: transient overlay lines following hover & pointermove", () => {
+  it("renders axis='x' / 'both' transient lines in overlay, snaps to plot, hides on leave/null, and cleans up", async () => {
+    const doc = new FakeDoc();
+    const el = doc.createElement("div");
+    const c = line(
+      asEl(el),
+      { data: { x: [0, 10, 20], series: [{ name: "S", values: [2, 5, 8] }] }, yDomain: [0, 10] },
+      { features: [tooltip(), crosshair({ axis: "both" })] },
+    );
+    await c.ready;
+    const svg = el.querySelectorAll("svg.axylo-svg")[0]!;
+
+    svg.dispatch("pointermove", { clientX: 250, clientY: 120 });
+    const lines = svg.querySelectorAll(".axylo-crosshair");
+    expect(lines.length).toBe(2);
+    for (const ln of lines) {
+      expect(ln.getAttribute("data-axylo-transient")).toBe("1");
+      expect(ln.getAttribute("stroke")).toBe("var(--axylo-axis, var(--axylo-default-axis, #5f6470))");
+      expect(ln.getAttribute("stroke-dasharray")).toBe("3 3");
+      expect(ln.getAttribute("pointer-events")).toBe("none");
+      expect(ln.getAttribute("display")).toBeNull();
+    }
+    // Vertical line spans plot height (top=12, bottom=272)
+    expect(lines[0]!.getAttribute("x1")).toBe("250");
+    expect(lines[0]!.getAttribute("y1")).toBe("12");
+    expect(lines[0]!.getAttribute("y2")).toBe("272");
+    // Horizontal line spans plot width (left=48, right=628)
+    expect(lines[1]!.getAttribute("y1")).toBe("120");
+    expect(lines[1]!.getAttribute("x1")).toBe("48");
+    expect(lines[1]!.getAttribute("x2")).toBe("628");
+
+    // Crosshair is transient so export strips it
+    expect(toSvgString(c)).not.toContain("axylo-crosshair");
+
+    // pointerleave hides crosshair
+    svg.dispatch("pointerleave");
+    for (const ln of lines) expect(ln.getAttribute("display")).toBe("none");
+
+    c.destroy();
+    expect(svg.querySelectorAll(".axylo-crosshair").length).toBe(0);
+    expect(svg.totalListeners()).toBe(0);
+    expect(doc.totalWindowListeners()).toBe(0);
+  });
+});
+
+describe("S1-A universal zoom: viewFast, cached rect, capture, modifier, keyboard, pinch, multi-chart", () => {
+  it("uses viewFast on line (bypassing prepare), calls getBoundingClientRect once per wheel, emits view, supports capture, keyboard & pinch", async () => {
+    const doc = new FakeDoc();
+    const el = doc.createElement("div");
+    const c = line(
+      asEl(el),
+      { data: { x: [0, 50, 100], series: [{ name: "S", values: [1, 5, 9] }] }, yDomain: [0, 10] },
+      { features: [zoom()] },
+    );
+    await c.ready;
+    const svg = el.querySelectorAll("svg.axylo-svg")[0]!;
+    const views: unknown[] = [];
+    const domainEvents: (readonly [number, number] | null)[] = [];
+    c.on("view", (d) => views.push(d));
+    const offDom = onZoomDomain(c.zoom, (d) => domainEvents.push(d));
+
+    const prepSpy = vi.spyOn(lineDriver, "prepare");
+    try {
+      // Wheel zoom uses viewFast (0 prepare calls!) and at most 1 getBoundingClientRect call!
+      svg.rectReads = 0;
+      svg.dispatch("wheel", { clientX: 320, deltaY: -100, preventDefault() {} });
+      expect(prepSpy).toHaveBeenCalledTimes(0);
+      expect(svg.rectReads).toBe(1);
+      expect(views.length).toBe(1);
+      expect(domainEvents.length).toBe(1);
+      const afterWheel = c.zoom.domain()!;
+      expect(afterWheel[1] - afterWheel[0]).toBeLessThan(100);
+
+      // Drag pan captures and releases pointer, reusing span without extra rect reads during move
+      svg.dispatch("pointerdown", { pointerId: 7, clientX: 300, clientY: 100 });
+      expect(svg.capturedPointers.has(7)).toBe(true);
+      const readsBeforeMove = svg.rectReads;
+      svg.dispatch("pointermove", { pointerId: 7, clientX: 250, clientY: 100 });
+      expect(svg.rectReads).toBe(readsBeforeMove);
+      expect(c.zoom.domain()![0]).toBeGreaterThan(afterWheel[0]);
+      svg.dispatch("pointerup", { pointerId: 7, clientX: 250, clientY: 100 });
+      expect(svg.releasedPointers.has(7)).toBe(true);
+
+      // Keyboard +, -, Shift+ArrowRight, Shift+ArrowLeft, 0 when SVG is focused
+      svg.focus();
+      const beforeKey = c.zoom.domain()!;
+      svg.dispatch("keydown", { key: "+", preventDefault() {} });
+      expect(c.zoom.domain()![1] - c.zoom.domain()![0]).toBeLessThan(beforeKey[1] - beforeKey[0]);
+      const zoomedIn = c.zoom.domain()!;
+      svg.dispatch("keydown", { key: "-", preventDefault() {} });
+      expect(c.zoom.domain()![1] - c.zoom.domain()![0]).toBeCloseTo(beforeKey[1] - beforeKey[0]);
+      svg.dispatch("keydown", { key: "ArrowRight", shiftKey: true, preventDefault() {} });
+      expect(c.zoom.domain()![0]).toBeGreaterThan(zoomedIn[0] - 100);
+      const shifted = c.zoom.domain()!;
+      svg.dispatch("keydown", { key: "ArrowLeft", shiftKey: true, preventDefault() {} });
+      expect(c.zoom.domain()![0]).toBeLessThan(shifted[0]);
+      svg.dispatch("keydown", { key: "0", preventDefault() {} });
+      expect(c.zoom.domain()).toBeNull();
+
+      // 2-pointer touch pinch-zoom (spread fingers apart -> zoom in)
+      c.zoom.setDomain([0, 100]);
+      svg.dispatch("pointerdown", { pointerId: 1, clientX: 280, clientY: 150 });
+      svg.dispatch("pointerdown", { pointerId: 2, clientX: 360, clientY: 150 });
+      svg.dispatch("pointermove", { pointerId: 2, clientX: 440, clientY: 150 }); // dist doubled: 80 -> 160
+      expect(c.zoom.domain()![1] - c.zoom.domain()![0]).toBeCloseTo(50, 1);
+      svg.dispatch("pointerup", { pointerId: 1, clientX: 280, clientY: 150 });
+      svg.dispatch("pointerup", { pointerId: 2, clientX: 440, clientY: 150 });
+    } finally {
+      prepSpy.mockRestore();
+      offDom();
+    }
+
+    c.destroy();
+    expect(svg.totalListeners()).toBe(0);
+    expect(doc.totalWindowListeners()).toBe(0);
+  });
+
+  it("honors requireModifier: true and installs cleanly on area, bar, scatter, bubble, candlestick, cartesian", async () => {
+    const doc = new FakeDoc();
+    const el = doc.createElement("div");
+    const c = area(
+      asEl(el),
+      { data: { x: [0, 10, 20], series: [{ name: "A", values: [2, 6, 4] }] } },
+      { features: [zoom({ requireModifier: true })] },
+    );
+    await c.ready;
+    const svg = el.querySelectorAll("svg.axylo-svg")[0]!;
+    let prevented = false;
+    svg.dispatch("wheel", { clientX: 320, deltaY: -100, preventDefault: () => void (prevented = true) });
+    expect(prevented).toBe(false);
+    expect(c.zoom.domain()).toBeNull();
+
+    // With ctrlKey -> zooms area chart via fallback update!
+    svg.dispatch("wheel", { clientX: 320, deltaY: -100, ctrlKey: true, preventDefault: () => void (prevented = true) });
+    expect(prevented).toBe(true);
+    expect(c.zoom.domain()).not.toBeNull();
+    c.destroy();
+
+    // Verify runtime installation on scatter and bar too
+    const elScatter = doc.createElement("div");
+    const sc = scatter(
+      asEl(elScatter),
+      { series: [{ name: "Pts", x: [0, 5, 10], y: [1, 4, 2] }] },
+      { features: [zoom()] },
+    );
+    await sc.ready;
+    sc.zoom.setDomain([2, 8]);
+    expect(sc.zoom.domain()).toEqual([2, 8]);
+    sc.destroy();
+
+    const elBar = doc.createElement("div");
+    const bc = bar(
+      asEl(elBar),
+      { categories: ["A", "B", "C"], series: [{ name: "S", values: [3, 6, 9] }] },
+      { features: [zoom()] },
+    );
+    await bc.ready;
+    bc.zoom.setDomain([0, 2]);
+    expect(bc.zoom.domain()).toEqual([0, 2]);
+    bc.destroy();
+  });
+});
+
+describe("S1-A brush: select mode, zoom mode, Escape clear, capture, capability API", () => {
+  it("draws transient overlay rect, captures pointer, fires onChange/onRange, clears on Escape, and zooms in mode='zoom'", async () => {
+    const doc = new FakeDoc();
+    const el = doc.createElement("div");
+    const changes: (BrushRange | null)[] = [];
+    const c = line(
+      asEl(el),
+      { data: { x: [0, 50, 100], series: [{ name: "S", values: [0, 5, 10] }] }, yDomain: [0, 10] },
+      { features: [brush({ axis: "x", mode: "select", onChange: (r) => changes.push(r) })] },
+    );
+    await c.ready;
+    const svg = el.querySelectorAll("svg.axylo-svg")[0]!;
+    const subEvents: (BrushRange | null)[] = [];
+    const unsub = c.brush.onRange((r) => subEvents.push(r));
+
+    // Drag across middle half of plot (plot.left=48, plot.width=580 -> [193, 483] is [25, 75])
+    svg.dispatch("pointerdown", { pointerId: 3, clientX: 193, clientY: 100 });
+    expect(svg.capturedPointers.has(3)).toBe(true);
+    svg.dispatch("pointermove", { pointerId: 3, clientX: 483, clientY: 120 });
+    const rect = svg.querySelectorAll(".axylo-brush")[0]!;
+    expect(rect).toBeDefined();
+    expect(rect.getAttribute("data-axylo-transient")).toBe("1");
+    expect(rect.getAttribute("fill-opacity")).toBe("0.14");
+    expect(rect.getAttribute("display")).toBeNull();
+    svg.dispatch("pointerup", { pointerId: 3, clientX: 483, clientY: 120 });
+    expect(svg.releasedPointers.has(3)).toBe(true);
+
+    expect(c.brush.range()?.x?.[0]).toBeCloseTo(25, 1);
+    expect(c.brush.range()?.x?.[1]).toBeCloseTo(75, 1);
+    expect(changes.length).toBe(1);
+    expect(subEvents.length).toBe(1);
+
+    // Programmatic setRange & Escape clear
+    c.brush.setRange({ x: [10, 40] });
+    expect(c.brush.range()).toEqual({ x: [10, 40] });
+    svg.dispatch("keydown", { key: "Escape", preventDefault() {} });
+    expect(c.brush.range()).toBeNull();
+    expect(rect.getAttribute("display")).toBe("none");
+
+    unsub();
+    c.destroy();
+    expect(svg.querySelectorAll(".axylo-brush").length).toBe(0);
+    expect(svg.totalListeners()).toBe(0);
+
+    // mode: 'zoom' invokes viewFast / updates xDomain on release
+    const elZ = doc.createElement("div");
+    const cz = line(
+      asEl(elZ),
+      { data: { x: [0, 50, 100], series: [{ name: "S", values: [0, 5, 10] }] }, yDomain: [0, 10] },
+      { features: [brush({ axis: "x", mode: "zoom" })] },
+    );
+    await cz.ready;
+    const svgZ = elZ.querySelectorAll("svg.axylo-svg")[0]!;
+    const views: unknown[] = [];
+    cz.on("view", (d) => views.push(d));
+    svgZ.dispatch("pointerdown", { pointerId: 5, clientX: 193, clientY: 100 });
+    svgZ.dispatch("pointermove", { pointerId: 5, clientX: 483, clientY: 100 });
+    svgZ.dispatch("pointerup", { pointerId: 5, clientX: 483, clientY: 100 });
+    expect(views.length).toBe(1);
+    expect((views[0] as [number, number])[0]).toBeCloseTo(25, 1);
+    expect((views[0] as [number, number])[1]).toBeCloseTo(75, 1);
+    cz.destroy();
+  });
+});
+
+describe("S1-A composable chrome: legend, title, exportable annotations", () => {
+  it("legend renders accessible toggle buttons, hides/shows SVG series, fires onToggle, and cleans up", async () => {
+    const doc = new FakeDoc();
+    const el = doc.createElement("div");
+    const toggles: [number, boolean][] = [];
+    const c = line(
+      asEl(el),
+      {
+        data: {
+          x: [0, 1, 2],
+          series: [
+            { name: "Alpha", values: [1, 2, 3], color: "#111111" },
+            { name: "Beta", values: [3, 2, 1], color: "#222222" },
+          ],
+        },
+      },
+      { features: [legend({ onToggle: (i, v) => toggles.push([i, v]) })] },
+    );
+    await c.ready;
+    const figure = el.querySelectorAll("figure")[0]!;
+    const svg = el.querySelectorAll("svg.axylo-svg")[0]!;
+    const leg = figure.querySelectorAll(".axylo-legend")[0]!;
+    expect(leg.getAttribute("role")).toBe("group");
+    const btns = leg.querySelectorAll("button");
+    expect(btns.length).toBe(2);
+    expect(btns[0]!.getAttribute("aria-pressed")).toBe("true");
+    expect(c.legend.visible()).toEqual([true, true]);
+
+    // Click button 0 -> hides series 0 path and dims button
+    btns[0]!.dispatch("click");
+    expect(btns[0]!.getAttribute("aria-pressed")).toBe("false");
+    expect(btns[0]!.style.opacity).toBe("0.45");
+    expect(c.legend.visible()).toEqual([false, true]);
+    expect(toggles).toEqual([[0, false]]);
+    const s0 = svg.querySelectorAll("path").find((p) => p.getAttribute("data-series") === "0")!;
+    expect(s0.getAttribute("display")).toBe("none");
+
+    // Capability setVisible restores series 0
+    c.legend.setVisible(0, true);
+    expect(s0.getAttribute("display")).toBeNull();
+    expect(btns[0]!.getAttribute("aria-pressed")).toBe("true");
+    expect(toggles).toEqual([
+      [0, false],
+      [0, true],
+    ]);
+
+    c.destroy();
+    expect(figure.querySelectorAll(".axylo-legend").length).toBe(0);
+  });
+
+  it("title inserts before .axylo-stage, wires aria-labelledby, updates via setTitle, and restores on destroy", async () => {
+    const doc = new FakeDoc();
+    const el = doc.createElement("div");
+    const c = line(
+      asEl(el),
+      { data: { x: [0, 1], series: [{ values: [1, 2] }] } },
+      { features: [title({ title: "Revenue", subtitle: "Q1-Q4" })] },
+    );
+    await c.ready;
+    const figure = el.querySelectorAll("figure")[0]!;
+    const barIdx = figure.children.findIndex((n) => n.className === "axylo-title-bar");
+    const stageIdx = figure.children.findIndex((n) => n.className === "axylo-stage");
+    expect(barIdx).toBeGreaterThanOrEqual(0);
+    expect(barIdx).toBeLessThan(stageIdx);
+    const heading = figure.querySelectorAll(".axylo-title")[0]!;
+    expect(heading.textContent).toBe("Revenue");
+    expect(figure.getAttribute("aria-labelledby")).toContain(heading.id);
+    expect(figure.querySelectorAll(".axylo-subtitle")[0]!.textContent).toBe("Q1-Q4");
+
+    c.title.setTitle("Net Revenue", "FY26");
+    expect(heading.textContent).toBe("Net Revenue");
+    expect(figure.querySelectorAll(".axylo-subtitle")[0]!.textContent).toBe("FY26");
+
+    c.destroy();
+    expect(figure.querySelectorAll(".axylo-title-bar").length).toBe(0);
+    expect(figure.getAttribute("aria-labelledby")).toBeNull();
+  });
+
+  it("annotations render line/band/point without data-axylo-transient, auto-update on zoom/render, and export in toSvgString", async () => {
+    const doc = new FakeDoc();
+    const el = doc.createElement("div");
+    const c = line(
+      asEl(el),
+      { data: { x: [0, 50, 100], series: [{ name: "S", values: [0, 5, 10] }] }, yDomain: [0, 10] },
+      {
+        features: [
+          zoom(),
+          crosshair(),
+          annotations({
+            items: [
+              { kind: "line", axis: "y", value: 5, label: "Target", color: "#ff0000" },
+              { kind: "band", axis: "x", from: 20, to: 40, label: "Window" },
+              { kind: "point", x: 50, y: 5, label: "Peak" },
+            ],
+          }),
+        ],
+      },
+    );
+    await c.ready;
+    const svg = el.querySelectorAll("svg.axylo-svg")[0]!;
+    const annGroup = svg.querySelectorAll(".axylo-annotations")[0]!;
+    expect(annGroup).toBeDefined();
+    expect(annGroup.getAttribute("data-axylo-transient")).toBeNull();
+    expect(annGroup.querySelectorAll(".axylo-annotation-line").length).toBe(1);
+    expect(annGroup.querySelectorAll(".axylo-annotation-band").length).toBe(1);
+    expect(annGroup.querySelectorAll(".axylo-annotation-point").length).toBe(1);
+    const pointBefore = annGroup.querySelectorAll(".axylo-annotation-point")[0]!.getAttribute("cx");
+
+    // Zoom changes geometry -> annotations automatically re-project on render!
+    c.zoom.setDomain([25, 75]);
+    const pointAfter = annGroup.querySelectorAll(".axylo-annotation-point")[0]!.getAttribute("cx");
+    expect(pointAfter).toBe(pointBefore); // 50 is midpoint of both [0,100] and [25,75]
+    c.zoom.setDomain([0, 50]);
+    const pointShifted = annGroup.querySelectorAll(".axylo-annotation-point")[0]!.getAttribute("cx");
+    expect(pointShifted).not.toBe(pointBefore);
+
+    // Export preserves annotations while removing transient crosshair!
+    svg.dispatch("pointermove", { clientX: 200, clientY: 100 });
+    expect(svg.querySelectorAll(".axylo-crosshair").length).toBe(1);
+    const exported = toSvgString(c);
+    expect(exported).toContain("Target");
+    expect(exported).toContain("Window");
+    expect(exported).toContain("Peak");
+    expect(exported).not.toContain("axylo-crosshair");
+
+    // set() replaces items dynamically
+    c.annotations.set([{ kind: "line", axis: "x", value: 25, label: "Only" }]);
+    expect(annGroup.querySelectorAll(".axylo-annotation-line").length).toBe(1);
+    expect(annGroup.querySelectorAll(".axylo-annotation-band").length).toBe(0);
+    expect(annGroup.querySelectorAll(".axylo-annotation-point").length).toBe(0);
+
+    c.destroy();
+    expect(svg.querySelectorAll(".axylo-annotations").length).toBe(0);
+  });
+});
+
+describe("S1-A bundle hygiene: 0 B bare imports & gzip-9 budgets", () => {
+  const root = path.resolve(__dirname, "..", "..", "..");
+  const bundleOf = async (code: string, production: boolean): Promise<string> => {
+    const r = await build({
+      stdin: { contents: code, resolveDir: root, loader: "ts" },
+      bundle: true,
+      write: false,
+      format: "esm",
+      minify: production,
+      treeShaking: true,
+      ignoreAnnotations: true,
+      logLevel: "silent",
+      define: { __DEV__: String(!production) },
+    });
+    return r.outputFiles[0]!.text;
+  };
+  const NEW_ENTRIES = [
+    "features/tooltip",
+    "features/crosshair",
+    "features/zoom",
+    "features/brush",
+    "features/chrome",
+  ];
+  for (const production of [false, true]) {
+    for (const entry of NEW_ENTRIES) {
+      it(`bare import of ${entry} is 0 bytes (${production ? "prod" : "dev"})`, async () => {
+        expect((await bundleOf(`import './packages/axylo/src/${entry}.ts';`, production)).trim()).toBe("");
+      });
+    }
+  }
+  it("reports gzip-9 sizes for every S1-A feature", async () => {
+    const sizes: Record<string, number> = {};
+    for (const entry of NEW_ENTRIES) {
+      const code = await bundleOf(`export * from './packages/axylo/src/${entry}.ts';`, true);
+      sizes[entry] = gzipSync(code, { level: 9 }).length;
+    }
+    console.log("S1-A gz9 sizes:", sizes);
+    expect(sizes["features/tooltip"]).toBeLessThan(2500);
+    expect(sizes["features/crosshair"]).toBeLessThan(2000);
+    expect(sizes["features/zoom"]).toBeLessThan(3500);
+    expect(sizes["features/brush"]).toBeLessThan(3000);
+    expect(sizes["features/chrome"]).toBeLessThan(4000);
+  });
+});
+
+// Compile-time checks: universal zoom, brush, crosshair, tooltip, legend, title, annotations across cartesian families.
+export function s1aTypeChecks(
+  el: HTMLElement,
+  lo: LineOptions,
+  ao: AreaOptions,
+  bo: BarOptions,
+  so: ScatterOptions,
+  buo: BubbleOptions,
+  co: CandlestickOptions,
+  cao: CartesianOptions,
+): void {
+  const c1 = line(el, lo, {
+    features: [
+      tooltip({ mode: "auto" }),
+      crosshair({ axis: "both" }),
+      zoom({ requireModifier: true }),
+      brush({ axis: "x", mode: "select" }),
+      legend(),
+      title({ title: "T" }),
+      annotations({ items: [{ kind: "line", axis: "y", value: 1 }] }),
+    ],
+  });
+  c1.zoom.reset();
+  c1.brush.clear();
+  c1.legend.toggle(0);
+  c1.title.setTitle("T2");
+  c1.annotations.set([]);
+
+  area(el, ao, { features: [zoom(), brush(), crosshair(), tooltip(), legend(), title({ title: "A" }), annotations({ items: [] })] });
+  bar(el, bo, { features: [zoom(), brush(), tooltip(), legend()] });
+  scatter(el, so, { features: [zoom(), brush({ axis: "xy" }), crosshair({ axis: "both" }), tooltip()] });
+  bubble(el, buo, { features: [zoom(), brush({ axis: "xy" }), tooltip()] });
+  candlestick(el, co, { features: [zoom(), crosshair(), tooltip()] });
+  cartesian(el, cao, { features: [zoom(), brush(), crosshair(), tooltip(), legend(), title({ title: "C" }), annotations({ items: [] })] });
+}

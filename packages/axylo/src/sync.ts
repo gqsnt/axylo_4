@@ -1,27 +1,38 @@
 /**
- * Linked focus and zoom across mounted `axylo/shell` charts (`axylo/sync`).
+ * Linked focus, hover, zoom/view, and crossfilter selection across mounted `axylo/shell` charts (`axylo/sync`).
  *
- * Focus: a member's `'focus'` event carries its `KeyboardReading` (or null). Every other member moves its own
- * reading focus to the same reading index: the index is the shared key because the built-in drivers number
- * their points in data order, so aligned dashboards (same rows, different views) line up. A peer without that
- * index (its table has fewer rows) keeps its current focus; a cleared focus (null) clears the peers. Peers
- * announce and repaint their focus but never take DOM focus, so keyboard users stay on the chart they drive.
+ * Focus & hover: by default (`mode: 'key'`), a member's `'focus'` or `'hover'` event resolves its datum key via
+ * `keyOf` and maps it onto each peer via `resolveKey` (preserving `seriesIndex` when present), so heterogeneous
+ * drivers (`line`, `area`, `bar`, `geo`) stay aligned even with different index layouts. Legacy or custom drivers
+ * without `keyOf`/`resolveKey` fall back gracefully to ordinal indices when readable. Setting `mode: 'index'`
+ * forces ordinal index linking. Peers announce and repaint their focus without taking DOM focus.
  *
- * Domain: when `domain` is on (the default) and a member was mounted with the `zoom` feature, a domain it
- * applies (wheel, pan, `setDomain`, `reset`) is set on every other member with `zoom`; a reset resets them.
+ * Domain & view: when `domain` is on (the default), both `zoom` capability changes and v2 `'view'` events propagate
+ * across peers via `viewFast` or `zoom.setDomain` / `zoom.reset`.
  *
- * One propagation per gesture: a reentrancy guard drops the events the peers raise while being updated, so
- * there is no feedback loop. Nothing runs at import time.
+ * Crossfilter selection bus: `select()`, `selected()`, and `onSelect()` share active `SyncKey` sets across the
+ * group; when `selection` is on (the default), a member's `'select'` event toggles/sets that point's key in the bus.
+ *
+ * One propagation per gesture: a reentrancy guard drops peer events raised during propagation, preventing feedback
+ * loops. Nothing runs at import time.
  */
-import type { KeyboardReading, ShellChartBase } from './shell/contracts.js';
-import { internalsOf } from './shell/runtime.js';
+import type { KeyboardReading, ShellChartBase, SyncKey } from './shell/contracts.js';
+import { internalsOf, type MountInternals } from './shell/runtime.js';
 import { onZoomDomain, type ZoomCapability } from './features/zoom.js';
+
+export type { SyncKey };
 
 export interface SyncOptions {
   /** Link reading focus (default true). */
   readonly focus?: boolean;
-  /** Link the x domain of members with the zoom feature (default true). */
+  /** Link the x domain of members via zoom capability or `'view'` events (default true). */
   readonly domain?: boolean;
+  /** Focus/hover coordination mode: `'key'` (default, uses `keyOf`/`resolveKey`) or `'index'`. */
+  readonly mode?: 'key' | 'index';
+  /** Link pointer `'hover'` events across peers (default true). */
+  readonly hover?: boolean;
+  /** Coordinate `'select'` events into the shared crossfilter selection bus (default true). */
+  readonly selection?: boolean;
 }
 
 /** Any mounted chart handle; a chart mounted with `zoom` also takes part in domain sync. */
@@ -33,51 +44,155 @@ export interface SyncGroup {
   remove(chart: SyncMember): void;
   has(chart: SyncMember): boolean;
   readonly size: number;
-  /** Removes every member and ignores later `add` calls. */
+  /** Sets the active selection keys (or `null` to clear) and notifies `onSelect` listeners. */
+  select(keys: Iterable<SyncKey> | null): void;
+  /** Returns the active selection keys, or `null` when cleared. */
+  selected(): ReadonlySet<SyncKey> | null;
+  /** Subscribes to selection bus updates; returns an unsubscribe function. */
+  onSelect(listener: (keys: ReadonlySet<SyncKey> | null) => void): () => void;
+  /** Removes every member, clears selection subscribers, and ignores later `add` calls. */
   destroy(): void;
 }
 
 const zoomOf = (chart: object): ZoomCapability | null => {
   const z = (chart as { readonly zoom?: Partial<ZoomCapability> }).zoom;
-  return z && typeof z.setDomain === 'function' && typeof z.reset === 'function' && typeof z.domain === 'function' ? (z as ZoomCapability) : null;
+  return z && typeof z.setDomain === 'function' && typeof z.reset === 'function' && typeof z.domain === 'function'
+    ? (z as ZoomCapability)
+    : null;
+};
+
+const isDomain = (d: unknown): d is readonly [number, number] =>
+  Array.isArray(d) && d.length === 2 && Number.isFinite(d[0]) && Number.isFinite(d[1]) && d[1] > d[0];
+
+const indexOf = (detail: unknown): number => {
+  if (detail == null) return -1;
+  if (typeof detail === 'number') return detail;
+  const idx = (detail as Partial<KeyboardReading<unknown>>).index;
+  return typeof idx === 'number' ? idx : -1;
+};
+
+const seriesOf = (detail: unknown): number | undefined => {
+  if (!detail || typeof detail !== 'object') return undefined;
+  const d = detail as { readonly seriesIndex?: unknown; readonly point?: { readonly seriesIndex?: unknown } };
+  const s = d.point?.seriesIndex ?? d.seriesIndex;
+  return typeof s === 'number' ? s : undefined;
 };
 
 export function createSyncGroup(options: SyncOptions = {}): SyncGroup {
   const members = new Map<object, () => void>();
-  let busy = false, gone = false;
+  const selectListeners = new Set<(keys: ReadonlySet<SyncKey> | null) => void>();
+  const keyed = options.mode !== 'index';
+  let activeSelection: Set<SyncKey> | null = null;
+  let busy = false;
+  let gone = false;
+
   const each = (from: object, run: (peer: object) => void): void => {
     if (busy) return;
     busy = true;
-    try { for (const peer of [...members.keys()]) if (peer !== from && members.has(peer)) run(peer); } finally { busy = false; }
+    try {
+      for (const peer of [...members.keys()]) if (peer !== from && members.has(peer)) run(peer);
+    } finally {
+      busy = false;
+    }
   };
+
+  const applySelection = (keys: Iterable<SyncKey> | null): void => {
+    if (gone) return;
+    if (keys === null) {
+      activeSelection = null;
+    } else {
+      const next = new Set<SyncKey>(keys);
+      activeSelection = next.size ? next : null;
+    }
+    const prevBusy = busy;
+    busy = true;
+    try {
+      for (const listener of [...selectListeners]) listener(activeSelection);
+    } finally {
+      busy = prevBusy;
+    }
+  };
+
+  const propagateReading = (chart: object, srcInner: MountInternals | null, detail: unknown): void => {
+    const index = indexOf(detail);
+    if (index < 0) {
+      each(chart, (peer) => { internalsOf(peer)?.point(-1); });
+      return;
+    }
+    const seriesIndex = seriesOf(detail);
+    const key = keyed && srcInner ? srcInner.keyOf(index) : null;
+    each(chart, (peer) => {
+      const peerInner = internalsOf(peer);
+      if (!peerInner) return;
+      if (keyed && key !== null) {
+        const peerIdx = peerInner.resolveKey(key, seriesIndex);
+        if (peerIdx >= 0) {
+          peerInner.point(peerIdx);
+        } else if (peerInner.keyOf(0) === null && peerInner.keyOf(index) === null && peerInner.readable(index)) {
+          // Peer is a legacy/custom driver without keyOf/resolveKey: fall back gracefully to ordinal index.
+          peerInner.point(index);
+        }
+      } else if (peerInner.readable(index)) {
+        peerInner.point(index);
+      }
+    });
+  };
+
   const remove = (chart: SyncMember): void => {
     const off = members.get(chart);
     if (!off) return;
     members.delete(chart);
     off();
   };
+
   return {
     add(chart) {
       if (gone) return () => {};
       if (!members.has(chart)) {
         const offs: (() => void)[] = [];
+        const inner = internalsOf(chart);
         if (options.focus !== false) {
-          offs.push(chart.on('focus', (detail) => each(chart, (peer) => {
-            const inner = internalsOf(peer);
-            if (!inner) return;
-            const index = detail ? (detail as KeyboardReading<unknown>).index : -1;
-            if (index < 0 || inner.readable(index)) inner.point(index);
-          })));
+          offs.push(chart.on('focus', (detail) => propagateReading(chart, inner, detail)));
         }
-        const zoom = options.domain !== false ? zoomOf(chart) : null;
-        if (zoom) {
-          offs.push(onZoomDomain(zoom, (domain) => each(chart, (peer) => {
-            const z = zoomOf(peer);
-            if (z) domain ? z.setDomain(domain) : z.reset();
-          })));
+        if (options.hover !== false) {
+          offs.push(chart.on('hover', (detail) => propagateReading(chart, inner, detail)));
+        }
+        if (options.domain !== false) {
+          const zoom = zoomOf(chart);
+          if (zoom) {
+            offs.push(onZoomDomain(zoom, (domain) => each(chart, (peer) => {
+              const z = zoomOf(peer);
+              if (z) domain ? z.setDomain(domain) : z.reset();
+              else if (domain) internalsOf(peer)?.host.viewFast?.(domain);
+            })));
+          }
+          offs.push(chart.on('view', (detail) => {
+            if (detail === null) {
+              each(chart, (peer) => { zoomOf(peer)?.reset(); });
+            } else if (isDomain(detail)) {
+              each(chart, (peer) => {
+                const peerInner = internalsOf(peer);
+                if (peerInner?.host.viewFast?.(detail)) return;
+                zoomOf(peer)?.setDomain(detail);
+              });
+            }
+          }));
+        }
+        if (options.selection !== false) {
+          offs.push(chart.on('select', (detail) => {
+            if (busy || gone) return;
+            if (detail == null) {
+              applySelection(null);
+              return;
+            }
+            const index = indexOf(detail);
+            const key = index >= 0 && inner ? inner.keyOf(index) : null;
+            if (key === null) return;
+            if (activeSelection?.size === 1 && activeSelection.has(key)) applySelection(null);
+            else applySelection([key]);
+          }));
         }
         // A destroyed mount leaves the group by itself, so a dead peer is never driven or retained.
-        const inner = internalsOf(chart);
         if (inner) offs.push(inner.onDestroy(() => remove(chart)));
         members.set(chart, () => { for (const off of offs) off(); });
       }
@@ -86,8 +201,17 @@ export function createSyncGroup(options: SyncOptions = {}): SyncGroup {
     remove,
     has: (chart) => members.has(chart),
     get size() { return members.size; },
+    select: applySelection,
+    selected: () => activeSelection,
+    onSelect(listener) {
+      if (gone) return () => {};
+      selectListeners.add(listener);
+      return () => { selectListeners.delete(listener); };
+    },
     destroy() {
       gone = true;
+      activeSelection = null;
+      selectListeners.clear();
       for (const chart of [...members.keys()]) remove(chart as SyncMember);
     },
   };

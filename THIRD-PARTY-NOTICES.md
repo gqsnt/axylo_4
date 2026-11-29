@@ -28,6 +28,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/charts/cartesian-density.d.ts` | emitted from `packages/axylo/src/charts/cartesian-density.ts` | MIT |
 | `axylo` | `dist/charts/cartesian.d.ts` | emitted from `packages/axylo/src/charts/cartesian.ts` | MIT |
 | `axylo` | `dist/charts/chord.d.ts` | emitted from `packages/axylo/src/charts/chord.ts` | MIT |
+| `axylo` | `dist/charts/compact.d.ts` | emitted from `packages/axylo/src/charts/compact.ts` | MIT |
 | `axylo` | `dist/charts/donut.d.ts` | emitted from `packages/axylo/src/charts/donut.ts` | MIT |
 | `axylo` | `dist/charts/dumbbell.d.ts` | emitted from `packages/axylo/src/charts/dumbbell.ts` | MIT |
 | `axylo` | `dist/charts/extension-core.d.ts` | emitted from `packages/axylo/src/charts/extension-core.ts` | MIT |
@@ -60,6 +61,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/dev/charts/candlestick.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/cartesian.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/chord.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/compact.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/donut.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/dumbbell.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/funnel.js` | built from `packages/axylo/src` | MIT |
@@ -82,6 +84,10 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/dev/charts/waterfall.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/chunks/chunk-*.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/export.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/features/brush.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/features/chrome.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/features/crosshair.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/features/regular-x.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/rows.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/stream.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/styles.js` | built from `packages/axylo/src` | MIT |
@@ -101,6 +107,10 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/dev/stats.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/sync.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/export.d.ts` | emitted from `packages/axylo/src/export.ts` | MIT |
+| `axylo` | `dist/features/brush.d.ts` | emitted from `packages/axylo/src/features/brush.ts` | MIT |
+| `axylo` | `dist/features/chrome.d.ts` | emitted from `packages/axylo/src/features/chrome.ts` | MIT |
+| `axylo` | `dist/features/crosshair.d.ts` | emitted from `packages/axylo/src/features/crosshair.ts` | MIT |
+| `axylo` | `dist/features/regular-x.d.ts` | emitted from `packages/axylo/src/features/regular-x.ts` | MIT |
 | `axylo` | `dist/features/rows.d.ts` | emitted from `packages/axylo/src/features/rows.ts` | MIT |
 | `axylo` | `dist/features/stream.d.ts` | emitted from `packages/axylo/src/features/stream.ts` | MIT |
 | `axylo` | `dist/features/styles.d.ts` | emitted from `packages/axylo/src/features/styles.ts` | MIT |
@@ -124,6 +134,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/prod/charts/candlestick.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/cartesian.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/chord.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/compact.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/donut.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/dumbbell.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/funnel.js` | built from `packages/axylo/src` | MIT |
@@ -146,6 +157,10 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/prod/charts/waterfall.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/chunks/chunk-*.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/export.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/features/brush.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/features/chrome.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/features/crosshair.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/features/regular-x.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/rows.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/stream.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/styles.js` | built from `packages/axylo/src` | MIT |

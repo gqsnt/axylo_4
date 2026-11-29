@@ -209,6 +209,13 @@ export function wrapLineDriver(base) {
         return ok;
       },
     } : {}),
+    ...(typeof base.viewFast === 'function' ? {
+      viewFast(state, domain, svg) {
+        const ok = base.viewFast(state, domain, svg);
+        if (ok) record(state);
+        return ok;
+      },
+    } : {}),
   };
   const matches = (d, lo, hi) => !!d
     && Math.abs(d[0] - lo) <= 1e-6 * Math.max(1, Math.abs(lo), Math.abs(hi))

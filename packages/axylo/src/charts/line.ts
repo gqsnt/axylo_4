@@ -1,5 +1,6 @@
 // axylo/charts/line: the vNext line chart driver on axylo/shell. Columns are borrowed, never copied.
 import { color } from "./basic-core.js";
+import { isRegularX, type RegularX } from "../features/regular-x.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -28,6 +29,7 @@ import {
   renderXTicks,
   resolveNumericX,
   scanExtent,
+  xAt,
   xOrder,
   type Extent,
   type FrameAxis,
@@ -41,7 +43,7 @@ export interface LineSeries {
   readonly color?: string;
 }
 export interface LineOptions {
-  readonly data: { readonly x: ArrayLike<number>; readonly series: readonly LineSeries[] };
+  readonly data: { readonly x: ArrayLike<number> | RegularX; readonly series: readonly LineSeries[] };
   readonly label?: string;
   readonly xDomain?: readonly [number, number];
   readonly yDomain?: readonly [number, number];
@@ -77,7 +79,7 @@ type LineFrame = Omit<FrameSpec, "paths">;
 export interface LineState {
   readonly options: LineOptions;
   readonly sink: DiagnosticSink;
-  x: ArrayLike<number>;
+  x: ArrayLike<number> | RegularX;
   ys: ArrayLike<number>[];
   order: Uint32Array | null;
   n: number;
@@ -168,6 +170,7 @@ function prepare(
 ): ReturnType<ChartDriver<LineOptions, LineState, LinePoint>["prepare"]> {
   const { x, series } = options.data;
   const n = x.length;
+  const reg = isRegularX(x);
   let failed = false;
   if (options.xDomain && !isFinitePair(options.xDomain)) {
     invalidDomain(sink, "xDomain");
@@ -180,7 +183,8 @@ function prepare(
   // O(1) reuse when borrowed columns are identical (zoom, pan, axis/label updates).
   const sameData =
     !!prev &&
-    prev.x === x &&
+    (prev.x === x ||
+      (reg && isRegularX(prev.x) && prev.x.start === x.start && prev.x.step === x.step)) &&
     prev.n === n &&
     prev.ys.length === series.length &&
     series.every((s, i) => s.values === prev.ys[i]);
@@ -231,8 +235,8 @@ function prepare(
     reportGaps(sink, gaps);
     if (options.strict) return { ok: false };
   }
-  const first = n ? x[order ? order[0]! : 0]! : 0,
-    last = n ? x[order ? order[n - 1]! : n - 1]! : 1;
+  const first = n ? xAt(x, order ? order[0]! : 0) : 0,
+    last = n ? xAt(x, order ? order[n - 1]! : n - 1) : 1;
   const xDomain =
     options.xDomain ?? (n > 1 ? ([first, last] as const) : ([first - 1, first + 1] as const));
   const yDomain =
@@ -263,7 +267,9 @@ function prepare(
       spec: sameData ? prev.spec : null,
       indices: sameData
         ? prev.indices
-        : prev?.indices === null && (x as Float64Array).buffer === (prev.x as Float64Array).buffer
+        : prev?.indices === null &&
+            (x as Float64Array).buffer &&
+            (x as Float64Array).buffer === (prev.x as Float64Array).buffer
           ? null
           : undefined,
     },
@@ -371,7 +377,7 @@ function readPoint(state: LineState, index: number): KeyboardReading<LinePoint> 
     seriesIndex: s,
     seriesName: state.names[s]!,
     pointIndex: i,
-    x: state.x[i]!,
+    x: xAt(state.x, i),
     y: state.ys[s]![i]!,
   };
   return { index, point, text: `${point.seriesName}, ${text(point.x)}: ${text(point.y)}` };
@@ -501,7 +507,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     const rows: string[][] = [];
     for (let k = p * size; k < Math.min(total, (p + 1) * size); k++) {
       const i = at(state, k);
-      rows.push([format(state.x[i]!), ...state.ys.map((y) => format(y[i]!))]);
+      rows.push([format(xAt(state.x, i)), ...state.ys.map((y) => format(y[i]!))]);
     }
     return { columns: ["X", ...state.names], rows, page: p, pageSize: size, total };
   },
@@ -533,12 +539,15 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
   focusCoords(state, index) {
     const { plot, n } = state;
     if (!plot || !n || index < 0 || index >= n * state.ys.length) return null;
-    const i = at(state, index % n), xv = state.x[i]!, yv = state.ys[Math.floor(index / n)]![i]!;
+    const i = at(state, index % n), xv = xAt(state.x, i), yv = state.ys[Math.floor(index / n)]![i]!;
     return Number.isFinite(xv) && Number.isFinite(yv)
       ? { x: project(xv, state.xDomain, plot.left, plot.width), y: project(yv, state.yDomain, plot.top + plot.height, -plot.height), r: 5 }
       : null;
   },
-  keyOf: (s, i) => (s.n && i >= 0 && i < s.n * s.ys.length && Number.isFinite(s.x[at(s, i % s.n)]!) ? s.x[at(s, i % s.n)]! : null),
+  keyOf: (s, i) => {
+    const xv = s.n && i >= 0 && i < s.n * s.ys.length ? xAt(s.x, at(s, i % s.n)) : NaN;
+    return Number.isFinite(xv) ? xv : null;
+  },
   resolveKey: (s, key, si = 0) => {
     const k = resolveNumericX(s.x, s.order, s.n, key);
     return k < 0 || !s.ys.length ? -1 : Math.min(s.ys.length - 1, Math.max(0, si)) * s.n + k;
