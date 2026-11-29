@@ -92,6 +92,8 @@ ${forced}
      * pointer-events: none here and re-enabled it inline per chart; vNext needs neither.
      */
     .axylo-svg { display: block; position: absolute; left: 0; top: 0; overflow: hidden; }
+    /* The pointer-hover mark: a filled dot with a background halo, apart from the keyboard ring's outline. */
+    .axylo-hover { fill: var(--axylo-focus, var(--axylo-default-focus)); stroke: var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background))); }
     .axylo-note { font-size: max(12px, .875em); color: var(--axylo-text, currentColor); }
     /* The chart's focus stops (svg, table scroller, pager buttons) share one ring. */
     :is(.axylo-svg, .axylo-table-scroll, .axylo-pager button):focus-visible {

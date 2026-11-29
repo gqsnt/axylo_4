@@ -17,7 +17,7 @@
  * loops. Nothing runs at import time.
  */
 import type { KeyboardReading, ShellChartBase, SyncKey } from './shell/contracts.js';
-import { internalsOf, type MountInternals } from './shell/runtime.js';
+import { hoverDetail, internalsOf, type MountInternals } from './shell/runtime.js';
 import { onZoomDomain, type ZoomCapability } from './features/zoom.js';
 
 export type { SyncKey };
@@ -73,8 +73,8 @@ const indexOf = (detail: unknown): number => {
 
 const seriesOf = (detail: unknown): number | undefined => {
   if (!detail || typeof detail !== 'object') return undefined;
-  const d = detail as { readonly seriesIndex?: unknown; readonly point?: { readonly seriesIndex?: unknown } };
-  const s = d.point?.seriesIndex ?? d.seriesIndex;
+  const d = detail as { readonly seriesIndex?: unknown; readonly point?: { readonly seriesIndex?: unknown }; readonly reading?: { readonly point?: { readonly seriesIndex?: unknown } } };
+  const s = d.reading?.point?.seriesIndex ?? d.point?.seriesIndex ?? d.seriesIndex;
   return typeof s === 'number' ? s : undefined;
 };
 
@@ -115,7 +115,8 @@ export function createSyncGroup(options: SyncOptions = {}): SyncGroup {
 
   const propagateReading = (chart: object, srcInner: MountInternals | null, detail: unknown, isHover: boolean): void => {
     const apply = (peerInner: MountInternals, idx: number): void => {
-      if (isHover) peerInner.hover(idx);
+      // Peers get the same datum-snapped payload a local hover emits, so their crosshairs follow the datum.
+      if (isHover) peerInner.hover(idx, hoverDetail(peerInner, idx));
       else peerInner.point(idx);
     };
     const index = indexOf(detail);
@@ -135,6 +136,9 @@ export function createSyncGroup(options: SyncOptions = {}): SyncGroup {
         } else if (!peerInner.hasKeys && peerInner.readable(index)) {
           // Peer is a legacy/custom driver without keyOf/resolveKey: fall back gracefully to ordinal index.
           apply(peerInner, index);
+        } else if (isHover) {
+          // A key this peer lacks must not leave the previous datum highlighted there.
+          peerInner.hover(-1);
         }
       } else if (peerInner.readable(index)) {
         apply(peerInner, index);

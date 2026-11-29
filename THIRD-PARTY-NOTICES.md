@@ -87,6 +87,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/dev/features/brush.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/chrome.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/crosshair.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/features/interactive.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/regular-x.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/rows.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/stream.js` | built from `packages/axylo/src` | MIT |
@@ -110,6 +111,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/features/brush.d.ts` | emitted from `packages/axylo/src/features/brush.ts` | MIT |
 | `axylo` | `dist/features/chrome.d.ts` | emitted from `packages/axylo/src/features/chrome.ts` | MIT |
 | `axylo` | `dist/features/crosshair.d.ts` | emitted from `packages/axylo/src/features/crosshair.ts` | MIT |
+| `axylo` | `dist/features/interactive.d.ts` | emitted from `packages/axylo/src/features/interactive.ts` | MIT |
 | `axylo` | `dist/features/regular-x.d.ts` | emitted from `packages/axylo/src/features/regular-x.ts` | MIT |
 | `axylo` | `dist/features/rows.d.ts` | emitted from `packages/axylo/src/features/rows.ts` | MIT |
 | `axylo` | `dist/features/stream.d.ts` | emitted from `packages/axylo/src/features/stream.ts` | MIT |
@@ -160,6 +162,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/prod/features/brush.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/chrome.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/crosshair.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/features/interactive.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/regular-x.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/rows.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/stream.js` | built from `packages/axylo/src` | MIT |

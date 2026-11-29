@@ -60,6 +60,8 @@ const E2A = ["charts/sankey", "charts/chord"];
 const E2B = ["charts/tree", "charts/graph"];
 const E2C = ["charts/parallel"];
 const S1 = ["charts/compact", "features/regular-x", "features/crosshair", "features/brush", "features/chrome"];
+// UX polish: the tooltip + crosshair preset.
+const UX = ["features/interactive"];
 const BARRELS = [
   "index",
   "cartesian",
@@ -75,7 +77,7 @@ const BARRELS = [
   "network",
   "parallel",
 ];
-const VNEXT = [...BARRELS, "shell", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A, ...E1B, ...E2A, ...E2B, ...E2C, ...S1];
+const VNEXT = [...BARRELS, "shell", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A, ...E1B, ...E2A, ...E2B, ...E2C, ...S1, ...UX];
 
 /** Relative .js modules reachable under `tree` (`dist/prod` or `dist/dev`) from the listed vNext entries. */
 function jsClosure(
@@ -290,6 +292,7 @@ describe.each(NAMES)("%s tarball", (name) => {
         ...E2B.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         ...E2C.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         ...S1.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
+        ...UX.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         "dist/charts/polar-core.d.ts",
         "dist/charts/extension-core.d.ts",
         "dist/charts/cartesian-density.d.ts",
@@ -303,7 +306,7 @@ describe.each(NAMES)("%s tarball", (name) => {
           return [...chunks];
         }),
         // Declarations the entry d.ts files reach transitively; an unreferenced declaration still fails.
-        ...["index", ...subpaths, "shell/index", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A, ...E1B, ...S1].flatMap(
+        ...["index", ...subpaths, "shell/index", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A, ...E1B, ...S1, ...UX].flatMap(
           (n) => [...declarationClosure(name, `dist/${n}.d.ts`).files],
         ),
       ];
@@ -321,6 +324,7 @@ describe.each(NAMES)("%s tarball", (name) => {
         ...E1A,
         ...E1B,
         ...S1,
+        ...UX,
       ]) {
         const { files: closure, missing } = declarationClosure(name, `dist/${n}.d.ts`);
         expect(missing, `dist/${n}.d.ts imports unshipped declarations`).toEqual([]);

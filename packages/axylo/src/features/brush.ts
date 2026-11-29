@@ -203,7 +203,8 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
       };
 
       const down = (e: PointerEvent): void => {
-        if (!svg || gone) return;
+        // Shift+drag belongs to zoom() pan when both are mounted, so only one feature captures the pointer.
+        if (!svg || gone || ((host.chart as { zoom?: unknown }).zoom && e.shiftKey)) return;
         const box = getBox();
         const plot = plotOf(box);
         const px = clamp(e.clientX - box.left, plot.left, plot.left + plot.width);

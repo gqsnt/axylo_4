@@ -53,8 +53,13 @@ export interface MountInternals {
   readonly table: (page: number, pageSize: number, format?: NumberText) => TablePage;
   /** Moves the reading focus (announce, emit, repaint) without taking DOM focus. */
   readonly point: (index: number) => void;
-  /** Updates the visual highlight for pointer hover without announcing to aria-live or clobbering keyboard focus. */
-  readonly hover: (index: number) => void;
+  /**
+   * Pointer hover: marks the datum with `.axylo-hover` (index < 0 restores the keyboard ring) without announcing,
+   * and emits `detail` as the one 'hover' event; callers build it with `hoverDetail` so the core stays lean.
+   */
+  readonly hover: (index: number, detail?: HoverPayload | null) => void;
+  /** The mounted driver, for feature-side helpers such as `hoverDetail`. */
+  readonly driver: ChartDriver<unknown, unknown, unknown, unknown>;
   /** True when the driver provides keyed sync hooks (`keyOf` and `resolveKey`). */
   readonly hasKeys: boolean;
   /** Whether the driver can read `index` (hierarchy reading indices can exceed its visible table count). */
@@ -68,6 +73,23 @@ export interface MountInternals {
   /** Runs `listener` once when this mount is destroyed; returns an unsubscribe. */
   readonly onDestroy: (listener: () => void) => () => void;
 }
+/**
+ * The unified 'hover' payload. It extends the driver's reading (index, point, text) so earlier listeners keep
+ * working; px/py are the pointer for a local hover and the datum's focus coordinates for a synced peer.
+ */
+export interface HoverPayload extends KeyboardReading<unknown> {
+  readonly index: number;
+  readonly px: number | undefined;
+  readonly py: number | undefined;
+  readonly label: string;
+  readonly reading: KeyboardReading<unknown>;
+}
+/** Builds the 'hover' payload for `index` on a live mount, or null when the driver cannot read it. */
+export const hoverDetail = (inner: MountInternals, index: number, label?: string | null, px?: number, py?: number): HoverPayload | null => {
+  const reading = index < 0 ? null : inner.readPoint(index);
+  const c = reading && px === undefined ? inner.driver.focusCoords?.(inner.state(), index) : null;
+  return reading && { ...reading, index, px: c ? c.x : px, py: c ? c.y : py, label: label ?? reading.text, reading };
+};
 const internals = new WeakMap<object, MountInternals>();
 // Every live mount per host element, oldest first, so destroying the newest restores the one beneath it.
 const hosted = new WeakMap<object, MountInternals[]>();
@@ -418,14 +440,16 @@ export function mountChart<Options, State, Point, Delta>(
     kind: driver.kind, element, svg, host: host as ShellHost<unknown, unknown, unknown>, state: () => state,
     table: (page, size, format) => (driver as TableDriver<Options, State, Point, Delta>).table(state, page, size, format),
     point: (index) => { if (!destroyed) moveFocus(index); },
-    hover: (index) => {
+    hover: (index, detail) => {
       if (destroyed) return;
       hoverIndex = index;
       syncFocusRing();
-      emit('hover', index >= 0 ? driver.readPoint(state, index) : null);
+      focusRingEl?.setAttribute('class', index < 0 ? '' : 'axylo-hover');
+      emit('hover', detail ?? null);
     },
+    driver: driver as ChartDriver<unknown, unknown, unknown, unknown>,
     hasKeys: !!(driver.keyOf && driver.resolveKey),
-    readable: (index) => !destroyed && driver.readPoint(state, index) !== null,
+    readable: (index) => inner.readPoint(index) !== null,
     readPoint: (index) => (destroyed ? null : driver.readPoint(state, index)),
     keyOf: (index) => (destroyed ? null : (driver.keyOf?.(state, index) ?? null)),
     resolveKey: (key, seriesIndex) => (destroyed ? -1 : (driver.resolveKey?.(state, key, seriesIndex) ?? -1)),

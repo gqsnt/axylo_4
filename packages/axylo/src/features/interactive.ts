@@ -1,0 +1,13 @@
+// axylo/features/interactive: the common pointer pair in one call; its own subpath so `axylo` stays 0 B without it.
+import { crosshair, type CrosshairOptions } from "./crosshair.js";
+import { tooltip, type TooltipOptions } from "./tooltip.js";
+
+export interface InteractiveOptions {
+  readonly tooltip?: TooltipOptions;
+  readonly crosshair?: CrosshairOptions;
+}
+
+/** `[tooltip(), crosshair()]`, so `line(el, opts, { features: interactive() })` reads and snaps in one call. */
+export function interactive(opts: InteractiveOptions = {}) {
+  return [tooltip(opts.tooltip), crosshair(opts.crosshair)] as const;
+}

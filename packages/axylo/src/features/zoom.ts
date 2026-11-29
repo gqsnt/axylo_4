@@ -144,7 +144,8 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
       };
 
       const wheel = (e: WheelEvent): void => {
-        if (!svg || (opts.requireModifier && !e.ctrlKey && !e.metaKey && svg.ownerDocument.activeElement !== svg)) return;
+        // Ctrl/Meta+wheel is the browser's page zoom; it is taken only when requireModifier opts into it.
+        if (!svg || (opts.requireModifier ? !e.ctrlKey && !e.metaKey && svg.ownerDocument.activeElement !== svg : e.ctrlKey || e.metaKey)) return;
         const d = base();
         if (!d) return;
         e.preventDefault();
@@ -153,7 +154,8 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
       };
 
       const down = (e: PointerEvent): void => {
-        if (!svg) return;
+        // With brush() on the same chart, brush owns the plain drag and pan needs Shift, so captures never clash.
+        if (!svg || ((host.chart as { brush?: unknown }).brush && !e.shiftKey)) return;
         const id = e.pointerId ?? 0;
         pointers.set(id, { x: e.clientX, y: e.clientY ?? 0 });
         if (e.pointerId !== undefined) try { svg.setPointerCapture?.(e.pointerId); } catch {}

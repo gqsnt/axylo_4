@@ -124,7 +124,8 @@ export function crosshair(opts: CrosshairOptions = {}): FeaturePlugin<PointerHos
       };
 
       const applyPointer = (clientX: number, clientY: number): void => {
-        if (gone || !svg) return;
+        // While a hover carries datum coordinates the guide stays snapped there; the cursor is the fallback.
+        if (gone || !svg || hoverActive) return;
         let box = rect;
         if (!box) {
           box = svg.getBoundingClientRect();
