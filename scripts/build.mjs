@@ -100,6 +100,8 @@ async function main() {
   fs.writeFileSync(path.join(dist, 'axylo.css'), minified);
   fs.writeFileSync(path.join(dist, 'style.css'), minified);
   execFileSync('npx', ['tsc', '-p', path.join(pkg, 'tsconfig.build.json')], { stdio: 'inherit', cwd: root });
+  // Internal chart helpers not re-exported by any public declaration do not ship in the tarball.
+  fs.rmSync(path.join(dist, 'charts/band-path.d.ts'), { force: true });
   console.log('built', fs.readdirSync(dist).filter(f => !fs.statSync(path.join(dist, f)).isDirectory()).join(', '));
 }
 

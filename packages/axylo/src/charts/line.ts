@@ -330,9 +330,6 @@ function readPoint(state: LineState, index: number): KeyboardReading<LinePoint> 
 // The state a stage last drew, keyed by its <svg>. The shell's options() only advances on a full prepare, so a
 // feature that rebuilds options (zoom) reads the columns a fast patch committed from here instead.
 const accepted = new WeakMap<Element, LineState>();
-// Each feature host of a line() mount, to the svg that mount's driver last drew: options identity can change
-// before first paint (update) or after a queued stream fallback, the host object cannot.
-const stages = new WeakMap<object, { svg: SVGSVGElement | null }>();
 // Fast-patched deltas acknowledged by patchFast, so stream can distinguish synchronous fast commit from queued.
 const acceptedDeltas = new WeakMap<LineStreamDelta, true>();
 
@@ -361,18 +358,6 @@ export function acceptedData(svg: Element | null): LineOptions["data"] | null {
       color: given[i]?.color,
     })),
   };
-}
-
-/**
- * Internal: the stage <svg> drawn from exactly these options. A container can hold several charts, so the
- * first svg.axylo-svg may belong to a sibling; the accepted options object identifies this mount's own stage.
- */
-export function ownSvg(element: Element, options: unknown, host?: object): SVGSVGElement | null {
-  const cell = host && stages.get(host);
-  if (cell) return cell.svg;
-  for (const svg of Array.from(element.querySelectorAll<SVGSVGElement>("svg.axylo-svg")))
-    if (accepted.get(svg)?.options === options) return svg;
-  return null;
 }
 
 export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStreamDelta> = {
@@ -602,28 +587,5 @@ export function line(
   extra?: Omit<MountOptions<LineOptions, readonly LineFeature[] | undefined>, "options">,
 ): ShellChart<LineOptions, LinePoint> {
   // Shallow-clone so each mount has a distinct options identity even when callers reuse one object across hosts.
-  const features = extra?.features;
-  if (!features) return mount(element, lineDriver, { ...extra, options: { ...options } });
-  const cell: { svg: SVGSVGElement | null } = { svg: null };
-  const driver: typeof lineDriver = {
-    ...lineDriver,
-    measureAndRender(state, env, svg, ...rest) {
-      cell.svg = svg;
-      return lineDriver.measureAndRender(state, env, svg, ...rest);
-    },
-  };
-  return mount(element, driver, {
-    ...extra,
-    options: { ...options },
-    features: features.map(
-      (f): LineFeature => ({
-        // Read `id` explicitly: a spread drops prototype getters, so class-based plugins would lose their key.
-        id: f.id,
-        setup(host: LineHost) {
-          stages.set(host, cell);
-          return f.setup(host);
-        },
-      }),
-    ),
-  });
+  return mount(element, lineDriver, { ...extra, options: { ...options } });
 }

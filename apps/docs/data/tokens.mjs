@@ -41,6 +41,4 @@ export const internalTokens = [
   { name: '--axylo-backdrop', why: 'Written by the chart on its own element: the opaque colour found behind it, used where `--axylo-background` is unset.' },
   { name: '--axylo-forced-series', why: 'Set only in forced-colours mode, where it replaces colours pinned with the `colors` option by a system colour.' },
   { name: '--axylo-dash-contrast', why: 'Written on dashed marks: the dash pattern used under `prefers-contrast: more` and forced colours.' },
-  { name: '--axylo-swatch-dash', why: 'Written on legend and tooltip swatches: the dash pattern the series uses.' },
-  { name: '--axylo-swatch-dash-contrast', why: 'The same, under `prefers-contrast: more` and forced colours.' },
 ];

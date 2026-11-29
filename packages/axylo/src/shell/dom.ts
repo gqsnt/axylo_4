@@ -31,9 +31,6 @@ export function createSkeleton(doc: Document, label: string, summaryText: string
   svg.setAttribute('tabindex', '0');
   svg.setAttribute('role', 'application');
   svg.setAttribute('aria-roledescription', 'chart');
-  // The shipped .axylo .axylo-svg rule disables pointer events for the legacy overlay; the shell has none,
-  // so the svg takes them back. CSSOM writes are CSP-safe where a style attribute is not.
-  if (svg.style) svg.style.pointerEvents = 'auto';
   const live = doc.createElement('div');
   live.className = 'axylo-sr axylo-visually-hidden';
   live.setAttribute('aria-live', 'polite');

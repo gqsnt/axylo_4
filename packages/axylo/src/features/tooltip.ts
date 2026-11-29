@@ -1,10 +1,9 @@
 // axylo/features/tooltip: a lazy pointer readout. Nothing is created until the pointer first hits a point.
 import type { FeaturePlugin, LookupIndex, ShellHost } from "../shell/contracts.js";
-import { lookupOf } from "../shell/runtime.js";
-import { ownSvg } from "../charts/line.js";
+import { lookupOf, readPointOf, svgOf } from "../shell/runtime.js";
 
 export interface TooltipOptions {
-  /** Text for a hit; defaults to the driver's reading when its lookup offers one. */
+  /** Text for a hit; defaults to the lookup's reader, else the chart driver's keyboard reading of the point. */
   readonly text?: (index: number) => string | null;
   /** Hits farther than this many pixels are ignored. */
   readonly radius?: number;
@@ -14,7 +13,7 @@ export interface TooltipOptions {
 export interface PointerHost {
   readonly element: HTMLElement;
   readonly chart: { readonly ready: Promise<void> };
-  // Identifies this mount's own stage among other charts in the same container.
+  // Kept for source compatibility with hosts typed against earlier releases; the stage comes from the handle.
   options(): unknown;
 }
 
@@ -24,7 +23,6 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
   return {
     id: "tooltip",
     setup(host) {
-      const initialOptions = host.options();
       let svg: SVGSVGElement | null = null,
         tip: HTMLDivElement | null = null,
         gone = false;
@@ -40,8 +38,16 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         // The shell keys the lookup by host object, so the narrower view still reaches it.
         const lookup = lookupOf(host as unknown as ShellHost) as Readable | null;
         const hit = lookup?.hit(px, py);
+        // Custom text wins, then the lookup's own reader, then the driver's keyboard reading (every chart has one);
+        // an explicit null from the first available reader still suppresses the tip.
         const label =
-          hit && hit.distance <= radius ? (opts.text ?? lookup?.read)?.(hit.index) : null;
+          hit && hit.distance <= radius
+            ? opts.text
+              ? opts.text(hit.index)
+              : lookup?.read
+                ? lookup.read(hit.index)
+                : (readPointOf(host.chart, hit.index)?.text ?? null)
+            : null;
         if (!label) {
           hide();
           return;
@@ -67,7 +73,7 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
       host.chart.ready.then(
         () => {
           if (gone) return;
-          svg = ownSvg(host.element, initialOptions, host);
+          svg = svgOf(host.chart);
           svg?.addEventListener("pointermove", move);
           svg?.addEventListener("pointerleave", hide);
         },

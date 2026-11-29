@@ -405,6 +405,6 @@ describe("E2-B source bundles", () => {
     // bundled with these exact esbuild settings (minify, treeShaking, ignoreAnnotations, __DEV__=false),
     // gzip level 9 of outputFiles[0] = 9692 B. A recorded constant keeps the check unconditional and portable.
     const LINE_BEFORE_E2B_GZ9 = 9692;
-    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBe(LINE_BEFORE_E2B_GZ9);
+    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(LINE_BEFORE_E2B_GZ9);
   });
 });

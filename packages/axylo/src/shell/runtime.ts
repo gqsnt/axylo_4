@@ -50,6 +50,8 @@ export interface MountInternals {
   readonly point: (index: number) => void;
   /** Whether the driver can read `index` (hierarchy reading indices can exceed its visible table count). */
   readonly readable: (index: number) => boolean;
+  /** The driver's reading of `index` from the live committed state; null once destroyed. */
+  readonly readPoint: (index: number) => KeyboardReading<unknown> | null;
   /** Runs `listener` once when this mount is destroyed; returns an unsubscribe. */
   readonly onDestroy: (listener: () => void) => () => void;
 }
@@ -58,6 +60,10 @@ const internals = new WeakMap<object, MountInternals>();
 const hosted = new WeakMap<object, MountInternals[]>();
 /** The internals of a live mounted handle, or of the most recent live mount on an element; null otherwise. */
 export const internalsOf = (target: object): MountInternals | null => internals.get(target) ?? hosted.get(target)?.at(-1) ?? null;
+/** Internal: the stage <svg> of a live mounted handle, so features need no chart-specific lookup. */
+export const svgOf = (chart: object): SVGSVGElement | null => internalsOf(chart)?.svg ?? null;
+/** Internal: the driver's reading of one point on a live handle's committed state, built only when asked. */
+export const readPointOf = (chart: object, index: number): KeyboardReading<unknown> | null => internalsOf(chart)?.readPoint(index) ?? null;
 
 let hinted = false;
 
@@ -309,6 +315,7 @@ export function mountChart<Options, State, Point, Delta>(
     table: (page, size, format) => (driver as TableDriver<Options, State, Point, Delta>).table(state, page, size, format),
     point: (index) => { if (!destroyed) moveFocus(index); },
     readable: (index) => !destroyed && driver.readPoint(state, index) !== null,
+    readPoint: (index) => (destroyed ? null : driver.readPoint(state, index)),
     onDestroy: (listener) => {
       if (destroyed) return () => {};
       ended.add(listener);

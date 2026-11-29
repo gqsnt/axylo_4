@@ -1,7 +1,7 @@
 // axylo/features/zoom: wheel zoom and drag pan on the x domain, through full updates.
 import type { FeaturePlugin, ShellHost } from "../shell/contracts.js";
-import type { LineOptions } from "../charts/line.js";
-import { acceptedData, ownSvg } from "../charts/line.js";
+import type { LineOptions, LineState } from "../charts/line.js";
+import { internalsOf, svgOf } from "../shell/runtime.js";
 
 export interface ZoomCapability {
   reset(): void;
@@ -34,6 +34,28 @@ function extent(x: ArrayLike<number>): [number, number] | null {
   return hi > lo ? [lo, hi] : null;
 }
 
+// The columns the mount last committed, as views cut to the logical length. The shell's options() only advances
+// on a full prepare, so rebuilding options from it would discard what a fast stream patch adopted.
+function committedState(chart: object): LineState | null {
+  const st = internalsOf(chart)?.state() as LineState | null | undefined;
+  return st && st.x && st.ys && st.options && typeof st.n === "number" ? st : null;
+}
+function committedData(st: LineState | null): LineOptions["data"] | null {
+  if (!st) return null;
+  const n = st.n,
+    cut = (c: ArrayLike<number>): ArrayLike<number> =>
+      c.length === n
+        ? c
+        : c instanceof Float64Array
+          ? c.subarray(0, n)
+          : Array.prototype.slice.call(c, 0, n);
+  const given = st.options.data.series;
+  return {
+    x: cut(st.x),
+    series: st.ys.map((values, i) => ({ name: st.names[i], values: cut(values), color: given[i]?.color })),
+  };
+}
+
 export function zoom(
   opts: ZoomOptions = {},
 ): FeaturePlugin<ShellHost<LineOptions, unknown, never>, ZoomCapability, "zoom"> {
@@ -50,12 +72,18 @@ export function zoom(
         if (d && !(Number.isFinite(d[0]) && Number.isFinite(d[1]) && d[1] > d[0])) return;
         current = d ?? null;
         const o = host.options();
-        // Keep what a fast stream patch committed; options() would restore the columns of the last full prepare.
-        host.chart.update({ ...o, data: acceptedData(svg) ?? o.data, xDomain: d });
+        // Keep what a fast stream patch committed; options() would restore the columns of the last full prepare. This reads
+        // the mount's state, never the listener-bound svg, so a call before the ready reaction still keeps a streamed delta.
+        host.chart.update({ ...o, data: committedData(committedState(host.chart)) || o.data, xDomain: d });
         for (const l of [...(domainListeners.get(capability) ?? [])]) l(current);
       };
-      const base = (): readonly [number, number] | null =>
-        current ?? extent((acceptedData(svg) ?? host.options().data).x);
+      const base = (): readonly [number, number] | null => {
+        if (current) return current;
+        const st = committedState(host.chart),
+          data = committedData(st);
+        // A committed stream can hold a single x; its prepared x domain is then the only extent there is.
+        return data ? (extent(data.x) ?? (st!.xDomain[1] > st!.xDomain[0] ? st!.xDomain : null)) : extent(host.options().data.x);
+      };
       const width = (): number => svg?.getBoundingClientRect().width || 1;
       const wheel = (e: WheelEvent): void => {
         const d = base();
@@ -81,7 +109,7 @@ export function zoom(
       host.chart.ready.then(
         () => {
           if (gone) return;
-          svg = ownSvg(host.element, initialOptions, host);
+          svg = svgOf(host.chart);
           svg?.addEventListener("wheel", wheel, { passive: false });
           svg?.addEventListener("pointerdown", down);
           svg?.addEventListener("pointermove", move);

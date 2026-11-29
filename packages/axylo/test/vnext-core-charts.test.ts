@@ -9,7 +9,7 @@ import { histogram, histogramDriver, type HistogramHost } from "../src/charts/hi
 import { scatter, scatterDriver, type ScatterHost } from "../src/charts/scatter";
 import { donut, donutDriver, type DonutHost } from "../src/charts/donut";
 import { pie, pieDriver, type PieHost } from "../src/charts/pie";
-import { encodeBandPath } from "../src/charts/cartesian-core";
+import { encodeBandPath } from "../src/charts/band-path";
 import type {
   AnyFeature,
   ChartDriver,

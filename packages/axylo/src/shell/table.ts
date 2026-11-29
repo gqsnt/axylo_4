@@ -83,11 +83,18 @@ export function openTable(
   // A pager button that just became disabled cannot hold focus; the scroll region is the nearest stable stop.
   if ((active === previousButton && previousButton.disabled) || (active === nextButton && nextButton.disabled)) scroll.focus();
   // The shipped CSS bounds the table only as .axylo-stage > .axylo-table, over the plot area.
-  if (!previous) { stage.append(open.root); scroll.focus(); }
+  if (!previous) {
+    stage.append(open.root);
+    // The figure scrolls while the table is open; a class instead of :has() keeps the sheet small.
+    stage.parentElement?.classList?.add('axylo-table-open');
+    scroll.focus();
+  }
   return open;
 }
 
 export function closeTable(open: OpenTable, svg: SVGSVGElement, returnFocus: boolean): void {
+  // Read the figure before removal detaches the root from it.
+  open.root.parentElement?.parentElement?.classList?.remove('axylo-table-open');
   open.root.remove();
   if (returnFocus) svg.focus();
 }

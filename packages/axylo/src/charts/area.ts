@@ -19,7 +19,8 @@ import {
   type AlignedSeries,
   type AlignedState,
 } from "./aligned-core.js";
-import { createAlignedLookup, encodeBandPath, project } from "./cartesian-core.js";
+import { encodeBandPath } from "./band-path.js";
+import { createAlignedLookup, project } from "./cartesian-core.js";
 
 export interface AreaOptions extends CartesianOptions {
   readonly data: { readonly x: ArrayLike<number>; readonly series: readonly AlignedSeries[] };
