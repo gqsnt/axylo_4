@@ -141,6 +141,21 @@
       "development": "./dist/dev/charts/cartesian.js",
       "default": "./dist/prod/charts/cartesian.js"
     },
+    "./charts/candlestick": {
+      "types": "./dist/charts/candlestick.d.ts",
+      "development": "./dist/dev/charts/candlestick.js",
+      "default": "./dist/prod/charts/candlestick.js"
+    },
+    "./charts/heatmap": {
+      "types": "./dist/charts/heatmap.d.ts",
+      "development": "./dist/dev/charts/heatmap.js",
+      "default": "./dist/prod/charts/heatmap.js"
+    },
+    "./charts/bubble": {
+      "types": "./dist/charts/bubble.d.ts",
+      "development": "./dist/dev/charts/bubble.js",
+      "default": "./dist/prod/charts/bubble.js"
+    },
     "./features/styles": {
       "types": "./dist/features/styles.d.ts",
       "development": "./dist/dev/features/styles.js",
