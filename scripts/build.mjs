@@ -48,9 +48,31 @@ export function stylesheetPlugin(text) {
 export const PRODUCTION = { __DEV__: 'false', __BENCH__: 'false' };
 export const DEVELOPMENT = { __DEV__: 'true', __BENCH__: 'false' };
 
+/** Strips AX190-AX192 remediation prose from tree.ts in the vNext production build only, keeping all metadata. */
+function vnextTreeProdPlugin() {
+  const module = path.join(pkg, 'src/hierarchy/tree.ts');
+  const pattern = /const at = rows\?\.length[\s\S]*?const message = details\.detail \?\? \([\s\S]*?\);/;
+  const overflowDetailPattern = /detail:\s*`The hierarchy has \$\{overflow\}[^`]*`,/;
+  return {
+    name: 'axylo-vnext-tree-prod',
+    setup(b) {
+      b.onLoad({ filter: /[\\/]hierarchy[\\/]tree\.ts$/ }, args => {
+        if (path.resolve(args.path) !== module) return undefined;
+        const src = fs.readFileSync(args.path, 'utf8');
+        if (!pattern.test(src)) throw new Error('vnextTreeProdPlugin: createHierarchyDiagnostic message block not found');
+        if (!overflowDetailPattern.test(src)) throw new Error('vnextTreeProdPlugin: AX190 overflow detail template not found');
+        return {
+          contents: src.replace(pattern, "const message = '';").replace(overflowDetailPattern, ''),
+          loader: 'ts',
+        };
+      });
+    },
+  };
+}
+
 /** The vNext entries, built as one shared ESM chunk graph per flavour (M1/M2 add charts/* and features/*). */
 export const VNEXT_ENTRIES = { shell: 'packages/axylo/src/shell/index.ts', 'features/styles': 'packages/axylo/src/features/styles.ts',
-  ...Object.fromEntries(['charts/line', 'features/tooltip', 'features/zoom', 'features/stream', 'features/time', 'features/rows'].map(n => [n, `packages/axylo/src/${n}.ts`])) };
+  ...Object.fromEntries(['charts/line', 'charts/treemap', 'charts/sunburst', 'features/tooltip', 'features/zoom', 'features/stream', 'features/time', 'features/rows'].map(n => [n, `packages/axylo/src/${n}.ts`])) };
 
 async function main() {
   const dist = path.join(pkg, 'dist');
@@ -78,7 +100,7 @@ async function main() {
     }),
     // vNext: entries share code through chunks instead of each bundling its own copy.
     ...[
-      { outdir: path.join(dist, 'prod'), minify: true, define: PRODUCTION, plugins: [stylesheetPlugin(minified)] },
+      { outdir: path.join(dist, 'prod'), minify: true, define: PRODUCTION, plugins: [stylesheetPlugin(minified), vnextTreeProdPlugin()] },
       { outdir: path.join(dist, 'dev'), define: DEVELOPMENT, plugins: [stylesheetPlugin(readable)] },
     ].map(flavour => build({
       entryPoints: VNEXT_ENTRIES, bundle: true, splitting: true, format: 'esm', target: 'es2022', legalComments: 'none',

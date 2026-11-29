@@ -42,7 +42,9 @@ const M1B1 = [
   "features/time",
   "features/rows",
 ];
-const VNEXT = ["shell", "features/styles", ...M1B1];
+// M1-B2: the hierarchy pilot charts.
+const M1B2 = ["charts/treemap", "charts/sunburst"];
+const VNEXT = ["shell", "features/styles", ...M1B1, ...M1B2];
 
 /** Relative .js modules reachable under `tree` (`dist/prod` or `dist/dev`) from the listed vNext entries. */
 function jsClosure(
@@ -246,6 +248,8 @@ describe.each(NAMES)("%s tarball", (name) => {
         // M1-B1: ./charts/line and the five line features, each with both flavours and its declarations.
         ...M1B1.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         "dist/charts/cartesian-core.d.ts",
+        ...M1B2.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
+        "dist/charts/hierarchy-core.d.ts",
         // Split chunks, but only those some vNext entry actually reaches: an orphan chunk fails the comparison.
         ...(["dist/prod", "dist/dev"] as const).flatMap((tree) => {
           const { files: chunks, missing } = jsClosure(name, tree, VNEXT);
@@ -254,7 +258,7 @@ describe.each(NAMES)("%s tarball", (name) => {
         }),
       ];
       expect([...files].sort()).toEqual([...new Set(inventory)].sort());
-      for (const n of ["spatial", "hierarchy", "shell/index", "features/styles", ...M1B1]) {
+      for (const n of ["spatial", "hierarchy", "shell/index", "features/styles", ...M1B1, ...M1B2]) {
         const { files: closure, missing } = declarationClosure(name, `dist/${n}.d.ts`);
         expect(missing, `dist/${n}.d.ts imports unshipped declarations`).toEqual([]);
         for (const f of closure) expect(files, `${f} (from dist/${n}.d.ts)`).toContain(f);
@@ -313,7 +317,7 @@ describe("axylo/shell packed resolution", () => {
     expect(gzipSync(prod.code, { level: 9 }).length).toBeLessThanOrEqual(14 * 1024);
   });
 
-  for (const subpath of M1B1) {
+  for (const subpath of [...M1B1, ...M1B2]) {
     for (const condition of ["development", "production"] as const) {
       it(`resolves used axylo/${subpath} under ${condition} from its manifest entry and selected flavour only`, async () => {
         const tree = condition === "development" ? "dist/dev" : "dist/prod";
@@ -353,5 +357,48 @@ describe("axylo/shell packed resolution", () => {
     ].join("\n");
     const combinedProd = await bundle(combinedSrc, "production");
     expect(gzipSync(combinedProd.code, { level: 9 }).length).toBeLessThanOrEqual(55 * 1024);
+  });
+  it("keeps packed axylo/charts/treemap and sunburst <= 16 KiB each and line + treemap + sunburst <= 24 KiB on one shell", async () => {
+    for (const mode of ["production", "development"] as const) {
+      const line = await bundle(`export * from 'axylo/charts/line';`, mode);
+      const tree = await bundle(`export * from 'axylo/charts/treemap';`, mode);
+      const sun = await bundle(`export * from 'axylo/charts/sunburst';`, mode);
+      const chunkDir = path.join(flavour[mode], "chunks") + path.sep;
+      const entries = [line, tree, sun];
+      const union = [...new Set(entries.flatMap((e) => e.inputs))];
+      // Both runtime and document services must resolve to a single shared chunk across all three entries.
+      const runtimeWitness = mode === "development" ? "function mountChart" : "axylo/shell: options rejected";
+      const servicesWitness = mode === "development" ? "function servicesFor" : "ResizeObserver";
+      const providersOf = (files: readonly string[], witness: string): string[] =>
+        files.filter((p) => fs.readFileSync(p, "utf8").includes(witness));
+      const unionRuntime = providersOf(union, runtimeWitness);
+      const unionServices = providersOf(union, servicesWitness);
+      expect(unionRuntime, `${mode}: exactly one runtime provider`).toHaveLength(1);
+      expect(unionServices, `${mode}: exactly one services provider`).toHaveLength(1);
+      expect(unionRuntime[0]!.startsWith(chunkDir), `${mode}: runtime in shared chunk`).toBe(true);
+      expect(unionServices[0]!.startsWith(chunkDir), `${mode}: services in shared chunk`).toBe(true);
+      for (const entry of entries) {
+        expect(providersOf(entry.inputs, runtimeWitness)).toEqual(unionRuntime);
+        expect(providersOf(entry.inputs, servicesWitness)).toEqual(unionServices);
+      }
+      if (mode === "development") {
+        expect(tree.code).toContain("Give every leaf a finite value");
+        expect(tree.code).toContain("above the largest double");
+        expect(sun.code).toContain("Give every leaf a finite value");
+        expect(sun.code).toContain("above the largest double");
+      } else {
+        expect(gzipSync(tree.code, { level: 9 }).length).toBeLessThanOrEqual(16 * 1024);
+        expect(gzipSync(sun.code, { level: 9 }).length).toBeLessThanOrEqual(16 * 1024);
+        expect(tree.code).not.toContain("Give every leaf a finite value");
+        expect(tree.code).not.toContain("above the largest double");
+        expect(sun.code).not.toContain("Give every leaf a finite value");
+        expect(sun.code).not.toContain("above the largest double");
+      }
+    }
+    const mixed = await bundle(
+      `import * as a from 'axylo/charts/line'; import * as b from 'axylo/charts/treemap'; import * as c from 'axylo/charts/sunburst'; export { a, b, c };`,
+      "production",
+    );
+    expect(gzipSync(mixed.code, { level: 9 }).length).toBeLessThanOrEqual(24 * 1024);
   });
 });

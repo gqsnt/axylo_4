@@ -116,6 +116,16 @@
       "development": "./dist/dev/charts/line.js",
       "default": "./dist/prod/charts/line.js"
     },
+    "./charts/treemap": {
+      "types": "./dist/charts/treemap.d.ts",
+      "development": "./dist/dev/charts/treemap.js",
+      "default": "./dist/prod/charts/treemap.js"
+    },
+    "./charts/sunburst": {
+      "types": "./dist/charts/sunburst.d.ts",
+      "development": "./dist/dev/charts/sunburst.js",
+      "default": "./dist/prod/charts/sunburst.js"
+    },
     "./features/tooltip": {
       "types": "./dist/features/tooltip.d.ts",
       "development": "./dist/dev/features/tooltip.js",
