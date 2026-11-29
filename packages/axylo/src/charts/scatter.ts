@@ -212,8 +212,8 @@ const opaquePaint = (paint: string): boolean =>
 // Wide integer keys stay unboxed. A saturated probe falls back to a separate fill.
 function slot(cells: Float64Array, start: number, key: number): number {
   const mask = cells.length - 2;
-  let i = (2 * start) & mask;
-  for (let n = 0; n < 12; n++, i = (i + 2) & mask) if (!cells[i + 1] || cells[i] === key) return i;
+  let i = (start << 1) & mask;
+  for (let n = 0; n < 64; n++, i = (i + 2) & mask) if (!cells[i + 1] || cells[i] === key) return i;
   return -1;
 }
 
@@ -305,7 +305,9 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
         ));
         const key = px * 67108864 + py;
         const i =
-          Math.abs(px) < 2 ** 25 && Math.abs(py) < 2 ** 25 ? slot(cells, px * 16381 + py, key) : -1;
+          Math.abs(px) < 2 ** 25 && Math.abs(py) < 2 ** 25
+            ? slot(cells, (Math.imul(px, 2654435761) ^ Math.imul(py, 2246822519)) >>> 0, key)
+            : -1;
         if (i < 0) layer = -rank - 1;
         else {
           const depth = cells[i + 1]!;

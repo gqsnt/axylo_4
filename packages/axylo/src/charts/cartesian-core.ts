@@ -19,27 +19,38 @@ export function scanExtent(
   out: Extent,
   x?: ArrayLike<number>,
 ): Extent {
-  let sorted = true,
-    last = -Infinity;
+  const n = values.length;
   let min = Infinity,
     max = -Infinity,
     bad = 0;
-  for (let i = 0; i < values.length; i++) {
-    if (x && sorted) {
+  if (!order && x) {
+    let sorted = true,
+      last = -Infinity;
+    for (let i = 0; i < n; i++) {
       const xv = x[i]!;
-      sorted = xv > last && xv < Infinity;
-      last = xv;
+      if (sorted) {
+        if (xv > last && xv < Infinity) last = xv;
+        else sorted = false;
+      }
+      const v = values[i]!;
+      if (v === v && v !== Infinity && v !== -Infinity) {
+        if (v < min) min = v;
+        if (v > max) max = v;
+      } else bad++;
     }
-    const v = values[order ? order[i]! : i]!;
-    if (Number.isFinite(v)) {
-      if (v < min) min = v;
-      if (v > max) max = v;
-    } else bad++;
+    out.sorted = sorted;
+  } else {
+    for (let i = 0; i < n; i++) {
+      const v = values[order ? order[i]! : i]!;
+      if (v === v && v !== Infinity && v !== -Infinity) {
+        if (v < min) min = v;
+        if (v > max) max = v;
+      } else bad++;
+    }
   }
   out.min = min;
   out.max = max;
   out.count = bad;
-  if (x) out.sorted = sorted;
   return out;
 }
 
@@ -148,8 +159,6 @@ export function indexLine(y: ArrayLike<number>, n: number) {
   const size = Math.ceil(n / blockSize);
   const minY = new Float64Array(size),
     maxY = new Float64Array(size),
-    // Every usable block starts with a finite sample at offset zero.
-    first = new Uint8Array(size),
     min = new Uint8Array(size),
     max = new Uint8Array(size),
     last = new Uint8Array(size),
@@ -163,7 +172,7 @@ export function indexLine(y: ArrayLike<number>, n: number) {
       maxY[b] = -Infinity;
     }
     last[b] = off;
-    if (!Number.isFinite(v)) gap[b] = 1;
+    if (v !== v || v === Infinity || v === -Infinity) gap[b] = 1;
     else {
       if (v < minY[b]!) {
         minY[b] = v;
@@ -175,7 +184,7 @@ export function indexLine(y: ArrayLike<number>, n: number) {
       }
     }
   }
-  return [minY, maxY, min, max, last, gap, first] as const;
+  return [minY, maxY, min, max, last, gap] as const;
 }
 
 interface LineCache {
@@ -222,7 +231,6 @@ export function encodeLinePath(
     plotBottom = plot.top + plot.height;
   const kx = plot.width / (x1 - x0),
     ky = plot.height / (y1 - y0);
-  const projectX = (v: number): number => plotLeft + (v - x0) * kx;
   const decimate = end - start > 2 * plot.width;
   const step = !order && kx > 0;
   const indexed = cache && step && n >= 4096;
@@ -238,7 +246,7 @@ export function encodeLinePath(
     mxV = -Infinity;
   const put = (rank: number): void => {
     const i = order?.[rank] ?? rank;
-    d += pen + coordinate(projectX(x[i]!)) + "," + coordinate(plotBottom - (y[i]! - y0) * ky);
+    d += pen + coordinate(plotLeft + (x[i]! - x0) * kx) + "," + coordinate(plotBottom - (y[i]! - y0) * ky);
     pen = "L";
   };
   const flush = (): void => {
@@ -251,64 +259,99 @@ export function encodeLinePath(
     if (lI > c) put(lI);
     fI = -1;
   };
+  if (step && decimate) {
+    let minY: Float64Array | undefined,
+      maxY: Float64Array | undefined,
+      minOff: Uint8Array | undefined,
+      maxOff: Uint8Array | undefined,
+      lastOff: Uint8Array | undefined,
+      gapFlag: Uint8Array | undefined;
+    const existing = indexed ? cache.indices?.[series] : undefined;
+    if (existing) [minY, maxY, minOff, maxOff, lastOff, gapFlag] = existing;
+    for (let k = start; k < end; k++) {
+      let v = y[k]!;
+      if (v !== v || v === Infinity || v === -Infinity) {
+        flush();
+        pen = "M";
+        col = NaN;
+        nextBucketX = -Infinity;
+        continue;
+      }
+      const xv = x[k]!;
+      if (!(xv < nextBucketX)) {
+        const c = Math.floor(plotLeft + (xv - x0) * kx);
+        if (c !== col) {
+          flush();
+          col = c;
+          const bound = x0 + (c + 0.999999 - plotLeft) / kx;
+          nextBucketX = plotLeft + (bound - x0) * kx < c + 1 ? bound : -Infinity;
+          fI = mnI = mxI = k;
+          mnV = mxV = v;
+        }
+      }
+      if (indexed && !(k & 31) && k + blockSize <= end && x[k + blockSize - 1]! < nextBucketX) {
+        if (!minY) {
+          const built = ((cache.indices ??= [])[series] = indexLine(y, n));
+          [minY, maxY, minOff, maxOff, lastOff, gapFlag] = built;
+        }
+        const b = k >>> 5;
+        if (!gapFlag![b]) {
+          const lo = minY[b]!,
+            hi = maxY![b]!;
+          if (lo < mnV) {
+            mnV = lo;
+            mnI = k + minOff![b]!;
+          }
+          if (hi > mxV) {
+            mxV = hi;
+            mxI = k + maxOff![b]!;
+          }
+          k += lastOff![b]!;
+          lI = k;
+          continue;
+        }
+      }
+      if (v < mnV) {
+        mnV = v;
+        mnI = k;
+      }
+      if (v > mxV) {
+        mxV = v;
+        mxI = k;
+      }
+      lI = k;
+    }
+    flush();
+    return d;
+  }
   for (let k = start; k < end; k++) {
     const i = order ? order[k]! : k;
-    let v = y[i]!;
-    if (!Number.isFinite(v)) {
+    const v = y[i]!;
+    if (v !== v || v === Infinity || v === -Infinity) {
       flush();
       pen = "M";
       col = NaN;
-      nextBucketX = -Infinity;
       continue;
     }
     if (!decimate) {
       put(k);
       continue;
     }
-    const xv = x[i]!;
-    if (!(xv < nextBucketX)) {
-      const c = Math.floor(projectX(xv));
-      if (c !== col) {
-        flush();
-        col = c;
-        if (step) {
-          // Validate a lower bound with the same monotone forward projection used for buckets.
-          const bound = x0 + (c + 0.999999 - plotLeft) / kx;
-          nextBucketX = projectX(bound) < c + 1 ? bound : -Infinity;
-        }
-        fI = mnI = mxI = k;
-        mnV = mxV = v;
+    const c = Math.floor(plotLeft + (x[i]! - x0) * kx);
+    if (c !== col) {
+      flush();
+      col = c;
+      fI = mnI = mxI = k;
+      mnV = mxV = v;
+    } else {
+      if (v < mnV) {
+        mnV = v;
+        mnI = k;
       }
-    }
-    let hi = v,
-      loAt = k,
-      hiAt = k;
-    if (
-      indexed &&
-      !(k & 31) &&
-      k + blockSize <= end &&
-      col === Math.floor(projectX(x[k + blockSize - 1]!))
-    ) {
-      const b = k >>> 5;
-      const [minY, maxY, min, max, last, gap] = ((cache.indices ??= [])[series] ??= indexLine(
-        y,
-        n,
-      ));
-      if (!gap[b]) {
-        v = minY[b]!;
-        hi = maxY[b]!;
-        loAt += min[b]!;
-        hiAt += max[b]!;
-        k += last[b]!;
+      if (v > mxV) {
+        mxV = v;
+        mxI = k;
       }
-    }
-    if (v < mnV) {
-      mnV = v;
-      mnI = loAt;
-    }
-    if (hi > mxV) {
-      mxV = hi;
-      mxI = hiAt;
     }
     lI = k;
   }
