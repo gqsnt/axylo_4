@@ -55,6 +55,7 @@ const M2A = [
 const M2B1 = ["charts/cartesian"];
 const M2B2 = ["charts/candlestick", "charts/heatmap", "charts/bubble"];
 const E1A = ["charts/waterfall", "charts/lollipop", "charts/dumbbell", "charts/slope", "charts/calendar"];
+const E1B = ["charts/radar", "charts/polar-bar", "charts/gauge", "charts/bullet", "charts/funnel"];
 const BARRELS = [
   "index",
   "cartesian",
@@ -64,8 +65,10 @@ const BARRELS = [
   "stats",
   "sync",
   "export",
+  "polar",
+  "funnel",
 ];
-const VNEXT = [...BARRELS, "shell", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A];
+const VNEXT = [...BARRELS, "shell", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A, ...E1B];
 
 /** Relative .js modules reachable under `tree` (`dist/prod` or `dist/dev`) from the listed vNext entries. */
 function jsClosure(
@@ -86,7 +89,7 @@ function jsClosure(
     }
     files.add(file);
     const text = fs.readFileSync(abs, "utf8");
-    for (const m of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"]([^'"]+)['"]/g)) {
+    for (const m of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)['"]([^'"]+)['"]/g)) {
       const spec = m[1]!;
       if (!spec.startsWith(".")) continue;
       const resolved = path.posix.join(path.posix.dirname(file), spec);
@@ -114,7 +117,7 @@ function declarationClosure(
     }
     files.add(file);
     const text = fs.readFileSync(abs, "utf8");
-    for (const m of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"]([^'"]+)['"]/g)) {
+    for (const m of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)['"]([^'"]+)['"]/g)) {
       const spec = m[1]!;
       if (!spec.startsWith(".")) {
         bare.add(spec);
@@ -244,6 +247,8 @@ describe.each(NAMES)("%s tarball", (name) => {
         "finance",
         "spatial",
         "hierarchy",
+        "polar",
+        "funnel",
       ];
       const inventory = [
         ...ALWAYS,
@@ -270,6 +275,8 @@ describe.each(NAMES)("%s tarball", (name) => {
         ...M2B1.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         ...M2B2.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         ...E1A.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
+        ...E1B.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
+        "dist/charts/polar-core.d.ts",
         "dist/charts/extension-core.d.ts",
         "dist/charts/cartesian-density.d.ts",
         "dist/charts/aligned-core.d.ts",
@@ -282,7 +289,7 @@ describe.each(NAMES)("%s tarball", (name) => {
           return [...chunks];
         }),
         // Declarations the entry d.ts files reach transitively; an unreferenced declaration still fails.
-        ...["index", ...subpaths, "shell/index", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A].flatMap(
+        ...["index", ...subpaths, "shell/index", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A, ...E1B].flatMap(
           (n) => [...declarationClosure(name, `dist/${n}.d.ts`).files],
         ),
       ];
@@ -298,6 +305,7 @@ describe.each(NAMES)("%s tarball", (name) => {
         ...M2B1,
         ...M2B2,
         ...E1A,
+        ...E1B,
       ]) {
         const { files: closure, missing } = declarationClosure(name, `dist/${n}.d.ts`);
         expect(missing, `dist/${n}.d.ts imports unshipped declarations`).toEqual([]);
@@ -357,7 +365,7 @@ describe("axylo/shell packed resolution", () => {
     expect(gzipSync(prod.code, { level: 9 }).length).toBeLessThanOrEqual(14 * 1024);
   });
 
-  for (const subpath of [...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A]) {
+  for (const subpath of [...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A, ...E1B, "polar", "funnel"]) {
     for (const condition of ["development", "production"] as const) {
       it(`resolves used axylo/${subpath} under ${condition} from its manifest entry and selected flavour only`, async () => {
         const tree = condition === "development" ? "dist/dev" : "dist/prod";
@@ -409,6 +417,21 @@ describe("axylo/shell packed resolution", () => {
         expect(gzipSync(code, { level: 9 }).length, subpath).toBeLessThanOrEqual(14 * 1024);
       }),
     );
+  });
+
+  it("keeps the five packed E1-B production chart bundles and the polar/funnel barrels within 14 KiB gzip-9 each", async () => {
+    await Promise.all(
+      [...E1B, "polar", "funnel"].map(async (subpath) => {
+        const { code } = await bundle(`export * from 'axylo/${subpath}';`, "production");
+        expect(gzipSync(code, { level: 9 }).length, subpath).toBeLessThanOrEqual(14336);
+      }),
+    );
+  });
+
+  it("keeps packed production axylo/charts/line free of E1-B modules and within 9728 B gzip-9", async () => {
+    const { code, inputs } = await bundle(`export * from 'axylo/charts/line';`, "production");
+    expect(inputs.filter((f) => /radar|polar|gauge|bullet|funnel/.test(path.basename(f)))).toEqual([]);
+    expect(gzipSync(code, { level: 9 }).length).toBeLessThanOrEqual(9728);
   });
 
   it("has no orphan or missing chunks across vNext dev and prod trees", () => {

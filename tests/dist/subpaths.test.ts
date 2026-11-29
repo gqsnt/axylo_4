@@ -19,13 +19,13 @@ import { fixture, fixtureGuard, installed, out, packedJson } from './paths';
 const cwd = fixture('npm');
 const KiB = 1024;
 
-const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar'];
+const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel'];
 const FEATURES = ['tooltip', 'zoom', 'stream', 'time', 'rows', 'styles'];
 /** Export key -> its source base under dist/<flavour>/ and dist/ (declarations). */
 const SUBPATHS: Record<string, { js: string; types: string }> = {
   '.': { js: 'index', types: 'index' },
   './shell': { js: 'shell', types: 'shell/index' },
-  ...Object.fromEntries(['cartesian', 'finance', 'spatial', 'hierarchy', 'stats', 'sync', 'export'].map(n => [`./${n}`, { js: n, types: n }])),
+  ...Object.fromEntries(['cartesian', 'finance', 'spatial', 'hierarchy', 'stats', 'sync', 'export', 'polar', 'funnel'].map(n => [`./${n}`, { js: n, types: n }])),
   ...Object.fromEntries(CHARTS.map(c => [`./charts/${c}`, { js: `charts/${c}`, types: `charts/${c}` }])),
   ...Object.fromEntries(FEATURES.map(f => [`./features/${f}`, { js: `features/${f}`, types: `features/${f}` }])),
 };
@@ -46,7 +46,14 @@ const CAPS: Record<string, number> = {
   'axylo/charts/slope': 14 * KiB,
   'axylo/charts/calendar': 14 * KiB,
   'axylo/charts/bubble': 15 * KiB,
-  axylo: 60 * KiB,
+  'axylo/charts/radar': 14 * KiB,
+  'axylo/charts/polar-bar': 14 * KiB,
+  'axylo/charts/gauge': 14 * KiB,
+  'axylo/charts/bullet': 14 * KiB,
+  'axylo/charts/funnel': 14 * KiB,
+  'axylo/polar': 14 * KiB,
+  'axylo/funnel': 14 * KiB,
+  axylo: 68 * KiB,
   'axylo/stats': 3.5 * KiB,
   'axylo/sync': 3.5 * KiB,
   'axylo/export': 3.5 * KiB,

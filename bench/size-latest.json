@@ -1,10 +1,10 @@
 {
- "date": "2026-11-29T06:42:54.431Z",
+ "date": "2026-11-29T07:07:20.473Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-11-29T06:42:53.501Z",
-  "axylo": "sha512-TAC+idi4HOrnuWiLCIh4VSJDKmOXG7xfE/ILwHnEnH7rlC9yreTZBo3Wv6rWkhgUPlNhgZ/lDEZAeX2S636BDw==",
-  "commit": "515bac5e88217a4a279f7f0f6c3e79a67e43d51b",
+  "at": "2026-11-29T07:07:19.381Z",
+  "axylo": "sha512-DIy/c0oBGRy6sZSwSScMfll9yupqqyZwgXk8QgXP9Sw4338uKvWjzlpOFO2GmqLkpSo3iF/G5/9iTp0mtpcFwQ==",
+  "commit": "e62b4b762a51b3a62798f24ee3f000cd05a0dadb",
   "dirty": true
  },
  "cssFileBytes": 15128,
@@ -13,23 +13,23 @@
   {
    "entry": "line only (export { line } from 'axylo')",
    "minBytes": 21004,
-   "jsGzipBytes": 9006,
+   "jsGzipBytes": 9007,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 9006,
-   "totalKiB": 8.79,
+   "totalGzipBytes": 9007,
+   "totalKiB": 8.8,
    "targetKiB": 12,
    "targetBytes": 12288,
    "over": false
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 155705,
-   "jsGzipBytes": 56531,
+   "minBytes": 179461,
+   "jsGzipBytes": 63215,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 56531,
-   "totalKiB": 55.21,
-   "targetKiB": 60,
-   "targetBytes": 61440,
+   "totalGzipBytes": 63215,
+   "totalKiB": 61.73,
+   "targetKiB": 68,
+   "targetBytes": 69632,
    "over": false
   },
   {
@@ -231,6 +231,83 @@
    "over": false
   },
   {
+   "entry": "radar (export * from 'axylo/charts/radar')",
+   "minBytes": 17236,
+   "jsGzipBytes": 7424,
+   "cssFileGzipBytes": 0,
+   "totalGzipBytes": 7424,
+   "totalKiB": 7.25,
+   "targetKiB": 14,
+   "targetBytes": 14336,
+   "over": false
+  },
+  {
+   "entry": "polar-bar (export * from 'axylo/charts/polar-bar')",
+   "minBytes": 16838,
+   "jsGzipBytes": 7453,
+   "cssFileGzipBytes": 0,
+   "totalGzipBytes": 7453,
+   "totalKiB": 7.28,
+   "targetKiB": 14,
+   "targetBytes": 14336,
+   "over": false
+  },
+  {
+   "entry": "gauge (export * from 'axylo/charts/gauge')",
+   "minBytes": 17594,
+   "jsGzipBytes": 7545,
+   "cssFileGzipBytes": 0,
+   "totalGzipBytes": 7545,
+   "totalKiB": 7.37,
+   "targetKiB": 14,
+   "targetBytes": 14336,
+   "over": false
+  },
+  {
+   "entry": "bullet (export * from 'axylo/charts/bullet')",
+   "minBytes": 16842,
+   "jsGzipBytes": 7181,
+   "cssFileGzipBytes": 0,
+   "totalGzipBytes": 7181,
+   "totalKiB": 7.01,
+   "targetKiB": 14,
+   "targetBytes": 14336,
+   "over": false
+  },
+  {
+   "entry": "funnel (export * from 'axylo/charts/funnel')",
+   "minBytes": 15709,
+   "jsGzipBytes": 6923,
+   "cssFileGzipBytes": 0,
+   "totalGzipBytes": 6923,
+   "totalKiB": 6.76,
+   "targetKiB": 14,
+   "targetBytes": 14336,
+   "over": false
+  },
+  {
+   "entry": "polar (export * from 'axylo/polar')",
+   "minBytes": 31838,
+   "jsGzipBytes": 11762,
+   "cssFileGzipBytes": 0,
+   "totalGzipBytes": 11762,
+   "totalKiB": 11.49,
+   "targetKiB": 14,
+   "targetBytes": 14336,
+   "over": false
+  },
+  {
+   "entry": "funnel (export * from 'axylo/funnel')",
+   "minBytes": 15557,
+   "jsGzipBytes": 6873,
+   "cssFileGzipBytes": 0,
+   "totalGzipBytes": 6873,
+   "totalKiB": 6.71,
+   "targetKiB": 14,
+   "targetBytes": 14336,
+   "over": false
+  },
+  {
    "entry": "shell (export * from 'axylo/shell')",
    "minBytes": 10319,
    "jsGzipBytes": 4770,
@@ -298,49 +375,49 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 156243,
-   "jsGzipBytes": 56543,
+   "minBytes": 180013,
+   "jsGzipBytes": 63596,
    "cssFileGzipBytes": 3382,
-   "totalGzipBytes": 59925,
-   "totalKiB": 58.52,
+   "totalGzipBytes": 66978,
+   "totalKiB": 65.41,
    "targetKiB": null,
    "targetBytes": null,
    "over": false
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 156639,
-  "packedMinBytes": 155705,
+  "rebuiltMinBytes": 180397,
+  "packedMinBytes": 179461,
   "directories": [
    {
     "directory": "charts",
-    "min B": 103876,
-    "share": "66.6%"
+    "min B": 127449,
+    "share": "71.0%"
    },
    {
     "directory": "theme",
     "min B": 15138,
-    "share": "9.7%"
+    "share": "8.4%"
    },
    {
     "directory": "hierarchy",
     "min B": 14939,
-    "share": "9.6%"
+    "share": "8.3%"
    },
    {
     "directory": "shell",
     "min B": 10382,
-    "share": "6.7%"
+    "share": "5.8%"
    },
    {
     "directory": "features",
     "min B": 7525,
-    "share": "4.8%"
+    "share": "4.2%"
    },
    {
     "directory": "format",
     "min B": 4045,
-    "share": "2.6%"
+    "share": "2.3%"
    },
    {
     "directory": "(root)",
@@ -351,7 +428,7 @@
   "modules": [
    {
     "file": "charts/cartesian.ts",
-    "bytes": 19954
+    "bytes": 19959
    },
    {
     "file": "theme/css.ts",
@@ -363,23 +440,23 @@
    },
    {
     "file": "charts/bubble.ts",
-    "bytes": 6887
+    "bytes": 6889
    },
    {
     "file": "charts/cartesian-core.ts",
-    "bytes": 6330
+    "bytes": 6360
    },
    {
     "file": "charts/candlestick.ts",
-    "bytes": 6327
+    "bytes": 6328
    },
    {
     "file": "charts/line.ts",
-    "bytes": 5593
+    "bytes": 5592
    },
    {
     "file": "charts/calendar.ts",
-    "bytes": 5352
+    "bytes": 5351
    },
    {
     "file": "charts/scatter.ts",
@@ -387,23 +464,39 @@
    },
    {
     "file": "charts/donut.ts",
-    "bytes": 5210
+    "bytes": 5207
    },
    {
     "file": "charts/heatmap.ts",
-    "bytes": 4990
+    "bytes": 4989
+   },
+   {
+    "file": "charts/gauge.ts",
+    "bytes": 4949
+   },
+   {
+    "file": "charts/radar.ts",
+    "bytes": 4899
+   },
+   {
+    "file": "charts/bullet.ts",
+    "bytes": 4828
    },
    {
     "file": "shell/runtime.ts",
     "bytes": 4385
    },
    {
+    "file": "charts/polar-bar.ts",
+    "bytes": 4064
+   },
+   {
     "file": "charts/histogram.ts",
-    "bytes": 3937
+    "bytes": 3936
    },
    {
     "file": "charts/bar.ts",
-    "bytes": 3803
+    "bytes": 3802
    },
    {
     "file": "shell/services.ts",
@@ -412,6 +505,10 @@
    {
     "file": "charts/hierarchy-core.ts",
     "bytes": 3695
+   },
+   {
+    "file": "charts/funnel.ts",
+    "bytes": 3591
    },
    {
     "file": "charts/lollipop.ts",
@@ -423,7 +520,7 @@
    },
    {
     "file": "charts/waterfall.ts",
-    "bytes": 3388
+    "bytes": 3389
    },
    {
     "file": "features/stream.ts",
@@ -431,11 +528,11 @@
    },
    {
     "file": "charts/aligned-core.ts",
-    "bytes": 3191
+    "bytes": 3192
    },
    {
     "file": "charts/dumbbell.ts",
-    "bytes": 3070
+    "bytes": 3071
    },
    {
     "file": "format/number.ts",
@@ -463,23 +560,27 @@
    },
    {
     "file": "charts/basic-core.ts",
-    "bytes": 1475
+    "bytes": 1473
    },
    {
     "file": "charts/area.ts",
-    "bytes": 1374
+    "bytes": 1373
    },
    {
     "file": "features/zoom.ts",
     "bytes": 1373
    },
    {
-    "file": "charts/extension-core.ts",
-    "bytes": 1359
-   },
-   {
     "file": "shell/table.ts",
     "bytes": 1357
+   },
+   {
+    "file": "charts/extension-core.ts",
+    "bytes": 1357
+   },
+   {
+    "file": "charts/polar-core.ts",
+    "bytes": 1214
    },
    {
     "file": "charts/treemap.ts",
@@ -531,6 +632,14 @@
    },
    {
     "file": "index.ts",
+    "bytes": 0
+   },
+   {
+    "file": "polar.ts",
+    "bytes": 0
+   },
+   {
+    "file": "funnel.ts",
     "bytes": 0
    }
   ]

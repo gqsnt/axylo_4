@@ -1,0 +1,472 @@
+import { resolve } from "node:path";
+import { gzipSync } from "node:zlib";
+import { build } from "esbuild";
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import type { ChartDriver, Diagnostic, RenderEnv } from "../src/shell/contracts";
+import { rawNumber, type TableDriver } from "../src/shell/runtime";
+import { TURN, arcPath, angleWithin, normalizeAngle, polarPoint, sectorPath, toPolar } from "../src/charts/polar-core";
+import { radarDriver, type RadarOptions } from "../src/charts/radar";
+import { polarBarDriver, polarBarMarks, type PolarBarOptions, type PolarBarState } from "../src/charts/polar-bar";
+import { gaugeDriver, type GaugeOptions } from "../src/charts/gauge";
+import { bulletDriver, type BulletOptions } from "../src/charts/bullet";
+import { funnelDriver, type FunnelOptions } from "../src/charts/funnel";
+import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
+
+// The shared fake lacks the few members the cartesian frame touches (same shim as vnext-cartesian.test.ts).
+class Node extends FakeElement {
+  get localName(): string {
+    return this.tagName;
+  }
+  get parentElement(): FakeElement | null {
+    return this.parentNode;
+  }
+  override get id(): string {
+    return super.id;
+  }
+  override set id(value: string) {
+    this.setAttribute("id", value);
+  }
+  get lastElementChild(): FakeElement | null {
+    return this.children.at(-1) ?? null;
+  }
+}
+class Document extends FakeDocument {
+  override createElement(tag: string): Node {
+    return new Node(this, tag);
+  }
+  override createElementNS(ns: string, tag: string): Node {
+    return new Node(this, tag, ns);
+  }
+}
+
+const env: RenderEnv = { width: 640, height: 300, locale: "en-US", theme: { values: {}, forcedColors: false } };
+const sink = () => {
+  const list: Diagnostic[] = [];
+  return { list, report: (d: Diagnostic) => void list.push(d) };
+};
+function prepared<O, S, P>(driver: ChartDriver<O, S, P>, options: O, notes = sink()): S {
+  const result = driver.prepare(options, notes);
+  if (!result.ok) throw new Error(`Fixture rejected: ${JSON.stringify(notes.list)}`);
+  return result.state;
+}
+function render<O, S, P>(driver: ChartDriver<O, S, P>, state: S): FakeElement {
+  const svg = new Document().createElementNS("http://www.w3.org/2000/svg", "svg");
+  driver.measureAndRender(state, env, svg as unknown as SVGSVGElement, 31);
+  return svg;
+}
+const byClass = (svg: FakeElement, name: string) => svg.all((e) => (e.getAttribute("class") ?? "").split(" ").includes(name));
+const csv = <O, S, P>(driver: ChartDriver<O, S, P>, s: S) => (driver as unknown as TableDriver<O, S, P>).table(s, 0, 1000, rawNumber).rows;
+
+const reject = <O, S, P>(driver: ChartDriver<O, S, P>, options: O) => {
+  const notes = sink();
+  expect(driver.prepare(options, notes).ok).toBe(false);
+  return notes.list;
+};
+const nums = (s: string | null) => (s ?? "").split(/[ ,]/).map(Number);
+const close = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThan(1e-9);
+
+describe("polar-core", () => {
+  it("projects 0 rad to 12 o'clock and π/2 to 3 o'clock (clockwise)", () => {
+    const [x0, y0] = polarPoint({ x: 10, y: 10 }, 5, 0);
+    close(x0, 10);
+    close(y0, 5);
+    const [x1, y1] = polarPoint({ x: 10, y: 10 }, 5, Math.PI / 2);
+    close(x1, 15);
+    close(y1, 10);
+  });
+  it("normalizes any angle into [0, TURN) and round-trips through toPolar", () => {
+    fc.assert(
+      fc.property(fc.double({ min: -100, max: 100, noNaN: true }), fc.double({ min: 0.5, max: 50, noNaN: true }), (a, r) => {
+        const n = normalizeAngle(a);
+        expect(n).toBeGreaterThanOrEqual(0);
+        expect(n).toBeLessThan(TURN);
+        const c = { x: 0, y: 0 };
+        const [x, y] = polarPoint(c, r, a);
+        const [rr, back] = toPolar(c, x, y, 0);
+        expect(Math.abs(rr - r)).toBeLessThan(1e-9);
+        const d = Math.abs(back - n);
+        expect(Math.min(d, TURN - d)).toBeLessThan(1e-9);
+      }),
+    );
+  });
+  it("angleWithin handles the 0/2π seam: a sweep crossing 12 o'clock contains both sides", () => {
+    expect(angleWithin(0.01, TURN - 0.1, TURN + 0.1)).toBe(true);
+    expect(angleWithin(TURN - 0.01, TURN - 0.1, TURN + 0.1)).toBe(true);
+    expect(angleWithin(Math.PI, TURN - 0.1, TURN + 0.1)).toBe(false);
+    expect(angleWithin(0, 0, 1)).toBe(true);
+    expect(angleWithin(1, 0, 1)).toBe(false);
+    expect(angleWithin(5, 0, TURN)).toBe(true);
+  });
+  it("encodes a full circle as two semicircles per ring, never one collapsed arc", () => {
+    const d = sectorPath({ x: 50, y: 50 }, 10, 40, 0, TURN);
+    expect(d.match(/A/g)).toHaveLength(4);
+    expect(d.match(/M/g)).toHaveLength(2);
+    // Each ring's first semicircle ends at the antipode of its start (12 → 6 o'clock), the second returns.
+    const ends = [...d.matchAll(/A(\d+),\d+ 0 0 (\d) ([-\d.e]+),([-\d.e]+)/g)].map((m) => m.slice(1).map(Number));
+    const expected = [[40, 1, 50, 90], [40, 1, 50, 10], [10, 0, 50, 60], [10, 0, 50, 40]];
+    expect(ends).toHaveLength(4);
+    ends.forEach((e, i) => e.forEach((v, k) => close(v, expected[i]![k]!)));
+    const solid = sectorPath({ x: 50, y: 50 }, 0, 40, 0, TURN);
+    expect(solid.match(/A/g)).toHaveLength(2);
+    expect(sectorPath({ x: 0, y: 0 }, 0, 1, 0, Math.PI + 0.1)).toContain(" 0 1 1 ");
+  });
+});
+
+describe("radar", () => {
+  const options: RadarOptions = {
+    label: "Skills",
+    axes: [{ name: "Speed", max: 10 }, { name: "Power", max: 10 }, { name: "Range", max: 10 }, { name: "Armor", max: 10 }],
+    series: [{ name: "A", values: [5, 10, 0, 2.5] }, { name: "B", values: [10, 5, NaN, 7.5] }],
+  };
+  it("rejects fewer than three axes with AX199", () => {
+    expect(reject(radarDriver, { axes: ["a", "b"], series: [] }).map((d) => d.code)).toEqual(["AX199"]);
+    expect(reject(radarDriver, { axes: [{ name: "a", min: 5, max: 5 }, "b", "c"], series: [] })[0]!.code).toBe("AX150");
+  });
+  it("scales each vertex by its own axis range and closes each polygon with one vertex per axis", () => {
+    const notes = sink();
+    const s = prepared(radarDriver, options, notes);
+    expect(notes.list.map((d) => d.code)).toEqual(["AX103"]);
+    const svg = render(radarDriver, s);
+    // 640×300: centre (320,150), radius min(320,150)−28 = 122.
+    const areas = byClass(svg, "axylo-area");
+    expect(areas).toHaveLength(2);
+    expect(nums(areas[0]!.getAttribute("points")).length).toBe(8);
+    expect(areas[1]!.tagName).toBe("path");
+    expect((areas[1]!.getAttribute("d") ?? "").match(/[ML]/g)?.length).toBe(3);
+    expect(areas[0]!.getAttribute("stroke-dasharray")).not.toBe(areas[1]!.getAttribute("stroke-dasharray"));
+    // Grid and spokes must carry a visible theme stroke; an unpainted SVG line renders nothing.
+    for (const g of [...byClass(svg, "axylo-grid"), ...byClass(svg, "axylo-axis")])
+      expect(g.getAttribute("stroke")).toBe("var(--axylo-grid, var(--axylo-default-grid, #ddd))");
+    const pts = byClass(svg, "axylo-point");
+    expect(pts).toHaveLength(7);
+    const first = pts.find((p) => p.getAttribute("data-index") === "0")!;
+    close(Number(first.getAttribute("cx")), 320);
+    close(Number(first.getAttribute("cy")), 150 - 61);
+    const power = pts.find((p) => p.getAttribute("data-index") === "1")!;
+    close(Number(power.getAttribute("cx")), 320 + 122);
+    const lookup = radarDriver.createLookup!(s);
+    expect(lookup.hit(320, 89)).toEqual({ index: 0, distance: 0 });
+    expect(lookup.hit(20, 20)).toBeNull();
+  });
+  it("is rotationally symmetric: equal values put every vertex at the same radius", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 3, max: 12 }), fc.double({ min: 0.1, max: 1, noNaN: true }), (n, v) => {
+        const s = prepared(radarDriver, { axes: Array.from({ length: n }, (_, i) => ({ name: `a${i}`, max: 1 })), series: [{ values: new Float64Array(n).fill(v) }] });
+        const svg = render(radarDriver, s);
+        for (const p of byClass(svg, "axylo-point")) {
+          const r = Math.hypot(Number(p.getAttribute("cx")) - 320, Number(p.getAttribute("cy")) - 150);
+          expect(Math.abs(r - v * 122)).toBeLessThan(1e-6);
+        }
+      }),
+      { numRuns: 30 },
+    );
+  });
+  it("walks axes with Left/Right (wrapping) and series with Up/Down; table and CSV list every axis", () => {
+    const s = prepared(radarDriver, options);
+    expect(radarDriver.navigate(s, 3, "ArrowRight")).toBe(0);
+    expect(radarDriver.navigate(s, 0, "ArrowLeft")).toBe(3);
+    expect(radarDriver.navigate(s, 1, "ArrowDown")).toBe(5);
+    expect(radarDriver.navigate(s, 5, "ArrowUp")).toBe(1);
+    expect(radarDriver.readPoint(s, 6)!.text).toBe("B, Range: No data");
+    expect(radarDriver.readPoint(s, 1)!.text).toBe("A, Power: 10");
+    const t = radarDriver.table(s, 0, 10);
+    expect(t.columns).toEqual(["Axis", "A", "B"]);
+    expect(t.rows[2]).toEqual(["Range", "0", "No data"]);
+    expect(csv(radarDriver, s)[3]).toEqual(["Armor", "2.5", "7.5"]);
+    expect(radarDriver.summary(s)).toBe("Skills: 2 series across 4 axes (Speed, Power, Range, Armor). Series: A, B.");
+  });
+});
+
+describe("polar bar and rose", () => {
+  const base: PolarBarOptions = { categories: ["N", "E", "S", "W"], values: [16, 4, 1, 0], mode: "rose" };
+  const sweep = (s: PolarBarState) => {
+    let sum = 0;
+    polarBarMarks(s, 100, (_i, _a, _b, from, to) => (sum += to - from));
+    return sum;
+  };
+  it("closes the rose sweep exactly: the slot angles sum to one turn", () => {
+    fc.assert(
+      fc.property(fc.array(fc.double({ min: 0, max: 1e6, noNaN: true }), { minLength: 1, maxLength: 40 }), (values) => {
+        const s = prepared(polarBarDriver, { categories: values.map((_, i) => `c${i}`), values, mode: "rose" });
+        let last = 0;
+        polarBarMarks(s, 100, (i, _a, _b, from, to) => {
+          expect(from).toBe(last);
+          last = to;
+          void i;
+        });
+        expect(last).toBe(TURN);
+        expect(Math.abs(sweep(s) - TURN)).toBeLessThan(1e-12);
+      }),
+    );
+  });
+  it("uses area-proportional radius by default and linear radius on request", () => {
+    const radii = (o: PolarBarOptions) => {
+      const out: number[] = [];
+      polarBarMarks(prepared(polarBarDriver, o), 100, (_i, _a, outer) => out.push(outer));
+      return out;
+    };
+    expect(radii(base)).toEqual([100, 50, 25, 0]);
+    expect(radii({ ...base, scale: "radius" })).toEqual([100, 25, 6.25, 0]);
+  });
+  it("stacks series ring on ring, rejects negatives with AX120 and lists NaN as No data", () => {
+    const s = prepared(polarBarDriver, { categories: ["a", "b"], series: [{ name: "x", values: [1, 2] }, { name: "y", values: [3, 2] }], mode: "stacked", scale: "radius" });
+    const marks: number[][] = [];
+    polarBarMarks(s, 100, (i, inner, outer) => marks.push([i, inner, outer]));
+    expect(marks).toEqual([[0, 0, 25], [1, 25, 100], [2, 0, 50], [3, 50, 100]]);
+    expect(reject(polarBarDriver, { categories: ["a"], values: [-1] })[0]!.code).toBe("AX120");
+    const notes = sink();
+    const n = prepared(polarBarDriver, { categories: ["a", "b"], values: [1, NaN] }, notes);
+    expect(notes.list[0]!.code).toBe("AX103");
+    expect(polarBarDriver.table(n, 0, 5).rows).toEqual([["a", "1"], ["b", "No data"]]);
+    expect(csv(polarBarDriver, n)).toEqual([["a", "1"], ["b", ""]]);
+  });
+  it("hit-tests the drawn sectors across the 12 o'clock seam and skips zero-radius sectors", () => {
+    const s = prepared(polarBarDriver, base);
+    render(polarBarDriver, s);
+    const lookup = polarBarDriver.createLookup!(s);
+    // R = min(320,150) − 24 = 126; slot N spans [0, π/2).
+    const at = (r: number, a: number) => lookup.hit(...polarPoint({ x: 320, y: 150 }, r, a));
+    expect(at(60, 0.0001)).toEqual({ index: 0, distance: 0 });
+    expect(at(60, TURN - 0.0001)).toBeNull(); // W is zero: no sector, no hit
+    // E: sqrt(4/16)·126 = 63; S: sqrt(1/16)·126 = 31.5.
+    expect(at(60, Math.PI / 2 + 0.1)).toEqual({ index: 1, distance: 0 });
+    expect(at(66, Math.PI / 2 + 0.1)).toBeNull();
+    expect(at(30, Math.PI + 0.1)).toEqual({ index: 2, distance: 0 });
+    expect(lookup.hit(320, 150 - 126.5)).toEqual({ index: 0, distance: 0 });
+    expect(lookup.hit(320, 150 - 128)).toBeNull();
+  });
+});
+
+describe("gauge", () => {
+  const options: GaugeOptions = { label: "CPU", value: 72, target: 80, unit: "%", zones: [{ from: 0, to: 60, label: "Normal" }, { from: 60, to: 90, label: "High" }, { from: 90, to: 100, label: "Critical" }] };
+  it("rejects min ≥ max and an over-full sweep; clamps an out-of-range value with an AX150 warning", () => {
+    expect(reject(gaugeDriver, { value: 1, min: 5, max: 5 })[0]!.code).toBe("AX150");
+    expect(reject(gaugeDriver, { value: 1, startAngle: 0, endAngle: 7 })[0]!.code).toBe("AX150");
+    expect(reject(gaugeDriver, { value: NaN })[0]!.code).toBe("AX103");
+    const notes = sink();
+    const s = prepared(gaugeDriver, { value: 150 }, notes);
+    expect(notes.list.map((d) => [d.code, d.severity])).toEqual([["AX150", "warning"]]);
+    expect(s.shown).toBe(100);
+    expect(reject(gaugeDriver, { value: 150, strict: true })[0]!.code).toBe("AX150");
+  });
+  it("reads value with percent of range and zone, the target delta, and each zone", () => {
+    const s = prepared(gaugeDriver, options);
+    expect(gaugeDriver.readPoint(s, 0)!.text).toBe("Value: 72 % (72% of range), High");
+    expect(gaugeDriver.readPoint(s, 1)!.text).toBe("Target: 80 % (value −8 %)");
+    expect(gaugeDriver.readPoint(s, 4)!.text).toBe("Critical: 90 % to 100 %");
+    expect(gaugeDriver.navigate(s, 4, "ArrowRight")).toBe(4);
+    expect(gaugeDriver.summary(s)).toBe("CPU: Value: 72 % (72% of range), High, range 0 % to 100 %. Target: 80 % (value −8 %).");
+    const t = gaugeDriver.table(s, 0, 10);
+    expect(t.columns).toEqual(["Metric", "Value"]);
+    expect(csv(gaugeDriver, s)).toEqual([["Value", "72"], ["Minimum", "0"], ["Maximum", "100"], ["Target", "80"], ["Normal", "0 to 60"], ["High", "60 to 90"], ["Critical", "90 to 100"]]);
+  });
+  it("draws the needle at the value angle and a target tick; hit-tests track, target and zones", () => {
+    const s = prepared(gaugeDriver, { value: 50, target: 75, zones: [{ from: 0, to: 50 }] });
+    const svg = render(gaugeDriver, s);
+    // Default sweep −135°…+135°: 50 of 0–100 is straight up.
+    const needle = byClass(svg, "axylo-needle")[0]!;
+    close(Number(needle.getAttribute("x2")), 320);
+    expect(Number(needle.getAttribute("y2"))).toBeLessThan(150);
+    expect(byClass(svg, "axylo-target")).toHaveLength(1);
+    expect(byClass(svg, "axylo-arc")).toHaveLength(1);
+    const g = s.geometry!;
+    const lookup = gaugeDriver.createLookup!(s);
+    const mid = g.radius - g.thickness / 2;
+    const at = (r: number, a: number) => lookup.hit(...polarPoint(g, r, a));
+    expect(at(mid, -Math.PI / 2)).toEqual({ index: 0, distance: 0 });
+    // 75 of 0–100 over 270° from −135°: −135° + 202.5° = 67.5° = 0.375π.
+    expect(at(mid, 0.375 * Math.PI)).toMatchObject({ index: 1 });
+    expect(at(mid, Math.PI / 2)).toBeNull();
+    expect(at(g.radius + 3, -Math.PI / 2)).toEqual({ index: 2, distance: 0 });
+    expect(at(mid, Math.PI)).toBeNull(); // the gap at the bottom is outside the sweep
+  });
+  it("supports a full-turn sweep (two semicircles) and a semicircle", () => {
+    const full = prepared(gaugeDriver, { value: 100, startAngle: 0, endAngle: TURN });
+    const d = byClass(render(gaugeDriver, full), "axylo-arc")[0]!.getAttribute("d")!;
+    expect(d.match(/A/g)).toHaveLength(2);
+    const half = prepared(gaugeDriver, { value: 100, startAngle: -Math.PI / 2, endAngle: Math.PI / 2 });
+    const hd = byClass(render(gaugeDriver, half), "axylo-arc")[0]!.getAttribute("d")!;
+    expect(hd.match(/A/g)).toHaveLength(1);
+    expect(hd).toContain(" 0 0 1 ");
+  });
+});
+
+describe("bullet", () => {
+  const items: BulletOptions = {
+    items: [
+      { label: "Revenue", value: 270, target: 250, ranges: [150, 225, 300], unit: "k" },
+      { label: "Profit", value: 22, target: 26, ranges: [30, 20, 25], max: 30 },
+    ],
+  };
+  it("accepts the single-item shorthand and orders ranges ascending with an AX150 warning", () => {
+    const one = prepared(bulletDriver, { value: 5, target: 7, label: "Score" });
+    expect(bulletDriver.readPoint(one, 0)!.text).toBe("Score: 5, target 7 of 7");
+    const notes = sink();
+    const s = prepared(bulletDriver, items, notes);
+    expect(notes.list.map((d) => [d.code, d.index])).toEqual([["AX150", 1]]);
+    expect([...s.items[1]!.ranges]).toEqual([20, 25, 30]);
+    expect(reject(bulletDriver, { value: -1 })[0]!.code).toBe("AX120");
+    expect(reject(bulletDriver, { value: 0 })[0]!.code).toBe("AX150");
+  });
+  it("places the bar and a perpendicular target line on the item scale, horizontally and vertically", () => {
+    const s = prepared(bulletDriver, items);
+    const svg = render(bulletDriver, s);
+    // Horizontal track: x 100, width 640 − 112 = 528; Revenue max = 300.
+    const bar = byClass(svg, "axylo-bar")[0]!;
+    close(Number(bar.getAttribute("width")), (270 / 300) * 528);
+    const target = byClass(svg, "axylo-target")[0]!;
+    close(Number(target.getAttribute("x1")), 100 + (250 / 300) * 528);
+    expect(target.getAttribute("x1")).toBe(target.getAttribute("x2"));
+    expect(byClass(svg, "axylo-range")).toHaveLength(6);
+    const v = prepared(bulletDriver, { ...items, orientation: "vertical" });
+    const vsvg = render(bulletDriver, v);
+    const vt = byClass(vsvg, "axylo-target")[1]!;
+    expect(vt.getAttribute("y1")).toBe(vt.getAttribute("y2"));
+    // Vertical track: y 8, height 300 − 32 = 268; Profit target 26 of 30.
+    close(Number(vt.getAttribute("y1")), 8 + 268 - (26 / 30) * 268);
+    const lookup = bulletDriver.createLookup!(s);
+    expect(lookup.hit(150, 75)).toEqual({ index: 0, distance: 0 });
+    expect(lookup.hit(50, 75)).toBeNull();
+  });
+  it("tables Metric, Value, Target, Max with raw CSV", () => {
+    const s = prepared(bulletDriver, items);
+    expect(bulletDriver.table(s, 0, 5).columns).toEqual(["Metric", "Value", "Target", "Max"]);
+    expect(bulletDriver.table(s, 0, 5).rows[0]).toEqual(["Revenue", "270 k", "250 k", "300 k"]);
+    expect(csv(bulletDriver, s)).toEqual([["Revenue", "270", "250", "300"], ["Profit", "22", "26", "30"]]);
+  });
+});
+
+describe("funnel and pyramid", () => {
+  const options: FunnelOptions = { label: "Signup", stages: [{ name: "Visit", value: 1000 }, { name: "Cart", value: 500 }, { name: "Buy", value: 250 }] };
+  it("draws trapezoids whose top and bottom widths are proportional to the stage and the next stage", () => {
+    const s = prepared(funnelDriver, options);
+    const svg = render(funnelDriver, s);
+    // W = 0.6·640 = 384, centre 200, H = 284, three equal bands.
+    const polys = byClass(svg, "axylo-slice").map((p) => nums(p.getAttribute("points")));
+    expect(polys[0]).toEqual([8, 8, 392, 8, 296, 8 + 284 / 3, 104, 8 + 284 / 3]);
+    expect(polys[2]!.slice(0, 4)).toEqual([152, 8 + (2 * 284) / 3, 248, 8 + (2 * 284) / 3]);
+    expect(polys[2]![4]).toBe(248);
+    const lookup = funnelDriver.createLookup!(s);
+    expect(lookup.hit(200, 20)).toEqual({ index: 0, distance: 0 });
+    expect(lookup.hit(390, 8 + 284 / 3 - 1)).toBeNull();
+  });
+  it("reads share of top and step conversion; the summary gives overall conversion", () => {
+    const s = prepared(funnelDriver, options);
+    expect(funnelDriver.readPoint(s, 2)!.text).toBe("Buy: 250 (25% of top, 50% from previous)");
+    expect(funnelDriver.summary(s)).toBe("Signup: 3 stages. Visit to Buy: overall conversion 25%. Visit: 1,000 (100% of top). Cart: 500 (50% of top, 50% from previous). Buy: 250 (25% of top, 50% from previous).");
+    expect(funnelDriver.table(s, 0, 5).columns).toEqual(["Stage", "Value", "Share %", "Conversion %"]);
+    expect(csv(funnelDriver, s)[1]).toEqual(["Cart", "500", "50", "50"]);
+  });
+  it("handles zero stages: no conversion after zero and no hit on a zero-width stage", () => {
+    const s = prepared(funnelDriver, { categories: ["a", "b", "c"], values: [10, 0, 0] });
+    expect(funnelDriver.readPoint(s, 2)!.point.conversion).toBeNull();
+    expect(csv(funnelDriver, s)[2]).toEqual(["c", "0", "0", ""]);
+    render(funnelDriver, s);
+    expect(funnelDriver.createLookup!(s).hit(200, 280)).toBeNull();
+    expect(reject(funnelDriver, { stages: [{ name: "x", value: -1 }] })[0]!.code).toBe("AX120");
+  });
+  it("keeps stage order unless asked; pyramid bands are proportional in height under one triangle", () => {
+    const shuffled = { stages: [{ name: "a", value: 1 }, { name: "b", value: 3 }] };
+    expect(prepared(funnelDriver, shuffled).stages.map((x) => x.name)).toEqual(["a", "b"]);
+    expect(prepared(funnelDriver, { ...shuffled, sort: "descending" }).stages.map((x) => x.name)).toEqual(["b", "a"]);
+    const p = prepared(funnelDriver, { ...shuffled, mode: "pyramid" });
+    const polys = byClass(render(funnelDriver, p), "axylo-slice").map((e) => nums(e.getAttribute("points")));
+    expect(polys[0]).toEqual([200, 8, 200, 8, 200 + 48, 8 + 71, 200 - 48, 8 + 71]);
+    expect(polys[1]!.slice(4)).toEqual([392, 292, 8, 292]);
+  });
+});
+
+describe("E1-B source bundles", () => {
+  const bundle = (src: string, prod: boolean) =>
+    build({
+      stdin: { contents: src, resolveDir: process.cwd() },
+      bundle: true,
+      write: false,
+      format: "esm",
+      minify: prod,
+      treeShaking: true,
+      ignoreAnnotations: true,
+      metafile: true,
+      define: { __DEV__: String(!prod), __BENCH__: "false" },
+      logLevel: "silent",
+    });
+  for (const name of ["charts/radar", "charts/polar-bar", "charts/gauge", "charts/bullet", "charts/funnel", "polar", "funnel"])
+    it(`${name}: bare import 0 B in both flavours, used ≤ 14 KiB gz9, no diagnostic prose in production`, async () => {
+      const entry = resolve(`packages/axylo/src/${name}.ts`);
+      for (const prod of [true, false]) expect((await bundle(`import '${entry}';`, prod)).outputFiles[0]!.contents.byteLength).toBe(0);
+      const used = await bundle(`export * from '${entry}';`, true);
+      const bytes = gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength;
+      console.log(`${name} source production ${bytes} B gz9`);
+      expect(bytes).toBeLessThanOrEqual(14336);
+      expect(used.outputFiles[0]!.text).not.toMatch(/needs at least three axes|cannot be negative|outside the range|ascending order|must be finite/);
+    });
+  it("charts/line reaches none of the E1-B modules and stays ≤ 9728 B gz9", async () => {
+    const used = await bundle(`export * from '${resolve("packages/axylo/src/charts/line.ts")}';`, true);
+    expect(Object.keys(used.metafile.inputs).filter((f) => /radar|polar|gauge|bullet|funnel/.test(f))).toEqual([]);
+    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(9728);
+  });
+});
+
+describe("E1-B repair: exact full turns with offset starts", () => {
+  it("encodes any full turn as two semicircles, whatever the start offset", () => {
+    fc.assert(
+      fc.property(fc.double({ min: -10, max: 10, noNaN: true }), (start) => {
+        const to = start + TURN;
+        // Floating sums like start + TURN - start can land a hair below TURN; the arc must not collapse.
+        const d = arcPath({ x: 50, y: 50 }, 40, start, to);
+        expect(d.split("A").length - 1).toBe(2);
+      }),
+    );
+  });
+});
+
+describe("E1-B repair: bullet item labels", () => {
+  it("requires a label per item in the multi-item form while the shorthand stays optional", () => {
+    // @ts-expect-error each row of a multi-item bullet must be named so the table and readout can tell rows apart
+    const unnamed: BulletOptions = { items: [{ value: 1 }] };
+    const shorthand: BulletOptions = { value: 1 };
+    expect("items" in unnamed && "value" in shorthand).toBe(true);
+  });
+});
+
+describe("E1-B final review regressions: bullet, gauge, funnel, polar-bar", () => {
+  it("bullet hits only the painted middle-third bar when no ranges exist, emits scale ticks, and reports nonfinite ranges", () => {
+    const notes = sink();
+    const s = prepared(bulletDriver, { value: 25, max: 100, ranges: [NaN] }, notes);
+    expect(notes.list.some((d) => d.code === "AX103" && d.field === "ranges")).toBe(true);
+    const svg = render(bulletDriver, s);
+    expect(byClass(svg, "axylo-tick").length).toBe(5);
+    const g = s.geometry!;
+    const [gx, gy, w, h] = [g[0]!, g[1]!, g[2]!, g[3]!];
+    const lookup = bulletDriver.createLookup!(s);
+    // Inside middle-third bar: hit; in blank top strip above bar (no ranges): miss; past bar end: miss.
+    expect(lookup.hit(gx + w * 0.1, gy + h / 2)?.index).toBe(0);
+    expect(lookup.hit(gx + w * 0.1, gy + 1)).toBeNull();
+    expect(lookup.hit(gx + w * 0.8, gy + h / 2)).toBeNull();
+  });
+
+  it("gauge accepts offset full-turn sweep with floating roundoff (1.72 + 2π)", () => {
+    const s = prepared(gaugeDriver, { value: 50, startAngle: 1.72, endAngle: 1.72 + TURN });
+    const svg = render(gaugeDriver, s);
+    expect(byClass(svg, "axylo-track").length).toBe(1);
+    expect(byClass(svg, "axylo-needle").length).toBe(1);
+  });
+
+  it("funnel guards tiny plots and does not give a zero-valued final stage area via neckWidth", () => {
+    const s = prepared(funnelDriver, { stages: [{ name: "Top", value: 100 }, { name: "Zero", value: 0 }], neckWidth: 0.4 });
+    const tinySvg = new Document().createElementNS("http://www.w3.org/2000/svg", "svg");
+    funnelDriver.measureAndRender(s, { ...env, width: 200, height: 10 }, tinySvg as unknown as SVGSVGElement, 31);
+    expect(byClass(tinySvg, "axylo-slice")).toHaveLength(0);
+    const svg = render(funnelDriver, s);
+    expect(byClass(svg, "axylo-slice")).toHaveLength(1);
+    expect(funnelDriver.table(s, 0, 10).rows).toHaveLength(2);
+  });
+
+  it("polarBar rejects mismatched series lengths with AX100 and handles empty series without NaN labels", () => {
+    expect(reject(polarBarDriver, { categories: ["A", "B", "C"], values: [1, 2] })[0]?.code).toBe("AX100");
+    const s = prepared(polarBarDriver, { categories: ["A", "B"], series: [], mode: "radial" });
+    const svg = render(polarBarDriver, s);
+    expect(svg.all((e) => e.getAttribute("y") === "NaN")).toEqual([]);
+  });
+});

@@ -22,6 +22,8 @@
     "dist/stats.d.ts",
     "dist/sync.d.ts",
     "dist/export.d.ts",
+    "dist/polar.d.ts",
+    "dist/funnel.d.ts",
     "dist/shell/index.d.ts",
     "dist/shell/contracts.d.ts",
     "dist/shell/runtime.d.ts",
@@ -73,6 +75,16 @@
       "types": "./dist/export.d.ts",
       "development": "./dist/dev/export.js",
       "default": "./dist/prod/export.js"
+    },
+    "./polar": {
+      "types": "./dist/polar.d.ts",
+      "development": "./dist/dev/polar.js",
+      "default": "./dist/prod/polar.js"
+    },
+    "./funnel": {
+      "types": "./dist/funnel.d.ts",
+      "development": "./dist/dev/funnel.js",
+      "default": "./dist/prod/funnel.js"
     },
     "./charts/line": {
       "types": "./dist/charts/line.d.ts",
@@ -163,6 +175,31 @@
       "types": "./dist/charts/calendar.d.ts",
       "development": "./dist/dev/charts/calendar.js",
       "default": "./dist/prod/charts/calendar.js"
+    },
+    "./charts/radar": {
+      "types": "./dist/charts/radar.d.ts",
+      "development": "./dist/dev/charts/radar.js",
+      "default": "./dist/prod/charts/radar.js"
+    },
+    "./charts/polar-bar": {
+      "types": "./dist/charts/polar-bar.d.ts",
+      "development": "./dist/dev/charts/polar-bar.js",
+      "default": "./dist/prod/charts/polar-bar.js"
+    },
+    "./charts/gauge": {
+      "types": "./dist/charts/gauge.d.ts",
+      "development": "./dist/dev/charts/gauge.js",
+      "default": "./dist/prod/charts/gauge.js"
+    },
+    "./charts/bullet": {
+      "types": "./dist/charts/bullet.d.ts",
+      "development": "./dist/dev/charts/bullet.js",
+      "default": "./dist/prod/charts/bullet.js"
+    },
+    "./charts/funnel": {
+      "types": "./dist/charts/funnel.d.ts",
+      "development": "./dist/dev/charts/funnel.js",
+      "default": "./dist/prod/charts/funnel.js"
     },
     "./features/tooltip": {
       "types": "./dist/features/tooltip.d.ts",

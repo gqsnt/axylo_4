@@ -49,6 +49,8 @@ const ENTRIES = [
   ['axylo/finance', 'candlestick', 'finance'],
   ['axylo/spatial', 'heatmap', 'spatial'],
   ['axylo/hierarchy', 'treemap', 'hierarchy'],
+  ['axylo/polar', 'radar', 'polar'],
+  ['axylo/funnel', 'funnel', 'funnel'],
 ] as const;
 const entryName = (specifier: string) => specifier.replaceAll('/', '-');
 /** A consumer that uses one export: it hands it to the page, so no bundler may drop it. */

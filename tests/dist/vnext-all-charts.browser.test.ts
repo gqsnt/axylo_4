@@ -22,6 +22,7 @@ const ALL_CHARTS = [
   'donut', 'pie', 'treemap', 'sunburst',
   'cartesian', 'candlestick', 'heatmap', 'bubble',
   'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar',
+  'radar', 'polarBar', 'gauge', 'bullet', 'funnel',
 ] as const;
 // E1-A charts: each one is driven by keyboard (exact post-arrow readout + live text), figure name/summary,
 // open-table axe-core, CSV, SVG export, and forced colours on its own.
@@ -31,6 +32,15 @@ const E1A = [
   { id: 'dumbbell', label: 'Dumbbell chart', key: 'ArrowDown', expectedReadout: 'South', cell: '-4', mark: '.axylo-point' },
   { id: 'slope', label: 'Slope chart', key: 'ArrowRight', expectedReadout: '2024', cell: '12', mark: '.axylo-point' },
   { id: 'calendar', label: 'Calendar chart', key: 'ArrowDown', expectedReadout: '2024-02-28', cell: '2024-02-29', mark: '.axylo-cell' },
+] as const;
+// E1-B charts: the same checks, plus the exact post-arrow readout (derived from each fixture below) and the
+// paint property that carries the mark's colour (the gauge progress arc is a stroke).
+const E1B = [
+  { id: 'radar', label: 'Radar chart', key: 'ArrowRight', expectedReadout: 'A, Power: 5', cell: '5', mark: '.axylo-point', prop: 'fill' },
+  { id: 'polarBar', label: 'Polar bar chart', key: 'ArrowRight', expectedReadout: 'E: 9', cell: '9', mark: '.axylo-slice', prop: 'fill' },
+  { id: 'gauge', label: 'Gauge chart', key: 'ArrowRight', expectedReadout: 'Target: 80 (value −8)', cell: '80', mark: '.axylo-arc', prop: 'stroke' },
+  { id: 'bullet', label: 'Bullet chart', key: 'ArrowRight', expectedReadout: 'Profit: 22, target 26 of 30', cell: '26', mark: '.axylo-bar', prop: 'fill' },
+  { id: 'funnel', label: 'Funnel chart', key: 'ArrowRight', expectedReadout: 'Cart: 500 (50% of top, 50% from previous)', cell: '500', mark: '.axylo-slice', prop: 'fill' },
 ] as const;
 
 beforeAll(async () => {
@@ -46,6 +56,7 @@ beforeAll(async () => {
         line, area, bar, histogram, scatter, donut, pie,
         treemap, sunburst, cartesian, candlestick, heatmap, bubble,
         waterfall, lollipop, dumbbell, slope, calendar,
+        radar, polarBar, gauge, bullet, funnel,
         tooltip,
       } from 'axylo';
       import { createSyncGroup } from 'axylo/sync';
@@ -78,6 +89,11 @@ beforeAll(async () => {
         dumbbell: dumbbell(el('dumbbell'), { label: 'Dumbbell chart', categories: ['North', 'South', 'East'], start: [10, 14, 8], end: [16, 10, 12], startLabel: '2023', endLabel: '2024' }, opts),
         slope: slope(el('slope'), { label: 'Slope chart', columns: ['2023', '2024'], series: [{ name: 'A', values: [10, 22] }, { name: 'B', values: [18, 12] }] }, opts),
         calendar: calendar(el('calendar'), { label: 'Calendar chart', dates: ['2024-02-27', '2024-02-28', '2024-02-29', '2024-03-01', '2024-03-10'], values: [3, 5, 8, 2, 6], weekStart: 1 }, opts),
+        radar: radar(el('radar'), { label: 'Radar chart', axes: ['Speed', 'Power', 'Range'], series: [{ name: 'A', values: [3, 5, 4] }, { name: 'B', values: [4, 2, 5] }] }, opts),
+        polarBar: polarBar(el('polarBar'), { label: 'Polar bar chart', categories: ['N', 'E', 'S', 'W'], values: [4, 9, 1, 6] }, opts),
+        gauge: gauge(el('gauge'), { label: 'Gauge chart', value: 72, target: 80, zones: [{ from: 0, to: 60, label: 'Normal' }, { from: 60, to: 100, label: 'High' }] }, opts),
+        bullet: bullet(el('bullet'), { label: 'Bullet chart', items: [{ label: 'Revenue', value: 270, target: 250, ranges: [150, 225, 300] }, { label: 'Profit', value: 22, target: 26, ranges: [20, 25, 30] }] }, opts),
+        funnel: funnel(el('funnel'), { label: 'Funnel chart', stages: [{ name: 'Visit', value: 1000 }, { name: 'Cart', value: 500 }, { name: 'Buy', value: 250 }] }, opts),
       };
       const sync = createSyncGroup();
       sync.add(charts.line);
@@ -172,7 +188,8 @@ describe(`vNext all ${ALL_CHARTS.length} charts in system Chrome under strict CS
     expect(normal).not.toBe('');
     expect(forced).not.toBe(normal);
 
-    for (const { id, label, key, expectedReadout, cell, mark } of E1A) {
+    for (const c of [...E1A.map(x => ({ ...x, prop: 'fill' as const, exact: false })), ...E1B.map(x => ({ ...x, exact: true }))]) {
+      const { id, label, key, expectedReadout, cell, mark, prop, exact } = c;
       await w.page.locator(`#${id} [tabindex="0"]`).first().focus();
       await w.page.keyboard.press('Home');
       await w.page.keyboard.press(key);
@@ -208,6 +225,7 @@ describe(`vNext all ${ALL_CHARTS.length} charts in system Chrome under strict CS
       expect(got.summary.length, `${id} summary`).toBeGreaterThan(10);
       expect(got.readout?.text ?? '', `${id} post-arrow readout`).toContain(expectedReadout);
       expect(got.live, `${id} live region`).toContain(expectedReadout);
+      if (exact) expect(got.readout?.text, `${id} exact readout`).toBe(expectedReadout);
       expect(got.ths, `${id} table headers`).toBeGreaterThanOrEqual(2);
       expect(got.openAxe, `${id} open-table axe`).toEqual([]);
       expect(got.rows.length, `${id} table rows`).toBeGreaterThan(0);
@@ -216,10 +234,10 @@ describe(`vNext all ${ALL_CHARTS.length} charts in system Chrome under strict CS
       expect(got.csv, `${id} csv`).toContain(cell);
       expect(got.svg, `${id} export`).toMatch(/^<svg[^>]*xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
       expect(got.svg, `${id} export paint`).not.toContain('var(--axylo-');
-      const fill = () => w.page.evaluate((sel) => {
-        const el = document.querySelector(sel);
-        return el ? getComputedStyle(el).fill : '';
-      }, `#${id} ${mark}`);
+      const fill = () => w.page.evaluate(([sel, p]) => {
+        const el = document.querySelector(sel!);
+        return el ? getComputedStyle(el)[p as 'fill' | 'stroke'] : '';
+      }, [`#${id} ${mark}`, prop] as const);
       const before = await fill();
       await w.page.emulateMedia({ forcedColors: 'active' });
       await w.page.waitForTimeout(100);

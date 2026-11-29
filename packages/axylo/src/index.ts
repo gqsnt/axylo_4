@@ -37,6 +37,8 @@ export { calendar, calendarDriver } from './charts/calendar.js';
 export type { CalendarOptions, CalendarPoint, CalendarHost } from './charts/calendar.js';
 export { bubble, bubbleDriver } from './charts/bubble.js';
 export type { BubbleOptions, BubblePoint, BubbleSeries, BubbleHost } from './charts/bubble.js';
+export * from './polar.js';
+export * from './funnel.js';
 export { tooltip } from './features/tooltip.js';
 export type { TooltipOptions } from './features/tooltip.js';
 export { zoom } from './features/zoom.js';

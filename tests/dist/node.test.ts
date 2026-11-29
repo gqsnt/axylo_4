@@ -43,6 +43,11 @@ const EXPECTED_EXPORTS = [
   'dumbbell', 'dumbbellDriver',
   'slope', 'slopeDriver',
   'calendar', 'calendarDriver',
+  'radar', 'radarDriver',
+  'polarBar', 'polarBarDriver', 'rose',
+  'gauge', 'gaugeDriver',
+  'bullet', 'bulletDriver',
+  'funnel', 'funnelDriver', 'pyramid',
 ].sort();
 
 describe.each([[[]], [['--conditions=development']]] as const)('axylo in plain Node %j', conditions => {
