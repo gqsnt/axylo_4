@@ -72,7 +72,7 @@ function vnextTreeProdPlugin() {
 
 /** The vNext entries, built as one shared ESM chunk graph per flavour (M1/M2 add charts/* and features/*). */
 export const VNEXT_ENTRIES = { shell: 'packages/axylo/src/shell/index.ts', 'features/styles': 'packages/axylo/src/features/styles.ts',
-  ...Object.fromEntries(['charts/line', 'charts/treemap', 'charts/sunburst', 'charts/area', 'charts/bar', 'charts/histogram', 'charts/scatter', 'charts/donut', 'charts/pie', 'features/tooltip', 'features/zoom', 'features/stream', 'features/time', 'features/rows'].map(n => [n, `packages/axylo/src/${n}.ts`])) };
+  ...Object.fromEntries(['charts/line', 'charts/treemap', 'charts/sunburst', 'charts/area', 'charts/bar', 'charts/histogram', 'charts/scatter', 'charts/donut', 'charts/pie', 'charts/cartesian', 'features/tooltip', 'features/zoom', 'features/stream', 'features/time', 'features/rows'].map(n => [n, `packages/axylo/src/${n}.ts`])) };
 
 async function main() {
   const dist = path.join(pkg, 'dist');

@@ -136,6 +136,11 @@
       "development": "./dist/dev/charts/area.js",
       "default": "./dist/prod/charts/area.js"
     },
+    "./charts/cartesian": {
+      "types": "./dist/charts/cartesian.d.ts",
+      "development": "./dist/dev/charts/cartesian.js",
+      "default": "./dist/prod/charts/cartesian.js"
+    },
     "./features/styles": {
       "types": "./dist/features/styles.d.ts",
       "development": "./dist/dev/features/styles.js",

@@ -52,7 +52,8 @@ const M2A = [
   "charts/donut",
   "charts/pie",
 ];
-const VNEXT = ["shell", "features/styles", ...M1B1, ...M1B2, ...M2A];
+const M2B1 = ["charts/cartesian"];
+const VNEXT = ["shell", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1];
 
 /** Relative .js modules reachable under `tree` (`dist/prod` or `dist/dev`) from the listed vNext entries. */
 function jsClosure(
@@ -259,6 +260,8 @@ describe.each(NAMES)("%s tarball", (name) => {
         ...M1B2.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         "dist/charts/hierarchy-core.d.ts",
         ...M2A.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
+        ...M2B1.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
+        "dist/charts/cartesian-density.d.ts",
         "dist/charts/aligned-core.d.ts",
         "dist/charts/basic-cartesian.d.ts",
         "dist/charts/basic-core.d.ts",
@@ -278,6 +281,7 @@ describe.each(NAMES)("%s tarball", (name) => {
         ...M1B1,
         ...M1B2,
         ...M2A,
+        ...M2B1,
       ]) {
         const { files: closure, missing } = declarationClosure(name, `dist/${n}.d.ts`);
         expect(missing, `dist/${n}.d.ts imports unshipped declarations`).toEqual([]);
@@ -337,7 +341,7 @@ describe("axylo/shell packed resolution", () => {
     expect(gzipSync(prod.code, { level: 9 }).length).toBeLessThanOrEqual(14 * 1024);
   });
 
-  for (const subpath of [...M1B1, ...M1B2, ...M2A]) {
+  for (const subpath of [...M1B1, ...M1B2, ...M2A, ...M2B1]) {
     for (const condition of ["development", "production"] as const) {
       it(`resolves used axylo/${subpath} under ${condition} from its manifest entry and selected flavour only`, async () => {
         const tree = condition === "development" ? "dist/dev" : "dist/prod";
@@ -365,6 +369,11 @@ describe("axylo/shell packed resolution", () => {
         expect(gzipSync(code, { level: 9 }).length, subpath).toBeLessThanOrEqual(caps[i]! * 1024);
       }),
     );
+  });
+
+  it("keeps packed production axylo/charts/cartesian within 20 KiB gzip-9", async () => {
+    const { code } = await bundle("export * from 'axylo/charts/cartesian';", "production");
+    expect(gzipSync(code, { level: 9 }).length).toBeLessThanOrEqual(20 * 1024);
   });
 
   it("has no orphan or missing chunks across vNext dev and prod trees", () => {
