@@ -12,8 +12,8 @@
  * theme.browser.test.ts checks the colours actually painted in both schemes.
  */
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { AXYLO_CSS } from '../../../packages/axylo/src/theme/css';
-import { TOKEN_BINDINGS, seriesBinding } from '../../../packages/axylo/src/theme/resolve';
 import { minifyCss } from '../../../packages/axylo/src/theme/minify';
 import { readThemeDefaults } from '../lib/theme.mjs';
 import { internalTokens, tokens } from '../data/tokens.mjs';
@@ -39,10 +39,16 @@ function uses(text: string): { name: string; fallback: string }[] {
   return out;
 }
 
+// vNext binds tokens in the stylesheet and in the series paints the drivers write as presentation attributes.
+const paintSources = ['basic-core.ts', 'hierarchy-core.ts'].map(f =>
+  readFileSync(new URL(`../../../packages/axylo/src/charts/${f}`, import.meta.url), 'utf8'),
+);
+// A paint ends its private default with a hex so a chart mounted without the stylesheet still draws; that
+// last-resort hex is not part of the documented fallback chain.
+const withoutBareHex = (fallback: string) => fallback.replace(/^var\((--axylo-default-[a-z0-9-]+), #[0-9a-f]{6}\)$/i, 'var($1)');
 const bindings = [
   ...uses(AXYLO_CSS),
-  ...Object.values(TOKEN_BINDINGS).flatMap(uses),
-  ...Array.from({ length: 8 }, (_, i) => uses(seriesBinding(i))).flat(),
+  ...paintSources.flatMap(text => uses(text).map(b => ({ ...b, fallback: withoutBareHex(b.fallback) }))),
 ];
 
 describe('theme custom properties', () => {
@@ -57,6 +63,12 @@ describe('theme custom properties', () => {
   });
   it.each(tokens.map(t => [t.name, t] as const))('%s falls back to its documented fallback wherever the library reads it', (name, t) => {
     const found = bindings.filter(b => b.name === name);
+    if (t.retained) {
+      // Retained, not read: its default stays defined in both schemes and it still yields under forced colours.
+      expect(found, `${name} is retained without a reader`).toEqual([]);
+      expect(AXYLO_CSS).toContain(`${name}: CanvasText !important;`);
+      return;
+    }
     expect(found.length, `${name} is read with a fallback`).toBeGreaterThan(0);
     expect([...new Set(found.map(b => b.fallback))]).toEqual([t.fallback]);
     if (t.default) expect(t.fallback).toContain(`var(${t.default})`);

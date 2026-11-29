@@ -21,8 +21,13 @@
  *
  * Zero DOM access, zero runtime dependencies, zero top-level side effects (0 B bare import).
  */
-import type { Data, XValue } from './public.js';
 import { clamp, densityOnGrid, doubles, interpolate } from './stats/kde';
+
+/** An x value as the transforms group it: a category, a number or an instant. */
+export type XValue = number | string | Date;
+
+/** Rows, or the same values as columns by field name (the structural input the transforms read). */
+export type Data<Row> = readonly Row[] | { readonly columns: { readonly [K in keyof Row]: ArrayLike<Row[K]> } };
 
 export const QUANTILE_CONVENTION = 'R-7' as const;
 export const BOXPLOT_CONVENTION = {
@@ -530,4 +535,3 @@ export function violinData<Row>(data: Data<Row>, options: ViolinTransformOptions
   };
 }
 
-export type { Data, XValue } from './public.js';

@@ -12,6 +12,17 @@ export interface ZoomOptions {
   readonly factor?: number;
 }
 
+// Internal, for axylo/sync: listeners for domain changes this capability actually applied (wheel, pan,
+// setDomain, reset). Keyed by capability, filled only when sync subscribes, so a bare zoom pays one lookup.
+const domainListeners = new WeakMap<object, Set<(domain: readonly [number, number] | null) => void>>();
+/** Internal: subscribe to applied domain changes of one zoom capability; returns the unsubscribe. */
+export function onZoomDomain(cap: ZoomCapability, listener: (domain: readonly [number, number] | null) => void): () => void {
+  let set = domainListeners.get(cap);
+  if (!set) domainListeners.set(cap, (set = new Set()));
+  set.add(listener);
+  return () => { set.delete(listener); };
+}
+
 function extent(x: ArrayLike<number>): [number, number] | null {
   let lo = Infinity,
     hi = -Infinity;
@@ -41,6 +52,7 @@ export function zoom(
         const o = host.options();
         // Keep what a fast stream patch committed; options() would restore the columns of the last full prepare.
         host.chart.update({ ...o, data: acceptedData(svg) ?? o.data, xDomain: d });
+        for (const l of [...(domainListeners.get(capability) ?? [])]) l(current);
       };
       const base = (): readonly [number, number] | null =>
         current ?? extent((acceptedData(svg) ?? host.options().data).x);
@@ -77,14 +89,16 @@ export function zoom(
         },
         () => {},
       );
+      const capability: ZoomCapability = {
+        reset: () => apply(initial),
+        setDomain: (d) => apply([d[0], d[1]]),
+        domain: () => current,
+      };
       return {
-        capability: {
-          reset: () => apply(initial),
-          setDomain: (d) => apply([d[0], d[1]]),
-          domain: () => current,
-        },
+        capability,
         cleanup() {
           gone = true;
+          domainListeners.delete(capability);
           svg?.removeEventListener("wheel", wheel);
           svg?.removeEventListener("pointerdown", down);
           svg?.removeEventListener("pointermove", move);

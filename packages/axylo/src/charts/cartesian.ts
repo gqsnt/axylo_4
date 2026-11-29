@@ -13,6 +13,7 @@ import type {
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
+import type { NumberText, TableDriver } from "../shell/runtime.js";
 import {
   clearSvg,
   color,
@@ -798,8 +799,9 @@ function envelope(
   return { d, markers };
 }
 
+// Built-in palette bindings count as opaque: every default they resolve to is an opaque colour.
 const opaquePaint = (paint: string): boolean =>
-  /^#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{3}f|[\da-f]{6}ff)$/i.test(paint);
+  /^(?:#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{3}f|[\da-f]{6}ff)|var\(--axylo-series-\d)/i.test(paint);
 
 function scatterPaths(
   state: CartesianState,
@@ -1273,12 +1275,12 @@ function readPoint(state: CartesianState, index: number): KeyboardReading<Cartes
   };
 }
 
-function tableRow(state: CartesianState, index: number): readonly string[] {
+function tableRow(state: CartesianState, index: number, raw?: NumberText): readonly string[] {
   const layer = layerAt(state.layers, index, true)!;
   const at = index - layer.tableStart,
     axis = axisOf(state, layer),
     floor = floorOf(axis.scale);
-  const format = (value: number | undefined): string => valueText(state, axis, value);
+  const format = (value: number | undefined): string => raw ? raw(value ?? NaN) : valueText(state, axis, value);
   if (layer.groups && layer.groupRows) {
     const k = lowerBound(layer.groups.length, at + 1, (i) => layer.groupRows![i + 1]!);
     const group = layer.groups[k]!.group,
@@ -1297,7 +1299,7 @@ function tableRow(state: CartesianState, index: number): readonly string[] {
     x = layer.x[i]!;
   const plotted = !state.error && layer.usable && finite(x) && finite(yAt(layer, i, floor));
   return [
-    exact(x, state.locale),
+    raw ? raw(x) : exact(x, state.locale),
     layer.name,
     layer.side,
     layer.y ? format(layer.y[i]) : "—",
@@ -1360,7 +1362,7 @@ function createLookup(state: CartesianState): LookupIndex {
   );
 }
 
-export const cartesianDriver: ChartDriver<CartesianOptions, CartesianState, CartesianPoint> = {
+export const cartesianDriver: TableDriver<CartesianOptions, CartesianState, CartesianPoint> = {
   kind: "cartesian",
   prepare,
   measureAndRender,
@@ -1405,9 +1407,9 @@ export const cartesianDriver: ChartDriver<CartesianOptions, CartesianState, Cart
     }
     return layer.start + navigateIndex(layer.end - layer.start, rank, key);
   },
-  table: (s, p, size) =>
+  table: (s, p, size, raw) =>
     pageOf(["X", "Layer", "Y axis", "Value", "Low", "High", "Status"], s.tableTotal, p, size, (i) =>
-      tableRow(s, i),
+      tableRow(s, i, raw),
     ),
   createLookup,
 };

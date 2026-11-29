@@ -7,7 +7,15 @@
  * v / 100: Intl.NumberFormat formats a string as the decimal it spells, so a declared percentage rounds as
  * the decimal it is, and a ratio's ×100 is done by Intl's percent style in decimal.
  */
-import type { TickContext, TickLabeler } from '../scale/linear';
+/** The tick set a label is written for (the axis code passes it; a plain `(value) => string` ignores it). */
+export interface TickContext {
+  /** Distance between adjacent ticks of the set. */
+  readonly step: number;
+  /** Largest absolute tick value of the set. */
+  readonly maxAbs: number;
+}
+/** Writes one tick label. A plain `(value) => string` is a valid labeler. */
+export type TickLabeler = (value: number, context: TickContext) => string;
 import { isPlainEnglish, numberFormat } from './intl';
 
 export type ValueScale = 'percent' | 'ratio' | null;

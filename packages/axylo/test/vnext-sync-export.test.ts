@@ -1,0 +1,328 @@
+// axylo/sync, axylo/export, the root entry and the family barrels, on mounted shell charts in a fake DOM.
+import { describe, expect, it } from 'vitest';
+import fc from 'fast-check';
+import { mount } from '../src/shell/index';
+import type { ChartDriver, KeyboardReading, ShellChartBase } from '../src/shell/contracts';
+import { createSyncGroup, syncCharts } from '../src/sync';
+import { toCsv, toSvgString } from '../src/export';
+import { zoom, type ZoomCapability } from '../src/features/zoom';
+import type { LineOptions } from '../src/charts/line';
+import * as root from '../src/index';
+import * as cartesianFamily from '../src/cartesian';
+import * as financeFamily from '../src/finance';
+import * as spatialFamily from '../src/spatial';
+import * as hierarchyFamily from '../src/hierarchy';
+import * as lineLeaf from '../src/charts/line';
+import * as treemapLeaf from '../src/charts/treemap';
+import * as candlestickLeaf from '../src/charts/candlestick';
+import * as heatmapLeaf from '../src/charts/heatmap';
+import * as bubbleLeaf from '../src/charts/bubble';
+import * as sunburstLeaf from '../src/charts/sunburst';
+import * as cartesianLeaf from '../src/charts/cartesian';
+import { barDriver } from '../src/charts/bar';
+import { scatterDriver } from '../src/charts/scatter';
+import { internalsOf, rawNumber, type TableDriver } from '../src/shell/runtime';
+
+
+type Listener = (event: { key: string; preventDefault(): void }) => void;
+class FakeNode {
+  children: FakeNode[] = [];
+  parentNode: FakeNode | null = null;
+  attrs = new Map<string, string>();
+  listeners = new Map<string, Set<Listener>>();
+  textContent: string | null = '';
+  className = '';
+  id = '';
+  type = '';
+  disabled = false;
+  clientWidth = 400;
+  clientHeight = 300;
+  constructor(readonly tagName: string, readonly ownerDocument: FakeDocument) {}
+  setAttribute(k: string, v: string): void { this.attrs.set(k, v); }
+  getAttribute(k: string): string | null { return this.attrs.get(k) ?? null; }
+  append(...nodes: FakeNode[]): void { for (const n of nodes) { n.parentNode = this; this.children.push(n); } }
+  replaceChildren(...nodes: FakeNode[]): void { for (const c of this.children) c.parentNode = null; this.children = []; this.append(...nodes); }
+  get parentElement(): FakeNode | null { return this.parentNode; }
+  remove(): void { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((c) => c !== this); this.parentNode = null; }
+  addEventListener(t: string, l: Listener): void { let s = this.listeners.get(t); if (!s) this.listeners.set(t, (s = new Set())); s.add(l); this.ownerDocument.activeListeners++; }
+  removeEventListener(t: string, l: Listener): void { if (this.listeners.get(t)?.delete(l)) this.ownerDocument.activeListeners--; }
+  dispatch(t: string, key = ''): void { for (const l of [...(this.listeners.get(t) ?? [])]) l({ key, preventDefault() {} }); }
+  focus(): void { this.ownerDocument.activeElement = this; }
+  count(): number { return this.children.reduce((n, c) => n + 1 + c.count(), 0); }
+  find(tag: string): FakeNode[] { return this.children.flatMap((c) => [...(c.tagName === tag ? [c] : []), ...c.find(tag)]); }
+}
+class FakeDocument {
+  activeListeners = 0;
+  activeElement: FakeNode | null = null;
+  reads = 0;
+  log: string[] = [];
+  observers = 0;
+  documentElement: FakeNode;
+  defaultView: Record<string, unknown>;
+  constructor() {
+    this.documentElement = new FakeNode('html', this);
+    const doc = this;
+    this.defaultView = {
+      getComputedStyle: () => { doc.reads++; doc.log.push('style'); return { getPropertyValue: (n: string) => (n === '--axylo-stylesheet' ? '1' : '') }; },
+      matchMedia: () => ({ matches: false, addEventListener: () => { doc.observers++; }, removeEventListener: () => { doc.observers--; } }),
+      ResizeObserver: class { constructor(_cb: unknown) { doc.observers++; } observe() {} unobserve() {} disconnect() { doc.observers--; } },
+      MutationObserver: class { constructor(_cb: unknown) { doc.observers++; } observe() {} disconnect() { doc.observers--; } },
+    };
+  }
+  createElement(tag: string): FakeNode { return new FakeNode(tag, this); }
+  createElementNS(_ns: string, tag: string): FakeNode { return new FakeNode(tag, this); }
+}
+
+// Aligned columns (the shape line and area adopt) and a display formatter that rounds, like the reader's.
+interface Aligned { x: Float64Array; ys: Float64Array[]; n: number; names: string[]; order: null }
+const alignedDriver: ChartDriver<Aligned, Aligned, number> = {
+  kind: 'aligned',
+  prepare: (o) => ({ ok: true, state: o, dirty: 1 }),
+  measureAndRender: () => {},
+  summary: (s) => `${s.n} points`,
+  readPoint: (s, i) => (i >= 0 && i < s.n ? { index: i, point: s.ys[0]![i]!, text: `p${i}` } : null),
+  navigate: (_s, i) => i,
+  // Display text is rounded; CSV passes its raw formatter as the internal fourth argument.
+  table: (s, page, size, format: (v: number) => string = (v) => v.toPrecision(6)) => {
+    const rows: string[][] = [];
+    for (let i = page * size; i < Math.min(s.n, (page + 1) * size); i++) rows.push([format(s.x[i]!), ...s.ys.map((y) => format(y[i]!))]);
+    return { columns: ['X', ...s.names], rows, page, pageSize: size, total: s.n };
+  },
+};
+// A custom driver that only honours the frozen table contract.
+interface Rows { cells: string[][] }
+const tableDriver: ChartDriver<Rows, Rows, string> = {
+  kind: 'custom',
+  prepare: (o) => ({ ok: true, state: o, dirty: 1 }),
+  measureAndRender: () => {},
+  summary: () => '',
+  readPoint: (s, i) => (i >= 0 && i < s.cells.length ? { index: i, point: s.cells[i]![0]!, text: s.cells[i]![0]! } : null),
+  navigate: (_s, i) => i,
+  // Caps the page size like a real driver may; CSV must follow the size it reports.
+  table: (s, page, requested) => { const size = Math.min(40, requested); return { columns: ['name', 'note'], rows: s.cells.slice(page * size, (page + 1) * size), page, pageSize: size, total: s.cells.length }; },
+};
+const el = (doc: FakeDocument) => doc.createElement('div') as unknown as HTMLElement;
+const aligned = (x: number[], y: number[]): Aligned => ({ x: Float64Array.from(x), ys: [Float64Array.from(y)], n: x.length, names: ['Value'], order: null });
+
+describe('axylo/export toCsv', () => {
+  it('writes every row of aligned columns at full precision, for a handle and for its host element', () => {
+    fc.assert(fc.property(fc.array(fc.double({ noNaN: true, noDefaultInfinity: true }), { minLength: 1, maxLength: 300 }), (ys) => {
+      const doc = new FakeDocument();
+      const host = el(doc);
+      const x = ys.map((_, i) => i + 0.123456789);
+      const chart = mount(host, alignedDriver, { options: aligned(x, ys) });
+      const lines = toCsv(chart).split('\r\n');
+      expect(lines[0]).toBe('X,Value');
+      expect(lines.length).toBe(ys.length + 2);
+      for (let i = 0; i < ys.length; i++) {
+        const [a, b] = lines[i + 1]!.split(',');
+        expect(Number(a)).toBe(x[i]);
+        expect(Object.is(Number(b), ys[i]! === 0 ? ys[i]! : ys[i]!) || Number(b) === ys[i]).toBe(true);
+      }
+      expect(toCsv(host)).toBe(toCsv(chart));
+      chart.destroy();
+    }), { numRuns: 30 });
+  });
+
+  it('follows update and stops resolving after destroy', () => {
+    const doc = new FakeDocument();
+    const host = el(doc);
+    const chart = mount(host, alignedDriver, { options: aligned([1], [1.000000001]) });
+    expect(toCsv(chart)).toBe('X,Value\r\n1,1.000000001\r\n');
+    chart.update(aligned([1, 2], [3, 4.5]));
+    expect(toCsv(host)).toBe('X,Value\r\n1,3\r\n2,4.5\r\n');
+    chart.destroy();
+    expect(() => toCsv(chart)).toThrow(/not a mounted chart/);
+    expect(() => toCsv(host)).toThrow(/not a mounted chart/);
+  });
+
+  it('writes a custom driver from its table across every page, quoting cells, without opening the table', () => {
+    const doc = new FakeDocument();
+    const cells = Array.from({ length: 250 }, (_, i) => [`n${i}`, i === 7 ? 'a, "b"' : 'x']);
+    const chart = mount(el(doc), tableDriver, { options: { cells } });
+    const lines = toCsv(chart).trimEnd().split('\r\n');
+    expect(lines.length).toBe(251);
+    expect(lines[8]).toBe('n7,"a, ""b"""');
+    expect(lines[250]).toBe('n249,x');
+    expect(doc.documentElement.count()).toBe(0);
+    chart.destroy();
+  });
+});
+
+describe('axylo/sync', () => {
+  it('moves peer focus to the same index without taking DOM focus, once per gesture, and cleans up', () => {
+    const doc = new FakeDocument();
+    const a = mount(el(doc), alignedDriver, { options: aligned([1, 2, 3], [1, 2, 3]) });
+    const b = mount(el(doc), alignedDriver, { options: aligned([1, 2, 3], [4, 5, 6]) });
+    const short = mount(el(doc), alignedDriver, { options: aligned([1], [9]) });
+    const seen: (number | null)[] = [];
+    b.on('focus', (r) => seen.push(r ? (r as KeyboardReading<number>).index : null));
+    const group = syncCharts([a, b, short]);
+    expect(group.size).toBe(3);
+    a.focus(2);
+    const active = doc.activeElement;
+    expect(b.readout()?.index).toBe(2);
+    expect(short.readout()?.index).toBeUndefined();
+    expect(seen).toEqual([2]);
+    b.focus(1);
+    expect(a.readout()?.index).toBe(1);
+    expect(short.readout()?.index).toBe(undefined);
+    expect(doc.activeElement).not.toBe(active);
+    group.remove(b);
+    expect(group.has(b)).toBe(false);
+    a.focus(0);
+    expect(b.readout()?.index).toBe(1);
+    group.destroy();
+    group.add(b);
+    expect(group.size).toBe(0);
+    b.focus(2);
+    expect(a.readout()?.index).toBe(0);
+    for (const c of [a, b, short]) c.destroy();
+  });
+
+  it('the remover returned by add unlinks, and a destroyed member is skipped', () => {
+    const doc = new FakeDocument();
+    const a = mount(el(doc), alignedDriver, { options: aligned([1, 2], [1, 2]) });
+    const b = mount(el(doc), alignedDriver, { options: aligned([1, 2], [1, 2]) });
+    const group = createSyncGroup();
+    group.add(a);
+    const off = group.add(b);
+    b.destroy();
+    expect(() => a.focus(1)).not.toThrow();
+    off();
+    expect(group.size).toBe(1);
+    a.destroy();
+  });
+
+  it('admits a peer index by readPoint, not by the table count, and a destroyed mount leaves the group', () => {
+    const doc = new FakeDocument();
+    // Like a hierarchy: readable reading indices beyond the rows its table shows.
+    const deep: ChartDriver<Aligned, Aligned, number> = { ...alignedDriver, table: (s, page, size) => ({ ...alignedDriver.table(s, page, size), rows: [], total: 1 }) };
+    const a = mount(el(doc), alignedDriver, { options: aligned([1, 2, 3, 4], [1, 2, 3, 4]) });
+    const b = mount(el(doc), deep, { options: aligned([1, 2, 3, 4], [5, 6, 7, 8]) });
+    const group = syncCharts([a, b]);
+    a.focus(3);
+    expect(b.readout()?.index).toBe(3);
+    b.destroy();
+    expect(group.has(b)).toBe(false);
+    expect(group.size).toBe(1);
+    expect(() => a.focus(1)).not.toThrow();
+    a.destroy();
+    expect(group.size).toBe(0);
+  });
+
+  it('a host keeps every live mount: destroying the newer one restores the older', () => {
+    const doc = new FakeDocument();
+    const host = el(doc);
+    const older = mount(host, alignedDriver, { options: aligned([1], [10]) });
+    const newer = mount(host, alignedDriver, { options: aligned([1], [20]) });
+    expect(toCsv(host)).toContain('20');
+    newer.destroy();
+    expect(toCsv(host)).toContain('10');
+    older.destroy();
+    expect(() => toCsv(host)).toThrow();
+  });
+
+  it('links applied zoom domains between members that have zoom, and resets them', () => {
+    const caps: ZoomCapability[] = [];
+    const updates: (readonly [number, number] | undefined)[][] = [[], []];
+    for (const k of [0, 1]) {
+      let options: LineOptions = { data: { x: [0, 10], series: [{ values: [1, 2] }] } };
+      const chart = { ready: new Promise<void>(() => {}), update: (o: LineOptions) => { options = o; updates[k]!.push(o.xDomain); }, on: () => () => {} } as unknown as ShellChartBase<LineOptions, unknown>;
+      const installed = zoom().setup({ chart, options: () => options, element: {} as HTMLElement, sink: { report() {} }, submit() {} });
+      caps.push(installed.capability);
+      Object.assign(chart, { zoom: installed.capability });
+      (caps as unknown as { charts?: object[] }).charts = [...((caps as unknown as { charts?: object[] }).charts ?? []), chart];
+    }
+    const [one, two] = (caps as unknown as { charts: ShellChartBase<never, unknown>[] }).charts;
+    const group = createSyncGroup({ focus: false });
+    group.add(one!);
+    group.add(two!);
+    caps[0]!.setDomain([2, 4]);
+    expect(caps[1]!.domain()).toEqual([2, 4]);
+    expect(updates[1]).toEqual([[2, 4]]);
+    caps[1]!.reset();
+    expect(caps[0]!.domain()).toBe(null);
+    group.destroy();
+    caps[0]!.setDomain([5, 6]);
+    expect(caps[1]!.domain()).toBe(null);
+  });
+});
+
+describe('root and family entry points re-export the leaves', () => {
+  it('the same functions and drivers, not copies', () => {
+    expect(root.line).toBe(lineLeaf.line);
+    expect(root.lineDriver).toBe(lineLeaf.lineDriver);
+    expect(root.zoom).toBe(zoom);
+    expect(cartesianFamily.cartesian).toBe(cartesianLeaf.cartesian);
+    expect(cartesianFamily.line).toBe(lineLeaf.line);
+    expect(financeFamily.candlestick).toBe(candlestickLeaf.candlestick);
+    expect(spatialFamily.heatmap).toBe(heatmapLeaf.heatmap);
+    expect(spatialFamily.bubble).toBe(bubbleLeaf.bubble);
+    expect(hierarchyFamily.treemap).toBe(treemapLeaf.treemap);
+    expect(hierarchyFamily.sunburst).toBe(sunburstLeaf.sunburst);
+    for (const name of ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'mount', 'tooltip', 'zoom', 'stream', 'timeAxis', 'fromRows', 'styles', 'installStyles'])
+      expect(typeof (root as Record<string, unknown>)[name]).toBe('function');
+    // Internal helpers stay off the root.
+    for (const name of ['acceptedData', 'ownSvg', 'deltaAccepted', 'internalsOf', 'onZoomDomain'])
+      expect((root as Record<string, unknown>)[name]).toBeUndefined();
+  });
+});
+
+describe('built-in driver tables under the CSV formatter', () => {
+  const sink = { report: () => {} };
+  const csvTable = <O, S, P>(driver: ChartDriver<O, S, P>, options: NoInfer<O>) => {
+    const result = driver.prepare(options, sink);
+    if (!result.ok) throw new Error(`${driver.kind} rejected fixture`);
+    return (driver as unknown as TableDriver<O, S, P>).table(result.state, 0, 100, rawNumber);
+  };
+
+  it('scatter keeps full double precision that display text rounds', () => {
+    const page = csvTable(scatterDriver, { series: [{ name: 'S', x: [0.1 + 0.2, 1e-9], y: [123456.789012345, -0] }] });
+    expect(page.columns).toEqual(['Series', 'X', 'Y']);
+    const xs = page.rows.map((r) => r[1]);
+    expect(xs).toContain('0.30000000000000004');
+    expect(page.rows.flat()).toContain('123456.789012345');
+  });
+
+  it('bar keeps categorical labels and both signed stack totals', () => {
+    const page = csvTable(barDriver, { categories: ['January', 'February'], series: [{ name: 'A', values: [4.25, -3] }, { name: 'B', values: [-2, 6.5] }], mode: 'stacked' });
+    expect(page.columns).toEqual(['Category', 'A', 'B', 'Stack']);
+    expect(page.rows[0]!.slice(0, 3)).toEqual(['January', '4.25', '-2']);
+    expect(page.rows[0]![3]).toContain('4.25');
+    expect(page.rows[0]![3]).toContain('-2');
+    expect(page.rows[1]!.slice(0, 3)).toEqual(['February', '-3', '6.5']);
+  });
+});
+
+describe('axylo/export toSvgString url() and clip-path', () => {
+  // A minimal serializer stub around a mounted chart's svg: computed styles are supplied per element.
+  const run = (computed: Record<string, string>, url = 'https://app.test/page?q=1#top') => {
+    const doc = new FakeDocument();
+    const host = el(doc);
+    const chart = mount(host, alignedDriver, { options: aligned([1], [1]) });
+    const svg = internalsOf(chart)!.svg;
+    const out = new Map<string, string>();
+    const copy = { getAttribute: () => null, setAttribute: (k: string, v: string) => out.set(k, v), removeAttribute: () => {}, style: { length: 0, removeProperty: () => {} }, querySelectorAll: () => [] };
+    Object.assign(svg, { cloneNode: () => copy, querySelectorAll: () => [], getBoundingClientRect: () => ({ width: 0, height: 0 }) });
+    Object.assign(doc, { URL: url });
+    doc.defaultView.getComputedStyle = () => ({ getPropertyValue: (n: string) => computed[n] ?? '' });
+    doc.defaultView.XMLSerializer = class { serializeToString() { return [...out].map(([k, v]) => `${k}=${v}`).join(';'); } };
+    const text = toSvgString(chart);
+    chart.destroy();
+    return text;
+  };
+
+  it('turns same-document paint and class-driven clip-path into fragments, keeps external and fragment-only refs', () => {
+    const text = run({ fill: 'url("https://app.test/page?q=1#grad")', stroke: 'url("https://cdn.test/sprite.svg#g")', 'clip-path': 'url("https://app.test/page?q=1#clip")', opacity: '0.5' });
+    expect(text).toContain('fill=url(#grad)');
+    expect(text).toContain('clip-path=url(#clip)');
+    expect(text).toContain('stroke=url("https://cdn.test/sprite.svg#g")');
+    expect(text).toContain('opacity=0.5');
+    expect(run({ fill: 'url(#local)' })).toContain('fill=url(#local)');
+  });
+
+  it('bakes inherited computed paint over an inline style', () => {
+    expect(run({ fill: 'rgb(1, 2, 3)' })).toContain('fill=rgb(1, 2, 3)');
+  });
+});

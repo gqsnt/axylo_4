@@ -5,12 +5,11 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import { arbTree } from './fixtures';
-import { DiagnosticCollector } from '../../src/diagnostics/collector';
+import { DiagnosticCollector } from './collector';
 import {
   buildHierarchy, childAt, childCount, isPositive, pathOf, shareOfParent, shareOfRoot, subtreeEnd, type HierarchyModel, type HierarchyNode,
 } from '../../src/hierarchy/tree';
 import { createHierarchyReader, DEFAULT_HIERARCHY_MESSAGES } from '../../src/hierarchy/reader';
-import { validateSunburst, validateTreemap } from '../../src/hierarchy';
 
 const NESTED: HierarchyNode = {
   label: 'Root',
@@ -222,21 +221,6 @@ describe('deep trees', () => {
     const flat = build(rows).m;
     expect(flat.maxDepth).toBe(20000);
     expect(flat.value[0]).toBe(7);
-  });
-});
-
-describe('validate without a DOM', () => {
-  it('validateTreemap and validateSunburst report the same codes in Node', () => {
-    const options = { title: 'T', data: [{ id: 'a', parent: null, value: -1 }, { id: 'b', parent: 'nope', value: 1 }] };
-    for (const v of [validateTreemap(options), validateSunburst(options)]) {
-      expect(v.map(d => d.code).sort()).toEqual(['AX190', 'AX191', 'AX192']);
-      expect(v.every(d => d.chart === 'T')).toBe(true);
-    }
-  });
-
-  it('a chart without a title or labelledBy gets AX140, and an unknown option AX150', () => {
-    const v = validateTreemap({ data: NESTED, colour: 'red' } as never);
-    expect(v.map(d => d.code).sort()).toEqual(['AX140', 'AX150']);
   });
 });
 

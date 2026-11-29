@@ -2,7 +2,7 @@
 // Nothing here runs at import time; every DOM touch goes through the element's own document and realm.
 import type {
   AnyFeature, ChartDriver, Diagnostic, DiagnosticSink, KeyboardReading, LookupIndex, MountOptions,
-  NavigationKey, ShellChartBase, ShellEvent, ShellHost,
+  NavigationKey, ShellChartBase, ShellEvent, ShellHost, TablePage,
 } from './contracts.js';
 import { servicesFor, type FrameJob } from './services.js';
 import { createSkeleton } from './dom.js';
@@ -25,6 +25,39 @@ export function lookupOf<Options, Point, Delta>(host: ShellHost<Options, Point, 
   const get = lookups.get(host);
   return get ? get() : null;
 }
+
+/**
+ * Internal, for axylo/sync and axylo/export only: what a mount owns that the frozen handle does not expose.
+ * Registered per mount (never at import), keyed by the handle and by its host element, dropped on destroy.
+ */
+/** Internal: CSV passes a raw-number formatter as the table's fourth argument; display tables omit it. */
+export type NumberText = (v: number) => string;
+/** Raw CSV text: exact finite numbers, empty for missing; never a locale string. */
+export const rawNumber: NumberText = (v) => (Number.isFinite(v) ? String(v) : '');
+/** Structural driver whose table accepts the optional CSV formatter; custom drivers ignore the extra argument. */
+export type TableDriver<O, S, P, D = never> = Omit<ChartDriver<O, S, P, D>, 'table'> & {
+  table(state: S, page: number, pageSize: number, format?: NumberText): TablePage;
+};
+
+export interface MountInternals {
+  readonly kind: string;
+  readonly element: HTMLElement;
+  readonly svg: SVGSVGElement;
+  /** The driver state last adopted or fast-patched; read-only for callers. */
+  readonly state: () => unknown;
+  readonly table: (page: number, pageSize: number, format?: NumberText) => TablePage;
+  /** Moves the reading focus (announce, emit, repaint) without taking DOM focus. */
+  readonly point: (index: number) => void;
+  /** Whether the driver can read `index` (hierarchy reading indices can exceed its visible table count). */
+  readonly readable: (index: number) => boolean;
+  /** Runs `listener` once when this mount is destroyed; returns an unsubscribe. */
+  readonly onDestroy: (listener: () => void) => () => void;
+}
+const internals = new WeakMap<object, MountInternals>();
+// Every live mount per host element, oldest first, so destroying the newest restores the one beneath it.
+const hosted = new WeakMap<object, MountInternals[]>();
+/** The internals of a live mounted handle, or of the most recent live mount on an element; null otherwise. */
+export const internalsOf = (target: object): MountInternals | null => internals.get(target) ?? hosted.get(target)?.at(-1) ?? null;
 
 let hinted = false;
 
@@ -65,6 +98,7 @@ export function mountChart<Options, State, Point, Delta>(
   let focusIndex = -1;
   let width = 0, height = 0, fixedWidth: number | undefined, fixedHeight: number | undefined;
   let destroyed = false, painted = false, scheduled = false;
+  const ended = new Set<() => void>();
   let lookup: LookupIndex | null = null;
   let table: OpenTable | null = null;
   let summaryTimer: ReturnType<typeof setTimeout> | 0 = 0;
@@ -219,6 +253,11 @@ export function mountChart<Options, State, Point, Delta>(
       cleanups.length = 0;
       figure.remove();
       listeners.clear();
+      internals.delete(chart);
+      const owners = hosted.get(element);
+      if (owners) owners.splice(owners.indexOf(inner) >>> 0, 1);
+      for (const listener of [...ended]) try { listener(); } catch (error) { failure ??= error; }
+      ended.clear();
       if (!painted) { painted = true; rejectReady(new Error('axylo/shell: destroyed before ready')); }
       if (failure) throw failure;
     },
@@ -254,6 +293,21 @@ export function mountChart<Options, State, Point, Delta>(
     },
   };
   lookups.set(host, host.lookup);
+  const inner: MountInternals = {
+    kind: driver.kind, element, svg, state: () => state,
+    table: (page, size, format) => (driver as TableDriver<Options, State, Point, Delta>).table(state, page, size, format),
+    point: (index) => { if (!destroyed) moveFocus(index); },
+    readable: (index) => !destroyed && driver.readPoint(state, index) !== null,
+    onDestroy: (listener) => {
+      if (destroyed) return () => {};
+      ended.add(listener);
+      return () => { ended.delete(listener); };
+    },
+  };
+  internals.set(chart, inner);
+  let owners = hosted.get(element);
+  if (!owners) hosted.set(element, owners = []);
+  owners.push(inner);
 
   const handle = chart as ShellChartBase<Options, Point> & Record<string, unknown>;
   try {

@@ -6,6 +6,7 @@ import type {
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
+import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
 import type { ChartDriver, DiagnosticSink } from "../shell/contracts.js";
 import {
@@ -253,10 +254,10 @@ export const histogramDriver: ChartDriver<HistogramOptions, HistogramState, Hist
     };
   },
   navigate: (s, current, key) => navigateIndex(s.counts.length, current, key),
-  table: (s, page, size) =>
+  table: (s, page, size, raw?: NumberText) =>
     pageOf(["Bin Start", "Bin End", "Count", "Share"], s.counts.length, page, size, (i) => {
       const { start, end, count, share } = binOf(s, i);
-      return [numberText(start), numberText(end), String(count), shareText(share)];
+      return [(raw ?? numberText)(start), (raw ?? numberText)(end), String(count), raw ? raw(share) : shareText(share)];
     }),
   createLookup(s) {
     const plot = s.plot;

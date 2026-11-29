@@ -358,7 +358,7 @@ describe('the Wave 3 regression against the real Axylo manifest', () => {
     // gets its own file instead of the allowlist path itself becoming a regular file.
     for (const f of real.files) if (!targets.some(t => t.startsWith(`${f}/`))) files[f] = body(f);
     for (const t of targets) files[t] = body(t);
-    files['dist/index.d.ts'] = "export * from './public';\n";
+    files['dist/index.d.ts'] = "export * from './shell/index';\n";
     files['dist/sync.d.ts'] = "export * from './sync/group';\n";
     files['dist/sync/group.d.ts'] = 'export interface Group { id: string }\n';
     expect(checkDistClosure(fixture(real, files)).errors).toEqual([

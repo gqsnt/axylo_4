@@ -8,6 +8,7 @@ import type {
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
+import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
 import { clearSvg, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
 import { numberText, plotFor } from "./basic-cartesian.js";
@@ -296,10 +297,10 @@ export const heatmapDriver: ChartDriver<HeatmapOptions, HeatmapState, HeatmapCel
         return navigateIndex(count, index, key);
     }
   },
-  table: (s, page, size) =>
+  table: (s, page, size, raw?: NumberText) =>
     pageOf(["Row", "Column", "Value"], s.options.values.length, page, size, (i) => {
       const c = cellOf(s, i);
-      return [c.rowLabel, c.colLabel, valueText(c.value)];
+      return [c.rowLabel, c.colLabel, raw ? raw(c.value ?? NaN) : valueText(c.value)];
     }),
   createLookup(s) {
     const plot = s.plot;

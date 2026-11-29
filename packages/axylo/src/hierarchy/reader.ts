@@ -2,7 +2,7 @@
  * What a reader gets as text from a hierarchy: one description per node shared by the tooltip, the focused
  * item, the breadcrumb and the table, so a value, a share and a path read the same everywhere. Pure.
  */
-import type { TableModel, XValue } from '../core/contracts';
+import type { TableModel, XValue } from './types';
 import { createNumberReadout, type NumberFormatOption } from '../format/number';
 import { shareText } from '../format/number';
 import {
@@ -10,8 +10,8 @@ import {
 } from './tree';
 
 // Declared in the entry file (hierarchy.ts): the package ships that declaration file, not this module's.
-export type { HierarchyMessages, NodeText } from '../hierarchy';
-import type { HierarchyMessages, NodeText } from '../hierarchy';
+export type { HierarchyMessages, NodeText } from './types';
+import type { HierarchyMessages, NodeText } from './types';
 
 export const DEFAULT_HIERARCHY_MESSAGES: HierarchyMessages = {
   viewAsTable: 'View as table',

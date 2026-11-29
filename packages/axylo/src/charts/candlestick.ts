@@ -8,6 +8,7 @@ import type {
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
+import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
 import { navigateIndex, noHit, pageOf, report, svgChild } from "./basic-core.js";
 import {
@@ -405,16 +406,16 @@ export const candlestickDriver: ChartDriver<
     };
   },
   navigate: (s, index, key) => navigateIndex(s.order.length, index, key),
-  table: (s, page, size) =>
+  table: (s, page, size, raw?: NumberText) =>
     pageOf(["X", "Open", "High", "Low", "Close", "Volume"], s.order.length, page, size, (i) => {
       const p = pointOf(s, i);
       return [
-        numberText(p.x),
-        numberText(p.open),
-        numberText(p.high),
-        numberText(p.low),
-        numberText(p.close),
-        p.volume === null ? "" : numberText(p.volume),
+        (raw ?? numberText)(p.x),
+        (raw ?? numberText)(p.open),
+        (raw ?? numberText)(p.high),
+        (raw ?? numberText)(p.low),
+        (raw ?? numberText)(p.close),
+        p.volume === null ? "" : (raw ?? numberText)(p.volume),
       ];
     }),
   createLookup(s) {

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import { DiagnosticCollector } from '../../src/diagnostics/collector';
+import { DiagnosticCollector } from './collector';
 import { buildHierarchy, childAt, childCount, isPositive, shareOfParent, subtreeEnd, type HierarchyModel, type HierarchyNode } from '../../src/hierarchy/tree';
 import { layoutTreemap, pickTreemap } from '../../src/hierarchy/treemap/layout';
 import { inSector, layoutSunburst, pickSunburst, polar, sectorPath, TURN } from '../../src/hierarchy/sunburst/layout';

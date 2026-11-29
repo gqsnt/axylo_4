@@ -6,124 +6,123 @@ license in the package's `LICENSE` file.
 
 | Package | Runtime dependencies | Peer dependencies | Third-party code in the published files |
 |---|---|---|---|
-| `axylo` | none | none | none |
-
-## Release inventory
-
-Every file of the published tarball, where it comes from and under which license. `tests/dist/licence.test.ts`
-compares this table with the packed tarball and fails on any file that is missing here or listed here but
-not shipped. A third-party file would be listed with its origin as `third-party: <name> <version>`, its
-license, and its notice under "Notices" below.
-
-| Package | File | Origin | License |
-|---|---|---|---|
 | `axylo` | `package.json` | package metadata | MIT |
 | `axylo` | `README.md` | package metadata | MIT |
 | `axylo` | `LICENSE` | package metadata | MIT |
-| `axylo` | `dist/axylo.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/axylo.dev.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/axylo.css` | generated from `packages/axylo/src/theme/css.ts` through `packages/axylo/src/theme/minify.ts` | MIT |
 | `axylo` | `dist/axylo.iife.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/axylo.iife.min.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/axylo.css` | generated from `packages/axylo/src/theme/css.ts` through `packages/axylo/src/theme/minify.ts` | MIT |
-| `axylo` | `dist/index.d.ts` | emitted from `packages/axylo/src/index.ts` | MIT |
-| `axylo` | `dist/public.d.ts` | emitted from `packages/axylo/src/public.ts` | MIT |
-| `axylo` | `dist/static.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/static.dev.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/static.d.ts` | emitted from `packages/axylo/src/static.ts` | MIT |
-| `axylo` | `dist/stream.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/stream.dev.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/stream.d.ts` | emitted from `packages/axylo/src/stream.ts` | MIT |
-| `axylo` | `dist/cartesian.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/cartesian.dev.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/cartesian.d.ts` | emitted from `packages/axylo/src/cartesian.ts` | MIT |
-| `axylo` | `dist/stats.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/stats.dev.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/stats.d.ts` | emitted from `packages/axylo/src/stats.ts` | MIT |
-| `axylo` | `dist/sync.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/sync.dev.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/sync.d.ts` | emitted from `packages/axylo/src/sync.ts` | MIT |
-| `axylo` | `dist/export.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/export.dev.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/export.d.ts` | emitted from `packages/axylo/src/export.ts` | MIT |
-| `axylo` | `dist/finance.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/finance.dev.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/finance.d.ts` | emitted from `packages/axylo/src/finance.ts` | MIT |
-| `axylo` | `dist/spatial.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/spatial.dev.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/spatial.d.ts` | emitted from `packages/axylo/src/spatial.ts` | MIT |
-| `axylo` | `dist/hierarchy.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/hierarchy.dev.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/hierarchy.d.ts` | emitted from `packages/axylo/src/hierarchy.ts` | MIT |
-| `axylo` | `dist/prod/shell.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/dev/shell.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/prod/chunks/chunk-*.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/dev/chunks/chunk-*.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/shell/index.d.ts` | emitted from `packages/axylo/src/shell/index.ts` | MIT |
-| `axylo` | `dist/shell/contracts.d.ts` | emitted from `packages/axylo/src/shell/contracts.ts` | MIT |
-| `axylo` | `dist/prod/charts/line.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/dev/charts/line.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/charts/cartesian-core.d.ts` | emitted from `packages/axylo/src/charts/cartesian-core.ts` | MIT |
-| `axylo` | `dist/charts/line.d.ts` | emitted from `packages/axylo/src/charts/line.ts` | MIT |
-| `axylo` | `dist/prod/charts/treemap.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/dev/charts/treemap.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/charts/treemap.d.ts` | emitted from `packages/axylo/src/charts/treemap.ts` | MIT |
-| `axylo` | `dist/prod/charts/sunburst.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/dev/charts/sunburst.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/charts/sunburst.d.ts` | emitted from `packages/axylo/src/charts/sunburst.ts` | MIT |
-| `axylo` | `dist/charts/hierarchy-core.d.ts` | emitted from `packages/axylo/src/charts/hierarchy-core.ts` | MIT |
-| `axylo` | `dist/prod/charts/area.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/dev/charts/area.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/prod/charts/bar.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/dev/charts/bar.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/prod/charts/histogram.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/dev/charts/histogram.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/prod/charts/scatter.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/dev/charts/scatter.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/prod/charts/donut.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/dev/charts/donut.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/prod/charts/pie.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/dev/charts/pie.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/charts/aligned-core.d.ts` | emitted from `packages/axylo/src/charts/aligned-core.ts` | MIT |
 | `axylo` | `dist/charts/area.d.ts` | emitted from `packages/axylo/src/charts/area.ts` | MIT |
 | `axylo` | `dist/charts/bar.d.ts` | emitted from `packages/axylo/src/charts/bar.ts` | MIT |
-| `axylo` | `dist/charts/histogram.d.ts` | emitted from `packages/axylo/src/charts/histogram.ts` | MIT |
-| `axylo` | `dist/charts/scatter.d.ts` | emitted from `packages/axylo/src/charts/scatter.ts` | MIT |
-| `axylo` | `dist/charts/donut.d.ts` | emitted from `packages/axylo/src/charts/donut.ts` | MIT |
-| `axylo` | `dist/charts/pie.d.ts` | emitted from `packages/axylo/src/charts/pie.ts` | MIT |
-| `axylo` | `dist/prod/charts/cartesian.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/dev/charts/cartesian.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/charts/cartesian.d.ts` | emitted from `packages/axylo/src/charts/cartesian.ts` | MIT |
-| `axylo` | `dist/charts/cartesian-density.d.ts` | emitted from `packages/axylo/src/charts/cartesian-density.ts` | MIT |
-| `axylo` | `dist/prod/charts/candlestick.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/dev/charts/candlestick.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/charts/candlestick.d.ts` | emitted from `packages/axylo/src/charts/candlestick.ts` | MIT |
-| `axylo` | `dist/prod/charts/heatmap.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/dev/charts/heatmap.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/charts/heatmap.d.ts` | emitted from `packages/axylo/src/charts/heatmap.ts` | MIT |
-| `axylo` | `dist/prod/charts/bubble.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/dev/charts/bubble.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/charts/bubble.d.ts` | emitted from `packages/axylo/src/charts/bubble.ts` | MIT |
-| `axylo` | `dist/charts/aligned-core.d.ts` | emitted from `packages/axylo/src/charts/aligned-core.ts` | MIT |
 | `axylo` | `dist/charts/basic-cartesian.d.ts` | emitted from `packages/axylo/src/charts/basic-cartesian.ts` | MIT |
 | `axylo` | `dist/charts/basic-core.d.ts` | emitted from `packages/axylo/src/charts/basic-core.ts` | MIT |
-| `axylo` | `dist/prod/features/rows.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/charts/bubble.d.ts` | emitted from `packages/axylo/src/charts/bubble.ts` | MIT |
+| `axylo` | `dist/charts/candlestick.d.ts` | emitted from `packages/axylo/src/charts/candlestick.ts` | MIT |
+| `axylo` | `dist/charts/cartesian-core.d.ts` | emitted from `packages/axylo/src/charts/cartesian-core.ts` | MIT |
+| `axylo` | `dist/charts/cartesian-density.d.ts` | emitted from `packages/axylo/src/charts/cartesian-density.ts` | MIT |
+| `axylo` | `dist/charts/cartesian.d.ts` | emitted from `packages/axylo/src/charts/cartesian.ts` | MIT |
+| `axylo` | `dist/charts/donut.d.ts` | emitted from `packages/axylo/src/charts/donut.ts` | MIT |
+| `axylo` | `dist/charts/heatmap.d.ts` | emitted from `packages/axylo/src/charts/heatmap.ts` | MIT |
+| `axylo` | `dist/charts/hierarchy-core.d.ts` | emitted from `packages/axylo/src/charts/hierarchy-core.ts` | MIT |
+| `axylo` | `dist/charts/histogram.d.ts` | emitted from `packages/axylo/src/charts/histogram.ts` | MIT |
+| `axylo` | `dist/charts/line.d.ts` | emitted from `packages/axylo/src/charts/line.ts` | MIT |
+| `axylo` | `dist/charts/pie.d.ts` | emitted from `packages/axylo/src/charts/pie.ts` | MIT |
+| `axylo` | `dist/charts/scatter.d.ts` | emitted from `packages/axylo/src/charts/scatter.ts` | MIT |
+| `axylo` | `dist/charts/sunburst.d.ts` | emitted from `packages/axylo/src/charts/sunburst.ts` | MIT |
+| `axylo` | `dist/charts/treemap.d.ts` | emitted from `packages/axylo/src/charts/treemap.ts` | MIT |
+| `axylo` | `dist/dev/cartesian.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/area.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/bar.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/bubble.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/candlestick.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/cartesian.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/donut.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/heatmap.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/histogram.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/line.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/pie.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/scatter.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/sunburst.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/treemap.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/chunks/chunk-*.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/export.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/rows.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/features/rows.d.ts` | emitted from `packages/axylo/src/features/rows.ts` | MIT |
-| `axylo` | `dist/prod/features/stream.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/stream.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/features/stream.d.ts` | emitted from `packages/axylo/src/features/stream.ts` | MIT |
-| `axylo` | `dist/prod/features/styles.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/styles.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/features/styles.d.ts` | emitted from `packages/axylo/src/features/styles.ts` | MIT |
-| `axylo` | `dist/prod/features/time.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/time.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/features/time.d.ts` | emitted from `packages/axylo/src/features/time.ts` | MIT |
-| `axylo` | `dist/prod/features/tooltip.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/tooltip.js` | built from `packages/axylo/src` | MIT |
-| `axylo` | `dist/features/tooltip.d.ts` | emitted from `packages/axylo/src/features/tooltip.ts` | MIT |
-| `axylo` | `dist/prod/features/zoom.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/zoom.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/finance.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/hierarchy.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/index.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/shell.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/spatial.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/stats.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/sync.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/export.d.ts` | emitted from `packages/axylo/src/export.ts` | MIT |
+| `axylo` | `dist/features/rows.d.ts` | emitted from `packages/axylo/src/features/rows.ts` | MIT |
+| `axylo` | `dist/features/stream.d.ts` | emitted from `packages/axylo/src/features/stream.ts` | MIT |
+| `axylo` | `dist/features/styles.d.ts` | emitted from `packages/axylo/src/features/styles.ts` | MIT |
+| `axylo` | `dist/features/time.d.ts` | emitted from `packages/axylo/src/features/time.ts` | MIT |
+| `axylo` | `dist/features/tooltip.d.ts` | emitted from `packages/axylo/src/features/tooltip.ts` | MIT |
 | `axylo` | `dist/features/zoom.d.ts` | emitted from `packages/axylo/src/features/zoom.ts` | MIT |
+| `axylo` | `dist/finance.d.ts` | emitted from `packages/axylo/src/finance.ts` | MIT |
+| `axylo` | `dist/format/intl.d.ts` | emitted from `packages/axylo/src/format/intl.ts` | MIT |
+| `axylo` | `dist/format/number.d.ts` | emitted from `packages/axylo/src/format/number.ts` | MIT |
+| `axylo` | `dist/hierarchy.d.ts` | emitted from `packages/axylo/src/hierarchy.ts` | MIT |
+| `axylo` | `dist/hierarchy/draw.d.ts` | emitted from `packages/axylo/src/hierarchy/draw.ts` | MIT |
+| `axylo` | `dist/hierarchy/nav.d.ts` | emitted from `packages/axylo/src/hierarchy/nav.ts` | MIT |
+| `axylo` | `dist/hierarchy/reader.d.ts` | emitted from `packages/axylo/src/hierarchy/reader.ts` | MIT |
+| `axylo` | `dist/hierarchy/sunburst/layout.d.ts` | emitted from `packages/axylo/src/hierarchy/sunburst/layout.ts` | MIT |
+| `axylo` | `dist/hierarchy/tree.d.ts` | emitted from `packages/axylo/src/hierarchy/tree.ts` | MIT |
+| `axylo` | `dist/hierarchy/treemap/layout.d.ts` | emitted from `packages/axylo/src/hierarchy/treemap/layout.ts` | MIT |
+| `axylo` | `dist/hierarchy/types.d.ts` | emitted from `packages/axylo/src/hierarchy/types.ts` | MIT |
+| `axylo` | `dist/index.d.ts` | emitted from `packages/axylo/src/index.ts` | MIT |
+| `axylo` | `dist/prod/cartesian.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/area.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/bar.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/bubble.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/candlestick.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/cartesian.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/donut.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/heatmap.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/histogram.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/line.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/pie.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/scatter.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/sunburst.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/treemap.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/chunks/chunk-*.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/export.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/features/rows.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/features/stream.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/features/styles.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/features/time.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/features/tooltip.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/features/zoom.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/finance.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/hierarchy.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/index.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/shell.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/spatial.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/stats.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/sync.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/shell/contracts.d.ts` | emitted from `packages/axylo/src/shell/contracts.ts` | MIT |
+| `axylo` | `dist/shell/dom.d.ts` | emitted from `packages/axylo/src/shell/dom.ts` | MIT |
+| `axylo` | `dist/shell/index.d.ts` | emitted from `packages/axylo/src/shell/index.ts` | MIT |
+| `axylo` | `dist/shell/runtime.d.ts` | emitted from `packages/axylo/src/shell/runtime.ts` | MIT |
+| `axylo` | `dist/shell/services.d.ts` | emitted from `packages/axylo/src/shell/services.ts` | MIT |
+| `axylo` | `dist/shell/table.d.ts` | emitted from `packages/axylo/src/shell/table.ts` | MIT |
+| `axylo` | `dist/spatial.d.ts` | emitted from `packages/axylo/src/spatial.ts` | MIT |
+| `axylo` | `dist/stats.d.ts` | emitted from `packages/axylo/src/stats.ts` | MIT |
+| `axylo` | `dist/stats/kde.d.ts` | emitted from `packages/axylo/src/stats/kde.ts` | MIT |
 | `axylo` | `dist/style.css` | generated from `packages/axylo/src/theme/css.ts` through `packages/axylo/src/theme/minify.ts` | MIT |
+| `axylo` | `dist/sync.d.ts` | emitted from `packages/axylo/src/sync.ts` | MIT |
+| `axylo` | `dist/theme/css.d.ts` | emitted from `packages/axylo/src/theme/css.ts` | MIT |
+| `axylo` | `dist/theme/minify.d.ts` | emitted from `packages/axylo/src/theme/minify.ts` | MIT |
+| `axylo` | `dist/theme/palette.d.ts` | emitted from `packages/axylo/src/theme/palette.ts` | MIT |
 
 How the origins are checked, by `tests/dist/licence.test.ts` on the packed tarball:
 

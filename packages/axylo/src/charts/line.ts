@@ -1,4 +1,5 @@
 // axylo/charts/line: the vNext line chart driver on axylo/shell. Columns are borrowed, never copied.
+import { color } from "./basic-core.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -13,6 +14,7 @@ import type {
   TablePage,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
+import type { TableDriver } from "../shell/runtime.js";
 import {
   createAlignedLookup,
   encodeLinePath,
@@ -79,7 +81,6 @@ export interface LineState {
   spec: FrameSpec | null;
 }
 
-const PALETTE = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#17becf"];
 const isFinitePair = (d: readonly [number, number] | undefined): d is readonly [number, number] =>
   !!d && Number.isFinite(d[0]) && Number.isFinite(d[1]) && d[1] > d[0];
 
@@ -174,7 +175,7 @@ function prepare(
       order,
       n,
       names: series.map((s, i) => s.name ?? `Series ${i + 1}`),
-      colors: series.map((s, i) => s.color ?? PALETTE[i % PALETTE.length]!),
+      colors: series.map((s, i) => s.color ?? color(i)),
       xDomain,
       yDomain,
       plot: null,
@@ -341,7 +342,7 @@ export function ownSvg(element: Element, options: unknown, host?: object): SVGSV
   return null;
 }
 
-export const lineDriver: ChartDriver<LineOptions, LineState, LinePoint, LineStreamDelta> = {
+export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStreamDelta> = {
   kind: "line",
   prepare,
   measureAndRender(state, env, svg) {
@@ -396,14 +397,14 @@ export const lineDriver: ChartDriver<LineOptions, LineState, LinePoint, LineStre
         return c;
     }
   },
-  table(state, page, pageSize): TablePage {
+  table(state, page, pageSize, format = text): TablePage {
     const size = Math.max(1, Math.floor(pageSize)),
       total = state.n;
     const p = Math.min(Math.max(0, Math.floor(page)), Math.max(0, Math.ceil(total / size) - 1));
     const rows: string[][] = [];
     for (let k = p * size; k < Math.min(total, (p + 1) * size); k++) {
       const i = at(state, k);
-      rows.push([text(state.x[i]!), ...state.ys.map((y) => text(y[i]!))]);
+      rows.push([format(state.x[i]!), ...state.ys.map((y) => format(y[i]!))]);
     }
     return { columns: ["X", ...state.names], rows, page: p, pageSize: size, total };
   },

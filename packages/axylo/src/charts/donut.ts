@@ -15,6 +15,7 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { ChartDriver, DiagnosticSink } from "../shell/contracts.js";
+import type { NumberText } from "../shell/runtime.js";
 import {
   clearSvg,
   color,
@@ -75,7 +76,8 @@ function sliceOf(s: PolarState<PolarOptions>, i: number): DonutSlice {
     share: s.shares[i]!,
   };
 }
-function row(s: PolarState<PolarOptions>, point: DonutSlice): [string, string, string] {
+function row(s: PolarState<PolarOptions>, point: DonutSlice, format?: NumberText): [string, string, string] {
+  if (format) return [point.label, point.value === null ? "" : format(point.value), point.value === null ? "" : format(point.share)];
   return [
     point.label,
     point.value === null ? "No data" : s.values.format(point.value),
@@ -336,9 +338,9 @@ export function polarNavigate(
   const count = s.slices.length + (s.other ? 1 : 0);
   return navigateIndex(count, index, key);
 }
-export function polarTable(s: PolarState<PolarOptions>, page: number, size: number): TablePage {
+export function polarTable(s: PolarState<PolarOptions>, page: number, size: number, format?: NumberText): TablePage {
   return pageOf(["Label", "Value", "Share"], s.slices.length, page, size, (i) =>
-    row(s, sliceOf(s, i)),
+    row(s, sliceOf(s, i), format),
   );
 }
 export function polarLookup(s: PolarState<PolarOptions>): LookupIndex {

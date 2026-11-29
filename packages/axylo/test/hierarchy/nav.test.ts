@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import { DiagnosticCollector } from '../../src/diagnostics/collector';
+import { DiagnosticCollector } from './collector';
 import { buildHierarchy, childAt, childCount, within, type HierarchyModel } from '../../src/hierarchy/tree';
 import { activate, navigate, type HierarchyKey } from '../../src/hierarchy/nav';
 import { arbTree } from './fixtures';

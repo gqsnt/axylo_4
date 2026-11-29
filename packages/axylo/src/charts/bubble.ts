@@ -6,6 +6,7 @@ import type {
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
+import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
 import type { ChartDriver, DiagnosticSink } from "../shell/contracts.js";
 import { color, nameOf, navigateIndex, noHit, pageOf, report, svgChild } from "./basic-core.js";
@@ -258,8 +259,9 @@ function splitAlpha(paint: string): [string, number] {
 }
 
 // Custom paints with unresolved alpha must be composited individually.
+// Built-in palette bindings count as opaque: every default they resolve to is an opaque colour.
 const opaquePaint = (paint: string): boolean =>
-  /^#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{3}f|[\da-f]{6}ff)$/i.test(paint);
+  /^(?:#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{3}f|[\da-f]{6}ff)|var\(--axylo-series-\d)/i.test(paint);
 
 export const bubbleDriver: ChartDriver<BubbleOptions, BubbleState, BubblePoint> = {
   kind: "bubble",
@@ -390,7 +392,7 @@ export const bubbleDriver: ChartDriver<BubbleOptions, BubbleState, BubblePoint> 
     };
   },
   navigate: (s, index, key) => navigateIndex(s.order.length, index, key),
-  table: (s, page, size) =>
+  table: (s, page, size, raw?: NumberText) =>
     // Pages raw source rows (invalid ones included) straight from the borrowed columns.
     pageOf(
       ["Series", "X", "Y", "Size"],
@@ -403,9 +405,9 @@ export const bubbleDriver: ChartDriver<BubbleOptions, BubbleState, BubblePoint> 
         const item = s.series[at]!;
         return [
           item.name,
-          numberText(item.x[i]!),
-          numberText(item.y[i]!),
-          numberText(item.size[i]!),
+          (raw ?? numberText)(item.x[i]!),
+          (raw ?? numberText)(item.y[i]!),
+          (raw ?? numberText)(item.size[i]!),
         ];
       },
     ),

@@ -6,6 +6,7 @@ import type {
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
+import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
 import type { ChartDriver, DiagnosticSink } from "../shell/contracts.js";
 import { color, nameOf, navigateIndex, noHit, pageOf, report, svgChild } from "./basic-core.js";
@@ -195,8 +196,9 @@ function disk(x: number, y: number, radius: number, arc: string): string {
 }
 
 // Custom paints with unresolved alpha must be composited individually.
+// Built-in palette bindings count as opaque: every default they resolve to is an opaque colour.
 const opaquePaint = (paint: string): boolean =>
-  /^#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{3}f|[\da-f]{6}ff)$/i.test(paint);
+  /^(?:#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{3}f|[\da-f]{6}ff)|var\(--axylo-series-\d)/i.test(paint);
 
 export const scatterDriver: ChartDriver<ScatterOptions, ScatterState, ScatterPoint> = {
   kind: "scatter",
@@ -310,10 +312,10 @@ export const scatterDriver: ChartDriver<ScatterOptions, ScatterState, ScatterPoi
     };
   },
   navigate: (s, index, key) => navigateIndex(s.order.length, index, key),
-  table: (s, page, size) =>
+  table: (s, page, size, raw?: NumberText) =>
     pageOf(["Series", "X", "Y"], s.order.length, page, size, (i) => {
       const p = pointOf(s, i);
-      return [p.seriesName, numberText(p.x), numberText(p.y)];
+      return [p.seriesName, (raw ?? numberText)(p.x), (raw ?? numberText)(p.y)];
     }),
   createLookup(s) {
     const plot = s.plot;

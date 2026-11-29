@@ -25,7 +25,7 @@ export const tokens = [
   { name: '--axylo-axis', default: '--axylo-default-axis', fallback: 'var(--axylo-default-axis)', affects: 'Axis lines and tick marks; the borders of the tooltip, the controls and the Jump to field.' },
   { name: '--axylo-grid', default: '--axylo-default-grid', fallback: 'var(--axylo-default-grid)', affects: 'Gridlines and the rules of the data table.' },
   { name: '--axylo-muted', default: '--axylo-default-muted', fallback: 'var(--axylo-default-muted)', affects: 'The subtitle, the loading, empty and error messages, the "no data" mark of a missing bar, and the donut\'s "Other" slice.' },
-  { name: '--axylo-reference', default: '--axylo-default-reference', fallback: 'var(--axylo-default-reference)', affects: 'Reference lines and bands.' },
+  { name: '--axylo-reference', default: '--axylo-default-reference', fallback: 'var(--axylo-default-reference)', retained: 'Kept through M3-A: the stylesheet still defines its default (and its forced-colours value), but no vNext chart draws reference lines yet, so nothing reads it.', affects: 'Reference lines and bands.' },
   { name: '--axylo-focus', default: '--axylo-default-focus', fallback: 'var(--axylo-default-focus)', affects: 'Every focus indicator (plot, controls, table) and the drag-to-zoom selection.' },
   { name: '--axylo-font-family', fallback: 'inherit', unset: 'Not set: inherited from the page.', affects: 'The font of text drawn over the plot (tick labels, axis titles, reference labels); layout measures in it. The rest of the chart inherits the page font directly.' },
   { name: '--axylo-font-size', fallback: 'max(12px, 1em)', unset: 'Not set: `max(12px, 1em)`.', affects: 'The size of text drawn over the plot.' },

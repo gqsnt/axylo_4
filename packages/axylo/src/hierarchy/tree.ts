@@ -9,11 +9,11 @@
  * no record per node is made, and a nested walk keeps its stack and its set of active ancestors in columns
  * too, so a deep tree is read in linear time.
  */
-import type { DiagnosticEffect, DiagnosticInput, DiagnosticSink } from '../core/contracts';
+import type { DiagnosticEffect, DiagnosticInput, DiagnosticSink } from './types';
 
 // Declared in the entry file (hierarchy.ts): the package ships that declaration file, not this module's.
-export type { HierarchyData, HierarchyNode, HierarchyRow } from '../hierarchy';
-import type { HierarchyData, HierarchyNode, HierarchyRow } from '../hierarchy';
+export type { HierarchyData, HierarchyNode, HierarchyRow } from './types';
+import type { HierarchyData, HierarchyNode, HierarchyRow } from './types';
 
 export type HierarchyDiagnosticCode = 'AX190' | 'AX191' | 'AX192';
 

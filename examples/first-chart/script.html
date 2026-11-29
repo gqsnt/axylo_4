@@ -1,10 +1,9 @@
 <!doctype html>
 <html lang="en">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/axylo/dist/axylo.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/axylo/dist/style.css">
 <script src="https://cdn.jsdelivr.net/npm/axylo/dist/axylo.iife.min.js"></script>
-<div id="chart"></div>
+<div id="chart" style="height: 240px"></div>
 <script>
-  const rows = [{ month: '2026-01', visitors: 4210 }, { month: '2026-02', visitors: 4685 },
-    { month: '2026-03', visitors: 5302 }, { month: '2026-04', visitors: 5127 }];
-  Axylo.line('#chart', { title: 'Monthly visitors', data: rows, x: 'month', y: 'visitors' });
+  Axylo.line(document.getElementById('chart'), { label: 'Monthly visitors',
+    data: { x: [1, 2, 3, 4], series: [{ name: 'Visitors', values: [4210, 4685, 5302, 5127] }] } });
 </script>

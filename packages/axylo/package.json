@@ -8,133 +8,118 @@
     "*.css"
   ],
   "files": [
-    "dist/axylo.js",
-    "dist/axylo.dev.js",
+    "dist/prod",
+    "dist/dev",
     "dist/axylo.iife.js",
     "dist/axylo.iife.min.js",
     "dist/axylo.css",
+    "dist/style.css",
     "dist/index.d.ts",
-    "dist/public.d.ts",
-    "dist/static.js",
-    "dist/static.dev.js",
-    "dist/static.d.ts",
-    "dist/stream.js",
-    "dist/stream.dev.js",
-    "dist/stream.d.ts",
-    "dist/cartesian.js",
-    "dist/cartesian.dev.js",
     "dist/cartesian.d.ts",
-    "dist/stats.js",
-    "dist/stats.dev.js",
-    "dist/stats.d.ts",
-    "dist/sync.js",
-    "dist/sync.dev.js",
-    "dist/sync.d.ts",
-    "dist/export.js",
-    "dist/export.dev.js",
-    "dist/export.d.ts",
-    "dist/finance.js",
-    "dist/finance.dev.js",
     "dist/finance.d.ts",
-    "dist/spatial.js",
-    "dist/spatial.dev.js",
     "dist/spatial.d.ts",
-    "dist/hierarchy.js",
-    "dist/hierarchy.dev.js",
     "dist/hierarchy.d.ts",
-    "dist/prod",
-    "dist/dev",
-    "dist/shell/index.d.ts",
-    "dist/shell/contracts.d.ts",
-    "dist/features",
+    "dist/stats.d.ts",
+    "dist/sync.d.ts",
+    "dist/export.d.ts",
+    "dist/shell",
     "dist/charts",
-    "dist/style.css"
+    "dist/features",
+    "dist/hierarchy",
+    "dist/format",
+    "dist/stats",
+    "dist/theme"
   ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "development": "./dist/axylo.dev.js",
-      "default": "./dist/axylo.js"
-    },
-    "./static": {
-      "types": "./dist/static.d.ts",
-      "development": "./dist/static.dev.js",
-      "default": "./dist/static.js"
-    },
-    "./stream": {
-      "types": "./dist/stream.d.ts",
-      "development": "./dist/stream.dev.js",
-      "default": "./dist/stream.js"
-    },
-    "./cartesian": {
-      "types": "./dist/cartesian.d.ts",
-      "development": "./dist/cartesian.dev.js",
-      "default": "./dist/cartesian.js"
-    },
-    "./stats": {
-      "types": "./dist/stats.d.ts",
-      "development": "./dist/stats.dev.js",
-      "default": "./dist/stats.js"
-    },
-    "./sync": {
-      "types": "./dist/sync.d.ts",
-      "development": "./dist/sync.dev.js",
-      "default": "./dist/sync.js"
-    },
-    "./export": {
-      "types": "./dist/export.d.ts",
-      "development": "./dist/export.dev.js",
-      "default": "./dist/export.js"
-    },
-    "./finance": {
-      "types": "./dist/finance.d.ts",
-      "development": "./dist/finance.dev.js",
-      "default": "./dist/finance.js"
-    },
-    "./spatial": {
-      "types": "./dist/spatial.d.ts",
-      "development": "./dist/spatial.dev.js",
-      "default": "./dist/spatial.js"
-    },
-    "./hierarchy": {
-      "types": "./dist/hierarchy.d.ts",
-      "development": "./dist/hierarchy.dev.js",
-      "default": "./dist/hierarchy.js"
+      "development": "./dist/dev/index.js",
+      "default": "./dist/prod/index.js"
     },
     "./shell": {
       "types": "./dist/shell/index.d.ts",
       "development": "./dist/dev/shell.js",
       "default": "./dist/prod/shell.js"
     },
-    "./charts/pie": {
-      "types": "./dist/charts/pie.d.ts",
-      "development": "./dist/dev/charts/pie.js",
-      "default": "./dist/prod/charts/pie.js"
+    "./cartesian": {
+      "types": "./dist/cartesian.d.ts",
+      "development": "./dist/dev/cartesian.js",
+      "default": "./dist/prod/cartesian.js"
     },
-    "./charts/donut": {
-      "types": "./dist/charts/donut.d.ts",
-      "development": "./dist/dev/charts/donut.js",
-      "default": "./dist/prod/charts/donut.js"
+    "./finance": {
+      "types": "./dist/finance.d.ts",
+      "development": "./dist/dev/finance.js",
+      "default": "./dist/prod/finance.js"
     },
-    "./charts/scatter": {
-      "types": "./dist/charts/scatter.d.ts",
-      "development": "./dist/dev/charts/scatter.js",
-      "default": "./dist/prod/charts/scatter.js"
+    "./spatial": {
+      "types": "./dist/spatial.d.ts",
+      "development": "./dist/dev/spatial.js",
+      "default": "./dist/prod/spatial.js"
     },
-    "./charts/histogram": {
-      "types": "./dist/charts/histogram.d.ts",
-      "development": "./dist/dev/charts/histogram.js",
-      "default": "./dist/prod/charts/histogram.js"
+    "./hierarchy": {
+      "types": "./dist/hierarchy.d.ts",
+      "development": "./dist/dev/hierarchy.js",
+      "default": "./dist/prod/hierarchy.js"
+    },
+    "./stats": {
+      "types": "./dist/stats.d.ts",
+      "development": "./dist/dev/stats.js",
+      "default": "./dist/prod/stats.js"
+    },
+    "./sync": {
+      "types": "./dist/sync.d.ts",
+      "development": "./dist/dev/sync.js",
+      "default": "./dist/prod/sync.js"
+    },
+    "./export": {
+      "types": "./dist/export.d.ts",
+      "development": "./dist/dev/export.js",
+      "default": "./dist/prod/export.js"
+    },
+    "./charts/line": {
+      "types": "./dist/charts/line.d.ts",
+      "development": "./dist/dev/charts/line.js",
+      "default": "./dist/prod/charts/line.js"
+    },
+    "./charts/area": {
+      "types": "./dist/charts/area.d.ts",
+      "development": "./dist/dev/charts/area.js",
+      "default": "./dist/prod/charts/area.js"
     },
     "./charts/bar": {
       "types": "./dist/charts/bar.d.ts",
       "development": "./dist/dev/charts/bar.js",
       "default": "./dist/prod/charts/bar.js"
     },
-    "./charts/area": {
-      "types": "./dist/charts/area.d.ts",
-      "development": "./dist/dev/charts/area.js",
-      "default": "./dist/prod/charts/area.js"
+    "./charts/histogram": {
+      "types": "./dist/charts/histogram.d.ts",
+      "development": "./dist/dev/charts/histogram.js",
+      "default": "./dist/prod/charts/histogram.js"
+    },
+    "./charts/scatter": {
+      "types": "./dist/charts/scatter.d.ts",
+      "development": "./dist/dev/charts/scatter.js",
+      "default": "./dist/prod/charts/scatter.js"
+    },
+    "./charts/donut": {
+      "types": "./dist/charts/donut.d.ts",
+      "development": "./dist/dev/charts/donut.js",
+      "default": "./dist/prod/charts/donut.js"
+    },
+    "./charts/pie": {
+      "types": "./dist/charts/pie.d.ts",
+      "development": "./dist/dev/charts/pie.js",
+      "default": "./dist/prod/charts/pie.js"
+    },
+    "./charts/treemap": {
+      "types": "./dist/charts/treemap.d.ts",
+      "development": "./dist/dev/charts/treemap.js",
+      "default": "./dist/prod/charts/treemap.js"
+    },
+    "./charts/sunburst": {
+      "types": "./dist/charts/sunburst.d.ts",
+      "development": "./dist/dev/charts/sunburst.js",
+      "default": "./dist/prod/charts/sunburst.js"
     },
     "./charts/cartesian": {
       "types": "./dist/charts/cartesian.d.ts",
@@ -155,26 +140,6 @@
       "types": "./dist/charts/bubble.d.ts",
       "development": "./dist/dev/charts/bubble.js",
       "default": "./dist/prod/charts/bubble.js"
-    },
-    "./features/styles": {
-      "types": "./dist/features/styles.d.ts",
-      "development": "./dist/dev/features/styles.js",
-      "default": "./dist/prod/features/styles.js"
-    },
-    "./charts/line": {
-      "types": "./dist/charts/line.d.ts",
-      "development": "./dist/dev/charts/line.js",
-      "default": "./dist/prod/charts/line.js"
-    },
-    "./charts/treemap": {
-      "types": "./dist/charts/treemap.d.ts",
-      "development": "./dist/dev/charts/treemap.js",
-      "default": "./dist/prod/charts/treemap.js"
-    },
-    "./charts/sunburst": {
-      "types": "./dist/charts/sunburst.d.ts",
-      "development": "./dist/dev/charts/sunburst.js",
-      "default": "./dist/prod/charts/sunburst.js"
     },
     "./features/tooltip": {
       "types": "./dist/features/tooltip.d.ts",
@@ -201,7 +166,12 @@
       "development": "./dist/dev/features/rows.js",
       "default": "./dist/prod/features/rows.js"
     },
-    "./axylo.css": "./dist/axylo.css",
-    "./style.css": "./dist/style.css"
+    "./features/styles": {
+      "types": "./dist/features/styles.d.ts",
+      "development": "./dist/dev/features/styles.js",
+      "default": "./dist/prod/features/styles.js"
+    },
+    "./style.css": "./dist/style.css",
+    "./axylo.css": "./dist/axylo.css"
   }
 }

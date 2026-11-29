@@ -9,7 +9,8 @@ import type {
   Prepared,
   TablePage,
 } from "../shell/contracts.js";
-import type { DiagnosticInput, DiagnosticSink as LegacySink } from "../core/contracts.js";
+import type { NumberText } from "../shell/runtime.js";
+import type { DiagnosticInput, DiagnosticSink as LegacySink } from "../hierarchy/types.js";
 import {
   buildHierarchy,
   isPositive,
@@ -74,12 +75,12 @@ export const DIRTY_PAINT = 7;
 export const COMPOUND_THRESHOLD = 200;
 
 export const PALETTE = [
-  "var(--axylo-series-1, #1f77b4)",
-  "var(--axylo-series-2, #d62728)",
-  "var(--axylo-series-3, #2ca02c)",
-  "var(--axylo-series-4, #9467bd)",
-  "var(--axylo-series-5, #ff7f0e)",
-  "var(--axylo-series-6, #17becf)",
+  "var(--axylo-series-1, var(--axylo-default-series-1, #1f77b4))",
+  "var(--axylo-series-2, var(--axylo-default-series-2, #d62728))",
+  "var(--axylo-series-3, var(--axylo-default-series-3, #2ca02c))",
+  "var(--axylo-series-4, var(--axylo-default-series-4, #9467bd))",
+  "var(--axylo-series-5, var(--axylo-default-series-5, #ff7f0e))",
+  "var(--axylo-series-6, var(--axylo-default-series-6, #17becf))",
 ] as const;
 export const ROOT_FILL = "var(--axylo-surface-muted, #f3f4f6)";
 export const SEPARATOR = "var(--axylo-surface, #ffffff)";
@@ -164,7 +165,7 @@ export function hierarchyNavigate(state: HierarchyState, current: number, key: N
   return next.select ? { focus: next.focus, select: true } : next.focus;
 }
 
-export function hierarchyTable(state: HierarchyState, page: number, pageSize: number): TablePage {
+export function hierarchyTable(state: HierarchyState, page: number, pageSize: number, format?: NumberText): TablePage {
   const m = state.model, root = state.rootIndex;
   if (m.count === 0) return { columns: ["Path", "Label", "Value", "Share"], rows: [], page: 0, pageSize: Math.max(1, Math.floor(pageSize) || 1), total: 0 };
   const end = subtreeEnd(m, root), total = end - root;
@@ -172,7 +173,9 @@ export function hierarchyTable(state: HierarchyState, page: number, pageSize: nu
   const p = Math.max(0, Math.floor(page) || 0);
   const rows: string[][] = [];
   for (let i = root + p * size; i < end && rows.length < size; i++) {
-    rows.push([pathOf(m, i).join(" / "), m.labels[i]!, valueText(state, i), shareOf(state, i)]);
+    rows.push(format
+      ? [pathOf(m, i).join(" / "), m.labels[i]!, format(m.value[i]!), format(ratio(m, i, root) ?? NaN)]
+      : [pathOf(m, i).join(" / "), m.labels[i]!, valueText(state, i), shareOf(state, i)]);
   }
   return { columns: ["Path", "Label", "Value", "Share"], rows, page: p, pageSize: size, total };
 }

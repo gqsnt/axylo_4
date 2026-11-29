@@ -44,8 +44,13 @@ const kib = bytes => +(bytes / 1024).toFixed(2);
  * the one place they are written. The acceptance checker reads them from here, not from a measurement record.
  */
 export const SIZE_TARGETS = Object.freeze({
-  'line only (examples/first-chart/npm.ts)': 135,
-  'everything (export * from axylo)': 158,
+  "line only (export { line } from 'axylo')": 12,
+  "everything (export * from 'axylo')": 60,
+  "stats (export * from 'axylo/stats')": 3.5,
+  "sync (export * from 'axylo/sync')": 3.5,
+  "export (export * from 'axylo/export')": 3.5,
+  // Exactly nothing: a bare import must bundle to zero bytes (the row measures raw bytes, not a gzip frame).
+  "bare import (import 'axylo')": 0,
 });
 
 /** Whether `totalBytes` is over a target given in KiB: integer bytes against targetKiB * 1024, never rounded KiB. */
@@ -69,38 +74,26 @@ async function main() {
   const axyloFile = file => fs.readFileSync(path.join(npm, 'node_modules/axylo/dist', file));
   const css = axyloFile('axylo.css');
 
+  const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble'];
+  const row = (entry, contents) => ({ entry, targetKiB: SIZE_TARGETS[entry] ?? null, cssFile: false, build: () => consumer({ cwd: npm, contents }) });
   const cases = [
-    {
-      entry: 'line only (examples/first-chart/npm.ts)', targetKiB: SIZE_TARGETS['line only (examples/first-chart/npm.ts)'],
-      build: () => consumer({ cwd: npm, contents: fs.readFileSync(path.join(npm, 'example/npm.ts'), 'utf8') }), cssFile: false,
-    },
-    { entry: 'everything (export * from axylo)', targetKiB: SIZE_TARGETS['everything (export * from axylo)'], build: () => consumer({ cwd: npm, contents: "export * from 'axylo';" }), cssFile: false },
-    ...['area', 'bar', 'histogram', 'scatter', 'donut', 'validate'].map(name => ({
-      entry: `${name} only (export { ${name} } from axylo)`, targetKiB: null, cssFile: false,
-      build: () => consumer({ cwd: npm, contents: `export { ${name} } from 'axylo';` }),
-    })),
-    // The opt-in static & stream subpaths, measured beside the root rows they are compared with.
-    { entry: "line only (export { line } from 'axylo/static')", targetKiB: null, cssFile: false, build: () => consumer({ cwd: npm, contents: "export { line } from 'axylo/static';" }) },
-    { entry: "everything (export * from 'axylo/static')", targetKiB: null, cssFile: false, build: () => consumer({ cwd: npm, contents: "export * from 'axylo/static';" }) },
-    { entry: "line only (export { line } from 'axylo/stream')", targetKiB: null, cssFile: false, build: () => consumer({ cwd: npm, contents: "export { line } from 'axylo/stream';" }) },
-    { entry: "cartesian (export { cartesian } from 'axylo/cartesian')", targetKiB: null, cssFile: false, build: () => consumer({ cwd: npm, contents: "export { cartesian } from 'axylo/cartesian';" }) },
-    { entry: "stats (export * from 'axylo/stats')", targetKiB: null, cssFile: false, build: () => consumer({ cwd: npm, contents: "export * from 'axylo/stats';" }) },
-    { entry: "sync (export * from 'axylo/sync')", targetKiB: null, cssFile: false, build: () => consumer({ cwd: npm, contents: "export * from 'axylo/sync';" }) },
-    { entry: "export (export * from 'axylo/export')", targetKiB: null, cssFile: false, build: () => consumer({ cwd: npm, contents: "export * from 'axylo/export';" }) },
-    { entry: "finance (export { candlestick } from 'axylo/finance')", targetKiB: null, cssFile: false, build: () => consumer({ cwd: npm, contents: "export { candlestick } from 'axylo/finance';" }) },
-    { entry: "spatial (export * from 'axylo/spatial')", targetKiB: null, cssFile: false, build: () => consumer({ cwd: npm, contents: "export * from 'axylo/spatial';" }) },
-    { entry: "hierarchy (export * from 'axylo/hierarchy')", targetKiB: null, cssFile: false, build: () => consumer({ cwd: npm, contents: "export * from 'axylo/hierarchy';" }) },
-    {
-      entry: "bare import (import 'axylo')", targetKiB: null, cssFile: false,
-      build: () => consumer({ cwd: npm, contents: "import 'axylo';" }),
-    },
+    row("line only (export { line } from 'axylo')", "export { line } from 'axylo';"),
+    row("everything (export * from 'axylo')", "export * from 'axylo';"),
+    ...CHARTS.map(name => row(`${name} (export * from 'axylo/charts/${name}')`, `export * from 'axylo/charts/${name}';`)),
+    row("shell (export * from 'axylo/shell')", "export * from 'axylo/shell';"),
+    row("stats (export * from 'axylo/stats')", "export * from 'axylo/stats';"),
+    row("sync (export * from 'axylo/sync')", "export * from 'axylo/sync';"),
+    row("export (export * from 'axylo/export')", "export * from 'axylo/export';"),
+    row('dashboard (line + treemap + sunburst)', "export { line } from 'axylo/charts/line'; export { treemap } from 'axylo/charts/treemap'; export { sunburst } from 'axylo/charts/sunburst';"),
+    row("bare import (import 'axylo')", "import 'axylo';"),
     { entry: 'script tag (axylo.iife.min.js + axylo.css)', targetKiB: null, build: async () => ({ bytes: axyloFile('axylo.iife.min.js') }), cssFile: true },
   ];
 
   const rows = [];
   for (const c of cases) {
     const { bytes } = await c.build();
-    const jsGzip = gzip(bytes);
+    // An empty bundle is 0 B on the wire; gzip would still add its 20-byte frame.
+    const jsGzip = bytes.length ? gzip(bytes) : 0;
     const cssGzip = c.cssFile ? gzip(css) : 0;
     const total = jsGzip + cssGzip;
     rows.push({
@@ -124,7 +117,8 @@ async function main() {
     entryPoints: [path.join(src, 'index.ts')], bundle: true, target: 'es2022', legalComments: 'none', format: 'esm', minify: true,
     define: PRODUCTION, plugins: [stylesheetPlugin(minified)], write: false, metafile: true, logLevel: 'silent', absWorkingDir: root,
   });
-  const packedProd = axyloFile('axylo.js').length;
+  // The packed root is a split graph, so the comparison is against the consumer bundle of `export * from 'axylo'`.
+  const packedProd = rows.find(r => r.entry === "everything (export * from 'axylo')").minBytes;
   const out = Object.values(rebuilt.metafile.outputs)[0];
   const modules = Object.entries(out.inputs).map(([file, v]) => ({ file: path.relative(src, path.resolve(root, file)), bytes: v.bytesInOutput }))
     .sort((a, b) => b.bytes - a.bytes);
@@ -132,7 +126,7 @@ async function main() {
   const byDir = new Map();
   for (const m of modules) { const d = m.file.includes(path.sep) ? m.file.split(path.sep)[0] : '(root)'; byDir.set(d, (byDir.get(d) ?? 0) + m.bytes); }
   const dirs = [...byDir].sort((a, b) => b[1] - a[1]).map(([dir, bytes]) => ({ directory: dir, 'min B': bytes, share: `${((100 * bytes) / sum).toFixed(1)}%` }));
-  console.log(`\nPer-module breakdown of "everything" (source rebuilt with the release settings: ${rebuilt.outputFiles[0].contents.length} B minified; the packed axylo.js is ${packedProd} B, ${rebuilt.outputFiles[0].contents.length === packedProd ? 'identical in size' : `a difference of ${rebuilt.outputFiles[0].contents.length - packedProd} B, so dist was built from different source`}). Minified bytes before gzip; gzip does not split by module.`);
+  console.log(`\nPer-module breakdown of "everything" (source rebuilt with the release settings: ${rebuilt.outputFiles[0].contents.length} B minified; the packed everything row is ${packedProd} B, ${rebuilt.outputFiles[0].contents.length === packedProd ? 'identical in size' : `a difference of ${rebuilt.outputFiles[0].contents.length - packedProd} B, so dist was built from different source`}). Minified bytes before gzip; gzip does not split by module.`);
   console.table(dirs);
   console.table(modules.slice(0, 25).map(m => ({ module: m.file, 'min B': m.bytes, share: `${((100 * m.bytes) / sum).toFixed(1)}%` })));
 

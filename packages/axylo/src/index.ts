@@ -1,57 +1,40 @@
-/**
- * Axylo's public entry points. Importing this module touches no DOM, so it loads in Node, where `validate`
- * runs; the chart functions need a document and are only called in a browser.
- */
-import type {
-  AreaOptions, BarOptions, Chart, Diagnostic, HistogramOptions, DonutOptions, LineOptions, ScatterOptions, Target,
-} from './public.js';
-import { staticDiagnostics } from './core/stages';
-import { viewerTimeZone } from './core/environment';
-import { createChart } from './core/chart';
-import { AREA } from './kinds/area';
-import { BAR } from './kinds/bar';
-import { DONUT } from './kinds/donut';
-import { HISTOGRAM } from './kinds/histogram';
-import { LINE } from './kinds/line';
-import { SCATTER } from './kinds/scatter';
-
-export type * from './public.js';
-
-export function line<Row>(target: Target, options: LineOptions<Row>): Chart<Row, LineOptions<Row>> {
-  return createChart(LINE, target, options) as unknown as Chart<Row, LineOptions<Row>>;
-}
-
-export function area<Row>(target: Target, options: AreaOptions<Row>): Chart<Row, AreaOptions<Row>> {
-  return createChart(AREA, target, options) as unknown as Chart<Row, AreaOptions<Row>>;
-}
-
-export function bar<Row>(target: Target, options: BarOptions<Row>): Chart<Row, BarOptions<Row>> {
-  return createChart(BAR, target, options) as unknown as Chart<Row, BarOptions<Row>>;
-}
-
-export function histogram<Row>(target: Target, options: HistogramOptions<Row>): Chart<Row, HistogramOptions<Row>> {
-  return createChart(HISTOGRAM, target, options) as unknown as Chart<Row, HistogramOptions<Row>>;
-}
-
-export function scatter<Row>(target: Target, options: ScatterOptions<Row>): Chart<Row, ScatterOptions<Row>> {
-  return createChart(SCATTER, target, options) as unknown as Chart<Row, ScatterOptions<Row>>;
-}
-
-export function donut<Row>(target: Target, options: DonutOptions<Row>): Chart<Row, DonutOptions<Row>> {
-  return createChart(DONUT, target, options) as unknown as Chart<Row, DonutOptions<Row>>;
-}
-
-/**
- * Runs the synchronous stages of a create call without a DOM (option resolution, normalization, the view's
- * domain and series checks, naming) and returns the same call-origin diagnostics a created chart reports
- * (plan 1.6). Each chart type takes its own options, so an option that does not apply does not compile.
- */
-export function validate<Row>(type: 'line', options: LineOptions<Row>): Diagnostic[];
-export function validate<Row>(type: 'area', options: AreaOptions<Row>): Diagnostic[];
-export function validate<Row>(type: 'bar', options: BarOptions<Row>): Diagnostic[];
-export function validate<Row>(type: 'histogram', options: HistogramOptions<Row>): Diagnostic[];
-export function validate<Row>(type: 'scatter', options: ScatterOptions<Row>): Diagnostic[];
-export function validate<Row>(type: 'donut', options: DonutOptions<Row>): Diagnostic[];
-export function validate(type: 'line' | 'area' | 'bar' | 'histogram' | 'scatter' | 'donut', options: unknown): Diagnostic[] {
-  return staticDiagnostics(type, options, viewerTimeZone());
-}
+// The root entry: `mount`, the shell contracts, every chart and every feature. Pure re-exports of the vNext leaves: importing it runs nothing (0 B bare import).
+export { mount } from './shell/index.js';
+export type * from './shell/contracts.js';
+export { line, lineDriver } from './charts/line.js';
+export type { LineOptions, LinePoint, LineSeries, LineStreamDelta, LineHost } from './charts/line.js';
+export { area, areaDriver } from './charts/area.js';
+export type { AreaOptions, AreaPoint, AreaHost } from './charts/area.js';
+export { bar, barDriver } from './charts/bar.js';
+export type { BarOptions, BarPoint, BarHost } from './charts/bar.js';
+export { histogram, histogramDriver } from './charts/histogram.js';
+export type { HistogramOptions, HistogramBin, HistogramHost } from './charts/histogram.js';
+export { scatter, scatterDriver } from './charts/scatter.js';
+export type { ScatterOptions, ScatterPoint, ScatterSeries, ScatterHost } from './charts/scatter.js';
+export { donut, donutDriver } from './charts/donut.js';
+export type { DonutOptions, DonutSlice, DonutHost, PolarOptions, PolarSliceInput } from './charts/donut.js';
+export { pie, pieDriver } from './charts/pie.js';
+export type { PieOptions, PieSlice, PieHost } from './charts/pie.js';
+export { treemap, treemapDriver } from './charts/treemap.js';
+export type { TreemapOptions, TreemapPoint, TreemapHost } from './charts/treemap.js';
+export { sunburst, sunburstDriver } from './charts/sunburst.js';
+export type { SunburstOptions, SunburstPoint, SunburstHost } from './charts/sunburst.js';
+export { cartesian, cartesianDriver } from './charts/cartesian.js';
+export type { CartesianOptions, CartesianPoint, CartesianLayer, CartesianHost } from './charts/cartesian.js';
+export { candlestick, candlestickDriver } from './charts/candlestick.js';
+export type { CandlestickOptions, CandlestickPoint, CandlestickHost } from './charts/candlestick.js';
+export { heatmap, heatmapDriver } from './charts/heatmap.js';
+export type { HeatmapOptions, HeatmapCell, HeatmapColor, HeatmapHost } from './charts/heatmap.js';
+export { bubble, bubbleDriver } from './charts/bubble.js';
+export type { BubbleOptions, BubblePoint, BubbleSeries, BubbleHost } from './charts/bubble.js';
+export { tooltip } from './features/tooltip.js';
+export type { TooltipOptions } from './features/tooltip.js';
+export { zoom } from './features/zoom.js';
+export type { ZoomCapability, ZoomOptions } from './features/zoom.js';
+export { stream } from './features/stream.js';
+export type { StreamCapability, StreamOptions } from './features/stream.js';
+export { time, timeAxis } from './features/time.js';
+export type { TimeAxis, TimeAxisOptions } from './features/time.js';
+export { fromRows } from './features/rows.js';
+export type { RowColumns, RowFields } from './features/rows.js';
+export { installStyles, styles } from './features/styles.js';

@@ -4,6 +4,7 @@ import type {
   NavigationKey,
   TablePage,
 } from "../shell/contracts.js";
+import type { NumberText } from "../shell/runtime.js";
 import { color, nameOf, navigateIndex, pageOf, report } from "./basic-core.js";
 import { numberText, validDomains, zeroDomain, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, xOrder, type Domain, type Plot } from "./cartesian-core.js";
@@ -195,14 +196,14 @@ export function align(
   };
 }
 
-export function stackText(s: AlignedState, i: number): string {
+export function stackText(s: AlignedState, i: number, text: NumberText = numberText): string {
   if (!s.positive) return "";
   const positive = s.positive[i]!,
     negative = s.negative![i]!;
   const total =
     positive && negative
-      ? `Positive ${numberText(positive)}, negative ${numberText(negative)}`
-      : `Total ${numberText(positive + negative)}`;
+      ? `Positive ${text(positive)}, negative ${text(negative)}`
+      : `Total ${text(positive + negative)}`;
   return total + (s.incomplete![i] ? " (incomplete)" : "");
 }
 
@@ -239,7 +240,7 @@ export function alignedNavigate(s: AlignedState, current: number, key: Navigatio
   return navigateIndex(s.x.length * s.ys.length, current, key);
 }
 
-export function alignedTable(s: AlignedState, page: number, size: number): TablePage {
+export function alignedTable(s: AlignedState, page: number, size: number, format?: NumberText): TablePage {
   return pageOf(
     [s.categories ? "Category" : "X", ...s.names, ...(s.positive ? ["Stack"] : [])],
     s.x.length,
@@ -248,9 +249,9 @@ export function alignedTable(s: AlignedState, page: number, size: number): Table
     (rank) => {
       const i = sourceIndex(s, rank);
       return [
-        xText(s, i),
-        ...s.ys.map((y) => numberText(y[i]!)),
-        ...(s.positive ? [stackText(s, i)] : []),
+        format ? s.categories?.[i] ?? format(s.x[i]!) : xText(s, i),
+        ...s.ys.map((y) => (format ?? numberText)(y[i]!)),
+        ...(s.positive ? [stackText(s, i, format)] : []),
       ];
     },
   );

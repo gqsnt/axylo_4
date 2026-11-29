@@ -9,18 +9,22 @@ export function report(sink: DiagnosticSink, diagnostic: Diagnostic, message: st
   sink.report(__DEV__ ? { ...diagnostic, message } : diagnostic);
 }
 
+// Paints are CSS bindings, not resolved hexes: the public token wins, then the private default the stylesheet
+// scopes under `.axylo` (light/dark via light-dark(), CanvasText under forced colours), then a hex so a chart
+// mounted without the stylesheet still draws. Written out literally so the theming test can read each binding.
+export const SERIES_PAINT = [
+  "var(--axylo-series-1, var(--axylo-default-series-1, #1f77b4))",
+  "var(--axylo-series-2, var(--axylo-default-series-2, #d62728))",
+  "var(--axylo-series-3, var(--axylo-default-series-3, #2ca02c))",
+  "var(--axylo-series-4, var(--axylo-default-series-4, #9467bd))",
+  "var(--axylo-series-5, var(--axylo-default-series-5, #b65308))",
+  "var(--axylo-series-6, var(--axylo-default-series-6, #087e8b))",
+  "var(--axylo-series-7, var(--axylo-default-series-7, #a15186))",
+  "var(--axylo-series-8, var(--axylo-default-series-8, #56602d))",
+] as const;
+
 export function color(index: number): string {
-  const palette = [
-    "#1f77b4",
-    "#d62728",
-    "#2ca02c",
-    "#9467bd",
-    "#b65308",
-    "#087e8b",
-    "#a15186",
-    "#56602d",
-  ];
-  return palette[index % palette.length]!;
+  return SERIES_PAINT[index % SERIES_PAINT.length]!;
 }
 
 export const nameOf = (name: string | undefined, index: number): string =>
