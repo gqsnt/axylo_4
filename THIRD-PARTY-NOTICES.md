@@ -39,6 +39,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/charts/histogram.d.ts` | emitted from `packages/axylo/src/charts/histogram.ts` | MIT |
 | `axylo` | `dist/charts/line.d.ts` | emitted from `packages/axylo/src/charts/line.ts` | MIT |
 | `axylo` | `dist/charts/lollipop.d.ts` | emitted from `packages/axylo/src/charts/lollipop.ts` | MIT |
+| `axylo` | `dist/charts/parallel.d.ts` | emitted from `packages/axylo/src/charts/parallel.ts` | MIT |
 | `axylo` | `dist/charts/pie.d.ts` | emitted from `packages/axylo/src/charts/pie.ts` | MIT |
 | `axylo` | `dist/charts/polar-bar.d.ts` | emitted from `packages/axylo/src/charts/polar-bar.ts` | MIT |
 | `axylo` | `dist/charts/polar-core.d.ts` | emitted from `packages/axylo/src/charts/polar-core.ts` | MIT |
@@ -68,6 +69,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/dev/charts/histogram.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/line.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/lollipop.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/parallel.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/pie.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/polar-bar.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/radar.js` | built from `packages/axylo/src` | MIT |
@@ -92,6 +94,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/dev/hierarchy.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/index.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/network.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/parallel.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/polar.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/shell.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/spatial.js` | built from `packages/axylo/src` | MIT |
@@ -110,6 +113,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/hierarchy.d.ts` | emitted from `packages/axylo/src/hierarchy.ts` | MIT |
 | `axylo` | `dist/index.d.ts` | emitted from `packages/axylo/src/index.ts` | MIT |
 | `axylo` | `dist/network.d.ts` | emitted from `packages/axylo/src/network.ts` | MIT |
+| `axylo` | `dist/parallel.d.ts` | emitted from `packages/axylo/src/parallel.ts` | MIT |
 | `axylo` | `dist/polar.d.ts` | emitted from `packages/axylo/src/polar.ts` | MIT |
 | `axylo` | `dist/prod/cartesian.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/area.js` | built from `packages/axylo/src` | MIT |
@@ -129,6 +133,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/prod/charts/histogram.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/line.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/lollipop.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/parallel.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/pie.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/polar-bar.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/radar.js` | built from `packages/axylo/src` | MIT |
@@ -153,6 +158,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/prod/hierarchy.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/index.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/network.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/parallel.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/polar.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/shell.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/spatial.js` | built from `packages/axylo/src` | MIT |

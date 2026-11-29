@@ -46,7 +46,9 @@ const CAPS: Record<string, number> = {
   'axylo/charts/tree': 18 * KiB,
   'axylo/charts/graph': 18 * KiB,
   'axylo/network': 18 * KiB,
-  axylo: 73 * KiB,
+  'axylo/charts/parallel': 16 * KiB,
+  'axylo/parallel': 16 * KiB,
+  axylo: 77 * KiB,
   'axylo/stats': 3.5 * KiB,
   'axylo/sync': 3.5 * KiB,
   'axylo/export': 3.5 * KiB,
@@ -55,8 +57,8 @@ const CAPS: Record<string, number> = {
 /** Every JavaScript export of the vNext manifest (the stylesheets are checked by bundlers.test.ts). */
 const ENTRIES = [
   'axylo', 'axylo/shell', 'axylo/cartesian', 'axylo/finance', 'axylo/spatial', 'axylo/hierarchy',
-  'axylo/stats', 'axylo/sync', 'axylo/export', 'axylo/polar', 'axylo/funnel', 'axylo/flow', 'axylo/network',
-  ...['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph'].map(c => `axylo/charts/${c}`),
+  'axylo/stats', 'axylo/sync', 'axylo/export', 'axylo/polar', 'axylo/funnel', 'axylo/flow', 'axylo/network', 'axylo/parallel',
+  ...['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph', 'parallel'].map(c => `axylo/charts/${c}`),
   ...['tooltip', 'zoom', 'stream', 'time', 'rows', 'styles'].map(f => `axylo/features/${f}`),
 ];
 

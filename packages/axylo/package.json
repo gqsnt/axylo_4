@@ -26,6 +26,7 @@
     "dist/funnel.d.ts",
     "dist/flow.d.ts",
     "dist/network.d.ts",
+    "dist/parallel.d.ts",
     "dist/shell/index.d.ts",
     "dist/shell/contracts.d.ts",
     "dist/shell/runtime.d.ts",
@@ -97,6 +98,11 @@
       "types": "./dist/network.d.ts",
       "development": "./dist/dev/network.js",
       "default": "./dist/prod/network.js"
+    },
+    "./parallel": {
+      "types": "./dist/parallel.d.ts",
+      "development": "./dist/dev/parallel.js",
+      "default": "./dist/prod/parallel.js"
     },
     "./charts/line": {
       "types": "./dist/charts/line.d.ts",
@@ -232,6 +238,11 @@
       "types": "./dist/charts/graph.d.ts",
       "development": "./dist/dev/charts/graph.js",
       "default": "./dist/prod/charts/graph.js"
+    },
+    "./charts/parallel": {
+      "types": "./dist/charts/parallel.d.ts",
+      "development": "./dist/dev/charts/parallel.js",
+      "default": "./dist/prod/charts/parallel.js"
     },
     "./features/tooltip": {
       "types": "./dist/features/tooltip.d.ts",

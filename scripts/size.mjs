@@ -45,7 +45,7 @@ const kib = bytes => +(bytes / 1024).toFixed(2);
  */
 export const SIZE_TARGETS = Object.freeze({
   "line only (export { line } from 'axylo')": 12,
-  "everything (export * from 'axylo')": 73,
+  "everything (export * from 'axylo')": 77,
   "stats (export * from 'axylo/stats')": 3.5,
   "radar (export * from 'axylo/charts/radar')": 14,
   "polar-bar (export * from 'axylo/charts/polar-bar')": 14,
@@ -60,6 +60,8 @@ export const SIZE_TARGETS = Object.freeze({
   "tree (export * from 'axylo/charts/tree')": 18,
   "graph (export * from 'axylo/charts/graph')": 18,
   "network (export * from 'axylo/network')": 18,
+  "parallel (export * from 'axylo/charts/parallel')": 16,
+  "parallel (export * from 'axylo/parallel')": 16,
   "sync (export * from 'axylo/sync')": 3.5,
   "export (export * from 'axylo/export')": 3.5,
   // Exactly nothing: a bare import must bundle to zero bytes (the row measures raw bytes, not a gzip frame).
@@ -87,7 +89,7 @@ async function main() {
   const axyloFile = file => fs.readFileSync(path.join(npm, 'node_modules/axylo/dist', file));
   const css = axyloFile('axylo.css');
 
-  const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph'];
+  const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph', 'parallel'];
   const row = (entry, contents) => ({ entry, targetKiB: SIZE_TARGETS[entry] ?? null, cssFile: false, build: () => consumer({ cwd: npm, contents }) });
   const cases = [
     row("line only (export { line } from 'axylo')", "export { line } from 'axylo';"),
@@ -97,6 +99,7 @@ async function main() {
     row("funnel (export * from 'axylo/funnel')", "export * from 'axylo/funnel';"),
     row("flow (export * from 'axylo/flow')", "export * from 'axylo/flow';"),
     row("network (export * from 'axylo/network')", "export * from 'axylo/network';"),
+    row("parallel (export * from 'axylo/parallel')", "export * from 'axylo/parallel';"),
     row("shell (export * from 'axylo/shell')", "export * from 'axylo/shell';"),
     row("stats (export * from 'axylo/stats')", "export * from 'axylo/stats';"),
     row("sync (export * from 'axylo/sync')", "export * from 'axylo/sync';"),

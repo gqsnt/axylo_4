@@ -25,6 +25,7 @@ const ALL_CHARTS = [
   'radar', 'polarBar', 'gauge', 'bullet', 'funnel',
   'sankey', 'chord',
   'tree', 'dendrogram', 'icicle', 'graph',
+  'parallel',
 ] as const;
 // E1-A charts: each one is driven by keyboard (exact post-arrow readout + live text), figure name/summary,
 // open-table axe-core, CSV, SVG export, and forced colours on its own.
@@ -60,6 +61,11 @@ const E2B = [
   { id: 'icicle', label: 'Icicle chart', key: 'ArrowRight', expectedReadout: 'Root / Alpha: 40, 40%, depth 1, 0 children.', cell: '40', mark: '.axylo-tile[data-index="1"]', prop: 'fill', exact: true },
   { id: 'graph', label: 'Graph chart', key: 'ArrowRight', expectedReadout: 'B: degree 2.', cell: '2', mark: '.axylo-node', prop: 'fill', exact: true },
 ] as const;
+// E2-C parallel coordinates. Rows X (A 1, B 10), Y (A 5, B 30), Z (A 3, B 20): Home focuses row X on the first
+// displayed axis A, and ArrowRight moves along the same row to axis B (the index encodes row and axis).
+const E2C = [
+  { id: 'parallel', label: 'Parallel chart', key: 'ArrowRight', expectedReadout: 'X, B: 10', cell: '30', mark: '.axylo-line', prop: 'stroke', exact: true },
+] as const;
 
 beforeAll(async () => {
   server = await startServer();
@@ -77,6 +83,7 @@ beforeAll(async () => {
         radar, polarBar, gauge, bullet, funnel,
         sankey, chord,
         tree, dendrogram, icicle, graph,
+        parallel,
         tooltip,
       } from 'axylo';
       import { createSyncGroup } from 'axylo/sync';
@@ -120,6 +127,7 @@ beforeAll(async () => {
         dendrogram: dendrogram(el('dendrogram'), { label: 'Dendrogram chart', data: treeData }, opts),
         icicle: icicle(el('icicle'), { label: 'Icicle chart', data: treeData }, opts),
         graph: graph(el('graph'), { label: 'Graph chart', nodes: [{ id: 'A' }, { id: 'B' }, { id: 'C' }], edges: [{ source: 'A', target: 'B' }, { source: 'B', target: 'C' }] }, opts),
+        parallel: parallel(el('parallel'), { label: 'Parallel chart', names: ['X', 'Y', 'Z'], dimensions: [{ label: 'A', values: [1, 5, 3] }, { label: 'B', values: [10, 30, 20] }] }, opts),
       };
       const sync = createSyncGroup();
       sync.add(charts.line);
@@ -167,7 +175,7 @@ describe(`vNext all ${ALL_CHARTS.length} charts in system Chrome under strict CS
       expect(state.errorState, `#${id} errorState`).toBe(false);
     }
 
-    type V = { charts: Record<string, { readout(): { text?: string } | null; openTable(): void; closeTable(): void }>; toCsv(c: unknown): string; toSvgString(c: unknown): string };
+    type V = { charts: Record<string, { update(o: unknown): void; readout(): { text?: string } | null; openTable(): void; closeTable(): void }>; toCsv(c: unknown): string; toSvgString(c: unknown): string };
     // Keyboard: an arrow key on the focused line chart moves its reading, and sync moves the area peer.
     await w.page.locator('#line [tabindex="0"]').first().focus();
     await w.page.keyboard.press('ArrowRight');
@@ -214,7 +222,7 @@ describe(`vNext all ${ALL_CHARTS.length} charts in system Chrome under strict CS
     expect(normal).not.toBe('');
     expect(forced).not.toBe(normal);
 
-    for (const c of [...E1A.map(x => ({ ...x, prop: 'fill' as const, exact: false })), ...E1B.map(x => ({ ...x, exact: true })), ...E2A.map(x => ({ ...x, exact: true })), ...E2B]) {
+    for (const c of [...E1A.map(x => ({ ...x, prop: 'fill' as const, exact: false })), ...E1B.map(x => ({ ...x, exact: true })), ...E2A.map(x => ({ ...x, exact: true })), ...E2B, ...E2C]) {
       const { id, label, key, expectedReadout, cell, mark, prop, exact } = c;
       await w.page.locator(`#${id} [tabindex="0"]`).first().focus();
       await w.page.keyboard.press('Home');
@@ -275,6 +283,122 @@ describe(`vNext all ${ALL_CHARTS.length} charts in system Chrome under strict CS
       expect(before, `${id} paint`).not.toBe('');
       expect(after, `${id} forced-colors paint`).not.toBe(before);
     }
+
+    // Parallel pointer brush under the strict CSP: drag on axis A from value 4 (a quarter down a 1..5 axis) past the
+    // bottom (clamped to 1) keeps rows X (1) and Z (3); summary, table, readout and CSV all show exactly those rows.
+    await w.page.locator('#parallel svg').scrollIntoViewIfNeeded();
+    const axisBox = async (n: number) =>
+      w.page.evaluate((idx) => {
+        const line = document.querySelectorAll('#parallel line.axylo-axis')[idx]!;
+        const r = line.getBoundingClientRect();
+        return { x: r.left, y: r.top, width: r.width, height: r.height };
+      }, n);
+    const a0 = await axisBox(0);
+    await w.page.mouse.move(a0.x + a0.width / 2, a0.y + a0.height * 0.25);
+    await w.page.mouse.down();
+    await w.page.mouse.move(a0.x + a0.width / 2, a0.y + a0.height * 0.6, { steps: 3 });
+    await w.page.mouse.move(a0.x + a0.width / 2, a0.y + a0.height + 20, { steps: 3 });
+    await w.page.mouse.up();
+    await w.page.waitForTimeout(100);
+    const brushed = await w.page.evaluate(() => {
+      const v = (window as unknown as { __vnext: V }).__vnext;
+      const root = document.getElementById('parallel')!;
+      const chart = v.charts.parallel!;
+      chart.openTable();
+      const rows = Array.from(root.querySelectorAll('table tbody tr')).map(r => Array.from(r.children, c => c.textContent ?? ''));
+      chart.closeTable();
+      const descId = root.querySelector('figure')?.getAttribute('aria-describedby') ?? '';
+      return { rows, brush: root.querySelectorAll('rect.axylo-brush').length, summary: document.getElementById(descId)?.textContent ?? '', csv: v.toCsv(chart) };
+    });
+    expect(brushed.brush, 'parallel brush rect').toBe(1);
+    expect(brushed.rows, 'parallel brushed table').toEqual([['X', '1', '10'], ['Z', '3', '20']]);
+    expect(brushed.summary, 'parallel brushed summary').toContain('2 of 3 rows');
+    expect(brushed.csv, 'parallel brushed csv').not.toContain('30');
+    await w.page.locator('#parallel [tabindex="0"]').first().focus();
+    // End reaches the last active row (Z); ArrowRight then lands on axis B whichever axis End kept.
+    await w.page.keyboard.press('End');
+    await w.page.keyboard.press('ArrowRight');
+    const lastLive = await w.page.evaluate(() => document.querySelector('#parallel [aria-live]')?.textContent ?? '');
+    expect(lastLive, 'parallel live text after brush').toBe('Z, B: 20');
+    // Reorder: drag axis A's header onto axis B; the table's first data column becomes B.
+    const a1 = await axisBox(1);
+    await w.page.mouse.move(a0.x + a0.width / 2, a0.y - 6);
+    await w.page.mouse.down();
+    await w.page.mouse.move(a1.x + a1.width / 2, a0.y - 6, { steps: 4 });
+    await w.page.mouse.up();
+    await w.page.waitForTimeout(100);
+    const reordered = await w.page.evaluate(() => {
+      const chart = (window as unknown as { __vnext: V }).__vnext.charts.parallel!;
+      chart.openTable();
+      const ths = Array.from(document.querySelectorAll('#parallel table thead th'), t => t.textContent ?? '');
+      chart.closeTable();
+      return ths;
+    });
+    expect(reordered, 'parallel reordered headers').toEqual(['Row', 'B', 'A']);
+
+    // Immediate exact readout/live reconciliation on accepted update (keep original row+dim, clamp when filtered, clear when empty).
+    const threeAxis = {
+      label: 'Parallel coordinates',
+      names: ['X', 'Y', 'Z'],
+      dimensions: [
+        { label: 'A', values: [1, 5, 3] },
+        { label: 'B', values: [10, 30, 20] },
+        { label: 'C', values: [100, 300, 200] },
+      ],
+    };
+    const reconciled = await w.page.evaluate((opts) => {
+      const chart = (window as unknown as { __vnext: V }).__vnext.charts.parallel!;
+      const live = () => document.querySelector('#parallel [aria-live]')?.textContent ?? '';
+      chart.update(opts);
+      const kept = { readout: chart.readout()?.text ?? null, live: live() };
+      chart.update({ ...opts, brushes: { 0: [0, 2] } });
+      const clamped = { readout: chart.readout()?.text ?? null, live: live() };
+      chart.update({ ...opts, brushes: { 0: [99, 100] } });
+      const empty = { readout: chart.readout()?.text ?? null, live: live() };
+      chart.update(opts);
+      return { kept, clamped, empty };
+    }, threeAxis);
+    expect(reconciled.kept, 'parallel immediate reconciled readout/live').toEqual({ readout: 'Z, B: 20', live: 'Z, B: 20' });
+    expect(reconciled.clamped, 'parallel immediate clamped readout/live').toEqual({ readout: 'X, B: 10', live: 'X, B: 10' });
+    expect(reconciled.empty, 'parallel immediate cleared readout/live').toEqual({ readout: null, live: '' });
+    await w.page.waitForTimeout(100);
+
+    // Mid-drag repaint: pause mid-brush so the svg repaints its children, then finish dragging without losing capture.
+    const t0 = await axisBox(0);
+    await w.page.mouse.move(t0.x + t0.width / 2, t0.y + t0.height * 0.25);
+    await w.page.mouse.down();
+    await w.page.mouse.move(t0.x + t0.width / 2, t0.y + t0.height * 0.5, { steps: 2 });
+    await w.page.waitForTimeout(80);
+    await w.page.mouse.move(t0.x + t0.width / 2, t0.y + t0.height + 20, { steps: 2 });
+    await w.page.mouse.up();
+    await w.page.waitForTimeout(100);
+    const midDrag = await w.page.evaluate((opts) => {
+      const chart = (window as unknown as { __vnext: V }).__vnext.charts.parallel!;
+      chart.openTable();
+      const rows = Array.from(document.querySelectorAll('#parallel table tbody tr')).map(r => r.firstElementChild?.textContent ?? '');
+      chart.closeTable();
+      chart.update(opts);
+      return rows;
+    }, threeAxis);
+    expect(midDrag, 'parallel mid-drag repaint brush rows').toEqual(['X', 'Z']);
+    await w.page.waitForTimeout(100);
+
+    // Three-axis rapid reorder: drag A across B onto C in one gesture.
+    const [r0, r1, r2] = [await axisBox(0), await axisBox(1), await axisBox(2)];
+    await w.page.mouse.move(r0.x + r0.width / 2, r0.y - 6);
+    await w.page.mouse.down();
+    await w.page.mouse.move(r1.x + r1.width / 2, r0.y - 6, { steps: 2 });
+    await w.page.mouse.move(r2.x + r2.width / 2, r0.y - 6, { steps: 2 });
+    await w.page.mouse.up();
+    await w.page.waitForTimeout(100);
+    const rapidHeaders = await w.page.evaluate(() => {
+      const chart = (window as unknown as { __vnext: V }).__vnext.charts.parallel!;
+      chart.openTable();
+      const ths = Array.from(document.querySelectorAll('#parallel table thead th'), t => t.textContent ?? '');
+      chart.closeTable();
+      return ths;
+    });
+    expect(rapidHeaders, 'parallel 3-axis rapid reorder headers').toEqual(['Row', 'B', 'C', 'A']);
 
     // axe-core from a same-origin external script, allowed by script-src 'self' under the strict CSP (WCAG 2.2 AA).
     const axe = await w.page.evaluate(async () => {

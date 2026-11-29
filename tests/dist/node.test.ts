@@ -52,6 +52,7 @@ const EXPECTED_EXPORTS = [
   'chord', 'chordDriver',
   'tree', 'dendrogram', 'icicle', 'treeDriver',
   'graph', 'graphDriver',
+  'parallel', 'parallelDriver',
   'themeRiver',
 ].sort();
 
