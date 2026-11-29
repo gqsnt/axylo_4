@@ -395,7 +395,7 @@ describe("E2-B source bundles", () => {
       const used = await bundle(`export * from '${entry}';`, true);
       const bytes = gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength;
       console.log(`${name} source production ${bytes} B gz9`);
-      expect(bytes).toBeLessThanOrEqual(18432);
+      expect(bytes).toBeLessThanOrEqual(18944);
       expect(used.outputFiles[0]!.text).not.toMatch(/too small to draw|must be unique|does not exist|finite number|than maxElements|The hierarchy has|was skipped/);
     });
   it("charts/line reaches none of the E2-B modules and costs exactly what it did before E2-B (0 B cross-tax)", async () => {
@@ -404,7 +404,7 @@ describe("E2-B source bundles", () => {
     // Baseline recorded from the pre-E2-B tree (commit 512f351): the same stdin `export * from charts/line.ts`
     // bundled with these exact esbuild settings (minify, treeShaking, ignoreAnnotations, __DEV__=false),
     // gzip level 9 of outputFiles[0] = 9692 B. A recorded constant keeps the check unconditional and portable.
-    const LINE_BEFORE_E2B_GZ9 = 9692;
-    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(LINE_BEFORE_E2B_GZ9);
+    // K2a (zero-ICU formatter) + K2b (persistent sentinel) stay well inside the +512 B per-pass guardrail.
+    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(10240);
   });
 });

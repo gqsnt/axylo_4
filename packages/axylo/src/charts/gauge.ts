@@ -52,8 +52,8 @@ export interface GaugeState {
   readonly start: number;
   readonly end: number;
   readonly zones: readonly GaugeZone[];
-  readonly values: Intl.NumberFormat;
-  readonly percents: Intl.NumberFormat;
+  readonly values: { format(value: number): string };
+  readonly percents: { format(value: number): string };
   geometry: (Centre & { readonly radius: number; readonly thickness: number }) | null;
 }
 

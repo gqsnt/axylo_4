@@ -45,8 +45,8 @@ export interface FunnelState {
   readonly options: FunnelOptions;
   readonly stages: readonly FunnelStage[];
   readonly pyramid: boolean;
-  readonly values: Intl.NumberFormat;
-  readonly percents: Intl.NumberFormat;
+  readonly values: { format(value: number): string };
+  readonly percents: { format(value: number): string };
   /** Per stage: centre x, top y, bottom y, top half-width, bottom half-width. */
   geometry: Float64Array | null;
 }

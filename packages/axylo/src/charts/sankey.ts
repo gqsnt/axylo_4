@@ -60,8 +60,8 @@ interface SankeyState {
   readonly column: Int32Array;
   readonly columns: number;
   readonly total: number;
-  readonly values: Intl.NumberFormat;
-  readonly percents: Intl.NumberFormat;
+  readonly values: { format(value: number): string };
+  readonly percents: { format(value: number): string };
   /** Per node x0, y0, x1, y1; then per link xs, ys, xt, yt, thickness. Shared by rendering and hit testing. */
   nodeBox: Float64Array | null;
   ribbon: Float64Array | null;

@@ -1,3 +1,4 @@
+import { fastNumberFormatter, fastPercentFormatter } from "../format/fast.js";
 import type {
   KeyboardReading,
   LookupIndex,
@@ -59,8 +60,8 @@ export interface PolarState<O extends PolarOptions> {
   readonly shares: Float64Array;
   readonly other?: DonutSlice;
   readonly shown: Uint32Array;
-  readonly values: Intl.NumberFormat;
-  readonly percents: Intl.NumberFormat;
+  readonly values: { format(value: number): string };
+  readonly percents: { format(value: number): string };
   readonly ratio: number;
   geometry: Geometry | null;
 }
@@ -204,8 +205,8 @@ export function preparePolar<O extends PolarOptions>(
     other,
     shown: Uint32Array.from(shown),
     geometry: null,
-    values: new Intl.NumberFormat(options.locale, { maximumSignificantDigits: 21 }),
-    percents: new Intl.NumberFormat(options.locale, { style: "percent", maximumFractionDigits: 1 }),
+    values: fastNumberFormatter(options.locale),
+    percents: fastPercentFormatter(options.locale),
   };
 }
 
@@ -256,8 +257,15 @@ export function polarRender(
   const legendCount = s.slices.length + (s.other ? 1 : 0);
   const x = width / 2,
     y = height / 2;
+  // Put the legend beside the plot when there is room. The Frame-1 summary carries every entry.
+  // The layout is settled before anything is drawn so each slice is inserted once.
+  const legendWidth = Math.min(width * 0.44, 180);
+  const side = width >= 550 && legendCount * textHeight + 8 <= height;
+  const left = width - legendWidth;
   const outer = Math.min(x, y) - 4;
-  const g = { x, y, outer, inner: outer * s.ratio };
+  // The side radius applies only once the centred radius allows a plot at all, as before.
+  const radius = side ? Math.min(left / 2, y) - 4 : outer;
+  const g = { x: side ? left / 2 : x, y, outer: radius, inner: radius * s.ratio };
   if (outer > 0 && s.shown.length) {
     s.geometry = g;
     sectors(s, (i, from, to) => {
@@ -273,25 +281,7 @@ export function polarRender(
   } else {
     svgChild(svg, "text", { x, y, "text-anchor": "middle" }).textContent = "No positive values";
   }
-  // Put the legend beside the plot when there is room. The Frame-1 summary carries every entry.
-  const legendWidth = Math.min(width * 0.44, 180);
-  if (width >= 550 && legendCount * textHeight + 8 <= height) {
-    const left = width - legendWidth;
-    const radius = Math.min(left / 2, y) - 4;
-    if (s.geometry) {
-      s.geometry = { x: left / 2, y, outer: radius, inner: radius * s.ratio };
-      clearSvg(svg);
-      sectors(s, (i, from, to) => {
-        if (to > from)
-          svgChild(svg, "path", {
-            d: arc(s.geometry!, from, to),
-            class: "axylo-slice axylo-arc",
-            "data-index": i,
-            fill: s.slices[i]?.color ?? color(i),
-            "fill-rule": "evenodd",
-          });
-      });
-    }
+  if (side) {
     for (let i = 0; i < legendCount; i++) {
       svgChild(svg, "text", {
         x: left + 4,

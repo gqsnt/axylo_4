@@ -63,13 +63,19 @@ export function timeTicks(min: number, max: number, count: number): number[] {
   return out;
 }
 
+// Shared by every time axis so remounts reuse formatters; at most 64 entries, oldest dropped first.
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+
 export function createTimeAxis(opts: TimeAxisOptions = {}): TimeAxis {
-  const cache = new Map<string, Intl.DateTimeFormat>();
   const fmt = (o: Intl.DateTimeFormatOptions): Intl.DateTimeFormat => {
-    const key = JSON.stringify(o);
-    let f = cache.get(key);
-    if (!f)
-      cache.set(key, (f = new Intl.DateTimeFormat(opts.locale, { timeZone: opts.timeZone, ...o })));
+    // JSON keeps (locale, timeZone, options) apart where plain joining could collide.
+    const key = JSON.stringify([opts.locale, opts.timeZone, o]);
+    let f = dateFormats.get(key);
+    if (!f) {
+      f = new Intl.DateTimeFormat(opts.locale, { timeZone: opts.timeZone, ...o });
+      if (dateFormats.size > 63) dateFormats.delete(dateFormats.keys().next().value!);
+      dateFormats.set(key, f);
+    }
     return f;
   };
   let span = D;

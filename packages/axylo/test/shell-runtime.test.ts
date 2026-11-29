@@ -776,93 +776,67 @@ describe('shared scheduler phases', () => {
     expect(observed.length).toBe(before);
   });
 
-  it('a detached chart that enters and leaves a closed shadow root in one task is seen via the connection sentinel and released', async () => {
+  it('a detached chart that enters and leaves a closed shadow root in one task is released via the persistent sentinel', async () => {
     const { doc, node, setConnected, services } = liveDoc();
     const observed: unknown[] = [];
-    let fire: (() => void) | null = null;
     const base = doc.defaultView.MutationObserver as new (cb: () => void) => { observe(target: unknown): void };
     doc.defaultView.MutationObserver = class extends base {
-      constructor(cb: () => void) { super(cb); fire = cb; }
       override observe(target: unknown) { observed.push(target); super.observe(target); }
     };
-    // Standard custom-element semantics: connectedCallback runs synchronously with this = the inserted element.
-    const defined = new Map<string, { prototype: { connectedCallback(): void } }>();
+    const defined = new Map<string, { prototype: { disconnectedCallback(): void } }>();
     const view = doc.defaultView as unknown as Record<string, unknown>;
     view.HTMLElement = class {};
-    view.customElements = { get: (n: string) => defined.get(n), define: (n: string, c: { prototype: { connectedCallback(): void } }) => { defined.set(n, c); } };
-    const closed = { host: { getRootNode: () => doc } };
+    view.customElements = { get: (n: string) => defined.get(n), define: (n: string, c: { prototype: { disconnectedCallback(): void } }) => { defined.set(n, c); } };
     const el = node();
-    let root: unknown = el;
-    (el as unknown as { getRootNode: () => unknown }).getRootNode = () => root;
     setConnected(el, false);
     const chart = mount(el as unknown as HTMLElement, makeDriver(doc).driver, { options: { values: [1] } });
     await chart.ready;
-    const marker = (el as unknown as FakeNode).children.find((c) => c.tagName === 'axylo-shell-sentinel');
+    const figure = (el as unknown as FakeNode).children[0]!;
+    const marker = figure.children.find((c) => c.tagName === 'axylo-shell-sentinel')!;
     expect(marker).toBeDefined();
     expect(services.counts().detach).toBe(1);
-    // Same task: append into a connected closed root, then remove; no observer callback, no poll tick.
-    root = closed;
-    setConnected(el, true);
-    defined.get('axylo-shell-sentinel')!.prototype.connectedCallback.call(marker);
-    expect(observed).toContain(closed);
-    expect((el as unknown as FakeNode).children).not.toContain(marker);
-    root = el;
-    setConnected(el, false);
-    fire!();
+    // No document-wide detach MutationObserver is installed when customElements is available.
+    expect(observed).not.toContain(doc);
+    // Same task: enter and leave closed shadow root -> disconnectedCallback fires and microtask sees !isConnected.
+    setConnected(marker as unknown as FakeNode, false);
+    defined.get('axylo-shell-sentinel')!.prototype.disconnectedCallback.call(marker);
     await settle();
     expect(services.counts()).toEqual({ size: 0, theme: 0, detach: 0, pending: 0 });
     delete view.customElements;
     delete view.HTMLElement;
   });
 
-  it('a second bundled shell copy reusing the first copy\'s registered sentinel class still sees its same-task shadow attach', async () => {
+  it('a second bundled shell copy reusing the first copy\'s registered sentinel class still releases on detach', async () => {
     const { doc, node, setConnected, services } = liveDoc();
-    const observed: unknown[] = [];
-    const base = doc.defaultView.MutationObserver as new (cb: () => void) => { observe(target: unknown): void };
-    // Document notifications disabled: only the sentinel can reveal the same-task attach and remove.
-    doc.defaultView.MutationObserver = class extends base {
-      override observe(target: unknown) { observed.push(target); super.observe(target); }
-    };
-    const defined = new Map<string, { prototype: { connectedCallback(): void } }>();
+    const defined = new Map<string, { prototype: { disconnectedCallback(): void } }>();
     const view = doc.defaultView as unknown as Record<string, unknown>;
     view.HTMLElement = class {};
-    view.customElements = { get: (n: string) => defined.get(n), define: (n: string, c: { prototype: { connectedCallback(): void } }) => { defined.set(n, c); } };
-    // Bundle A registers the class.
+    view.customElements = { get: (n: string) => defined.get(n), define: (n: string, c: { prototype: { disconnectedCallback(): void } }) => { defined.set(n, c); } };
     const first = node();
     setConnected(first, false);
     const chartA = mount(first as unknown as HTMLElement, makeDriver(doc).driver, { options: { values: [1] } });
     await chartA.ready;
     const ownerClass = defined.get('axylo-shell-sentinel')!;
-    // Bundle B: fresh module graph, so private module state (WeakMaps, registries) is distinct.
     vi.resetModules();
     const copyIndex = await import('../src/shell/index');
     const copyServices = await import('../src/shell/services');
     expect(copyIndex.mount).not.toBe(mount);
     const el = node();
-    let root: unknown = el;
-    (el as unknown as { getRootNode: () => unknown }).getRootNode = () => root;
     setConnected(el, false);
     const chartB = copyIndex.mount(el as unknown as HTMLElement, makeDriver(doc).driver, { options: { values: [1] } });
     await chartB.ready;
     expect(defined.get('axylo-shell-sentinel')).toBe(ownerClass);
-    const marker = (el as unknown as FakeNode).children.find((c) => c.tagName === 'axylo-shell-sentinel');
+    const figureB = (el as unknown as FakeNode).children[0]!;
+    const marker = figureB.children.find((c) => c.tagName === 'axylo-shell-sentinel')!;
     expect(marker).toBeDefined();
-    const closed = { host: { getRootNode: () => doc } };
-    root = closed;
-    setConnected(el, true);
-    ownerClass.prototype.connectedCallback.call(marker);
-    expect(observed).toContain(closed);
-    expect((el as unknown as FakeNode).children).not.toContain(marker);
-    expect(Object.getOwnPropertySymbols(marker!)).not.toContain(Symbol.for('axylo-shell-sentinel'));
-    root = el;
-    setConnected(el, false);
-    chartB.destroy();
+    setConnected(marker as unknown as FakeNode, false);
+    ownerClass.prototype.disconnectedCallback.call(marker);
+    await settle();
+    expect(Object.getOwnPropertySymbols(marker)).not.toContain(Symbol.for('axylo-shell-sentinel'));
+    expect(copyServices.servicesFor(doc as unknown as Document).counts()).toEqual({ size: 0, theme: 0, detach: 0, pending: 0 });
     chartA.destroy();
     await settle();
-    expect(copyServices.servicesFor(doc as unknown as Document).counts()).toEqual({ size: 0, theme: 0, detach: 0, pending: 0 });
     expect(services.counts()).toEqual({ size: 0, theme: 0, detach: 0, pending: 0 });
-    const firstMarker = (first as unknown as FakeNode).children.find((c) => c.tagName === 'axylo-shell-sentinel');
-    expect(firstMarker).toBeUndefined();
     delete view.customElements;
     delete view.HTMLElement;
   });

@@ -69,8 +69,8 @@ interface ChordState {
   /** Chord endpoints: group i, group j with i ≤ j. */
   readonly pairs: Int32Array;
   readonly total: number;
-  readonly values: Intl.NumberFormat;
-  readonly percents: Intl.NumberFormat;
+  readonly values: { format(value: number): string };
+  readonly percents: { format(value: number): string };
   /** Group [from, to] per group, then chord [s0, s1, t0, t1] per chord, in radians from 12 o'clock. */
   readonly groupAngle: Float64Array;
   readonly chordAngle: Float64Array;

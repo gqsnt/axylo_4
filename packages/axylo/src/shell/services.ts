@@ -2,10 +2,9 @@
 // Document so a detached document and its observers are collectable; each observer disconnects when its
 // last subscriber leaves, so destroyed charts leave nothing listening.
 import type { ThemeRoot, ThemeTokens } from './contracts.js';
+import { attachDetachSentinel } from './dom.js';
 
 /** A unit of frame work: every job's read runs before any job's write, so N charts cause one layout. */
-const SENTINEL = 'axylo-shell-sentinel';
-
 export interface FrameJob {
   read(): void;
   write(): void;
@@ -31,8 +30,8 @@ export interface DocumentServices {
   observeSize(target: Element, listener: (rect?: DOMRectReadOnly) => void): () => void;
   /** The shared theme for an element, or a shared cache and invalidation fan-out over a supplied root. */
   theme(root: Element | ThemeRoot): SharedTheme;
-  /** Calls `listener` once when a target that has been connected leaves the document. */
-  watchDetach(target: Element, listener: () => void): () => void;
+  /** Releases a mounted figure when it leaves the document. */
+  watchDetach(target: Element, figure: HTMLElement, listener: () => void): () => void;
   /** `first` runs in this task's microtask; later work coalesces onto the next animation frame. */
   schedule(job: FrameJob, first: boolean): void;
   cancel(job: FrameJob): void;
@@ -79,7 +78,8 @@ function create(doc: Document): DocumentServices {
     try { consumed = job.fail(error); } catch (inner) { report(inner); }
     if (!consumed) report(error);
   };
-  const detaches = new Set<{ target: Element; seen: boolean; listener: () => void }>();
+  let sentinelCount = 0;
+  const detaches = new Set<{ target: Element; figure: Element; seen: boolean; mounted: boolean; listener: () => void }>();
   let detachObserver: MutationObserver | null = null;
   let probe: ReturnType<typeof setTimeout> | 0 = 0;
   const stopProbe = (): void => { if (probe) clearTimeout(probe); probe = 0; };
@@ -134,16 +134,26 @@ function create(doc: Document): DocumentServices {
         if (!sizeTargets.size) { resizeObserver?.disconnect(); resizeObserver = null; }
       };
     },
-    watchDetach(target, listener) {
-      const Observer = view?.MutationObserver;
+    watchDetach(target, figure, listener) {
+      const clearSentinel = attachDetachSentinel(doc, figure, listener);
+      if (clearSentinel) {
+        sentinelCount++;
+        return () => { if (clearSentinel()) sentinelCount--; };
+      }
+
+      const Observer = view?.MutationObserver ?? globalThis.MutationObserver;
       if (!Observer) return () => {};
-      const record = { target, seen: !!target.isConnected, listener };
+      const record = { target, figure, seen: !!target.isConnected, mounted: false, listener };
       if (!detachObserver) {
-        const observer = new Observer(() => {
+        const observer = new Observer((records) => {
+          // A figure appended and replaced before delivery is never seen connected, so its removal record counts too.
+          const removed = new Set<Node>();
+          for (const m of records ?? []) for (const n of m.removedNodes) removed.add(n);
           for (const r of [...detaches]) {
-            if (r.target.isConnected) { if (!r.seen) { r.seen = true; watchRoots(r.target); } }
-            // A chart mounted detached may attach later; only one that was attached and left is released.
-            else if (r.seen) { detaches.delete(r); try { r.listener(); } catch (error) { report(error); } }
+            if (r.figure.isConnected) r.mounted = true;
+            if (r.target.isConnected && (r.figure.isConnected || !(r.mounted || removed.has(r.figure)))) { if (!r.seen) { r.seen = true; watchRoots(r.target); } }
+            // A chart mounted detached may attach later; only one that was attached (or whose figure was explicitly removed) is released.
+            else if (r.seen || removed.has(r.figure)) { detaches.delete(r); try { r.listener(); } catch (error) { report(error); } }
           }
           stopDetach();
         });
@@ -153,35 +163,8 @@ function create(doc: Document): DocumentServices {
       // Document subtree records skip shadow trees, so each enclosing shadow root (nested too) is watched as well.
       try { watchRoots(target); } catch (error) { stopDetach(); throw error; }
       detaches.add(record);
-      let sentinel: Element | null = null;
-      if (!record.seen) {
-        // A connection that comes and goes inside one task reaches neither the observer nor the poll, but an
-        // upgraded custom element's connectedCallback runs synchronously on insertion, even into closed roots.
-        const registry = view?.customElements;
-        // The hook lives on the element under a realm-wide key: a separately bundled shell copy may own the
-        // registered class, and only Symbol.for is shared between copies.
-        const hook = Symbol.for(SENTINEL);
-        if (registry) {
-          try {
-            if (!registry.get(SENTINEL)) {
-              const Base = (view as unknown as { HTMLElement: typeof HTMLElement }).HTMLElement;
-              registry.define(SENTINEL, class extends Base { connectedCallback(): void { (this as unknown as Record<symbol, (() => void) | undefined>)[Symbol.for(SENTINEL)]?.(); } });
-            }
-            const marker = (sentinel = doc.createElement(SENTINEL));
-            (marker as unknown as Record<symbol, (() => void) | undefined>)[hook] = () => {
-              if (!detaches.has(record)) return;
-              if (!record.seen) { record.seen = true; watchRoots(target); }
-              delete (marker as unknown as Record<symbol, unknown>)[hook]; marker.remove(); sentinel = null;
-            };
-            target.append(marker);
-          } catch { sentinel?.remove(); sentinel = null; }
-        }
-      }
       if (!record.seen && !probe) probe = setTimeout(checkUnseen, 100);
-      return () => {
-        if (sentinel) { delete (sentinel as unknown as Record<symbol, unknown>)[Symbol.for(SENTINEL)]; sentinel.remove(); sentinel = null; }
-        if (detaches.delete(record)) stopDetach();
-      };
+      return () => { if (detaches.delete(record)) stopDetach(); };
     },
     theme(root) {
       let theme = themes.get(root);
@@ -266,6 +249,6 @@ function create(doc: Document): DocumentServices {
       if (!laters.size) cancelFrame();
       if (!firsts.size) microtask = false;
     },
-    counts: () => ({ size: [...sizeTargets.values()].reduce((n, s) => n + s.size, 0), theme: themeSubscribers, detach: detaches.size, pending: firsts.size + laters.size + (frame ? 1 : 0) }),
+    counts: () => ({ size: [...sizeTargets.values()].reduce((n, s) => n + s.size, 0), theme: themeSubscribers, detach: sentinelCount + detaches.size, pending: firsts.size + laters.size + (frame ? 1 : 0) }),
   };
 }

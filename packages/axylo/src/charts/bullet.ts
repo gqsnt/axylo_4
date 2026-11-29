@@ -54,7 +54,7 @@ export interface BulletState {
   readonly options: BulletOptions;
   readonly items: readonly Prepared[];
   readonly vertical: boolean;
-  readonly values: Intl.NumberFormat;
+  readonly values: { format(value: number): string };
   /** Per item: track x, y, width, height in pixels. */
   geometry: Float64Array | null;
 }

@@ -1,5 +1,7 @@
 // Shared polar geometry for radar, polar-bar and gauge. Angles are radians measured clockwise from 12 o'clock,
 // so a screen point is (cx + sin(a)·r, cy − cos(a)·r); the y axis points down in SVG.
+import { fastNumberFormatter, fastPercentFormatter } from "../format/fast.js";
+
 export const TURN = 6.283185307179586;
 
 export interface Centre {
@@ -72,10 +74,10 @@ export function angleWithin(angle: number, from: number, to: number): boolean {
   return a < to - from || (a === 0 && to > from);
 }
 
-export const numberFormat = (locale: string | undefined): Intl.NumberFormat =>
-  new Intl.NumberFormat(locale, { maximumSignificantDigits: 21 });
-export const percentFormat = (locale: string | undefined): Intl.NumberFormat =>
-  new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
+type PolarFormatter = (locale: string | undefined) => { format(value: number): string };
+
+export const numberFormat: PolarFormatter = fastNumberFormatter;
+export const percentFormat: PolarFormatter = fastPercentFormatter;
 
 /** Distinct dash per series so overlapping radar outlines stay tellable without colour. */
 export const DASHES = ["none", "6 3", "2 3", "8 3 2 3", "1 2", "10 4", "4 2 1 2", "8 2 2 2 2 2"] as const;

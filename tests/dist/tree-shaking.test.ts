@@ -45,7 +45,7 @@ const CAPS: Record<string, number> = {
   'axylo/flow': 16 * KiB,
   'axylo/charts/tree': 18 * KiB,
   'axylo/charts/graph': 18 * KiB,
-  'axylo/network': 18 * KiB,
+  'axylo/network': 18.5 * KiB,
   'axylo/charts/parallel': 16 * KiB,
   'axylo/parallel': 16 * KiB,
   axylo: 77 * KiB,

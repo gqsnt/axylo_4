@@ -1,3 +1,4 @@
+import { cachedNumberFormat, formatFixed, formatSig6 } from "../format/fast.js";
 import { mount } from "../shell/index.js";
 import type {
   AnyFeature,
@@ -1000,10 +1001,6 @@ function frameAxis(
   field: string,
 ): FrameAxis {
   const { raw, domain, options } = axis;
-  const number = new Intl.NumberFormat(locale, {
-    maximumSignificantDigits: 4,
-    notation: "compact",
-  });
   const ticks = axis.scale === "linear" ? linearTicks(...domain, count) : [];
   const rawAt = (t: number): number =>
     axis.scale === "linear"
@@ -1041,7 +1038,11 @@ function frameAxis(
             );
           warned = true;
         }
-      const out = number.format(v);
+      // Looked up only here, so an axis that always uses its own formatter never builds one.
+      const out = cachedNumberFormat(locale, "c4", {
+        maximumSignificantDigits: 4,
+        notation: "compact",
+      }).format(v);
       return out === "0" && v !== 0 ? v.toExponential(1) : out;
     },
   };
@@ -1207,9 +1208,9 @@ function exact(value: number | undefined, locale: string): string {
   const fraction = Math.abs(value! % 1);
   const digits = fraction ? Math.min(100, 5 - Math.floor(Math.log10(fraction))) : 0;
   try {
-    return new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value!);
+    return formatFixed(value!, digits, locale);
   } catch {
-    return new Intl.NumberFormat(locale, { maximumSignificantDigits: 6 }).format(value!);
+    return formatSig6(value!, locale);
   }
 }
 

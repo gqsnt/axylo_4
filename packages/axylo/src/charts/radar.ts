@@ -49,7 +49,7 @@ export interface RadarState {
   readonly min: Float64Array;
   readonly max: Float64Array;
   readonly levels: number;
-  readonly values: Intl.NumberFormat;
+  readonly values: { format(value: number): string };
   geometry: (Centre & { readonly radius: number }) | null;
 }
 

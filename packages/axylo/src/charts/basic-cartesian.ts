@@ -1,3 +1,4 @@
+import { formatExact, formatSig6 } from "../format/fast.js";
 import type { DiagnosticSink, RenderEnv } from "../shell/contracts.js";
 import { clearSvg, report, type BasicOptions } from "./basic-core.js";
 import {
@@ -74,7 +75,6 @@ export function axes(
       ticks.push(0);
       ticks.sort((a, b) => a - b);
     }
-    const formatter = new Intl.NumberFormat(env.locale, { maximumSignificantDigits: 6 });
     let warned = false;
     const format = (value: number): string => {
       if (categories) return categories[value] ?? "";
@@ -91,7 +91,7 @@ export function axes(
           warned = true;
         }
       }
-      return formatter.format(value);
+      return formatSig6(value, env.locale);
     };
     return { label: opt?.label, ticks, format };
   };
@@ -118,8 +118,5 @@ export function plotFor(svg: SVGSVGElement, { width, height }: RenderEnv): Plot 
   return plot;
 }
 
-let exact: Intl.NumberFormat | undefined;
 export const numberText = (value: number): string =>
-  Number.isFinite(value)
-    ? (exact ??= new Intl.NumberFormat(undefined, { maximumSignificantDigits: 21 })).format(value)
-    : "No data";
+  Number.isFinite(value) ? formatExact(value) : "No data";

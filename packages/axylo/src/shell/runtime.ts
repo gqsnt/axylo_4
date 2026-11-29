@@ -94,6 +94,7 @@ export function mountChart<Options, State, Point, Delta>(
   if (!first.ok) throw new Error('axylo/shell: options rejected');
 
   const doc = element.ownerDocument;
+  const connectedAtMount = element.isConnected;
   const services = servicesFor(doc);
   // A supplied root goes through the same shared cache and invalidation as the default one.
   const theme = services.theme(mountOptions.theme ?? doc.documentElement);
@@ -119,6 +120,8 @@ export function mountChart<Options, State, Point, Delta>(
   };
   let currentLabel = figureLabel(mountOptions.options);
   const { figure, summary, stage, svg, live } = createSkeleton(doc, currentLabel, driver.summary(state));
+  // The prepared revision already has a summary. An accepted update can invalidate it even if it reuses state.
+  let initialSummaryCurrent = true;
 
   let resolveReady!: () => void;
   let rejectReady!: (error: unknown) => void;
@@ -139,21 +142,27 @@ export function mountChart<Options, State, Point, Delta>(
     },
     write() {
       if (destroyed || !dirty) return;
+      if (!painted && connectedAtMount && !element.isConnected) { chart.destroy(); return; }
       const mask = dirty;
       dirty = 0;
-      if (!figure.parentNode) element.append(figure);
       // A shell-only table refresh (from fast patches) leaves the chart's own paint untouched.
       if (!painted || mask !== DIRTY_TABLE) {
         // Hit-testing depends on layout as well as state, so any geometry-bearing render stales the index.
         if (mask & ~DIRTY_FOCUS) lookup = null;
         driver.measureAndRender(state, { width, height, theme: tokens!, locale: doc.documentElement.lang || 'en' }, svg, mask);
+        if (destroyed) return;
+        // The populated figure enters the live tree in one insertion, before any summary or table write.
+        if (!painted) {
+          if (connectedAtMount && !element.isConnected) { chart.destroy(); return; }
+          if (!figure.parentNode) element.append(figure);
+        }
         lastWidth = width;
         lastHeight = height;
       }
       if (mask & DIRTY_DATA) {
         const nextLabel = figureLabel(options);
         if (nextLabel !== currentLabel) { currentLabel = nextLabel; figure.setAttribute('aria-label', nextLabel); }
-        setSummary(driver.summary(state));
+        if (painted || !initialSummaryCurrent) setSummary(driver.summary(state));
       }
       // An open table follows accepted data, so it never describes a state the chart no longer draws.
       if (table && mask & (DIRTY_DATA | DIRTY_TABLE)) showTable(table.page);
@@ -219,6 +228,7 @@ export function mountChart<Options, State, Point, Delta>(
     state = prepared.state;
     options = next;
     lookup = null;
+    initialSummaryCurrent = false;
     invalidate(prepared.dirty | DIRTY_DATA);
     return true;
   };
@@ -245,7 +255,12 @@ export function mountChart<Options, State, Point, Delta>(
       index = result.focus;
       select = result.select;
       root = !!result.rootChanged;
-      if (root || result.dirtyMask) { lookup = null; invalidate((result.dirtyMask ?? 0) | (root ? DIRTY_DATA : 0)); }
+      if (root || result.dirtyMask) {
+        const mask = (result.dirtyMask ?? 0) | (root ? DIRTY_DATA : 0);
+        if (mask & DIRTY_DATA) initialSummaryCurrent = false;
+        lookup = null;
+        invalidate(mask);
+      }
     }
     // One reading serves the announcement, the focus event and the selection.
     const reading = index !== focusIndex || root ? moveFocus(index) : select ? driver.readPoint(state, index) : null;
@@ -343,7 +358,7 @@ export function mountChart<Options, State, Point, Delta>(
       emit('resize', null);
     }));
     cleanups.push(theme.subscribe(() => invalidate(DIRTY_THEME)));
-    cleanups.push(services.watchDetach(element, () => chart.destroy()));
+    cleanups.push(services.watchDetach(element, figure, () => chart.destroy()));
     for (const feature of features) {
       const result = feature.setup(host);
       if (typeof result === 'function') cleanups.push(result);

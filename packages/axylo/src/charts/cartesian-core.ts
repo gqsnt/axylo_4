@@ -1,5 +1,6 @@
 // Lean cartesian engine for vNext charts: pure column scans, linear ticks, envelope decimation and an
 // in-place SVG frame. Node-safe; the DOM is only touched through the svg root passed to the frame renderer.
+import { formatSig6 } from "../format/fast.js";
 import type { DiagnosticSink, LookupHit, LookupIndex } from "../shell/contracts.js";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -115,16 +116,8 @@ export function linearTicks(min: number, max: number, count: number): number[] {
   return out;
 }
 
-let cachedLocale: string | undefined;
-let cachedFmt: Intl.NumberFormat | null = null;
-/** Short number text: grouping via Intl, at most six significant digits, so no locale tables ship. */
-export function formatNumber(v: number, locale?: string): string {
-  if (!cachedFmt || locale !== cachedLocale) {
-    cachedLocale = locale;
-    cachedFmt = new Intl.NumberFormat(locale, { maximumSignificantDigits: 6 });
-  }
-  return cachedFmt.format(v);
-}
+/** Short number text for ticks and point summaries. */
+export const formatNumber: (value: number, locale?: string) => string = formatSig6;
 
 /** Finite plot rectangle, or null when the box is too small to draw anything in. */
 export interface Plot {

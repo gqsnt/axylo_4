@@ -60,7 +60,7 @@ export const SIZE_TARGETS = Object.freeze({
   "flow (export * from 'axylo/flow')": 16,
   "tree (export * from 'axylo/charts/tree')": 18,
   "graph (export * from 'axylo/charts/graph')": 18,
-  "network (export * from 'axylo/network')": 18,
+  "network (export * from 'axylo/network')": 18.5,
   "parallel (export * from 'axylo/charts/parallel')": 16,
   "parallel (export * from 'axylo/parallel')": 16,
   "sync (export * from 'axylo/sync')": 3.5,

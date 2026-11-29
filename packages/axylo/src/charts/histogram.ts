@@ -1,3 +1,4 @@
+import { formatPercentExact } from "../format/fast.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -50,10 +51,7 @@ const mix = (a: number, b: number, t: number): number => {
   const span = b - a;
   return Number.isFinite(span) ? a + span * t : a * (1 - t) + b * t;
 };
-const shareText = (value: number): string =>
-  new Intl.NumberFormat(undefined, { style: "percent", maximumSignificantDigits: 21 }).format(
-    value,
-  );
+const shareText = (value: number): string => formatPercentExact(value);
 
 function prepare(
   options: HistogramOptions,

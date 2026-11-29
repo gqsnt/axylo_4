@@ -47,7 +47,7 @@ export interface PolarBarState {
   readonly mode: "rose" | "radial" | "stacked";
   readonly max: number;
   readonly start: number;
-  readonly values: Intl.NumberFormat;
+  readonly values: { format(value: number): string };
   geometry: (Centre & { readonly radius: number }) | null;
 }
 

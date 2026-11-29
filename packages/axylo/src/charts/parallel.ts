@@ -12,7 +12,7 @@ import type {
 import { internalsOf, type MountInternals, type NumberText, type TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
 import { clearSvg, color, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
-import { numberText } from "./basic-cartesian.js";
+import { formatExact } from "../format/fast.js";
 import type { Plot } from "./cartesian-core.js";
 import { reportGaps, round } from "./extension-core.js";
 
@@ -62,7 +62,6 @@ interface ParallelState {
   drawn: Uint32Array;
   /** Set once a custom formatter has thrown, so AX160 is reported once per state. */
   warned?: boolean;
-  number?: Intl.NumberFormat;
 }
 
 const DEFAULT_MAX = 1500;
@@ -83,7 +82,7 @@ const valueText = (s: ParallelState, d: ParallelDimension, v: number): string =>
         report(s.sink, { code: "AX160", severity: "warning", field: "format" }, __DEV__ ? "A dimension formatter threw. Default formatting is used." : "");
       s.warned = true;
     }
-  return s.options.locale ? (s.number ??= new Intl.NumberFormat(s.options.locale, { maximumSignificantDigits: 21 })).format(v) : numberText(v);
+  return formatExact(v, s.options.locale);
 };
 
 /** Screen x of display position p. */
