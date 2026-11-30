@@ -89,9 +89,6 @@ ${forced}
   .axylo-stage { position: relative; display: flex; flex-direction: column; flex: auto; min-height: 0; min-width: 0; }
   .axylo-stage::before { content: ""; display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 160px; max-height: 480px; }
 
-  /* The fatal note (shell/dom.ts showFatal) sits in the host itself, outside any figure. */
-  .axylo-message { margin: 0; padding: 8px; font-size: max(12px, .875em); color: var(--axylo-text, currentColor); }
-
   .axylo {
     /*
      * The svg keeps native pointer input: tooltip, brush and pick listen on it directly. The legacy shell set

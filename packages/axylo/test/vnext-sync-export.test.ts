@@ -40,7 +40,14 @@ class FakeNode {
   constructor(readonly tagName: string, readonly ownerDocument: FakeDocument) {}
   setAttribute(k: string, v: string): void { this.attrs.set(k, v); }
   getAttribute(k: string): string | null { return this.attrs.get(k) ?? null; }
+  hasAttribute(k: string): boolean { return this.attrs.has(k); }
+  removeAttribute(k: string): void { this.attrs.delete(k); }
   append(...nodes: FakeNode[]): void { for (const n of nodes) { n.parentNode = this; this.children.push(n); } }
+  insertBefore(node: FakeNode, before: FakeNode | null): void {
+    node.remove();
+    node.parentNode = this;
+    this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, node);
+  }
   replaceChildren(...nodes: FakeNode[]): void { for (const c of this.children) c.parentNode = null; this.children = []; this.append(...nodes); }
   get parentElement(): FakeNode | null { return this.parentNode; }
   remove(): void { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((c) => c !== this); this.parentNode = null; }
@@ -249,9 +256,28 @@ describe('axylo/sync', () => {
   });
 });
 
-describe('root and family entry points re-export the leaves', () => {
-  it('the same functions and drivers, not copies', () => {
-    expect(root.line).toBe(lineLeaf.line);
+describe('root and family entry points', () => {
+  it('the root and leaf line charts behave the same with an explicit empty feature list', async () => {
+    expect(typeof root.line).toBe('function');
+    expect(typeof lineLeaf.line).toBe('function');
+    const doc = new FakeDocument();
+    const options = { data: { x: [0, 1], series: [{ name: 'Value', values: [2, 3] }] } };
+    const rootChart = root.line(el(doc), options, { features: [] });
+    const leafChart = lineLeaf.line(el(doc), options, { features: [] });
+    try {
+      await Promise.all([rootChart.ready, leafChart.ready]);
+      for (const chart of [rootChart, leafChart]) {
+        expect(toCsv(chart)).toBe('X,Value\r\n0,2\r\n1,3\r\n');
+        const svg = internalsOf(chart)!.svg as unknown as FakeNode;
+        expect(svg.listeners.has('pointermove')).toBe(false);
+      }
+    } finally {
+      rootChart.destroy();
+      leafChart.destroy();
+    }
+  });
+
+  it('shares drivers and family re-exports with the leaves', () => {
     expect(root.lineDriver).toBe(lineLeaf.lineDriver);
     expect(root.zoom).toBe(zoom);
     expect(cartesianFamily.cartesian).toBe(cartesianLeaf.cartesian);

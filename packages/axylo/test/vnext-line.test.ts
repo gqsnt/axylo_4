@@ -944,6 +944,9 @@ describe("real shell mount: tooltip, zoom, stream, and multi-mount isolation", (
   class DomNode {
     children: DomNode[] = [];
     parentNode: DomNode | null = null;
+    get parentElement(): DomNode | null {
+      return this.parentNode;
+    }
     attrs = new Map<string, string>();
     listeners = new Map<string, Set<(e: unknown) => void>>();
     style: Record<string, string> = {};
@@ -1084,8 +1087,7 @@ describe("real shell mount: tooltip, zoom, stream, and multi-mount isolation", (
     expect((svg.listeners.get("pointerleave")?.size ?? 0)).toBe(1);
     expect((svg.listeners.get("wheel")?.size ?? 0)).toBe(1);
     svg.dispatch("pointermove", { clientX: 300, clientY: 150 });
-    const fig = svg.closest("figure")!;
-    const tip = fig.children.find((n) => n.className === "axylo-tooltip")!;
+    const tip = svg.parentElement!.children.find((n) => n.className === "axylo-tooltip")!;
     expect(tip).toBeDefined();
     expect(tip.hidden).toBe(false);
     svg.dispatch("pointerleave");
@@ -1118,7 +1120,7 @@ describe("real shell mount: tooltip, zoom, stream, and multi-mount isolation", (
     expect(cleaned).toBe(1);
   });
 
-  it("isolates shared options across nested hosts, keeps lookup lazy until pointermove, clamps tooltip, cleans up on destroy, and preserves stream across zoom/reset", async () => {
+  it("isolates shared options across nested hosts, keeps lookup lazy until pointermove, docks tooltip, cleans up on destroy, and preserves stream across zoom/reset", async () => {
     const fdoc = new FakeDoc();
     const outer = fdoc.createElement("div");
     const inner = fdoc.createElement("div");
@@ -1150,15 +1152,14 @@ describe("real shell mount: tooltip, zoom, stream, and multi-mount isolation", (
       const innerSvg = inner.querySelectorAll("svg.axylo-svg")[0]!;
       const outerSvg = svgs.find((s) => s !== innerSvg)!;
 
-      // Pointermove on outerSvg builds lookup lazily, shows tooltip clamped inside figure
+      // The active point is in the upper-right, so its readout docks in the lower-left of the stage.
       outerSvg.dispatch("pointermove", { clientX: 635, clientY: 295 });
       expect(lookupSpy).toHaveBeenCalledTimes(1);
-      const outerFig = outerSvg.closest("figure")!;
-      const tip = outerFig.children.find((c) => c.className === "axylo-tooltip")!;
+      const stage = outerSvg.parentElement!;
+      const tip = stage.children.find((c) => c.className === "axylo-tooltip")!;
       expect(tip).toBeDefined();
       expect(tip.hidden).toBe(false);
-      expect(parseFloat(tip.style.left!)).toBeLessThanOrEqual(640 - 80);
-      expect(parseFloat(tip.style.top!)).toBeLessThanOrEqual(300 - 24);
+      expect(stage.className.split(/\s+/)).toContain("axylo-tip-bl");
 
       // Pointerleave hides tooltip
       outerSvg.dispatch("pointerleave");
@@ -1177,7 +1178,7 @@ describe("real shell mount: tooltip, zoom, stream, and multi-mount isolation", (
       expect(outerSvg.listeners.get("pointermove")?.size ?? 0).toBe(0);
       expect(outerSvg.listeners.get("pointerleave")?.size ?? 0).toBe(0);
       expect(outerSvg.listeners.get("wheel")?.size ?? 0).toBe(0);
-      expect(outerFig.children.some((c) => c.className === "axylo-tooltip")).toBe(false);
+      expect(stage.children.some((c) => c.className === "axylo-tooltip")).toBe(false);
     } finally {
       lookupSpy.mockRestore();
     }
@@ -1208,8 +1209,7 @@ describe("real shell mount: tooltip, zoom, stream, and multi-mount isolation", (
 
     // Tooltip bound and functions
     svg.dispatch("pointermove", { clientX: 320, clientY: 150 });
-    const fig = svg.closest("figure")!;
-    const tip = fig.children.find((n) => n.className === "axylo-tooltip")!;
+    const tip = svg.parentElement!.children.find((n) => n.className === "axylo-tooltip")!;
     expect(tip).toBeDefined();
     expect(tip.hidden).toBe(false);
 

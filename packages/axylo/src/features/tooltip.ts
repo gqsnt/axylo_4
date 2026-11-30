@@ -215,16 +215,21 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
       const tap = (e: PointerEvent): void => { if (e.pointerType !== "mouse") apply(e.clientX, e.clientY); };
 
       // The figure is attached only after setup returns, so the svg is bound once the chart is ready.
+      // One table for attach and detach, so the two cannot drift apart.
+      const listeners: readonly (readonly [string, EventListener])[] = [
+        ["pointermove", move as EventListener],
+        ["pointerleave", leave],
+        ["pointerdown", tap as EventListener],
+        ["keydown", key as EventListener],
+        ["click", click],
+      ];
+
       host.chart.ready.then(
         () => {
           if (gone) return;
           svg = host.svg ?? svgOf(host.chart);
           if (!svg) return;
-          svg.addEventListener("pointermove", move);
-          svg.addEventListener("pointerleave", leave);
-          svg.addEventListener("pointerdown", tap);
-          svg.addEventListener("keydown", key);
-          svg.addEventListener("click", click);
+          for (const [type, listener] of listeners) svg.addEventListener(type, listener);
           const v = svg.ownerDocument.defaultView;
           if (v && typeof v.addEventListener === "function") {
             view = v;
@@ -245,11 +250,7 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
           view.removeEventListener("resize", invalidateRect);
           view = null;
         }
-        svg?.removeEventListener("pointermove", move);
-        svg?.removeEventListener("pointerleave", leave);
-        svg?.removeEventListener("pointerdown", tap);
-        svg?.removeEventListener("keydown", key);
-        svg?.removeEventListener("click", click);
+        for (const [type, listener] of listeners) svg?.removeEventListener(type, listener);
         pinned = -1;
         dock = "";
         applyDock();

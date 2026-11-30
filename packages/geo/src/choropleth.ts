@@ -297,7 +297,6 @@ export const choroplethDriver: GeoDriver<ChoroplethOptions, ChoroplethState, Cho
         class: 'axylo-geo-missing',
         d: missingParts.join(''),
         fill: s.options.missingColor ?? 'var(--axylo-geo-missing, var(--axylo-grid, #e2e8f0))',
-        stroke: 'none',
         'fill-rule': 'evenodd',
       });
     }
@@ -309,7 +308,6 @@ export const choroplethDriver: GeoDriver<ChoroplethOptions, ChoroplethState, Cho
         'data-bin': b,
         d: binParts[b]!.join(''),
         fill: s.binFills[b]!,
-        stroke: 'none',
         'fill-rule': 'evenodd',
       });
     }

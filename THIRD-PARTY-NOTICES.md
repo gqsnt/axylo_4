@@ -11,7 +11,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `package.json` | package metadata | MIT |
 | `axylo` | `README.md` | package metadata | MIT |
 | `axylo` | `LICENSE` | package metadata | MIT |
-| `axylo` | `dist/axylo.css` | generated from `packages/axylo/src/theme/css.ts` through `packages/axylo/src/theme/minify.ts` | MIT |
+| `axylo` | `dist/axylo.css` | generated from `packages/axylo/src/theme/css.ts` plus `packages/axylo/src/theme/feel-css.ts`#feelCss through `packages/axylo/src/theme/minify.ts` | MIT |
 | `axylo` | `dist/axylo.iife.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/axylo.iife.min.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/cartesian.d.ts` | emitted from `packages/axylo/src/cartesian.ts` | MIT |
@@ -187,7 +187,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/shell/runtime.d.ts` | emitted from `packages/axylo/src/shell/runtime.ts` | MIT |
 | `axylo` | `dist/spatial.d.ts` | emitted from `packages/axylo/src/spatial.ts` | MIT |
 | `axylo` | `dist/stats.d.ts` | emitted from `packages/axylo/src/stats.ts` | MIT |
-| `axylo` | `dist/style.css` | generated from `packages/axylo/src/theme/css.ts` through `packages/axylo/src/theme/minify.ts` | MIT |
+| `axylo` | `dist/style.css` | generated from `packages/axylo/src/theme/css.ts` plus `packages/axylo/src/theme/feel-css.ts`#feelCss through `packages/axylo/src/theme/minify.ts` | MIT |
 | `axylo` | `dist/sync.d.ts` | emitted from `packages/axylo/src/sync.ts` | MIT |
 
 How the origins are checked, by `tests/dist/licence.test.ts` on the packed tarball:
@@ -196,7 +196,7 @@ How the origins are checked, by `tests/dist/licence.test.ts` on the packed tarba
 - the shipped JavaScript imports nothing;
 - "built from": bundling the package's entry with the release build's settings reads only files under the
   package's own `src` directory, so no `node_modules` code is compiled into the bundles;
-- "generated from": the shipped stylesheet is the string that module exports, byte for byte;
+- "generated from" verifies the shipped stylesheet byte for byte against the concatenated source strings after minification.
 - "emitted from": the declaration's source file exists;
 - any licence or copyright header found in a shipped file, or in a source file under `packages/*/src`, must
   be quoted under "Notices" below; none is today.

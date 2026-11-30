@@ -594,10 +594,9 @@ describe("S1-A composable chrome: legend, title, exportable annotations", () => 
     expect(btns[0]!.getAttribute("aria-pressed")).toBe("true");
     expect(c.legend.visible()).toEqual([true, true]);
 
-    // Click button 0 -> hides series 0 path and dims button
+    // The stylesheet uses the button's pressed state to dim the hidden series.
     btns[0]!.dispatch("click");
     expect(btns[0]!.getAttribute("aria-pressed")).toBe("false");
-    expect(btns[0]!.style.opacity).toBe("0.45");
     expect(c.legend.visible()).toEqual([false, true]);
     expect(toggles).toEqual([[0, false]]);
     const s0 = svg.querySelectorAll("path").find((p) => p.getAttribute("data-series") === "0")!;

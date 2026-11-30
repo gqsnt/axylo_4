@@ -22,6 +22,7 @@ const EXPECTED_EXPORTS = [
   'bubble', 'bubbleDriver',
   'candlestick', 'candlestickDriver',
   'cartesian', 'cartesianDriver',
+  'compact',
   'donut', 'donutDriver',
   'fromRows',
   'heatmap', 'heatmapDriver',

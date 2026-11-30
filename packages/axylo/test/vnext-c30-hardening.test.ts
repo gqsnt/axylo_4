@@ -9,6 +9,7 @@ import { brush } from "../src/features/brush.js";
 import { annotations, legend } from "../src/features/chrome.js";
 import { syncCharts } from "../src/sync.js";
 import { internalsOf } from "../src/shell/runtime.js";
+import { feelCss } from "../src/theme/feel-css.js";
 
 class FakeEl {
   children: FakeEl[] = [];
@@ -249,7 +250,7 @@ describe("C3-0 hardening regressions", () => {
 
     const buttonsBefore = host.queryAll((n) => n.getAttribute("class") === "axylo-legend-item");
     expect(buttonsBefore.length).toBe(1);
-    expect(buttonsBefore[0]!.style.minHeight).toBe("24px");
+    expect(feelCss()).toMatch(/\.axylo-legend button\s*\{[^}]*min-height:\s*24px/);
 
     // Update with a second series: legend refreshes dynamically!
     c.update({ data: { x: [10, 20, 30], series: [{ name: "Alpha", values: [1, 2, 3] }, { name: "Beta", values: [3, 2, 1] }] } });

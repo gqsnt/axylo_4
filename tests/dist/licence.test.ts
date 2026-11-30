@@ -111,9 +111,8 @@ describe('THIRD-PARTY-NOTICES.md', () => {
       expect(row.license, where).toBe('MIT');
       const name = row.pkg as Name;
       const own = /^built from `?(packages\/[\w-]+\/src)`?$/.exec(row.origin);
-      // "generated from <module>", or "generated from <module> through <module>": a string the first exports, passed
-      // through the function the second exports (the stylesheet, minified at build time).
-      const generated = /^generated from `?(packages\/[\w/.-]+\.ts)`?(?: through `?(packages\/[\w/.-]+\.ts)`?)?$/.exec(row.origin);
+      // The stylesheet concatenates an exported string and the result of a named function before minifying.
+      const generated = /^generated from `?(packages\/[\w/.-]+\.ts)`?(?: plus `?(packages\/[\w/.-]+\.ts)`?#(\w+))?(?: through `?(packages\/[\w/.-]+\.ts)`?)?$/.exec(row.origin);
       const emitted = /^emitted from `?(packages\/[\w/.-]+\.ts)`?$/.exec(row.origin);
       if (row.origin === 'package metadata') {
         expect(['package.json', 'README.md', 'LICENSE'], where).toContain(row.file);
@@ -126,12 +125,23 @@ describe('THIRD-PARTY-NOTICES.md', () => {
           const r = await build({ entryPoints: [path.join(repo, file)], bundle: true, format: 'esm', write: false, logLevel: 'silent' });
           return await import(`data:text/javascript;base64,${Buffer.from(r.outputFiles[0]!.contents).toString('base64')}`) as Record<string, unknown>;
         };
-        const mod = await load(generated[1]!);
-        const through = generated[2] ? Object.values(await load(generated[2])).filter((v): v is (s: string) => string => typeof v === 'function') : [];
-        if (generated[2]) expect(through, `${generated[2]} exports one function`).toHaveLength(1);
-        const strings = Object.values(mod).filter((v): v is string => typeof v === 'string').map(v => through.length ? through[0]!(v) : v);
+        const [, source, extra, extraExport, transform] = generated;
+        const mod = await load(source!);
+        let suffix = '';
+        if (extra) {
+          const generateExtra = (await load(extra))[extraExport!];
+          if (typeof generateExtra !== 'function') throw new Error(`${extra} must export ${extraExport}()`);
+          const value: unknown = generateExtra();
+          if (typeof value !== 'string') throw new Error(`${extraExport}() must return a string`);
+          suffix = value;
+        }
+        const through = transform ? Object.values(await load(transform)).filter((v): v is (s: string) => string => typeof v === 'function') : [];
+        if (transform) expect(through, `${transform} exports one function`).toHaveLength(1);
+        const strings = Object.values(mod).filter((v): v is string => typeof v === 'string')
+          .map(v => v + suffix)
+          .map(v => through.length ? through[0]!(v) : v);
         const shipped = fs.readFileSync(installed(name, row.file), 'utf8');
-        expect(strings.some(v => v === shipped), `${where} is a string ${generated[1]} exports${generated[2] ? `, through ${generated[2]}` : ''}`).toBe(true);
+        expect(strings, where).toContain(shipped);
       } else if (emitted) {
         expect(fs.existsSync(path.join(repo, emitted[1]!)), where).toBe(true);
         expect(row.file, where).toMatch(/\.d\.ts$/);

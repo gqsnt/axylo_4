@@ -153,7 +153,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         for (let i = 0; i < buttons.length; i++) buttons[i]!.removeEventListener("click", clickHandlers[i]!);
         buttons.length = 0;
         clickHandlers.length = 0;
-        if (container) while (container.lastElementChild) container.lastElementChild.remove();
+        if (container) clearChildren(container);
       };
 
       const populateButtons = (): void => {
@@ -168,17 +168,8 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
           btn.className = "axylo-legend-item";
           btn.setAttribute("aria-pressed", String(state[i]!));
           // The swatch colour is an SVG fill attribute: an inline background would need style=, which CSP forbids.
-          const swatch = doc.createElementNS(SVG_NS, "svg");
-          swatch.setAttribute("class", "axylo-legend-swatch");
-          swatch.setAttribute("aria-hidden", "true");
-          swatch.setAttribute("width", "10");
-          swatch.setAttribute("height", "10");
-          const fill = doc.createElementNS(SVG_NS, "rect");
-          fill.setAttribute("width", "10");
-          fill.setAttribute("height", "10");
-          fill.setAttribute("rx", "2");
-          fill.setAttribute("fill", item.color);
-          swatch.append(fill);
+          const swatch = svgEl(doc, "svg", { class: "axylo-legend-swatch", "aria-hidden": "true", width: 10, height: 10 });
+          swatch.append(svgEl(doc, "rect", { width: 10, height: 10, rx: 2, fill: item.color }));
           const label = doc.createElement("span");
           label.className = "axylo-legend-label";
           label.textContent = item.name;
@@ -487,9 +478,15 @@ function projectY(geom: ChartGeometry, value: number): number {
   return NaN;
 }
 
-function svgEl(doc: Document, tag: string, attrs: Record<string, string>, text?: string): SVGElement {
+/** Removes every child element, last first. */
+function clearChildren(el: Element): void {
+  while (el.lastElementChild) el.lastElementChild.remove();
+}
+
+// Numbers are written as String(n) here, so callers pass them as they are.
+function svgEl(doc: Document, tag: string, attrs: Record<string, string | number>, text?: string): SVGElement {
   const el = doc.createElementNS(SVG_NS, tag) as SVGElement;
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
   if (text !== undefined) el.textContent = text;
   return el;
 }
@@ -510,8 +507,7 @@ export function annotations(
         const doc = overlay?.ownerDocument ?? host.svg?.ownerDocument ?? host.element.ownerDocument;
         if (!overlay || !doc) return null;
         // Deliberately NO data-axylo-transient attribute so axylo/export preserves annotations in SVG/PNG.
-        group = doc.createElementNS(SVG_NS, "g") as SVGGElement;
-        group.setAttribute("class", "axylo-annotations");
+        group = svgEl(doc, "g", { class: "axylo-annotations" }) as SVGGElement;
         overlay.append(group);
         return group;
       };
@@ -520,19 +516,19 @@ export function annotations(
         if (gone) return;
         const geom = host.geometry?.();
         if (!geom?.plot || !(geom.plot.width > 0 && geom.plot.height > 0)) {
-          if (group) while (group.lastElementChild) group.lastElementChild.remove();
+          if (group) clearChildren(group);
           return;
         }
         const g = ensureGroup();
         if (!g) return;
-        while (g.lastElementChild) g.lastElementChild.remove();
+        clearChildren(g);
         const doc = g.ownerDocument;
         const { plot } = geom;
         const pRight = plot.left + plot.width;
         const pBottom = plot.top + plot.height;
         const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
         const addLabel = (x: number, y: number, col: string, text?: string): void => {
-          if (text) g.append(svgEl(doc, "text", { class: "axylo-annotation-label", x: String(x), y: String(y), fill: col, "font-size": "11" }, text));
+          if (text) g.append(svgEl(doc, "text", { class: "axylo-annotation-label", x: x, y: y, fill: col, "font-size": "11" }, text));
         };
         for (const item of items) {
           const col = item.color ?? REF_COLOR;
@@ -542,10 +538,10 @@ export function annotations(
             if (!Number.isFinite(v) || (isX ? v < plot.left || v > pRight : v < plot.top || v > pBottom)) continue;
             g.append(svgEl(doc, "line", {
               class: "axylo-annotation-line",
-              x1: String(isX ? v : plot.left),
-              x2: String(isX ? v : pRight),
-              y1: String(isX ? plot.top : v),
-              y2: String(isX ? pBottom : v),
+              x1: isX ? v : plot.left,
+              x2: isX ? v : pRight,
+              y1: isX ? plot.top : v,
+              y2: isX ? pBottom : v,
               stroke: col,
               "stroke-width": "1",
               "stroke-dasharray": "4 3",
@@ -562,10 +558,10 @@ export function annotations(
             if (!(span > 0)) continue;
             g.append(svgEl(doc, "rect", {
               class: "axylo-annotation-band",
-              x: String(isX ? lo : plot.left),
-              y: String(isX ? plot.top : lo),
-              width: String(isX ? span : plot.width),
-              height: String(isX ? plot.height : span),
+              x: isX ? lo : plot.left,
+              y: isX ? plot.top : lo,
+              width: isX ? span : plot.width,
+              height: isX ? plot.height : span,
               fill: col,
               "fill-opacity": "0.12",
             }));
@@ -574,7 +570,7 @@ export function annotations(
             const x = projectX(geom, item.x);
             const y = projectY(geom, item.y);
             if (!Number.isFinite(x + y) || x < plot.left || x > pRight || y < plot.top || y > pBottom) continue;
-            g.append(svgEl(doc, "circle", { class: "axylo-annotation-point", cx: String(x), cy: String(y), r: "4", fill: col }));
+            g.append(svgEl(doc, "circle", { class: "axylo-annotation-point", cx: x, cy: y, r: "4", fill: col }));
             addLabel(Math.min(pRight - 2, x + 6), Math.max(plot.top + 11, y - 6), col, item.label);
           }
         }

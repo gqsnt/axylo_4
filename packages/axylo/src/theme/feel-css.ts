@@ -22,9 +22,9 @@ export const AXYLO_FEEL_READOUT_CSS = `@layer axylo {
     .axylo-tip-tr > .axylo-tooltip { inset: 8px 8px auto auto; }
     .axylo-tip-bl > .axylo-tooltip { inset: auto auto 8px 8px; }
     .axylo-tip-br > .axylo-tooltip { inset: auto 8px 8px auto; }
-    .axylo-tip-strip > .axylo-tooltip { left: 0; right: 0; max-width: none; border-radius: 0; white-space: nowrap; text-overflow: ellipsis; }
-    .axylo-tip-strip:is(.axylo-tip-tl, .axylo-tip-tr) > .axylo-tooltip { top: 0; }
-    .axylo-tip-strip:is(.axylo-tip-bl, .axylo-tip-br) > .axylo-tooltip { bottom: 0; }
+    /* The strip spans the top edge, or the bottom one for the two bottom corners (a strip always has a corner). */
+    .axylo-tip-strip > .axylo-tooltip { inset: 0 0 auto; max-width: none; border-radius: 0; white-space: nowrap; text-overflow: ellipsis; }
+    .axylo-tip-strip:is(.axylo-tip-bl, .axylo-tip-br) > .axylo-tooltip { inset: auto 0 0; }
     .axylo-pinned > .axylo-tooltip { border-width: 2px; }
     /* The pointer-hover mark: a filled dot with a background halo, apart from the keyboard ring's outline. */
     .axylo-hover, .axylo-active { fill: var(--axylo-active, var(--axylo-focus, var(--axylo-default-focus))); stroke: var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background))); }

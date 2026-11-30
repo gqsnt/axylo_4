@@ -7,6 +7,7 @@ import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { declarationSpecifiers } from './check-dist-closure.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const pkg = path.join(root, 'packages/axylo');
@@ -18,25 +19,56 @@ async function evaluate(entry) {
 }
 
 /**
- * The stylesheet's source of truth is src/theme/css.ts, a string in the library (it is also applied at run time
- * without a <style> element). The production files get it minified (src/theme/minify.ts: comments and layout
- * whitespace only) as a literal, so they do no work at import time, and dist/axylo.css is that same text. The
- * development files keep css.ts as written, so they stay what a plain build of the source gives.
+ * The bundled base stylesheet stays small for charts without features. The standalone stylesheet also
+ * carries the interaction rules for consumers loading CSS themselves.
  */
 export async function stylesheets() {
   const { AXYLO_CSS: readable } = await evaluate(path.join(pkg, 'src/theme/css.ts'));
+  const { feelCss } = await evaluate(path.join(pkg, 'src/theme/feel-css.ts'));
   const { minifyCss } = await evaluate(path.join(pkg, 'src/theme/minify.ts'));
-  return { readable, minified: minifyCss(readable) };
+  return { readable, minified: tightenCss(minifyCss(readable)), minifiedCombined: minifyCss(readable + feelCss()) };
 }
 
-/** Replaces src/theme/css.ts with the given stylesheet text as a literal. */
+/**
+ * The spaces minifyCss keeps as written but that separate nothing in this library's sheets: after the `:` of a
+ * declaration or media feature, after a `,`, around a `>` combinator and before `!important`. Strings are left
+ * alone. A selector's descendant space (`.axylo :is(`) comes before its colon, so it stays; `calc(a - b)` and
+ * `16 / 9` have none of these pairs. The source stays readable and the shipped text loses only bytes.
+ */
+export function tightenCss(css) {
+  return css.split(/("[^"]*"|'[^']*')/).map((part, i) => i % 2 ? part
+    : part.replace(/([:,]) /g, '$1').replace(/ ?> ?/g, '>').replace(/ !important/g, '!important')).join('');
+}
+
+/**
+ * Replaces src/theme/css.ts with the given stylesheet text as a literal. In a minifying build it also minifies
+ * the two feel literals of src/theme/feel-css.ts (minifyCss then tightenCss, the text dist/axylo.css carries): a
+ * JavaScript minifier leaves the inside of a string alone, and the features would ship the layout whitespace.
+ * Keyed on the build's own `minify` so every rebuild with the release settings (scripts/size.mjs) gets the same bytes.
+ */
 export function stylesheetPlugin(text) {
   const module = path.join(pkg, 'src/theme/css.ts');
+  const feel = path.join(pkg, 'src/theme/feel-css.ts');
+  const literal = /^(export const AXYLO_FEEL_\w+_CSS = )`([^`]*)`;$/gm;
   return {
     name: 'axylo-stylesheet',
     setup(b) {
       b.onLoad({ filter: /[\\/]theme[\\/]css\.ts$/ }, args => path.resolve(args.path) === module
         ? { contents: `export const AXYLO_CSS = ${JSON.stringify(text)};`, loader: 'js' } : undefined);
+      if (!b.initialOptions.minify) return;
+      b.onLoad({ filter: /[\\/]theme[\\/]feel-css\.ts$/ }, async args => {
+        if (path.resolve(args.path) !== feel) return undefined;
+        const { minifyCss } = await evaluate(path.join(pkg, 'src/theme/minify.ts'));
+        let found = 0;
+        const contents = fs.readFileSync(args.path, 'utf8').replace(literal, (_, head, css) => {
+          // The literal is read as text, not evaluated: an escape or a substitution would not survive that.
+          if (/[\\$]/.test(css)) throw new Error('stylesheetPlugin: feel literal must be plain text');
+          found++;
+          return `${head}${JSON.stringify(tightenCss(minifyCss(css)))};`;
+        });
+        if (found !== 2) throw new Error(`stylesheetPlugin: expected 2 feel literals, found ${found}`);
+        return { contents, loader: 'ts' };
+      });
     },
   };
 }
@@ -94,18 +126,39 @@ const SATELLITES = [
   },
 ];
 
+/** Retain public type entries and the declarations their consumers need to resolve them. */
+function pruneDeclarations(dist) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8'));
+  const entries = [manifest.types, ...Object.values(manifest.exports).map(entry => entry.types)];
+  const pending = entries.filter(Boolean).map(file => path.resolve(pkg, file));
+  const retained = new Set();
+  while (pending.length) {
+    const file = pending.pop();
+    if (retained.has(file)) continue;
+    retained.add(file);
+    for (const spec of declarationSpecifiers(fs.readFileSync(file, 'utf8'))) {
+      if (spec.startsWith('.')) pending.push(path.resolve(path.dirname(file), spec.replace(/\.js$/, '.d.ts')));
+    }
+  }
+  for (const file of fs.readdirSync(dist, { recursive: true })) {
+    if (!file.endsWith('.d.ts')) continue;
+    const absolute = path.join(dist, file);
+    if (!retained.has(absolute)) fs.rmSync(absolute);
+  }
+}
+
 async function main() {
   const dist = path.join(pkg, 'dist');
   fs.rmSync(dist, { recursive: true, force: true });
-  const { readable, minified } = await stylesheets();
+  const { readable, minified: minifiedBase, minifiedCombined } = await stylesheets();
   const common = { bundle: true, target: 'es2022', legalComments: 'none', logLevel: 'warning', absWorkingDir: root };
   const script = { ...common, entryPoints: [path.join(pkg, 'src/index.ts')], format: 'iife', globalName: 'Axylo' };
   await Promise.all([
     // Script-tag files: the root entry as one global, for pages without a bundler.
     build({ ...script, define: DEVELOPMENT, plugins: [stylesheetPlugin(readable)], outfile: path.join(dist, 'axylo.iife.js') }),
-    build({ ...script, define: PRODUCTION, plugins: [stylesheetPlugin(minified), vnextTreeProdPlugin()], minify: true, outfile: path.join(dist, 'axylo.iife.min.js') }),
+    build({ ...script, define: PRODUCTION, plugins: [stylesheetPlugin(minifiedBase), vnextTreeProdPlugin()], minify: true, outfile: path.join(dist, 'axylo.iife.min.js') }),
     ...[
-      { outdir: path.join(dist, 'prod'), minify: true, define: PRODUCTION, plugins: [stylesheetPlugin(minified), vnextTreeProdPlugin()] },
+      { outdir: path.join(dist, 'prod'), minify: true, define: PRODUCTION, plugins: [stylesheetPlugin(minifiedBase), vnextTreeProdPlugin()] },
       { outdir: path.join(dist, 'dev'), define: DEVELOPMENT, plugins: [stylesheetPlugin(readable)] },
     ].map(flavour => build({
       ...common, entryPoints: VNEXT_ENTRIES, splitting: true, format: 'esm', chunkNames: 'chunks/[name]-[hash]', ...flavour,
@@ -113,13 +166,10 @@ async function main() {
   ]);
   // For pages that prefer to load the stylesheet themselves, for example under a strict Content Security Policy;
   // both names carry the same text.
-  fs.writeFileSync(path.join(dist, 'axylo.css'), minified);
-  fs.writeFileSync(path.join(dist, 'style.css'), minified);
+  fs.writeFileSync(path.join(dist, 'axylo.css'), minifiedCombined);
+  fs.writeFileSync(path.join(dist, 'style.css'), minifiedCombined);
   execFileSync('npx', ['tsc', '-p', path.join(pkg, 'tsconfig.build.json')], { stdio: 'inherit', cwd: root });
-  // Internal chart/feature helpers not re-exported by any public declaration do not ship in the tarball.
-  for (const internalDts of ['charts/band-path.d.ts', 'charts/line-bridge.d.ts', 'features/committed.d.ts']) {
-    fs.rmSync(path.join(dist, internalDts), { force: true });
-  }
+  pruneDeclarations(dist);
   // Build satellite workspace packages (@axylo/geo, @axylo/ssr, @axylo/web-components) with axylo externalized.
   for (const sat of SATELLITES) {
     const satPkg = path.join(root, sat.dir);

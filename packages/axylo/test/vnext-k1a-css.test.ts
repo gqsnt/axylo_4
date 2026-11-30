@@ -2,6 +2,7 @@
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { AXYLO_CSS } from '../src/theme/css';
+import { feelCss } from '../src/theme/feel-css';
 import { minifyCss } from '../src/theme/minify';
 import { createSkeleton } from '../src/shell/dom';
 import { closeTable, openTable } from '../src/shell/table';
@@ -67,7 +68,7 @@ describe('K1a stylesheet (spec L2–L4, A5, DX6)', () => {
   });
 
   it('keeps the layer, tokens, system colors, spacer, tooltip, table and screen-reader rules', () => {
-    for (const needle of ['@layer axylo', 'light-dark(', 'forced-colors', '--axylo-stylesheet', '.axylo-stage::before', '.axylo-tooltip', '.axylo-table-open', '.axylo-visually-hidden', 'prefers-contrast', 'aspect-ratio: 16 / 9'])
+    for (const needle of ['@layer axylo', 'light-dark(', 'forced-colors', '--axylo-stylesheet', '.axylo-stage::before', '.axylo-table-open', '.axylo-visually-hidden', 'prefers-contrast', 'aspect-ratio: 16 / 9'])
       expect(AXYLO_CSS).toContain(needle);
     for (let i = 1; i <= 8; i++) expect(AXYLO_CSS).toContain(`--axylo-default-series-${i}:`);
     // The shell's dev hint checks truthiness; the lane fixes the sentinel's value to 1.
@@ -75,7 +76,7 @@ describe('K1a stylesheet (spec L2–L4, A5, DX6)', () => {
   });
 
   it('restores the active declarations and scopes contrast and reduced motion to vNext elements', () => {
-    expect(AXYLO_CSS).toMatch(/\.axylo-tooltip \{[^}]*contain: layout style/);
+    expect(feelCss()).toMatch(/\.axylo-tooltip, \.axylo-readout \{[^}]*contain: layout style/);
     expect(AXYLO_CSS).toMatch(/\.axylo-svg \{[^}]*overflow: hidden/);
     expect(AXYLO_CSS).toMatch(/\.axylo-note \{[^}]*font-size: max\(12px, \.875em\);[^}]*color: var\(--axylo-text, currentColor\)/);
     expect(AXYLO_CSS).toMatch(/\.axylo-table\s*\{[\s\S]*?caption\s*\{[^}]*caption-side:\s*top/);
