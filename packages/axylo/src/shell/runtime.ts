@@ -81,14 +81,17 @@ export interface HoverPayload extends KeyboardReading<unknown> {
   readonly index: number;
   readonly px: number | undefined;
   readonly py: number | undefined;
+  /** The datum's own focus coordinates when the driver knows them: guides and the readout dock anchor here. */
+  readonly fx?: number;
+  readonly fy?: number;
   readonly label: string;
   readonly reading: KeyboardReading<unknown>;
 }
 /** Builds the 'hover' payload for `index` on a live mount, or null when the driver cannot read it. */
 export const hoverDetail = (inner: MountInternals, index: number, label?: string | null, px?: number, py?: number): HoverPayload | null => {
   const reading = index < 0 ? null : inner.readPoint(index);
-  const c = reading && px === undefined ? inner.driver.focusCoords?.(inner.state(), index) : null;
-  return reading && { ...reading, index, px: c ? c.x : px, py: c ? c.y : py, label: label ?? reading.text, reading };
+  const c = reading ? inner.driver.focusCoords?.(inner.state(), index) : null;
+  return reading && { ...reading, index, px: px ?? c?.x, py: py ?? c?.y, fx: c?.x, fy: c?.y, label: label ?? reading.text, reading };
 };
 const internals = new WeakMap<object, MountInternals>();
 // Every live mount per host element, oldest first, so destroying the newest restores the one beneath it.

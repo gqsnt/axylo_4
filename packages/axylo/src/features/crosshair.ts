@@ -9,9 +9,19 @@ const STROKE = "var(--axylo-axis, var(--axylo-default-axis, #5f6470))";
 export interface CrosshairOptions {
   /** Which guideline(s) to draw: 'x' (vertical, default), 'y' (horizontal), or 'both'. */
   readonly axis?: "x" | "y" | "both";
+  /**
+   * Anchor the guide to the hovered datum's own position instead of the pointer (default false, the behaviour
+   * of earlier releases; `interactive()` turns it on). Synced peers always follow the datum.
+   */
+  readonly snap?: boolean;
 }
 
-type Rect = { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
+type Rect = {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+};
 
 const setAttr = (el: Element, k: string, v: string): void => {
   if (el.getAttribute(k) !== v) el.setAttribute(k, v);
@@ -29,7 +39,9 @@ function makeLine(doc: Document): SVGLineElement {
   return line;
 }
 
-export function crosshair(opts: CrosshairOptions = {}): FeaturePlugin<PointerHost, void, "crosshair"> {
+export function crosshair(
+  opts: CrosshairOptions = {},
+): FeaturePlugin<PointerHost, void, "crosshair"> {
   return {
     id: "crosshair",
     setup(host) {
@@ -172,14 +184,26 @@ export function crosshair(opts: CrosshairOptions = {}): FeaturePlugin<PointerHos
       const offRender = host.chart.on?.("render", invalidateRect);
       const offHover = host.chart.on?.("hover", (detail) => {
         if (gone) return;
-        const d = detail as { readonly px?: number; readonly py?: number } | null | undefined;
-        if (!d || typeof d.px !== "number" || typeof d.py !== "number" || !Number.isFinite(d.px + d.py)) {
+        const d = detail as
+          | {
+              readonly px?: number;
+              readonly py?: number;
+              readonly fx?: number;
+              readonly fy?: number;
+            }
+          | null
+          | undefined;
+        // With `snap` the guide sits on the datum (fx/fy); otherwise on px/py, which is the pointer for a local
+        // hover and already the datum for a synced peer.
+        const x = (opts.snap ? d?.fx : undefined) ?? d?.px,
+          y = (opts.snap ? d?.fy : undefined) ?? d?.py;
+        if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x + y)) {
           hoverActive = false;
           hide();
           return;
         }
         hoverActive = true;
-        place(d.px, d.py, true);
+        place(x, y, true);
       });
 
       host.chart.ready.then(

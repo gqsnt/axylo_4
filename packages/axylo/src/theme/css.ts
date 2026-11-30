@@ -16,6 +16,9 @@
  * Never set `color-scheme` or `color` on `.axylo`: the page's values must reach the chart by inheritance.
  *
  * Component selectors are scoped beneath `.axylo`, so a page's own `.axylo-text` is left alone.
+ *
+ * Feature-only rules (tooltip, hover mark, legend, title bar, brush) live in theme/feel-css.ts, which the
+ * features adopt themselves; this sheet must not import it, so a bare chart stays lean.
  */
 import { DARK, LIGHT, type SchemeColors } from './palette';
 
@@ -86,28 +89,23 @@ ${forced}
   .axylo-stage { position: relative; display: flex; flex-direction: column; flex: auto; min-height: 0; min-width: 0; }
   .axylo-stage::before { content: ""; display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 160px; max-height: 480px; }
 
+  /* The fatal note (shell/dom.ts showFatal) sits in the host itself, outside any figure. */
+  .axylo-message { margin: 0; padding: 8px; font-size: max(12px, .875em); color: var(--axylo-text, currentColor); }
+
   .axylo {
     /*
      * The svg keeps native pointer input: tooltip, brush and pick listen on it directly. The legacy shell set
      * pointer-events: none here and re-enabled it inline per chart; vNext needs neither.
      */
     .axylo-svg { display: block; position: absolute; left: 0; top: 0; overflow: hidden; }
-    /* The pointer-hover mark: a filled dot with a background halo, apart from the keyboard ring's outline. */
-    .axylo-hover { fill: var(--axylo-focus, var(--axylo-default-focus)); stroke: var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background))); }
     .axylo-note { font-size: max(12px, .875em); color: var(--axylo-text, currentColor); }
     /* The chart's focus stops (svg, table scroller, pager buttons) share one ring. */
     :is(.axylo-svg, .axylo-table-scroll, .axylo-pager button):focus-visible {
       outline: 2px solid var(--axylo-focus, var(--axylo-default-focus)); outline-offset: -2px;
     }
     [hidden] { display: none !important; }
-    .axylo-tooltip {
-      contain: layout style; position: absolute; left: 0; top: 0; z-index: 3; box-sizing: border-box; pointer-events: none;
-      max-width: min(320px, 100%); padding: 4px 8px; border: 1px solid var(--axylo-axis, var(--axylo-default-axis)); border-radius: 4px;
-      background: var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background))); color: var(--axylo-text, currentColor);
-      font-size: max(12px, .875em); line-height: 1.4; overflow: hidden; overflow-wrap: anywhere;
-    }
     .axylo-stage > .axylo-table {
-      display: flex; flex-direction: column; gap: .5em; overflow: auto; position: absolute; inset: 0; z-index: 4; box-sizing: border-box;
+      display: flex; flex-direction: column; gap: .5em; overflow: auto; position: absolute; inset: 0; z-index: 4; box-sizing: border-box; min-height: 180px;
       background: var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background))); color: var(--axylo-text, currentColor);
       > .axylo-table-scroll { flex: auto; }
     }

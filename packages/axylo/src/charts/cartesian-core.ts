@@ -507,8 +507,8 @@ export function renderCartesianFrame(svg: SVGSVGElement, spec: FrameSpec): void 
   const gd = writeAxis(yg, y, yDomain, plot, false, spec.yDescending);
   const gp = child(grid, "path", 0);
   set(gp, "d", gd);
-  set(gp, "stroke", "currentColor");
-  set(gp, "stroke-opacity", "0.15");
+  // The public grid token, then the stylesheet default; without a stylesheet, the old faint currentColor.
+  set(gp, "stroke", "var(--axylo-grid, var(--axylo-default-grid, #8884))");
   set(gp, "fill", "none");
   renderXTicks(xg, spec);
   renderSeriesPaths(sg, spec.paths, spec.colors, spec.line);
