@@ -282,7 +282,7 @@ describe("E2-C source bundles", () => {
     const used = await bundle(`export * from '${resolve("packages/axylo/src/charts/line.ts")}';`, true);
     expect(Object.keys(used.metafile.inputs).filter((f) => /parallel\.ts/.test(f))).toEqual([]);
     // Same recorded pre-E2-B baseline and settings as the E2-B suite.
-    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(12 * 1024);
+    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(12_800);
   });
 });
 

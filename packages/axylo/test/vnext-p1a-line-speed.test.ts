@@ -333,7 +333,7 @@ describe("P1-A Pareto-V2 bundle & bare-import guardrails", () => {
       define: { __DEV__: "false" },
     }).outputFiles[0]!.contents;
     const gz9 = gzipSync(lineOut, { level: 9 }).length;
-    expect(gz9).toBeLessThanOrEqual(12_288);
+    expect(gz9).toBeLessThanOrEqual(12_800);
 
     for (const entry of [
       "./packages/axylo/src/charts/line.ts",

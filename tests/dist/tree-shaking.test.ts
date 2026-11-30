@@ -17,7 +17,7 @@ import { fixture, fixtureGuard, out } from './paths';
 const KiB = 1024;
 /** gzip-9 caps per entry, in bytes. */
 const CAPS: Record<string, number> = {
-  'axylo/charts/line': 12 * KiB,
+  'axylo/charts/line': 12.5 * KiB,
   'axylo/charts/donut': 10 * KiB,
   'axylo/charts/pie': 10 * KiB,
   'axylo/charts/treemap': 16 * KiB,

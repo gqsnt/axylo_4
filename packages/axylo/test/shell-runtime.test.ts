@@ -631,7 +631,7 @@ describe('shared scheduler phases', () => {
   function liveDoc() {
     const doc = new FakeDocument();
     const mutations: (() => void)[] = [];
-    const resizes: ((entries: { target: unknown }[]) => void)[] = [];
+    const resizes: ((entries: { target: unknown; contentRect?: { width: number; height: number } }[]) => void)[] = [];
     const view = doc.defaultView;
     view.MutationObserver = class {
       cb: () => void;
@@ -641,8 +641,8 @@ describe('shared scheduler phases', () => {
       disconnect() { doc.observers--; const i = mutations.indexOf(this.cb); if (i >= 0) mutations.splice(i, 1); }
     };
     view.ResizeObserver = class {
-      cb: (entries: { target: unknown }[]) => void;
-      constructor(cb: (entries: { target: unknown }[]) => void) { this.cb = cb; doc.observers++; resizes.push(cb); }
+      cb: (typeof resizes)[number];
+      constructor(cb: (typeof resizes)[number]) { this.cb = cb; doc.observers++; resizes.push(cb); }
       observe() {}
       unobserve() {}
       disconnect() { doc.observers--; resizes.splice(resizes.indexOf(this.cb), 1); }
@@ -667,10 +667,10 @@ describe('shared scheduler phases', () => {
     const a = mount(attached as unknown as HTMLElement, makeDriver(doc).driver, { options: { values: [1] } });
     const b = mount(pending as unknown as HTMLElement, makeDriver(doc).driver, { options: { values: [1] } });
     await Promise.all([a.ready, b.ready]);
-    expect(services.counts()).toEqual({ size: 2, theme: 2, detach: 2, pending: 0 });
+    expect(services.counts()).toEqual({ size: 4, theme: 2, detach: 2, pending: 0 });
     setConnected(attached, false);
     expect(attached.find('figure')).toHaveLength(0);
-    expect(services.counts()).toEqual({ size: 1, theme: 1, detach: 1, pending: 0 });
+    expect(services.counts()).toEqual({ size: 2, theme: 1, detach: 1, pending: 0 });
     // The detached-at-mount chart survives unrelated mutations, attaches, and is released only when it leaves.
     setConnected(pending, false);
     expect(pending.find('figure')).toHaveLength(1);
@@ -716,6 +716,55 @@ describe('shared scheduler phases', () => {
     expect(ds.map((d) => d.calls.render)).toEqual([2, 2]);
     for (const c of charts) c.destroy();
     restore();
+  });
+
+  it('uses the host without stage layout and repaints when chrome resizes only the stage', async () => {
+    const { doc, node, resizes, services } = liveDoc();
+    const el = node();
+    el.clientHeight = 360;
+    let stageWidth = 400, stageHeight = 0, layoutReads = 0;
+    const sizes: number[][] = [];
+    const { driver } = makeDriver(doc, {
+      measureAndRender: (_state, { width, height }) => { sizes.push([width, height]); },
+    });
+    const chart = mount(el as unknown as HTMLElement, driver, { options: { values: [1] } });
+    try {
+      await chart.ready;
+      const stage = el.find('svg')[0]!.parentNode!;
+      Object.defineProperties(stage, {
+        clientWidth: { get: () => { layoutReads++; return stageWidth; } },
+        clientHeight: { get: () => { layoutReads++; return stageHeight; } },
+      });
+      const notify = () => resizes[0]!([{ target: stage, contentRect: { width: stageWidth, height: stageHeight } }]);
+      expect(sizes).toEqual([[400, 360]]);
+      notify();
+      expect(services.counts().pending).toBe(0);
+
+      stageHeight = 332;
+      let rendered = new Promise<void>(resolve => chart.on('render', () => resolve()));
+      notify();
+      await rendered;
+      expect(sizes.at(-1)).toEqual([400, 332]);
+
+      stageWidth = 380;
+      stageHeight = 304;
+      rendered = new Promise<void>(resolve => chart.on('render', () => resolve()));
+      notify();
+      await rendered;
+      expect(sizes.at(-1)).toEqual([380, 304]);
+      expect(el.clientHeight).toBe(360);
+
+      const readsBeforeUpdate = layoutReads;
+      rendered = new Promise<void>(resolve => chart.on('render', () => resolve()));
+      chart.update({ values: [2] });
+      chart.focus(0);
+      await rendered;
+      expect(layoutReads).toBe(readsBeforeUpdate);
+    } finally {
+      chart.destroy();
+    }
+    expect(services.counts().size).toBe(0);
+    expect(resizes).toHaveLength(0);
   });
 
   it('a chart removed inside nested shadow roots is released through a shadow-root mutation', async () => {
@@ -895,7 +944,7 @@ describe('shared scheduler phases', () => {
     expect(renderEl.find('figure')).toHaveLength(0);
     expect(readEl.find('figure')).toHaveLength(0);
     expect(cleaned).toBe(1);
-    expect(services.counts()).toEqual({ size: 1, theme: 1, detach: 1, pending: 0 });
+    expect(services.counts()).toEqual({ size: 2, theme: 1, detach: 1, pending: 0 });
     ok.destroy();
     await settle();
     restore();

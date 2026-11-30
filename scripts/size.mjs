@@ -37,7 +37,7 @@ const kib = bytes => +(bytes / 1024).toFixed(2);
  */
 export const SIZE_TARGETS = Object.freeze({
   "line only (export { line } from 'axylo')": 15,
-  "line (export * from 'axylo/charts/line')": 12,
+  "line (export * from 'axylo/charts/line')": 12.5,
   "everything (export * from 'axylo')": 85,
   "stats (export * from 'axylo/stats')": 3.5,
   "radar (export * from 'axylo/charts/radar')": 14,

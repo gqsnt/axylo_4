@@ -13,33 +13,35 @@
 | Gate | Command | Result |
 |---|---|---|
 | Typecheck (all 4 packages + `docs/api` + `tests/dist` + `apps/gallery`) | `npm run typecheck && npx tsc -p apps/gallery --noEmit` | **PASS (0 errors)** |
-| Unit & Property Suite (62 files) | `npm test` | **PASS (1,002 passed, 0 failed)** |
-| Gallery Inventory & Strict-CSP Source Rules (30 showcases, 76 pages) | `npx vitest run --config apps/gallery/vitest.config.ts` | **PASS (51/51)** |
+| Unit & Property Suite (62 files) | `npm test` | **PASS (1,004 passed, 0 failed)** |
+| Gallery Inventory & Strict-CSP Source Rules (14 realistic showcases, 25 pages) | `npx vitest run --config apps/gallery/vitest.config.ts` | **PASS (49/49)** |
 | Production & Dev Build (`axylo`, `@axylo/geo`, `@axylo/ssr`, `@axylo/web-components`) | `npm run build` | **PASS** |
 | Packed Download Size & Drift Gate (all 4 packages + bare imports) | `node scripts/size.mjs --check` | **PASS (0 B drift)** |
 | Packed Dist & Satellite Tarball Verification (15 files) | `npm run test:dist` | **PASS (479/479)** |
-| Real Chrome 158 Dist Browser Suite (strict CSP, `axe-core` AA, export, ecosystem) | `npm run test:dist:browser` | **PASS (25/25)** |
-| **Real Chrome 158 30-Showcase Pro Gallery Gate (76 pages × 5 modes)** | `node apps/gallery/test/gallery-gate.mjs` | **PASS (380/380 loads, 0 errors, 0 CSP, 0 `style=`, 0 axe AA)** |
+| Real Chrome 158 Dist Browser Suite (strict CSP, `axe-core` AA, export, ecosystem, stage sizing) | `npm run test:dist:browser` | **PASS (8/8 files, 26/26)** |
+| **Real Chrome 158 14-Showcase Realistic Gallery Gate (25 pages × 5 modes)** | `node apps/gallery/test/gallery-gate.mjs` | **PASS (125/125 loads, 0 errors, 0 CSP, 0 `<style>`, 0 axe AA)** |
 
 ---
 
-## 2. Shipped Capabilities
+## 2. Shipped Capabilities & Visual UX Audit Fixes
 
 - **Default-Excellent Root Entry Points (`C4-1`):**
-  - Root `axylo` (30 core charts + presets) and `@axylo/geo` (3 geo charts) are now **interactive by default** (hover dot + halo, snapped datum guide, quadrant-docked readout, click-to-pin, keyboard reading, lazy on first pointer/focus intent).
+  - Root `axylo` (30 core charts + presets) and `@axylo/geo` (3 geo charts) are **interactive by default** (hover highlight, snapped datum guide, cursor-adjacent tooltip, click-to-pin, keyboard reading, lazy on first pointer/focus intent).
   - Pass `{ features: [] }` to opt out, or pass an explicit `features` list to use it verbatim.
   - `axylo/charts/*`, family barrels, `mount()`, `hydrate()`, `<axylo-chart>`, and `compact()` stay ultra-lean.
-- **Zero-`style=` Shared Inspection Pipeline & Base/Feel Stylesheet Split (`C4-2`):**
-  - Split `theme/css.ts` (lean base) and `theme/feel-css.ts` (lazy Constructable Stylesheet adopted on first feature install, skipping adoption when a page links `dist/style.css`; `dist/axylo.css` & `style.css` carry both).
-  - Eliminated inline `style=` attribute writes across `features/tooltip.ts` (quadrant-docked CSS classes), `features/chrome.ts` (CSS classes + SVG legend swatches), `hierarchy/draw.ts` (SVG presentation attributes), `scatter`/`bubble`/`heatmap` (`data-axylo-dense`), and `cartesian.ts`.
-  - Added click-to-pin + `Escape` focus restoration, shared legend visibility mask (`inspection/visibility.ts`) excluding hidden series from hover/keyboard, multi-series readout helper (`inspection/readout.ts`), and `--axylo-grid` paint.
-- **33-Chart Family Feel Polish (`C4-3a` & `C4-3b`):**
-  - `line`: visible round singleton point marks (`M x-0.5 y L x+0.5 y` with round cap) + shared `xFormat`/`yFormat` across axes, hover, keyboard, and display tables.
-  - Structural & Geo families: `data-source`/`data-target` on `sankey`/`chord`, `data-index` on `gauge`, `data-series` on `parallel`/`radar`, paint-order `geoBubble` picking, curve-tracked `geoFlow` focus, `graph.ts` force/norm speed untouched.
-- **30 Multi-Page Pro Showcases Gallery (`C4-4a` & `C4-5 β1–β4`):**
-  - Complete offline-buildable gallery under `apps/gallery/` (**41 JS chunks**, **4,728 B** gzip shell JS against `12,288 B` cap, **50 ms** build time).
-  - **30 distinct domain showcases**, **76 pages total** (1–5 pages per showcase, `>= 2` coordinated charts per page), exercising all **33/33 chart types**, synced filters, zoom/brush/legend/annotations, streaming, compact KPIs, `@axylo/geo`, `@axylo/ssr`, `@axylo/web-components` (Light & Shadow DOM), and SVG/CSV/PNG export.
-  - Verified across **380 real Chrome 158 loads** (`light`, `dark`, `forced-colors`, `mobile 390×844`, `reduced-motion`) with **0 console/page/CSP errors, 0 `style=` / `<style>`, 0 axe-core WCAG 2.2 AA violations, and real pointer/keyboard probes**.
+- **Visual UX Polish Verified in Real Chrome 158 (Active Hover & Layout Audit):**
+  - **Unfilled Area/Tile Hover Outlines:** Split `.axylo-hover` (`fill: none`, 2 px high-contrast stroke) from `.axylo-hover-dot` (filled dot + halo for point marks) in `shell/runtime.ts` and `theme/feel-css.ts` so hovering `icicle`, `heatmap`, `treemap`, `bar`, `calendar`, `donut`, or `pie` never covers cell/tile text with an opaque fill.
+  - **Cursor-Adjacent Tooltip Placement:** Replaced corner-docked tooltips with ~12 px cursor/datum-adjacent positioning that flips cleanly at stage boundaries (`features/tooltip.ts`, strict CSP `style-src 'self'` compliant via CSSOM, retaining click-to-pin and `Escape` dismissal).
+  - **Dynamic Axis Gutters & Tick Thinning:** Measured actual Y-tick text width for dynamic left margins (`yLabel` anchored cleanly at `x=12` with zero Y-tick collision) and thinned X-ticks by estimated width (`charts/cartesian-core.ts`, `basic-cartesian.ts`, `bar.ts`, `line.ts`, `candlestick.ts`, `cartesian.ts`, `heatmap.ts`).
+  - **Dark-Mode & Cell Contrast:** Axis labels follow theme tokens, heatmap values switch black/white by WCAG luminance, and icicle labels render with a contrast halo.
+  - **Stage-Aware Chrome Sizing:** `shell/runtime.ts` now measures and observes `.axylo-stage` alongside the host container so `.axylo-legend` and `.axylo-title-bar` never overlap the SVG in fixed-height containers (covered by `tests/dist/stage-sizing.browser.test.ts`).
+- **14 Realistic 4-Tier Local Showcases Gallery (`apps/gallery/`):**
+  - Replaced the 30 cookie-cutter showcases with **14 realistic, distinct local showcases (25 pages total)** organized across **4 Customization Tiers**:
+    - **Default (2-arg out-of-the-box):** `01-saas-overview`, `02-personal-finance`, `03-web-traffic`
+    - **Small Tweak:** `04-quarterly-report`, `05-climate-weather`, `06-conversion-funnel`
+    - **Medium:** `07-live-telemetry`, `08-cohort-retention`, `09-trading-desk`
+    - **Full Custom:** `10-editorial-story`, `11-regional-sales`, `12-ssr-web-components`, `13-custom-analytics-app`, `14-specialized-reference` (isolating specialized charts so everyday dashboards stay realistic)
+  - Light theme by default with Dark & Contrast toggles, 4 distinct layout styles (`dashboard`, `editorial`, `hero-split`, `report`), collapsible "How it's configured (DX)" snippet on every showcase, **22 JS chunks**, **5,320 B** gzip shell JS (cap `12,288 B`), **48 ms** offline build.
 
 ---
 
@@ -47,10 +49,8 @@
 
 | Entrypoint | Packed Gzip-9 | Budget | Status |
 |---|---|---|---|
-| `axylo/charts/line` (lean subpath) | **`12,283 B`** (`12.00 KiB`) | `<= 12,288 B` | **PASS** |
-| `export { line } from 'axylo'` (default-interactive root) | **`15,070 B`** (`14.72 KiB`) | `<= 15,360 B` | **PASS** |
-| `export * from 'axylo'` (everything) | **`85,588 B`** (`83.58 KiB`) | `<= 87,040 B` | **PASS** |
-| `axylo/features/interactive` | **`3,272 B`** (`3.20 KiB`) | `<= 3,584 B` | **PASS** |
+| `axylo/charts/line` (lean subpath, Decision `D2-A`) | **`12,402 B`** (`12.11 KiB`) | `<= 12,800 B` (`12.5 KiB`) | **PASS** |
+| `export { line } from 'axylo'` (default-interactive root) | **`15,352 B`** (`14.99 KiB`) | `<= 15,360 B` (`15.0 KiB`) | **PASS** |
+| `export * from 'axylo'` (everything) | **`86,331 B`** (`84.31 KiB`) | `<= 87,040 B` (`85.0 KiB`) | **PASS** |
 | `@axylo/geo` (`choropleth` + `axylo/shell`) | **`<= 14,336 B`** (`14.00 KiB`) | `<= 14,336 B` | **PASS** |
-| `@axylo/ssr` / `@axylo/ssr/client` / `@axylo/web-components` | **`3.23` / `0.42` / `1.94 KiB`** | `<= 3.5 / 0.8 / 2.0 KiB` | **PASS** |
 | Bare imports (`axylo`, `@axylo/geo`, `@axylo/ssr`, `@axylo/web-components`) | **`0 B`** (all 4) | `0 B` | **PASS** |

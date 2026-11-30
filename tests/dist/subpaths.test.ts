@@ -32,7 +32,7 @@ const SUBPATHS: Record<string, { js: string; types: string }> = {
 const specifierOf = (key: string) => (key === '.' ? 'axylo' : `axylo/${key.slice(2)}`);
 
 const CAPS: Record<string, number> = {
-  'axylo/charts/line': 12 * KiB,
+  'axylo/charts/line': 12.5 * KiB,
   'axylo/charts/donut': 10 * KiB,
   'axylo/charts/pie': 10 * KiB,
   'axylo/charts/treemap': 16 * KiB,

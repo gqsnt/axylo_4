@@ -147,7 +147,7 @@ export function mountChart<Options, State, Point, Delta>(
   let hoverIndex = -1;
   let fixedWidth: number | undefined = mountOptions.size?.width;
   let fixedHeight: number | undefined = mountOptions.size?.height;
-  let width = fixedWidth ?? 0, height = fixedHeight ?? 0, lastWidth = -1, lastHeight = -1;
+  let width = 0, height = 0;
   let destroyed = false, painted = false, scheduled = false;
   const ended = new Set<() => void>();
   let lookup: LookupIndex | null = null;
@@ -167,6 +167,12 @@ export function mountChart<Options, State, Point, Delta>(
   let currentLabel = figureLabel(mountOptions.options);
   const focusable = mountOptions.focusable !== false;
   const { figure, summary, stage, svg, live } = createSkeleton(doc, currentLabel, driver.summary(state), focusable);
+  const readSize = (): void => {
+    // The first paint builds the figure off-DOM. Also allow DOM stubs with no flex layout.
+    const box = painted && stage.clientWidth && stage.clientHeight ? stage : element;
+    width = fixedWidth ?? box.clientWidth;
+    height = fixedHeight ?? box.clientHeight;
+  };
   // The prepared revision already has a summary. An accepted update can invalidate it even if it reuses state.
   let initialSummaryCurrent = true;
 
@@ -217,10 +223,7 @@ export function mountChart<Options, State, Point, Delta>(
       // A table-only refresh draws nothing from geometry or theme, so it skips the reads.
       if (painted && dirty === DIRTY_TABLE) return;
       // Skip forced layout reads on data/zoom/focus updates when size has not changed.
-      if (!painted || dirty & DIRTY_SIZE) {
-        width = fixedWidth ?? element.clientWidth;
-        height = fixedHeight ?? element.clientHeight;
-      }
+      if (!painted || dirty & DIRTY_SIZE) readSize();
       // Initialize on demand so a bare import has no work to retain.
       tokens = theme ? theme.read() : (emptyTheme ??= Object.freeze({ values: Object.freeze({}), forcedColors: false }));
       // Keep the dev probe in the read phase even when the driver needs no snapshot.
@@ -251,8 +254,6 @@ export function mountChart<Options, State, Point, Delta>(
           for (const c of Array.from(element.children ?? [])) if (c !== figure && c.getAttribute?.('data-axylo-ssr') != null) c.remove();
           if (!figure.parentNode) element.append(figure);
         }
-        lastWidth = width;
-        lastHeight = height;
         emit('render', null);
       }
       if (mask & DIRTY_DATA) {
@@ -475,11 +476,18 @@ export function mountChart<Options, State, Point, Delta>(
     // Invalidate before notifying, so a throwing listener cannot skip this chart's own resize.
     // Skip the browser's spec-mandated initial ResizeObserver fire when the painted box did not change.
     if (!mountOptions.size) {
-      cleanups.push(services.observeSize(element, (rect) => {
-        if (rect && painted && fixedWidth === undefined && fixedHeight === undefined && element.clientWidth === lastWidth && element.clientHeight === lastHeight) return;
+      const onSize = (rect?: DOMRectReadOnly): void => {
+        if (rect) {
+          const previousWidth = width, previousHeight = height;
+          readSize();
+          if (width === previousWidth && height === previousHeight) return;
+        }
         invalidate(DIRTY_SIZE);
         emit('resize', null);
-      }));
+      };
+      cleanups.push(services.observeSize(element, onSize));
+      // Legend wrapping and title changes can resize the stage without resizing the host.
+      cleanups.push(services.observeSize(stage, onSize));
     }
     if (theme) cleanups.push(theme.subscribe(() => invalidate(DIRTY_THEME)));
     cleanups.push(services.watchDetach(element, figure, () => chart.destroy()));
