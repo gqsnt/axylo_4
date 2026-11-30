@@ -1,4 +1,4 @@
-// Light / dark / high-contrast switch. The choice is an attribute on <html> (no inline style), and the charts
+// Light (default) / dark / high-contrast switch. The choice is an attribute on <html> (no inline style), and the charts
 // follow through `color-scheme`, which Axylo's `light-dark()` defaults read. Real forced colors come from the OS
 // (or the gate's emulation) and need no switch: the stylesheet's `@media (forced-colors: active)` rules apply.
 import { el } from './kit.ts';
@@ -16,7 +16,8 @@ const stored = (): Theme => {
     const t = localStorage.getItem(KEY);
     if (t === 'light' || t === 'dark' || t === 'contrast') return t;
   } catch { /* storage may be blocked; fall back to the system preference */ }
-  return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  // Light is the designed default; dark is one click away and remembered.
+  return 'light';
 };
 
 export function applyTheme(theme: Theme): void {

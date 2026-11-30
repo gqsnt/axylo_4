@@ -1,6 +1,6 @@
-// Gallery shell: sidebar of all 30 showcases, page tabs, page lifecycle and URL state. It imports no chart code;
+// Gallery shell: sidebar of the 14 showcases grouped by customization tier, page tabs, page lifecycle and URL state. It imports no chart code;
 // each showcase arrives as its own chunk through `loadShowcase`.
-import { CATALOG, catalogEntry, loadShowcase, type ShowcaseEntry } from '../manifest.ts';
+import { CATALOG, catalogEntry, loadShowcase, TIERS, type ShowcaseEntry } from '../manifest.ts';
 import { el, type FilterState, type PageContext, type ShowcaseDefinition } from './kit.ts';
 import { formatRoute, parseRoute, replaceFilter, type Route } from './router.ts';
 import { mountThemeSwitch } from './theme.ts';
@@ -15,15 +15,21 @@ let listeners = new Set<(f: FilterState) => void>();
 let mounted = '';
 let token = 0;
 
+const tierLabel = (t: ShowcaseEntry['tier']): string => TIERS.find(x => x.id === t)!.label;
+const badge = (t: ShowcaseEntry['tier']): HTMLElement => el('span', `g-badge g-badge--${t}`, tierLabel(t));
+
 function renderNav(): void {
-  const list = el('ol', 'g-nav-list');
-  for (const s of CATALOG) {
-    const a = el('a', 'g-nav-link', el('span', 'g-nav-id', s.id), el('span', 'g-nav-title', s.title));
-    a.href = formatRoute({ showcase: s.id, page: null, filter: {} });
-    a.dataset.id = s.id;
-    list.append(el('li', 'g-nav-item', a));
-  }
-  nav.replaceChildren(el('p', 'g-nav-head', '30 showcases'), list);
+  const groups = TIERS.map(t => {
+    const list = el('ol', 'g-nav-list');
+    for (const s of CATALOG.filter(x => x.tier === t.id)) {
+      const a = el('a', 'g-nav-link', el('span', 'g-nav-id', s.id), el('span', 'g-nav-title', s.title));
+      a.href = formatRoute({ showcase: s.id, page: null, filter: {} });
+      a.dataset.id = s.id;
+      list.append(el('li', 'g-nav-item', a));
+    }
+    return el('section', 'g-nav-group', el('p', 'g-nav-head', badge(t.id)), list);
+  });
+  nav.replaceChildren(...groups);
 }
 
 function markNav(): void {
@@ -42,14 +48,17 @@ function teardown(): void {
 
 function home(): void {
   teardown();
-  const cards = CATALOG.map(s => {
-    const a = el('a', 'g-tile', el('span', 'g-tile-id', s.id), el('span', 'g-tile-title', s.title), el('span', 'g-tile-meta', `${s.domain} · ${s.pages} ${s.pages === 1 ? 'page' : 'pages'}`), el('span', 'g-tile-charts', s.charts.slice(0, 6).join(' · ')));
-    a.href = formatRoute({ showcase: s.id, page: null, filter: {} });
-    return el('li', 'g-tile-item', a);
+  const sections = TIERS.map(t => {
+    const cards = CATALOG.filter(s => s.tier === t.id).map(s => {
+      const a = el('a', 'g-tile', el('span', 'g-tile-id', s.id), el('span', 'g-tile-title', s.title), el('span', 'g-tile-meta', `${s.domain} · ${s.pages} ${s.pages === 1 ? 'page' : 'pages'}`), el('span', 'g-tile-charts', s.charts.join(' · ')));
+      a.href = formatRoute({ showcase: s.id, page: null, filter: {} });
+      return el('li', 'g-tile-item', a);
+    });
+    return el('section', 'g-tier', el('h2', 'g-h2 g-tier-head', badge(t.id), el('span', 'g-tier-blurb', t.blurb)), el('ol', 'g-tiles', ...cards));
   });
   main.replaceChildren(
-    el('header', 'g-hero', el('h1', 'g-h1', 'Axylo showcase gallery'), el('p', 'g-lede', 'Thirty multi-page dashboards across 33 chart types, built only from public Axylo entries under a strict Content Security Policy.')),
-    el('ol', 'g-tiles', ...cards));
+    el('header', 'g-hero', el('h1', 'g-h1', 'Axylo showcase gallery'), el('p', 'g-lede', 'Fourteen realistic pages, from the plain two-argument call to fully branded apps. Each one shows the configuration it needed, so you can compare the effort tier by tier.')),
+    ...sections);
   document.title = 'Axylo Showcase Gallery';
 }
 
@@ -81,18 +90,20 @@ async function show(): Promise<void> {
   if (!route.showcase) { home(); return; }
   const entry = catalogEntry(route.showcase);
   if (!entry) { home(); return; }
-  const def = await loadShowcase(entry.id);
+  const def = await loadShowcase(entry);
   if (mine !== token) return;
   if (!def) { placeholder(entry); return; }
   const page = def.pages.find(p => p.id === route.page) ?? def.pages[0]!;
   const key = `${def.id}/${page.id}`;
   if (key === mounted) return;
   teardown();
-  const root = el('div', 'g-page');
+  const root = el('div', `g-page g-layout--${entry.layout}`);
   root.dataset.page = key;
+  const dx = el('details', 'g-dx', el('summary', 'g-dx-sum', 'How it\u2019s configured (DX)'), el('pre', 'g-dx-code', el('code', '', entry.dx)));
   main.replaceChildren(
-    el('header', 'g-hero g-hero--page', el('p', 'g-eyebrow', `Showcase ${def.id} · ${entry.domain}`), el('h1', 'g-h1', def.title), el('p', 'g-lede', def.lede)),
-    tabs(def, page.id),
+    el('header', 'g-hero g-hero--page', el('p', 'g-eyebrow', badge(entry.tier), ` Showcase ${def.id} · ${entry.domain}`), el('h1', 'g-h1', def.title), el('p', 'g-lede', def.lede)),
+    dx,
+    ...(def.pages.length > 1 ? [tabs(def, page.id)] : []),
     el('h2', 'g-h2', page.title), el('p', 'g-page-sum', page.summary),
     root);
   const ctx: PageContext = {

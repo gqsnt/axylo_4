@@ -204,3 +204,29 @@ export function remountOnFilter(ctx: PageContext, render: (ctx: PageContext) => 
   const off = ctx.onFilter(() => mountInner());
   return () => { off(); inner?.(); inner = null; };
 }
+
+/** The hero-split layout: a wide primary chart with a narrower breakdown beside it (stacks on small screens). */
+export function split(primary: Child, side: Child): HTMLElement {
+  return el('div', 'g-split', primary, side);
+}
+
+/** A plain section heading inside a page. */
+export function sectionTitle(text: string): HTMLElement {
+  return el('h3', 'g-section-title', text);
+}
+
+/** A "Show table" toggle for a chart's accessible data table. */
+export function tableToggle(chart: { openTable(): void; closeTable(): void }): HTMLButtonElement {
+  let open = false;
+  const b = actionButton('Show table', () => {
+    open = !open;
+    if (open) chart.openTable(); else chart.closeTable();
+    b.textContent = open ? 'Hide table' : 'Show table';
+    b.setAttribute('aria-pressed', String(open));
+  }, false);
+  return b;
+}
+
+/** Month labels for x = 1..12, fixed English so screenshots are deterministic. */
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+export const monthLabel = (v: number): string => MONTHS[(Math.round(v) - 1 + 120) % 12] ?? '';
