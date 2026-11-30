@@ -203,7 +203,7 @@ export function chordRender(s: ChordState, { width, height }: RenderEnv, svg: SV
     const i = s.pairs[k * 2]!, paint = s.colors[i] ?? color(i), o = k * 4;
     svgChild(svg, "path", {
       d: chordRibbonPath(cx, cy, inner, a[o]!, a[o + 1]!, a[o + 2]!, a[o + 3]!),
-      class: "axylo-ribbon axylo-area", "data-index": s.n + k, fill: paint, "fill-opacity": 0.55, stroke: paint, "stroke-width": 0.5,
+      class: "axylo-ribbon axylo-area", "data-index": s.n + k, "data-source": i, "data-target": s.pairs[k * 2 + 1]!, fill: paint, "fill-opacity": 0.55, stroke: paint, "stroke-width": 0.5,
     });
   }
   for (let i = 0; i < s.n; i++) {

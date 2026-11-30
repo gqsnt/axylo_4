@@ -117,18 +117,18 @@ export function gaugeRender(s: GaugeState, { width, height }: RenderEnv, svg: SV
   const c = { x: width / 2, y: height / 2 }, radius = Math.min(c.x, c.y) - 12, thickness = Math.max(4, radius * 0.18);
   if (!(radius > thickness)) return;
   const g = (s.geometry = { ...c, radius, thickness }), mid = radius - thickness / 2;
-  const stroke = (d: string, cls: string, paint: string, w: number): void => {
-    svgChild(svg, "path", { d, class: cls, fill: "none", stroke: paint, "stroke-width": w });
+  const stroke = (d: string, cls: string, paint: string, w: number, index?: number): void => {
+    svgChild(svg, "path", { d, class: cls, fill: "none", stroke: paint, "stroke-width": w, ...(index === undefined ? {} : { "data-index": index }) });
   };
   stroke(arcPath(c, mid, s.start, s.end), "axylo-track", GRID_INK, thickness);
   s.zones.forEach((z, i) =>
-    stroke(arcPath(c, radius + 3, s.start + gaugeAngle(s, z.from), s.start + gaugeAngle(s, z.to)), "axylo-zone", z.color ?? color(i + 1), 4),
+    stroke(arcPath(c, radius + 3, s.start + gaugeAngle(s, z.from), s.start + gaugeAngle(s, z.to)), "axylo-zone", z.color ?? color(i + 1), 4, i + (s.options.target === undefined ? 1 : 2)),
   );
   const at = gaugeAngle(s, s.shown);
-  if (at > 0) stroke(arcPath(c, mid, s.start, s.start + at), "axylo-arc", color(0), thickness);
+  if (at > 0) stroke(arcPath(c, mid, s.start, s.start + at), "axylo-arc", color(0), thickness, 0);
   const m = gaugeMarks(s, g);
   svgChild(svg, "line", { x1: c.x, y1: c.y, x2: m.needle[0], y2: m.needle[1], class: "axylo-needle", stroke: "currentColor", "stroke-width": 3, "stroke-linecap": "round" });
-  if (m.target) svgChild(svg, "line", { x1: m.target[0], y1: m.target[1], x2: m.target[2], y2: m.target[3], class: "axylo-target", stroke: "currentColor", "stroke-width": 3 });
+  if (m.target) svgChild(svg, "line", { x1: m.target[0], y1: m.target[1], x2: m.target[2], y2: m.target[3], class: "axylo-target", "data-index": 1, stroke: "currentColor", "stroke-width": 3 });
   svgChild(svg, "text", { x: c.x, y: c.y + radius * 0.4, "text-anchor": "middle", class: "axylo-value" }, show(s, s.value));
 }
 

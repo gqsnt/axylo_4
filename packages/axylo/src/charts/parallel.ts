@@ -288,7 +288,7 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       dense ? (buckets[bucket] = d) : paths.set(key, d);
     }
     const stroke = (k: number, d: string): void => {
-      if (d) svgChild(g, "path", { class: "axylo-line", d, fill: "none", stroke: color(k), "stroke-opacity": dense ? 0.3 : 0.7, "stroke-width": 1.5, "data-group": k });
+      if (d) svgChild(g, "path", { class: "axylo-line", d, fill: "none", stroke: color(k), "stroke-opacity": dense ? 0.3 : 0.7, "stroke-width": 1.5, "data-group": k, "data-series": k });
     };
     if (dense) for (const k of paintOrder) stroke(k, buckets[k]!);
     else for (const [k, d] of paths) stroke(k, d);

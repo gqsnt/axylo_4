@@ -239,7 +239,7 @@ export function sankeyRender(s: SankeyState, { width, height }: RenderEnv, svg: 
     const paint = s.options.links[i]!.color ?? s.colors[s.source[i]!] ?? color(s.source[i]!);
     svgChild(svg, "path", {
       d: ribbonPath(rb[o]!, rb[o + 1]!, rb[o + 2]!, rb[o + 3]!, rb[o + 4]!),
-      class: "axylo-ribbon axylo-area", "data-index": s.labels.length + i,
+      class: "axylo-ribbon axylo-area", "data-index": s.labels.length + i, "data-source": s.source[i]!, "data-target": s.target[i]!,
       fill: paint, "fill-opacity": 0.45, stroke: paint, "stroke-opacity": 0.6,
     });
   }
