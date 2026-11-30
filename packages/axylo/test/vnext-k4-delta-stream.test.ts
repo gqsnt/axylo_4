@@ -896,7 +896,8 @@ it("only formats new X ticks and invalidates labels when the formatter changes",
   const format = vi.fn((v: number) => String(v));
   const ticks = (_lo: number, hi: number) => [...fixed, hi];
   const xAxis = { ticks, format };
-  const { chart, doc, svg, state } = mount(keep, { data: initial, xAxis });
+  // Leave enough room for all five timestamp labels so this test isolates the formatter cache.
+  const { chart, doc, svg, state } = mount(keep, { data: initial, xAxis }, 960);
   await chart.ready;
   const nodes = [...svg.children[2]!.children];
   feedStart(chart, initial);

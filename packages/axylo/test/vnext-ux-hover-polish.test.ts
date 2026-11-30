@@ -1,4 +1,4 @@
-// UX polish: pointer hover paints .axylo-hover on the source and synced peers, peers clear on a missing key,
+// UX polish: pointer hover paints point markers on the source and synced peers, peers clear on a missing key,
 // Escape dismisses the tip, 'x' mode reads across sparse gaps, zoom leaves Ctrl+wheel to the browser, and
 // interactive() installs tooltip + crosshair. Expected values come from the fixture geometry (plot 48..628 x 12..272).
 import { describe, expect, it } from "vitest";
@@ -244,7 +244,7 @@ const asEl = (n: DomNode): HTMLElement => n as unknown as HTMLElement;
 const ring = (svg: DomNode): DomNode | undefined => svg.querySelectorAll("path").find((n) => n.getAttribute("data-axylo-transient") === "1");
 
 describe("UX hover polish", () => {
-  it("hover paints .axylo-hover on the source and the synced peer, Escape dismisses, leave clears", async () => {
+  it("hover paints point markers on the source and synced peer, Escape dismisses, leave clears", async () => {
     const doc = new FakeDoc();
     const ea = doc.createElement("div"), eb = doc.createElement("div");
     const data = { x: [0, 10, 20], series: [{ name: "S", values: [2, 5, 8] }] };
@@ -257,8 +257,8 @@ describe("UX hover polish", () => {
     b.on("hover", (d) => peer.push(d));
     // x = 10 sits at the plot centre, 48 + 580 / 2 = 338.
     sa.dispatch("pointermove", { clientX: 338, clientY: 140 });
-    expect(ring(sa)?.getAttribute("class")).toBe("axylo-hover");
-    expect(ring(sb)?.getAttribute("class")).toBe("axylo-hover");
+    expect(ring(sa)?.getAttribute("class")).toBe("axylo-hover-dot");
+    expect(ring(sb)?.getAttribute("class")).toBe("axylo-hover-dot");
     const d = peer[0] as { index: number; px: number; label: string; reading: unknown };
     expect(d.index).toBe(1);
     // The peer's payload is snapped to its datum, not to a cursor it never saw.

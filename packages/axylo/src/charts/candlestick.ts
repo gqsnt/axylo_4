@@ -202,6 +202,8 @@ export const candlestickDriver: TableDriver<
       }),
       group = axes(svg, env, price, o, s.sink, s.xDomain, s.yDomain) as SVGGElement,
       xg = svg.children[2];
+    full.left = price.left;
+    full.width = price.width;
     if (xg)
       if (pane) xg.setAttribute("transform", `translate(0,${full.height - price.height})`);
       else xg.removeAttribute("transform");

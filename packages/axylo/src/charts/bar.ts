@@ -43,6 +43,7 @@ interface BarState extends AlignedState {
   readonly categoryDomain: Domain;
   readonly band: number;
   dense: boolean;
+  outline?: (index: number) => string | null;
 }
 
 export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
@@ -79,6 +80,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
   measureAndRender(s, env, svg, dirty) {
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env, s.sink));
+    s.outline = undefined;
     if (!plot) return;
     const horizontal = s.options.orientation === "horizontal";
     const { categoryDomain, yDomain, options, categories } = s;
@@ -126,8 +128,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
     svgChild(group, "path", {
       class: "axylo-zero",
       d: axis,
-      stroke: "currentColor",
-      "stroke-opacity": 0.55,
+      stroke: "var(--axylo-axis, var(--axylo-default-axis, currentColor))",
       fill: "none",
     });
     const seriesCount = s.positive ? 1 : s.ys.length;
@@ -139,12 +140,22 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         ? s.band / span
         : s.band / 2 / (categoryDomain[1] / 2 - categoryDomain[0] / 2));
     const width = band / seriesCount;
+    const barLeft = (i: number, series: number): number =>
+      project(s.x[i]!, categoryDomain, catStart, along) - band / 2 + (s.positive ? 0 : series * width);
     const rect = (lo: number, hi: number, start: number, end: number): string => {
       const a = valuePixel(Math.min(yDomain[1], Math.max(yDomain[0], start)));
       const b = valuePixel(Math.min(yDomain[1], Math.max(yDomain[0], end)));
       return horizontal
         ? boxPath(Math.min(a, b), lo, Math.abs(b - a), hi - lo)
         : boxPath(lo, Math.min(a, b), hi - lo, Math.abs(b - a));
+    };
+    s.outline = (index) => {
+      const count = s.bands.length;
+      if (!count || !inRange(index, s.x.length * count)) return null;
+      const series = index % count, i = sourceIndex(s, (index / count) | 0);
+      const { start, end } = s.bands[series]!;
+      const left = barLeft(i, series), lo = Math.max(left, catStart), hi = Math.min(left + width, catStart + along);
+      return hi > lo && Number.isFinite(end[i]) ? rect(lo, hi, start?.[i] ?? 0, end[i]!) : null;
     };
     // Keep signs separate so a column never fills an empty interval across zero. Reuse the
     // envelopes across series because only one series is encoded at a time.
@@ -158,8 +169,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         const i = sourceIndex(s, rank);
         const value = end[i]!;
         if (!Number.isFinite(value)) continue;
-        const center = project(s.x[i]!, categoryDomain, catStart, along);
-        const left = center - band / 2 + (s.positive ? 0 : series * width);
+        const left = barLeft(i, series);
         const right = left + width;
         if (right <= catStart || left >= catStart + along) continue;
         const base = start ? start[i]! : 0;
@@ -262,6 +272,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
       s.categoryDomain[0],
     ]);
   },
+  hoverPath: (s, i) => s.outline?.(i) ?? null,
   keyOf: alignedKeyOf,
   resolveKey: alignedResolveKey,
 };

@@ -854,6 +854,23 @@ describe("stream transactions & line patchFast regressions", () => {
 });
 
 describe("cartesian-core viewport slicing, axis titles, and tiny resize", () => {
+  it("reserves a gutter for formatted Y ticks and thins dense X labels", () => {
+    const state = ok({
+      data: { x: [0, 10], series: [{ values: [0, 1000] }] },
+      yDomain: [0, 1000],
+      yAxis: { label: "$ millions", format: (value) => value.toLocaleString("en-US") + " USD" },
+      xAxis: {
+        ticks: () => Array.from({ length: 11 }, (_, i) => i),
+        format: (value) => `Observation ${value}`,
+      },
+    });
+    const svg = render(state);
+    expect(state.plot?.left).toBe(89); // "1,000 USD" plus 26px for the title.
+    const x = svg.all("text").filter((node) => node.textContent?.startsWith("Observation"));
+    expect(x.length).toBeGreaterThan(1);
+    expect(x.length).toBeLessThan(11);
+  });
+
   it("binary-searches visible X ranks with edge neighbors, preserves boundary crossings/NaN gaps, and uses visible count for decimation", () => {
     // 100,000 points over [0, 99999], zoomed into [50000, 50005] -> only ~6 visible points (+2 neighbors), no decimation!
     const n = 100_000;
@@ -1079,13 +1096,15 @@ describe("real shell mount: tooltip, zoom, stream, and multi-mount isolation", (
       data: { x: [0, 1, 2], series: [{ name: "S", values: [2, 5, 8] }] },
       yDomain: [0, 10],
     };
-    const c = line(el as unknown as HTMLElement, opts, { features: [tooltip({ radius: 500 }), zoom()] });
+    const c = line(el as unknown as HTMLElement, opts, {
+      features: [tooltip({ radius: 500 }), zoom()],
+    });
     c.update({ ...opts, label: "Before paint" });
     await c.ready;
     const svg = el.querySelectorAll("svg.axylo-svg")[0]!;
-    expect((svg.listeners.get("pointermove")?.size ?? 0)).toBe(2);
-    expect((svg.listeners.get("pointerleave")?.size ?? 0)).toBe(1);
-    expect((svg.listeners.get("wheel")?.size ?? 0)).toBe(1);
+    expect(svg.listeners.get("pointermove")?.size ?? 0).toBe(2);
+    expect(svg.listeners.get("pointerleave")?.size ?? 0).toBe(1);
+    expect(svg.listeners.get("wheel")?.size ?? 0).toBe(1);
     svg.dispatch("pointermove", { clientX: 300, clientY: 150 });
     const tip = svg.parentElement!.children.find((n) => n.className === "axylo-tooltip")!;
     expect(tip).toBeDefined();
@@ -1099,7 +1118,10 @@ describe("real shell mount: tooltip, zoom, stream, and multi-mount isolation", (
   it("line() registers a class-based plugin under its prototype id getter and keeps the setup receiver and cleanup", async () => {
     const fdoc = new FakeDoc();
     const el = fdoc.createElement("div");
-    const opts: LineOptions = { data: { x: [0, 1], series: [{ values: [1, 2] }] }, yDomain: [0, 3] };
+    const opts: LineOptions = {
+      data: { x: [0, 1], series: [{ values: [1, 2] }] },
+      yDomain: [0, 3],
+    };
     let receiver: unknown = null;
     let cleaned = 0;
     class Probe {
@@ -1120,7 +1142,7 @@ describe("real shell mount: tooltip, zoom, stream, and multi-mount isolation", (
     expect(cleaned).toBe(1);
   });
 
-  it("isolates shared options across nested hosts, keeps lookup lazy until pointermove, docks tooltip, cleans up on destroy, and preserves stream across zoom/reset", async () => {
+  it("isolates nested hosts, keeps lookup lazy, flips the tooltip at the edge, cleans up, and preserves streamed data across zoom", async () => {
     const fdoc = new FakeDoc();
     const outer = fdoc.createElement("div");
     const inner = fdoc.createElement("div");
@@ -1152,14 +1174,14 @@ describe("real shell mount: tooltip, zoom, stream, and multi-mount isolation", (
       const innerSvg = inner.querySelectorAll("svg.axylo-svg")[0]!;
       const outerSvg = svgs.find((s) => s !== innerSvg)!;
 
-      // The active point is in the upper-right, so its readout docks in the lower-left of the stage.
+      // The tooltip flips both ways for a pointer near the bottom-right corner.
       outerSvg.dispatch("pointermove", { clientX: 635, clientY: 295 });
       expect(lookupSpy).toHaveBeenCalledTimes(1);
       const stage = outerSvg.parentElement!;
       const tip = stage.children.find((c) => c.className === "axylo-tooltip")!;
       expect(tip).toBeDefined();
       expect(tip.hidden).toBe(false);
-      expect(stage.className.split(/\s+/)).toContain("axylo-tip-bl");
+      expect(tip.style.transform).toBe("translate(543px,259px)");
 
       // Pointerleave hides tooltip
       outerSvg.dispatch("pointerleave");

@@ -20,12 +20,9 @@ export interface RuntimeHost<Options, Point, Delta> extends ShellHost<Options, P
   readonly lookup: () => LookupIndex | null;
 }
 
-// Keyed by host so plugins typed against the frozen ShellHost reach the lookup without a cast.
-const lookups = new WeakMap<object, () => LookupIndex | null>();
 /** The chart's hit-test index, built on first call and rebuilt after a state or geometry change; null without one. */
 export function lookupOf<Options, Point, Delta>(host: ShellHost<Options, Point, Delta>): LookupIndex | null {
-  const get = lookups.get(host);
-  return get ? get() : null;
+  return (host as Partial<RuntimeHost<Options, Point, Delta>>).lookup?.() ?? null;
 }
 
 /**
@@ -40,6 +37,8 @@ export const rawNumber: NumberText = (v) => (Number.isFinite(v) ? String(v) : ''
 export type TableDriver<O, S, P, D = never> = Omit<ChartDriver<O, S, P, D>, 'table'> & {
   /** The driver paints with CSS custom properties and does not read theme tokens. */
   readonly cssTheme?: true;
+  /** Shape outline for marks whose geometry is not represented by their keyboard focus coordinates. */
+  hoverPath?(state: S, index: number): string | null;
   table(state: S, page: number, pageSize: number, format?: NumberText): TablePage;
 };
 
@@ -54,7 +53,7 @@ export interface MountInternals {
   /** Moves the reading focus (announce, emit, repaint) without taking DOM focus. */
   readonly point: (index: number) => void;
   /**
-   * Pointer hover: marks the datum with `.axylo-hover` (index < 0 restores the keyboard ring) without announcing,
+   * Pointer hover: marks the datum (index < 0 restores the keyboard ring) without announcing,
    * and emits `detail` as the one 'hover' event; callers build it with `hoverDetail` so the core stays lean.
    */
   readonly hover: (index: number, detail?: HoverPayload | null) => void;
@@ -81,7 +80,7 @@ export interface HoverPayload extends KeyboardReading<unknown> {
   readonly index: number;
   readonly px: number | undefined;
   readonly py: number | undefined;
-  /** The datum's own focus coordinates when the driver knows them: guides and the readout dock anchor here. */
+  /** The datum's own focus coordinates when the driver knows them, for snapped guides. */
   readonly fx?: number;
   readonly fy?: number;
   readonly label: string;
@@ -114,7 +113,7 @@ export function mountChart<Options, State, Point, Delta>(
   const features = mountOptions.features ?? [];
   const log: Diagnostic[] = [];
   const listeners = new Map<ShellEvent, Set<(detail: unknown) => void>>();
-  const emit = (event: ShellEvent, detail: unknown): void => { for (const l of [...(listeners.get(event) ?? [])]) l(detail); };
+  const emit = (event: ShellEvent, detail: unknown): void => { const set = listeners.get(event); if (set) for (const l of [...set]) l(detail); };
   const sink: DiagnosticSink = {
     report(d) { log.push(d); mountOptions.sink?.report(d); emit('diagnostic', d); },
   };
@@ -136,7 +135,8 @@ export function mountChart<Options, State, Point, Delta>(
   const connectedAtMount = element.isConnected;
   const services = servicesFor(doc);
   const suppliedTheme = mountOptions.theme;
-  const cssOnly = (driver as TableDriver<Options, State, Point, Delta>).cssTheme && !suppliedTheme;
+  const tableDriver = driver as TableDriver<Options, State, Point, Delta>;
+  const cssOnly = tableDriver.cssTheme && !suppliedTheme;
   const theme = cssOnly ? null : services.theme(suppliedTheme ?? doc.documentElement);
   let tokens: ThemeTokens;
   let hasStylesheet = false;
@@ -196,9 +196,12 @@ export function mountChart<Options, State, Point, Delta>(
       getOverlay().append(focusRingEl);
     }
     const r = fc.r ?? 5;
-    focusRingEl.setAttribute('d', fc.width !== undefined && fc.height !== undefined
+    const box = fc.width !== undefined && fc.height !== undefined;
+    const outline = hoverIndex >= 0 && tableDriver.hoverPath?.(state, active);
+    focusRingEl.setAttribute('class', hoverIndex < 0 ? '' : outline || box || r > 6 ? 'axylo-hover' : 'axylo-hover-dot');
+    focusRingEl.setAttribute('d', outline || (box
       ? `M${fc.x},${fc.y}h${fc.width}v${fc.height}h${-fc.width}Z`
-      : `M${fc.x - r},${fc.y}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0`);
+      : `M${fc.x - r},${fc.y}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0`));
   };
 
   let resolveReady!: () => void;
@@ -250,7 +253,7 @@ export function mountChart<Options, State, Point, Delta>(
         }
         lastWidth = width;
         lastHeight = height;
-        if (listeners.has('render')) emit('render', null);
+        emit('render', null);
       }
       if (mask & DIRTY_DATA) {
         const nextLabel = figureLabel(options);
@@ -284,7 +287,7 @@ export function mountChart<Options, State, Point, Delta>(
     const first = driver.table(state, 0, TABLE_PAGE_SIZE);
     const at = clampPage(page, first.total, TABLE_PAGE_SIZE);
     const view = at === 0 ? first : driver.table(state, at, TABLE_PAGE_SIZE);
-    table = openTable(stage, `${driver.kind} data`, view, (p) => showTable(p), () => chart.closeTable(), table);
+    table = openTable(stage, `${driver.kind} data`, view, showTable, () => chart.closeTable(), table);
   };
   const invalidate = (mask: number): void => {
     if (destroyed) return;
@@ -307,7 +310,7 @@ export function mountChart<Options, State, Point, Delta>(
     // Only a table the reader opened pays for streaming, and a burst of patches coalesces into one refresh.
     if (table) invalidate(DIRTY_TABLE);
     throttleSummary();
-    if (listeners.has('render')) emit('render', null);
+    emit('render', null);
     return true;
   };
   // FIFO: a declined delta falls back to its own options; an accepted fallback pauses replay until it renders.
@@ -327,12 +330,11 @@ export function mountChart<Options, State, Point, Delta>(
     invalidate(prepared.dirty | DIRTY_DATA);
     return true;
   };
-  const announce = (reading: KeyboardReading<Point> | null): void => { live.textContent = reading ? reading.text : ''; };
   const moveFocus = (index: number): KeyboardReading<Point> | null => {
     focusIndex = index;
     hoverIndex = -1;
     const reading = driver.readPoint(state, index);
-    announce(reading);
+    live.textContent = reading?.text ?? '';
     emit('focus', reading);
     invalidate(DIRTY_FOCUS);
     return reading;
@@ -345,25 +347,19 @@ export function mountChart<Options, State, Point, Delta>(
     if ((event as KeyboardEvent).shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')) return;
     event.preventDefault();
     const result = driver.navigate(state, focusIndex, key);
-    let index: number, select: boolean | undefined, root = false;
-    if (typeof result === 'number') {
-      index = result;
-      // A bare number carries no selection, so activation comes from the key itself on a readable point.
-      select = key === 'Enter' || key === ' ';
-    } else {
-      index = result.focus;
-      select = result.select;
-      root = !!result.rootChanged;
-      if (root || result.dirtyMask) {
-        const mask = (result.dirtyMask ?? 0) | (root ? DIRTY_DATA : 0);
-        if (mask & DIRTY_DATA) initialSummaryCurrent = false;
-        lookup = null;
-        invalidate(mask);
-      }
+    const entry = typeof result === 'number' ? null : result;
+    const index = entry?.focus ?? result as number;
+    const select = entry ? entry.select : key === 'Enter' || key === ' ';
+    const root = entry?.rootChanged;
+    const mask = (entry?.dirtyMask ?? 0) | (root ? DIRTY_DATA : 0);
+    if (mask) {
+      if (mask & DIRTY_DATA) initialSummaryCurrent = false;
+      lookup = null;
+      invalidate(mask);
     }
     // One reading serves the announcement, the focus event and the selection.
     const reading = index !== focusIndex || root ? moveFocus(index) : select ? driver.readPoint(state, index) : null;
-    if (select && (reading || typeof result !== 'number')) emit('select', reading);
+    if (select && (reading || entry)) emit('select', reading);
   }
   // Some DOM adapters invoke listeners directly. Both registrations can still share one callable object.
   handleEvent.handleEvent = handleEvent;
@@ -383,14 +379,17 @@ export function mountChart<Options, State, Point, Delta>(
       table = null;
       overlayEl = focusRingEl = null;
       let failure: unknown = null;
-      for (let i = cleanups.length - 1; i >= 0; i--) try { cleanups[i]!(); } catch (error) { failure ??= error; }
+      const finish = (callbacks: Iterable<() => void>): void => {
+        for (const callback of callbacks) try { callback(); } catch (error) { failure ??= error; }
+      };
+      finish(cleanups.reverse());
       cleanups.length = 0;
       figure.remove();
       listeners.clear();
       internals.delete(chart);
       const owners = hosted.get(element);
       if (owners) owners.splice(owners.indexOf(inner) >>> 0, 1);
-      for (const listener of [...ended]) try { listener(); } catch (error) { failure ??= error; }
+      finish([...ended]);
       ended.clear();
       if (!painted) { painted = true; rejectReady(new Error('axylo/shell: destroyed before ready')); }
       if (failure) throw failure;
@@ -419,8 +418,8 @@ export function mountChart<Options, State, Point, Delta>(
     lookup = null;
     syncFocusRing();
     setSummary(driver.summary(state));
-    if (listeners.has('view')) emit('view', domain);
-    if (listeners.has('render')) emit('render', null);
+    emit('view', domain);
+    emit('render', null);
     return true;
   };
 
@@ -428,7 +427,7 @@ export function mountChart<Options, State, Point, Delta>(
     chart, sink, element, svg, figure, overlay: getOverlay, defaultLookupMode: driver.defaultLookupMode,
     geometry, viewFast, emit: (event, detail) => { if (!destroyed) emit(event, detail); },
     options: () => options,
-    lookup: () => (lookup ??= driver.createLookup ? driver.createLookup(state) : null),
+    lookup: () => (lookup ??= driver.createLookup?.(state) ?? null),
     submit(delta, next) {
       if (destroyed) return;
       if (!driver.patchFast) { adopt(next()); return; }
@@ -438,16 +437,14 @@ export function mountChart<Options, State, Point, Delta>(
       if (!patch(delta)) adopt(next());
     },
   };
-  lookups.set(host, host.lookup);
   const inner: MountInternals = {
     kind: driver.kind, element, svg, host: host as ShellHost<unknown, unknown, unknown>, state: () => state,
-    table: (page, size, format) => (driver as TableDriver<Options, State, Point, Delta>).table(state, page, size, format),
+    table: (page, size, format) => tableDriver.table(state, page, size, format),
     point: (index) => { if (!destroyed) moveFocus(index); },
     hover: (index, detail) => {
       if (destroyed) return;
       hoverIndex = index;
       syncFocusRing();
-      focusRingEl?.setAttribute('class', index < 0 ? '' : 'axylo-hover');
       emit('hover', detail ?? null);
     },
     driver: driver as ChartDriver<unknown, unknown, unknown, unknown>,

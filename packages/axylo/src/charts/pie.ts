@@ -16,6 +16,7 @@ import {
   polarTable,
   polarLookup,
   polarFocusCoords,
+  polarHoverPath,
   polarKeyOf,
   polarResolveKey,
   preparePolar,
@@ -41,6 +42,7 @@ export const pieDriver: TableDriver<PieOptions, PolarState<PieOptions>, PieSlice
   createLookup: polarLookup,
   geometry: circleGeom,
   focusCoords: polarFocusCoords,
+  hoverPath: polarHoverPath,
   keyOf: polarKeyOf,
   resolveKey: polarResolveKey,
 };

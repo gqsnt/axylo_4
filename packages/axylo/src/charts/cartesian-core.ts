@@ -2,7 +2,13 @@
 // in-place SVG frame. Node-safe; the DOM is only touched through the svg root passed to the frame renderer.
 import { formatSig6 } from "../format/fast.js";
 import { isRegularX, type RegularX } from "../features/regular-x.js";
-import type { DiagnosticSink, LookupHit, LookupIndex, LookupMode, SyncKey } from "../shell/contracts.js";
+import type {
+  DiagnosticSink,
+  LookupHit,
+  LookupIndex,
+  LookupMode,
+  SyncKey,
+} from "../shell/contracts.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -29,28 +35,20 @@ export function scanExtent(
   let min = Infinity,
     max = -Infinity,
     bad = 0;
-  if (!order && x && !isRegularX(x)) {
-    let last = -Infinity;
-    for (let i = 0; i < n; i++) {
-      const xv = x[i]!,
-        v = values[i]!;
+  const checkX = !order && x && !isRegularX(x) ? x : null;
+  let last = -Infinity;
+  for (let i = 0; i < n; i++) {
+    if (checkX) {
+      const xv = checkX[i]!;
       last = xv > last ? xv : Infinity;
-      if (v - v === 0) {
-        if (v < min) min = v;
-        if (v > max) max = v;
-      } else bad++;
     }
-    out.sorted = last < Infinity;
-  } else {
-    for (let i = 0; i < n; i++) {
-      const v = values[order ? order[i]! : i]!;
-      if (v - v === 0) {
-        if (v < min) min = v;
-        if (v > max) max = v;
-      } else bad++;
-    }
-    if (!order && x) out.sorted = true;
+    const v = values[order ? order[i]! : i]!;
+    if (v - v === 0) {
+      if (v < min) min = v;
+      if (v > max) max = v;
+    } else bad++;
   }
+  if (!order && x) out.sorted = last < Infinity;
   out.min = min;
   out.max = max;
   out.count = bad;
@@ -70,7 +68,7 @@ export function xOrder(
   let sorted = true;
   for (let i = 0; i < n; i++) {
     const v = x[i]!;
-    if (v - v !== 0) {
+    if (!Number.isFinite(v)) {
       sink?.report(
         __DEV__
           ? {
@@ -114,7 +112,7 @@ export function tickStep(min: number, max: number, count: number): number {
   const raw = (max - min) / Math.max(1, count);
   if (!(raw > 0) || !Number.isFinite(raw)) return 0;
   const mag = 10 ** Math.floor(Math.log10(raw));
-  for (const s of [1, 2, 2.5, 5, 10]) if (s * mag >= raw) return s * mag;
+  for (const s of [1, 2, 2.5, 5]) if (s * mag >= raw) return s * mag;
   return 10 * mag;
 }
 
@@ -158,6 +156,22 @@ export interface Plot {
   height: number;
 }
 
+/** Preserve room for marks even when a formatter returns very long text. */
+export function fitLeft(plot: Plot, width: number, chars: number, title?: string): void {
+  const left = Math.max(plot.left, Math.min(width * 0.35, chars * 7 + (title ? 26 : 12)));
+  plot.width -= left - plot.left;
+  plot.left = left;
+}
+
+export function fitTick(label: string, pixels: number): string {
+  const chars = Math.floor(pixels / 7);
+  if (label.length <= chars) return label;
+  const head = chars >> 1;
+  return chars > 1
+    ? label.slice(0, head) + "…" + label.slice(label.length - chars + head + 1)
+    : "…";
+}
+
 /** 2-level min/max pyramid (B1=32, B2=1024) packed into 3 contiguous typed arrays; NaN minY marks a gap. */
 export function indexLine(y: ArrayLike<number>, n: number) {
   const s1 = n >>> 5,
@@ -178,8 +192,8 @@ export function indexLine(y: ArrayLike<number>, n: number) {
         vhi = l2 ? maxY[i]! : vlo;
       if (vlo - vlo === 0) {
         const oi = l2 ? off[i]! : o;
-        if (vlo < lo) (lo = vlo), (mn = l2 ? (o << 5) | (oi >>> 10) : o);
-        if (vhi > hi) (hi = vhi), (mx = l2 ? (o << 5) | (oi & 1023) : o);
+        if (vlo < lo) ((lo = vlo), (mn = l2 ? (o << 5) | (oi >>> 10) : o));
+        if (vhi > hi) ((hi = vhi), (mx = l2 ? (o << 5) | (oi & 1023) : o));
       } else lo = NaN;
     }
     minY[b] = lo;
@@ -228,8 +242,12 @@ export function encodeLinePath(
     rx0 = reg ? x.start : 0,
     rStep = reg ? x.step : 0,
     atRank = (k: number): number => x[order ? order[k]! : k]!,
-    visLo = reg ? Math.max(0, Math.min(n, Math.ceil((x0 - rx0) / rStep))) : lowerBound(n, x0, atRank),
-    visHi = reg ? Math.max(visLo, Math.min(n, Math.floor((x1 - rx0) / rStep) + 1)) : lowerBound(n, x1, atRank, true, visLo);
+    visLo = reg
+      ? Math.max(0, Math.min(n, Math.ceil((x0 - rx0) / rStep)))
+      : lowerBound(n, x0, atRank),
+    visHi = reg
+      ? Math.max(visLo, Math.min(n, Math.floor((x1 - rx0) / rStep) + 1))
+      : lowerBound(n, x1, atRank, true, visLo);
   // All points strictly to one side of [x0, x1] cannot cross the viewport.
   if (visHi === 0 || visLo === n) return "";
   // Include immediate edge neighbors to preserve boundary crossings and NaN gaps at the edges.
@@ -271,95 +289,73 @@ export function encodeLinePath(
     if (lastRank > c) put(lastRank);
     fI = -1;
   };
-  if (step && decimate) {
-    const kxPix = kx * scale,
-      leftPix = plotLeft * scale;
-    let minY: Float64Array | undefined,
-      maxY: Float64Array | undefined,
-      off: Int32Array | undefined,
-      s1 = 0,
-      nextK = -1;
-    if (indexed && cache.indices?.[series]) [minY, maxY, off, s1] = cache.indices[series]!;
-    const inside = (i: number): boolean => (reg ? i < nextK : x[i]! < nextBucketX);
-    for (let k = start; k < end; k++) {
-      const v = y[k]!;
-      if (!noGaps && v - v !== 0) {
-        flush(k - 1);
-        pen = "M";
-        col = NaN;
-        nextBucketX = -Infinity;
-        nextK = -1;
-        continue;
-      }
-      if (!inside(k)) {
-        const c = Math.floor(leftPix + (xAt(x, k) - x0) * kxPix);
-        if (c !== col) {
-          flush(k - 1);
-          col = c;
-          const bound = x0 + (c + 0.999999 - leftPix) / kxPix;
-          if (reg) nextK = Math.max(k + 1, Math.min(end, Math.ceil((bound - rx0) / rStep) || 0));
-          else nextBucketX = leftPix + (bound - x0) * kxPix < c + 1 ? bound : -Infinity;
-          fI = mnI = mxI = k;
-          mnV = mxV = v;
-        } else if (reg) nextK = k + 1;
-      }
-      if (indexed && !(k & 31) && k + 32 <= end && inside(k + 31)) {
-        if (!minY) [minY, maxY, off, s1] = (cache.indices ??= [])[series] = indexLine(y, n);
-        const b2 = s1 + (k >>> 10),
-          l2 = !(k & 1023) && k + 1024 <= end && inside(k + 1023) && minY[b2]! === minY[b2]!,
-          b = l2 ? b2 : k >>> 5,
-          lo = minY[b]!;
-        if (lo === lo) {
-          const ob = off![b]!;
-          if (lo < mnV) (mnV = lo), (mnI = k + (ob >>> 10));
-          if (maxY![b]! > mxV) (mxV = maxY![b]!), (mxI = k + (ob & 1023));
-          k += l2 ? 1023 : 31;
-          continue;
-        }
-      }
-      if (v < mnV) (mnV = v), (mnI = k);
-      if (v > mxV) (mxV = v), (mxI = k);
-      if (noGaps && !reg) {
-        const lim = indexed ? Math.min(end, (k + 32) & ~31) - 1 : end - 1;
-        let e = indexed && x[lim]! < nextBucketX ? lim : k;
-        if (!indexed) while (e + 64 <= lim && x[e + 64]! < nextBucketX) e += 64;
-        while (k < e) {
-          const u = y[++k]!;
-          if (u < mnV) (mnV = u), (mnI = k);
-          if (u > mxV) (mxV = u), (mxI = k);
-        }
-        while (k < lim && x[k + 1]! < nextBucketX) {
-          const u = y[++k]!;
-          if (u < mnV) (mnV = u), (mnI = k);
-          if (u > mxV) (mxV = u), (mxI = k);
-        }
-      }
-    }
-    flush(end - 1);
-    return d;
-  }
+  const fast = step && decimate;
+  const kxPix = kx * scale,
+    leftPix = plotLeft * scale;
+  let minY: Float64Array | undefined,
+    maxY: Float64Array | undefined,
+    off: Int32Array | undefined,
+    s1 = 0,
+    nextK = -1;
+  if (fast && indexed && cache.indices?.[series]) [minY, maxY, off, s1] = cache.indices[series]!;
+  const inside = (i: number): boolean => (reg ? i < nextK : x[i]! < nextBucketX);
   for (let k = start; k < end; k++) {
     const i = order ? order[k]! : k,
       v = y[i]!;
-    if (v - v !== 0) {
+    if ((!fast || !noGaps) && v - v !== 0) {
       flush(k - 1);
       pen = "M";
       col = NaN;
+      nextBucketX = -Infinity;
+      nextK = -1;
       continue;
     }
     if (!decimate) {
       put(k);
       continue;
     }
-    const c = Math.floor((plotLeft + (x[i]! - x0) * kx) * scale);
-    if (c !== col) {
-      flush(k - 1);
-      col = c;
-      fI = mnI = mxI = k;
-      mnV = mxV = v;
-    } else {
-      if (v < mnV) (mnV = v), (mnI = k);
-      if (v > mxV) (mxV = v), (mxI = k);
+    if (!fast || !inside(k)) {
+      // Keep both expressions' rounding so a sample on a pixel boundary stays in the same bucket.
+      const c = Math.floor(
+        fast ? leftPix + (xAt(x, k) - x0) * kxPix : (plotLeft + (x[i]! - x0) * kx) * scale,
+      );
+      if (c !== col) {
+        flush(k - 1);
+        col = c;
+        fI = mnI = mxI = k;
+        mnV = mxV = v;
+        if (fast) {
+          const bound = x0 + (c + 0.999999 - leftPix) / kxPix;
+          if (reg) nextK = Math.max(k + 1, Math.min(end, Math.ceil((bound - rx0) / rStep) || 0));
+          else nextBucketX = leftPix + (bound - x0) * kxPix < c + 1 ? bound : -Infinity;
+        }
+      } else if (fast && reg) nextK = k + 1;
+    }
+    if (fast && indexed && !(k & 31) && k + 32 <= end && inside(k + 31)) {
+      if (!minY) [minY, maxY, off, s1] = (cache.indices ??= [])[series] = indexLine(y, n);
+      const b2 = s1 + (k >>> 10),
+        l2 = !(k & 1023) && k + 1024 <= end && inside(k + 1023) && minY[b2]! === minY[b2]!,
+        b = l2 ? b2 : k >>> 5,
+        lo = minY[b]!;
+      if (lo === lo) {
+        const ob = off![b]!;
+        if (lo < mnV) ((mnV = lo), (mnI = k + (ob >>> 10)));
+        if (maxY![b]! > mxV) ((mxV = maxY![b]!), (mxI = k + (ob & 1023)));
+        k += l2 ? 1023 : 31;
+        continue;
+      }
+    }
+    if (v < mnV) ((mnV = v), (mnI = k));
+    if (v > mxV) ((mxV = v), (mxI = k));
+    if (fast && noGaps && !reg) {
+      const lim = indexed ? Math.min(end, (k + 32) & ~31) - 1 : end - 1;
+      let e = indexed && x[lim]! < nextBucketX ? lim : k;
+      if (!indexed) while (e + 64 <= lim && x[e + 64]! < nextBucketX) e += 64;
+      while (k < e || (k < lim && x[k + 1]! < nextBucketX)) {
+        const u = y[++k]!;
+        if (u < mnV) ((mnV = u), (mnI = k));
+        if (u > mxV) ((mxV = u), (mxI = k));
+      }
     }
   }
   flush(end - 1);
@@ -370,6 +366,19 @@ export interface FrameAxis {
   readonly ticks: readonly number[];
   readonly format: (v: number) => string;
   readonly label?: string;
+  readonly labels?: readonly string[];
+}
+
+/** Use the same formatted strings for the gutter and the drawing. */
+export function fitYAxis(plot: Plot, width: number, axis: FrameAxis): FrameAxis {
+  const labels = axis.ticks.map((t) => axis.format(t));
+  fitLeft(
+    plot,
+    width,
+    labels.reduce((max, label) => Math.max(max, label.length), 0),
+    axis.label,
+  );
+  return { ...axis, labels };
 }
 export interface FrameSpec {
   readonly plot: Plot;
@@ -377,10 +386,7 @@ export interface FrameSpec {
   readonly y: FrameAxis;
   readonly xDomain: readonly [number, number];
   readonly yDomain: readonly [number, number];
-  readonly paths: readonly string[];
-  readonly colors: readonly string[];
   readonly yDescending?: boolean;
-  readonly line?: true;
 }
 
 let clipCounter = 0;
@@ -397,9 +403,9 @@ function trim(parent: Element, keep: number): void {
   while (parent.children.length > keep) parent.lastElementChild!.remove();
 }
 const set = (el: Element, name: string, value: string | null): void => {
-  if (value === null) {
-    if (el.hasAttribute(name)) el.removeAttribute(name);
-  } else if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+  if (el.getAttribute(name) === value) return;
+  if (value === null) el.removeAttribute(name);
+  else el.setAttribute(name, value);
 };
 
 function writeAxis(
@@ -414,8 +420,9 @@ function writeAxis(
   const { left, top, width, height } = plot;
   const bottom = top + height;
   let grid = "",
-    n = 0;
-  function write(p: number, title: boolean, value?: number): void {
+    n = 0,
+    edge = 0;
+  function write(p: number, label: string, title = false): void {
     const el = child(group, "text", n++),
       pos = coordinate(p);
     set(el, "class", title ? "axylo-axis-title" : null);
@@ -426,23 +433,30 @@ function writeAxis(
     set(el, "x", horizontal ? pos : "" + (title ? 12 : left - 6));
     set(el, "y", horizontal ? "" + (bottom + (title ? 27 : 16)) : title ? pos : coordinate(p + 4));
     set(el, "text-anchor", horizontal || title ? "middle" : "end");
-    const label = title ? axis.label! : format(value!);
     if (el.textContent !== label) el.textContent = label;
   }
   const start = horizontal ? left : yDescending ? top : bottom;
   const size = horizontal ? width : yDescending ? height : -height;
-  for (const t of axis.ticks)
-    if (!(t < domain[0] || t > domain[1])) write(project(t, domain, start, size), false, t);
-  if (axis.label) write(horizontal ? left + width / 2 : top + height / 2, true);
+  for (let i = 0; i < axis.ticks.length; i++) {
+    const t = axis.ticks[i]!;
+    if (t < domain[0] || t > domain[1]) continue;
+    let p = project(t, domain, start, size);
+    let label = axis.labels?.[i] ?? format(t);
+    if (horizontal) {
+      const half = label.length * 3.5;
+      p = Math.min(p, left + width + 10 - half);
+      if (p - half < edge) continue;
+      edge = p + half + 4;
+    } else label = fitTick(label, left - (axis.label ? 26 : 12));
+    write(p, label);
+  }
+  if (axis.label) write(horizontal ? left + width / 2 : top + height / 2, axis.label, true);
   trim(group, n);
   return grid;
 }
 
-interface TickLabels {
-  readonly format: FrameAxis["format"];
-  previous: Map<number | "-0", string>;
-  scratch: Map<number | "-0", string>;
-}
+type TickMap = Map<number | "-0", string>;
+type TickLabels = [FrameAxis["format"], TickMap, TickMap];
 let xLabels: WeakMap<Element, TickLabels> | undefined;
 
 /** Writes x tick labels (and optional title) into the x axis group, reusing text nodes. */
@@ -453,9 +467,8 @@ export function renderXTicks(
   const format = spec.x.format;
   const groups = (xLabels ??= new WeakMap());
   let cache = groups.get(group);
-  if (cache?.format !== format)
-    groups.set(group, (cache = { format, previous: new Map(), scratch: new Map() }));
-  const { previous, scratch } = cache;
+  if (cache?.[0] !== format) groups.set(group, (cache = [format, new Map(), new Map()]));
+  const [, previous, scratch] = cache;
   scratch.clear();
   writeAxis(group, spec.x, spec.xDomain, spec.plot, true, undefined, (value) => {
     const key = Object.is(value, -0) ? "-0" : value;
@@ -463,24 +476,23 @@ export function renderXTicks(
     scratch.set(key, label);
     return label;
   });
-  cache.previous = scratch;
-  cache.scratch = previous;
+  cache[1] = scratch;
+  cache[2] = previous;
 }
 
 export function renderSeriesPaths(
   group: Element,
   paths: readonly string[],
   colors: readonly string[],
-  line?: true,
 ): void {
   // child inserts canonical paths ahead of any chunk groups; trim then removes those groups.
   for (let i = 0; i < paths.length; i++) {
-    const p = child(group, "path", i, line ? "axylo-line" : undefined);
-    if (line) set(p, "data-series", "" + i);
+    const p = child(group, "path", i, "axylo-line");
+    set(p, "data-series", "" + i);
     p.setAttribute("d", paths[i]!);
     set(p, "fill", "none");
     set(p, "stroke", colors[i]!);
-    set(p, "stroke-width", line ? "2" : "1.5");
+    set(p, "stroke-width", "2");
   }
   trim(group, paths.length);
 }
@@ -489,7 +501,7 @@ export function renderSeriesPaths(
  * The frame: [defs>clipPath>rect, g.grid>path, g.x-axis>text*, g.y-axis>text*, g.series>path*]. Elements are
  * reused by position, so a redraw changes attributes only. Grid lines are one path, not one element per tick.
  */
-export function renderCartesianFrame(svg: SVGSVGElement, spec: FrameSpec): void {
+export function renderCartesianFrame(svg: SVGSVGElement, spec: FrameSpec): Element {
   const { plot, y, yDomain } = spec;
   const defs = child(svg, "defs", 0);
   const clip = child(defs, "clipPath", 0);
@@ -511,8 +523,8 @@ export function renderCartesianFrame(svg: SVGSVGElement, spec: FrameSpec): void 
   set(gp, "stroke", "var(--axylo-grid, var(--axylo-default-grid, #8884))");
   set(gp, "fill", "none");
   renderXTicks(xg, spec);
-  renderSeriesPaths(sg, spec.paths, spec.colors, spec.line);
   trim(svg, 5);
+  return sg;
 }
 
 function nearestX(

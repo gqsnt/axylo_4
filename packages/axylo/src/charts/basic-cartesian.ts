@@ -28,6 +28,7 @@ import {
   type FrameAxis,
   type Plot,
   domainOf,
+  fitYAxis,
   linearTicks,
   project,
   renderCartesianFrame,
@@ -152,17 +153,17 @@ export function axes(
         : safeFormat(opt?.format, sink, field, (v) => formatSig6(v, env.locale)),
     };
   };
-  renderCartesianFrame(svg, {
+  const y = fitYAxis(plot, env.width, axis(yDomain, plot.height, 36, options.yAxis, "yAxis", yCategories));
+  const group = renderCartesianFrame(svg, {
     plot,
     xDomain,
     yDomain,
     x: axis(xDomain, plot.width, 75, options.xAxis, "xAxis", xCategories),
-    y: axis(yDomain, plot.height, 36, options.yAxis, "yAxis", yCategories),
-    paths: [],
-    colors: [],
+    y,
     yDescending,
   });
-  return svg.children[4]!;
+  clearSvg(group);
+  return group;
 }
 
 export function plotFor(svg: SVGSVGElement, { width, height }: RenderEnv, sink?: DiagnosticSink): Plot | null {

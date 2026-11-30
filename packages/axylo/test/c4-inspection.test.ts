@@ -298,18 +298,16 @@ describe("C4-2 stylesheet split", () => {
     expect(AXYLO_CSS).toMatch(/\.axylo-stage > \.axylo-table \{[^}]*min-height: 180px/);
   });
 
-  it("the feel sheet carries the readout, docking classes, the four tokens and both media guards in @layer axylo", () => {
+  it("the feel sheet carries the readout, hover styles, the four tokens and both media guards in @layer axylo", () => {
     for (const part of [AXYLO_FEEL_READOUT_CSS, AXYLO_FEEL_CHROME_CSS])
       expect(part.startsWith("@layer axylo {")).toBe(true);
     for (const needle of [
       ".axylo-tooltip",
       ".axylo-readout",
       ".axylo-hover",
+      ".axylo-hover-dot",
       ".axylo-active",
       ".axylo-dim",
-      ".axylo-tip-tr",
-      ".axylo-tip-bl",
-      ".axylo-tip-br",
       ".axylo-tip-strip",
       "--axylo-active",
       "--axylo-dim",
@@ -319,6 +317,9 @@ describe("C4-2 stylesheet split", () => {
       "prefers-reduced-motion: reduce",
     ])
       expect(AXYLO_FEEL_READOUT_CSS).toContain(needle);
+    expect(AXYLO_FEEL_READOUT_CSS).toMatch(
+      /\.axylo-hover\s*\{\s*fill:\s*none;[^}]*stroke-width:\s*2/,
+    );
     for (const needle of [".axylo-legend", ".axylo-title", ".axylo-subtitle"])
       expect(AXYLO_FEEL_CHROME_CSS).toContain(needle);
     expect(feelCss()).toBe(AXYLO_FEEL_READOUT_CSS + AXYLO_FEEL_CHROME_CSS);
@@ -360,8 +361,8 @@ describe("C4-2 stylesheet split", () => {
   });
 });
 
-describe("C4-2 zero style= writes", () => {
-  it("hover, legend toggle and title leave no inline style anywhere in the host", async () => {
+describe("C4-2 CSP-safe styling", () => {
+  it("only the live tooltip writes a CSSOM property when hovering and toggling the legend", async () => {
     const doc = new FakeDoc();
     const e = doc.createElement("div");
     const c = line(
@@ -376,7 +377,8 @@ describe("C4-2 zero style= writes", () => {
     expect(buttons.length).toBe(2);
     buttons[0]!.dispatch("click");
     expect(buttons[0]!.getAttribute("aria-pressed")).toBe("false");
-    expect(styled(e)).toEqual([]);
+    expect(styled(e)).toEqual(["div.axylo-tooltip"]);
+    expect(Object.keys(tipOf(e)!.style)).toEqual(["transform"]);
     expect(serializeXml(e)).not.toContain("style=");
     // The swatch colour is an SVG fill attribute.
     const swatch = e.querySelectorAll(".axylo-legend-swatch")[0]!;
@@ -396,23 +398,21 @@ describe("C4-2 zero style= writes", () => {
   });
 });
 
-describe("C4-2 docked readout and click-to-pin", () => {
-  it("docks in the corner opposite the active datum and keeps the tip's own class", async () => {
+describe("C4-2 pointer readout and click-to-pin", () => {
+  it("opens 12px from the pointer and flips before crossing the right or bottom edge", async () => {
     const doc = new FakeDoc();
     const e = doc.createElement("div");
     const c = line(asEl(e), { data: one, yDomain: [0, 10] }, { features: interactive() });
     await c.ready;
     const svg = svgOf(e),
       stage = stageOf(e);
-    // Datum 0: x = 0 (left edge), value 2 of [0, 10] (lower half) -> bottom-left mark, top-right dock.
-    svg.dispatch("pointermove", { clientX: 50, clientY: 240 });
+    svg.dispatch("pointermove", { clientX: 50, clientY: 60 });
     doc.flushRaf();
-    expect(classes(stage)).toContain("axylo-tip-tr");
-    // Datum 2: x = 20 (right edge), value 8 (upper half) -> top-right mark, bottom-left dock.
-    svg.dispatch("pointermove", { clientX: 626, clientY: 60 });
+    expect(tipOf(e)!.style.transform).toBe("translate(62px,72px)");
+    svg.dispatch("pointermove", { clientX: 626, clientY: 290 });
     doc.flushRaf();
-    expect(classes(stage)).toContain("axylo-tip-bl");
-    expect(classes(stage)).not.toContain("axylo-tip-tr");
+    // The test tip measures 80×24, so its right/bottom edges are 12px before the pointer.
+    expect(tipOf(e)!.style.transform).toBe("translate(534px,254px)");
     expect(classes(stage)).not.toContain("axylo-tip-strip");
     expect(classes(stage)).toContain("axylo-stage");
     expect(tipOf(e)!.className).toBe("axylo-tooltip");
@@ -420,15 +420,15 @@ describe("C4-2 docked readout and click-to-pin", () => {
     expect(classes(stage).filter((k) => k.startsWith("axylo-tip-"))).toEqual([]);
   });
 
-  it("uses the strip on a host under 240×140", async () => {
+  it("uses the strip when a host dimension is below 200×120", async () => {
     const doc = new FakeDoc();
     const e = doc.createElement("div");
-    e.clientWidth = 200;
+    e.clientWidth = 199;
     e.clientHeight = 120;
     const c = line(asEl(e), { data: one, yDomain: [0, 10] }, { features: interactive() });
     await c.ready;
     const svg = svgOf(e);
-    svg.clientWidth = 200;
+    svg.clientWidth = 199;
     svg.clientHeight = 120;
     svg.dispatch("pointermove", { clientX: 100, clientY: 60 });
     expect(tipOf(e)?.hidden).toBe(false);

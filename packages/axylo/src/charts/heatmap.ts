@@ -11,7 +11,7 @@ import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
 import { navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
 import { boxPath, clampIndex, inRange, numberText, plotFor, plotGeometry, reuseLayer, round } from "./basic-cartesian.js";
-import type { Plot } from "./cartesian-core.js";
+import { fitLeft, fitTick, type Plot } from "./cartesian-core.js";
 
 export interface HeatmapColor {
   /** `sequential` (default) runs low → high; `diverging` is centred on `mid`. */
@@ -101,6 +101,17 @@ function paint(bucket: number, stops: readonly (readonly number[])[]): string {
   for (let i = 0; i < 3; i++)
     out += Math.round(a[i]! + (b[i]! - a[i]!) * f).toString(16).padStart(2, "0");
   return out;
+}
+
+function valueInk(hex: string): string {
+  const rgb = parseInt(hex.slice(1), 16);
+  const linear = (n: number): number => {
+    const s = (n & 255) / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const light = 0.2126 * linear(rgb >> 16) + 0.7152 * linear(rgb >> 8) + 0.0722 * linear(rgb);
+  // At this crossover, both black and white reach WCAG AA for normal text.
+  return light >= 0.179 ? "#000" : "#fff";
 }
 
 const cellOf = (s: HeatmapState, index: number): HeatmapCell => {
@@ -198,6 +209,12 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env, s.sink));
     if (!plot) return;
+    const rowLabels = s.options.yLabels;
+    if (rowLabels) {
+      let chars = 0;
+      for (const label of rowLabels) chars = Math.max(chars, label.length);
+      fitLeft(plot, env.width, chars);
+    }
     const group = (s.group = reuseLayer(svg, s.group, "axylo-heatmap")),
       w = plot.width / s.cols,
       h = plot.height / s.rows,
@@ -234,20 +251,34 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
       svgChild(group, "path", { class: "axylo-cell", d, fill: s.palette[b]! });
     }
     if (crossed) svgChild(group, "path", { class: "axylo-cell-invalid", d: crossed, stroke: "currentColor", fill: "none" });
+    if (rowLabels) {
+      const labels = svgChild(group, "g", { class: "axylo-axis", "text-anchor": "end", "dominant-baseline": "central" });
+      for (let r = 0, step = Math.max(1, Math.ceil(16 / h)); r < rowLabels.length; r += step)
+        svgChild(labels, "text", {
+          x: plot.left - 6,
+          y: round(plot.top + (r + 0.5) * h),
+        }, fitTick(rowLabels[r]!, plot.left - 12));
+    }
+    const inks = texts.length ? s.palette.map(valueInk) : [];
     for (const i of texts) {
       const row = (i / s.cols) | 0,
-        col = i - row * s.cols;
+        col = i - row * s.cols,
+        v = values[i]!,
+        label = numberText(v);
+      if (label.length * 7 + 4 > w) continue;
       svgChild(
         group,
         "text",
         {
           class: "axylo-cell-value",
+          fill: inks[heatmapBucket(v, s.low, s.high, s.diverging ? s.mid : undefined)]!,
+          "font-size": 12,
           x: round(plot.left + (col + 0.5) * w),
           y: round(plot.top + (row + 0.5) * h),
           "text-anchor": "middle",
           "dominant-baseline": "central",
         },
-        numberText(values[i]!),
+        label,
       );
     }
     if (heavy) group.setAttribute("data-axylo-dense", "");

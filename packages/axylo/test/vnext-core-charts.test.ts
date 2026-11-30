@@ -150,9 +150,10 @@ describe("vNext bar", () => {
     expect(sink.list[0]?.code).toBe("AX110");
     barDriver.measureAndRender(s, env, fake(el), 31);
     expect(marks(el, "axylo-bar")).toHaveLength(2);
-    expect(marks(el, "axylo-zero")[0]!.getAttribute("d")).toBe("M48,12v260");
+    // February has eight characters. Its gutter is 8 × 7px plus 12px of breathing room.
+    expect(marks(el, "axylo-zero")[0]!.getAttribute("d")).toBe("M68,12v260");
     expect(barDriver.readPoint(s, 3)?.point).toMatchObject({ category: "February", y: 6 });
-    expect(barDriver.createLookup!(s).hit(60, 55)?.index).toBe(0);
+    expect(barDriver.createLookup!(s).hit(80, 55)?.index).toBe(0);
   });
 
   it("keeps exact numeric values and caps dense geometry while retaining both signed extrema", () => {

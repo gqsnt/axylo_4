@@ -39,6 +39,7 @@ export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, Sunburs
       const a0 = g.a0[i]!, a1 = g.a1[i]!, r0 = g.r0[i]!, r = !r0 && a1 - a0 >= 6.283 ? 0 : (r0 + g.r1[i]!) / 2, a = (a0 + a1) / 2;
       return { x: cx + Math.sin(a) * r, y: cy - Math.cos(a) * r, r: 6 };
     };
+    s.hoverAt = (i) => drawn[i] ? sectorPath(cx, cy, g.r0[i]!, g.r1[i]!, g.a0[i]!, g.a1[i]!) : null;
     s.pick = (x, y) => {
       const i = pickSunburst(m, g, x, y);
       return i >= 0 && drawn[i] ? i : -1;
@@ -51,6 +52,7 @@ export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, Sunburs
   createLookup: hierarchyLookup,
   geometry: hierarchyGeometry,
   focusCoords: hierarchyFocusCoords,
+  hoverPath: (s, i) => s.hoverAt?.(i) ?? null,
   keyOf: hierarchyKeyOf,
   resolveKey: hierarchyResolveKey,
 };

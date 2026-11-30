@@ -1,5 +1,5 @@
 // axylo/charts/line: the vNext line chart driver on axylo/shell. Columns are borrowed, never copied.
-import { color, report } from "./basic-core.js";
+import { clearSvg, color, nameOf, noHit, pageOf, report } from "./basic-core.js";
 import { lineCallback, takeTrustedDelta } from "./line-bridge.js";
 import { isRegularX, type RegularX } from "../features/regular-x.js";
 import type {
@@ -21,6 +21,7 @@ import {
   createAlignedLookup,
   encodeLinePath,
   formatNumber,
+  fitYAxis,
   indexLine,
   linearTicks,
   niceDomain,
@@ -44,7 +45,10 @@ export interface LineSeries {
   readonly color?: string;
 }
 export interface LineOptions {
-  readonly data: { readonly x: ArrayLike<number> | RegularX; readonly series: readonly LineSeries[] };
+  readonly data: {
+    readonly x: ArrayLike<number> | RegularX;
+    readonly series: readonly LineSeries[];
+  };
   readonly label?: string;
   readonly xDomain?: readonly [number, number];
   readonly yDomain?: readonly [number, number];
@@ -77,9 +81,6 @@ export interface LineStreamDelta {
   readonly yMax: number;
 }
 
-// Zoom and streaming reuse the axes and domains. Only the SVG needs the encoded paths.
-type LineFrame = Omit<FrameSpec, "paths" | "colors">;
-
 /** Mutable only through patchFast, which the shell calls on the adopted state. */
 export interface LineState {
   readonly options: LineOptions;
@@ -97,7 +98,7 @@ export interface LineState {
   gaps: number;
   delta?: LineStreamDelta | null;
   plot: Plot | null;
-  spec: LineFrame | null;
+  spec: FrameSpec | null;
   dpr?: number;
   locale?: string;
   formats?: readonly [FrameAxis["format"], FrameAxis["format"]];
@@ -124,7 +125,6 @@ function prepare(
 ): ReturnType<ChartDriver<LineOptions, LineState, LinePoint>["prepare"]> {
   const { x, series } = options.data;
   const n = x.length;
-  const reg = isRegularX(x);
   let failed = false;
   for (const field of ["xDomain", "yDomain"] as const)
     if (options[field] && !isFinitePair(options[field])) {
@@ -139,7 +139,10 @@ function prepare(
   const sameData =
     !!prev &&
     (prev.x === x ||
-      (reg && isRegularX(prev.x) && prev.x.start === x.start && prev.x.step === x.step)) &&
+      (isRegularX(x) &&
+        isRegularX(prev.x) &&
+        prev.x.start === x.start &&
+        prev.x.step === x.step)) &&
     prev.n === n &&
     prev.ys.length === series.length &&
     series.every((s, i) => s.values === prev.ys[i]);
@@ -152,7 +155,12 @@ function prepare(
       if (series[s]!.values.length !== n) {
         report(
           sink,
-          { code: "AX100", severity: "error", field: `series[${s}].values`, count: series[s]!.values.length },
+          {
+            code: "AX100",
+            severity: "error",
+            field: `series[${s}].values`,
+            count: series[s]!.values.length,
+          },
           __DEV__ ? `x has ${n} values but series[${s}] has ${series[s]!.values.length}.` : "",
         );
         failed = true;
@@ -197,7 +205,7 @@ function prepare(
       ys: sameData ? prev.ys : series.map((s) => s.values),
       order,
       n,
-      names: series.map((s, i) => s.name ?? `Series ${i + 1}`),
+      names: series.map((s, i) => nameOf(s.name, i)),
       colors: series.map((s, i) => s.color ?? color(i)),
       xDomain,
       yDomain,
@@ -267,16 +275,6 @@ function formats(state: LineState) {
   return (state.formats ??= [axisFormat(state, "x"), axisFormat(state, "y")]);
 }
 
-function axis(state: LineState, plot: Plot, horizontal: boolean): FrameAxis {
-  return {
-    ticks: horizontal
-      ? xTicks(state, plot)
-      : linearTicks(...state.yDomain, Math.max(2, Math.floor(plot.height / 40))),
-    format: formats(state)[horizontal ? 0 : 1],
-    label: (horizontal ? state.options.xAxis : state.options.yAxis)?.label,
-  };
-}
-
 function linePaths(state: LineState, plot: Plot): string[] {
   // A fallback stream prepare owns fresh snapshots and takes the same cold path as any replacement.
   const cache = state.spec && state.indices !== null ? state : undefined;
@@ -301,7 +299,7 @@ function linePaths(state: LineState, plot: Plot): string[] {
   });
 }
 
-function viewSpec(state: LineState, spec: LineFrame, xDomain: LineFrame["xDomain"]): LineFrame {
+function viewSpec(state: LineState, spec: FrameSpec, xDomain: FrameSpec["xDomain"]): FrameSpec {
   return { ...spec, xDomain, x: { ...spec.x, ticks: xTicks(state, spec.plot, xDomain) } };
 }
 
@@ -340,11 +338,7 @@ export function acceptedData(svg: Element | null): LineOptions["data"] | null {
   if (!st) return null;
   const n = st.n,
     cut = (c: ArrayLike<number>): ArrayLike<number> =>
-      c.length === n
-        ? c
-        : c instanceof Float64Array
-          ? c.subarray(0, n)
-          : [].slice.call(c, 0, n);
+      c.length === n ? c : c instanceof Float64Array ? c.subarray(0, n) : [].slice.call(c, 0, n);
   const given = st.options.data.series;
   return {
     x: cut(st.x),
@@ -370,7 +364,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     const plot: Plot = { left: 48, top: 12, width: w - 60, height: h - 40 };
     if (!(plot.width > 1 && plot.height > 1) || !Number.isFinite(plot.width + plot.height)) {
       state.plot = state.spec = null;
-      while (svg.lastElementChild) svg.lastElementChild.remove();
+      clearSvg(svg);
       return;
     }
     if (state.locale !== env.locale) {
@@ -380,17 +374,21 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
     state.plot = plot;
     const { xDomain, yDomain } = state;
+    const ticks = linearTicks(...yDomain, Math.max(2, Math.floor(plot.height / 40)));
+    const [formatX, formatY] = formats(state);
+    const y = fitYAxis(plot, w, { ticks, format: formatY, label: state.options.yAxis?.label });
     const spec = {
       plot,
       xDomain,
       yDomain,
-      x: axis(state, plot, true),
-      y: axis(state, plot, false),
+      x: { ticks: xTicks(state, plot), format: formatX, label: state.options.xAxis?.label },
+      y,
     };
     const paths = linePaths(state, plot);
     state.spec = spec;
-    renderCartesianFrame(svg, { ...spec, paths, colors: state.colors, line: true });
-    svg.children[4]!.setAttribute("stroke-linecap", "round");
+    const series = renderCartesianFrame(svg, spec);
+    renderSeriesPaths(series, paths, state.colors);
+    series.setAttribute("stroke-linecap", "round");
   },
   summary(state) {
     const { n, xDomain, yDomain } = state;
@@ -417,19 +415,14 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     return Math.min(count - 1, Math.max(0, s)) * n + Math.min(n - 1, Math.max(0, k));
   },
   table(state, page, pageSize, format): TablePage {
-    const size = Math.max(1, Math.floor(pageSize)),
-      total = state.n;
-    const p = Math.min(Math.max(0, Math.floor(page)), Math.max(0, Math.ceil(total / size) - 1));
-    const rows: string[][] = [];
     const [x, y] = format ? [format, format] : formats(state);
-    for (let k = p * size; k < Math.min(total, (p + 1) * size); k++) {
+    return pageOf(["X", ...state.names], state.n, page, pageSize, (k) => {
       const i = at(state, k);
-      rows.push([x(xAt(state.x, i)), ...state.ys.map((col) => y(col[i]!))]);
-    }
-    return { columns: ["X", ...state.names], rows, page: p, pageSize: size, total };
+      return [x(xAt(state.x, i)), ...state.ys.map((col) => y(col[i]!))];
+    });
   },
   createLookup(state) {
-    if (!state.plot) return { hit: () => null };
+    if (!state.plot) return { hit: noHit };
     return createAlignedLookup(
       state.x,
       state.ys,
@@ -442,11 +435,21 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
   },
   geometry: (s) => (s.plot ? { plot: s.plot, xDomain: s.xDomain, yDomain: s.yDomain } : null),
   viewFast(state, domain, svg) {
-    const { plot, spec } = state, xg = svg.children[2], sg = svg.children[4];
-    if (!isFinitePair(domain) || !plot || !spec || !xg || !sg || sg.children.length !== state.ys.length) return false;
+    const { plot, spec } = state,
+      xg = svg.children[2],
+      sg = svg.children[4];
+    if (
+      !isFinitePair(domain) ||
+      !plot ||
+      !spec ||
+      !xg ||
+      !sg ||
+      sg.children.length !== state.ys.length
+    )
+      return false;
     state.xDomain = [domain[0], domain[1]];
     const next = (state.spec = viewSpec(state, spec, state.xDomain));
-    renderSeriesPaths(sg, linePaths(state, plot), state.colors, true);
+    renderSeriesPaths(sg, linePaths(state, plot), state.colors);
     renderXTicks(xg, next);
     return true;
   },
@@ -528,9 +531,12 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     state.dataYMax = ymax;
     state.gaps = gaps;
     state.delta = trusted ? delta : null;
-    if (!chunked) renderSeriesPaths(series, linePaths(state, plot), state.colors, true);
+    if (!chunked) renderSeriesPaths(series, linePaths(state, plot), state.colors);
     accepted.set(svg, state);
-    if (nextSpec !== spec) { state.spec = nextSpec; renderXTicks(xg, nextSpec); }
+    if (nextSpec !== spec) {
+      state.spec = nextSpec;
+      renderXTicks(xg, nextSpec);
+    }
     if (gaps) reportGaps(state.sink, gaps);
     return true;
   },

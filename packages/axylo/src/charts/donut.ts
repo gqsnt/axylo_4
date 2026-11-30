@@ -234,6 +234,15 @@ export function polarFocusCoords(s: PolarState<PolarOptions>, index: number): Fo
   });
   return out;
 }
+export function polarHoverPath(s: PolarState<PolarOptions>, index: number): string | null {
+  const g = s.geometry;
+  if (!g) return null;
+  let path: string | null = null;
+  sectors(s, (i, from, to) => {
+    if (i === index && to > from) path = sectorPath(g, g.inner, g.outer, from, to);
+  });
+  return path;
+}
 export const polarKeyOf = (s: PolarState<PolarOptions>, index: number): SyncKey | null =>
   inRange(index, sliceCount(s)) ? (index === s.slices.length ? "Other" : s.slices[index]!.label) : null;
 export const polarResolveKey = (s: PolarState<PolarOptions>, key: SyncKey): number => {
@@ -255,6 +264,7 @@ export const donutDriver: TableDriver<DonutOptions, PolarState<DonutOptions>, Do
   createLookup: polarLookup,
   geometry: circleGeom,
   focusCoords: polarFocusCoords,
+  hoverPath: polarHoverPath,
   keyOf: polarKeyOf,
   resolveKey: polarResolveKey,
 };

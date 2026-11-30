@@ -75,6 +75,7 @@ export interface HierarchyState<O extends HierarchyOptions = HierarchyOptions> {
   pick: ((x: number, y: number) => number) | null;
   plot: PlotRect | null;
   focusAt: ((index: number) => FocusCoords | null) | null;
+  hoverAt?: (index: number) => string | null;
 }
 
 const DIRTY_DATA = 1;
@@ -252,6 +253,7 @@ export function renderHierarchy(
   if (!(dirtyMask & 3) && state.pick) return;
   const m = state.model, root = state.rootIndex;
   state.plot = state.focusAt = null;
+  state.hoverAt = undefined;
   prepareSvg(svg, env.width, env.height);
   if (isEmptyView(m, root)) return (renderEmpty(svg, env.width, env.height), void (state.pick = () => -1));
   if (!(env.width > 0 && env.height > 0 && Number.isFinite(env.width + env.height))) return void (state.pick = () => -1);

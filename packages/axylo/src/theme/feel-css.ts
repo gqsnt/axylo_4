@@ -6,35 +6,27 @@
  * This module imports nothing and its strings are plain literals, so a bundler drops it from a bare import and
  * the build can evaluate it alone: dist/axylo.css is `AXYLO_CSS + feelCss()`. Same `axylo` layer as the base
  * sheet, so any unlayered page rule still wins.
- *
- * Readout docking: the tooltip is never positioned inline (strict CSP: no `style=`). Its parent carries one of
- * `axylo-tip-tl|tr|bl|br` (the corner opposite the active mark) and, on hosts under 240×140, `axylo-tip-strip`.
  */
 export const AXYLO_FEEL_READOUT_CSS = `@layer axylo {
   .axylo {
     .axylo-tooltip, .axylo-readout {
-      contain: layout style; position: absolute; inset: 8px auto auto 8px; z-index: 3; box-sizing: border-box; pointer-events: none;
-      max-width: min(320px, calc(100% - 16px)); padding: 4px 8px; border: 1px solid var(--axylo-axis, var(--axylo-default-axis)); border-radius: 4px;
+      contain: layout style; position: absolute; inset: 0 auto auto 0; z-index: 3; box-sizing: border-box;
+      max-width: min(320px, 100%); max-height: 100%; padding: 4px 8px; border: 1px solid var(--axylo-axis, var(--axylo-default-axis)); border-radius: 4px;
       background: var(--axylo-readout-bg, var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background))));
       color: var(--axylo-readout-fg, var(--axylo-text, currentColor));
-      font-size: max(14px, .875em); line-height: 1.4; font-variant-numeric: tabular-nums; overflow: hidden; overflow-wrap: anywhere;
+      font-size: max(14px, .875em); line-height: 1.4; font-variant-numeric: tabular-nums; overflow: auto; overflow-wrap: anywhere;
     }
-    .axylo-tip-tr > .axylo-tooltip { inset: 8px 8px auto auto; }
-    .axylo-tip-bl > .axylo-tooltip { inset: auto auto 8px 8px; }
-    .axylo-tip-br > .axylo-tooltip { inset: auto 8px 8px auto; }
-    /* The strip spans the top edge, or the bottom one for the two bottom corners (a strip always has a corner). */
-    .axylo-tip-strip > .axylo-tooltip { inset: 0 0 auto; max-width: none; border-radius: 0; white-space: nowrap; text-overflow: ellipsis; }
-    .axylo-tip-strip:is(.axylo-tip-bl, .axylo-tip-br) > .axylo-tooltip { inset: auto 0 0; }
-    .axylo-pinned > .axylo-tooltip { border-width: 2px; }
-    /* The pointer-hover mark: a filled dot with a background halo, apart from the keyboard ring's outline. */
-    .axylo-hover, .axylo-active { fill: var(--axylo-active, var(--axylo-focus, var(--axylo-default-focus))); stroke: var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background))); }
+    .axylo-tip-strip > .axylo-tooltip { width: 100%; max-width: none; border-radius: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .axylo-pinned > .axylo-tooltip { box-shadow: inset 0 0 0 1px var(--axylo-axis, var(--axylo-default-axis)); }
+    .axylo-hover { fill: none; stroke: var(--axylo-active, var(--axylo-focus, var(--axylo-default-focus))); stroke-width: 2; }
+    .axylo-hover-dot, .axylo-active { fill: var(--axylo-active, var(--axylo-focus, var(--axylo-default-focus))); stroke: var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background))); }
     .axylo-dim { opacity: var(--axylo-dim, .35); }
   }
   @media (forced-colors: active) {
     .axylo { --axylo-active: Highlight !important; --axylo-dim: 1 !important; --axylo-readout-bg: Canvas !important; --axylo-readout-fg: CanvasText !important; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .axylo :is(.axylo-tooltip, .axylo-readout, .axylo-hover, .axylo-active, .axylo-dim) { transition: none !important; animation: none !important; }
+    .axylo :is(.axylo-tooltip, .axylo-readout, .axylo-hover, .axylo-hover-dot, .axylo-active, .axylo-dim) { transition: none !important; animation: none !important; }
   }
 }
 `;

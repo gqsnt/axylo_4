@@ -12,7 +12,7 @@ import {
   prepareHierarchy, prepareSvg, renderEmpty, svgAdd, type HierarchyOptions, type HierarchyPoint, type HierarchyState,
 } from "./hierarchy-core.js";
 import { color, inRange, pageOf, report } from "./basic-core.js";
-import { INK, MUTED_INK, TURN, dotFocus, finite, numberFormat, polarPoint, rectFocus } from "./polar-core.js";
+import { MUTED_INK, TURN, dotFocus, finite, numberFormat, polarPoint, rectFocus } from "./polar-core.js";
 
 export type TreeLayout = "tree" | "dendrogram" | "icicle";
 export type TreeOrientation = "horizontal" | "vertical" | "radial";
@@ -97,11 +97,16 @@ function renderTree(state: TreeState, env: { readonly width: number; readonly he
         "data-index": i, class: "axylo-tile axylo-bar",
       });
       const label = m.labels[i]!;
-      if (labels && bw > label.length * 6.5 + 6 && bh >= 14) {
+      if (labels && bw > label.length * 7 + 8 && bh >= 16) {
         if (!defs) defs = svgAdd(svg, "defs", {}, undefined, svg.firstChild);
         const cid = `${clipPrefix}${i}`;
         svgAdd(svgAdd(defs, "clipPath", { id: cid }), "rect", { x, y, width: bw, height: bh });
-        svgAdd(svg, "text", { x: x + 3, y: y + 11, fill: INK, "font-size": 11, "clip-path": `url(#${cid})`, class: "axylo-label" }, label);
+        // The halo supplies a contrasting surface even when CSS changes the tile paint.
+        svgAdd(svg, "text", {
+          x: x + 4, y: y + 12, fill: "#fff", stroke: "#0f172a", "stroke-width": 3,
+          "stroke-linejoin": "round", "paint-order": "stroke", "font-size": 12,
+          "clip-path": `url(#${cid})`, class: "axylo-label axylo-tile-label",
+        }, label);
       }
     }
     return;
@@ -159,7 +164,7 @@ function renderTree(state: TreeState, env: { readonly width: number; readonly he
       x: a[i]! + (orient === "horizontal" ? (leaf ? 7 : -7) : 0),
       y: b[i]! + (orient === "horizontal" ? 4 : leaf ? 16 : -8),
       "text-anchor": orient === "horizontal" ? (leaf ? "start" : "end") : "middle",
-      fill: INK, "font-size": 11, class: "axylo-label",
+      fill: "var(--axylo-text, currentColor)", "font-size": 12, class: "axylo-label",
     }, m.labels[i]!);
   }
 }

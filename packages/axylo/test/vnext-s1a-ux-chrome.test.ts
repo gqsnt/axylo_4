@@ -252,7 +252,7 @@ class FakeDoc {
 
 const asEl = (n: DomNode): HTMLElement => n as unknown as HTMLElement;
 
-describe("S1-A tooltip v2: mode, 100k mid-height sweep, zero-FSL, rAF coalescing, hover emit", () => {
+describe("S1-A tooltip v2: mode, 100k mid-height sweep, cached layout, rAF coalescing, hover emit", () => {
   it("hits 100k line chart on mid-height sweep in default 'auto' (-> 'x') mode and misses in 'nearest' mode when vertically far", async () => {
     const doc = new FakeDoc();
     const el = doc.createElement("div");
@@ -277,13 +277,14 @@ describe("S1-A tooltip v2: mode, 100k mid-height sweep, zero-FSL, rAF coalescing
     expect(tip.textContent).toContain("Top");
     expect(hovers.length).toBe(1);
     expect(hovers[0]!.label).toBe(tip.textContent);
-    expect(tip.offsetReads).toBe(0); // zero forced synchronous layout reads!
+    expect(tip.offsetReads).toBe(2); // One width/height measurement for the first label.
+    svg.dispatch("pointermove", { clientX: 338, clientY: 151 });
+    expect(tip.offsetReads).toBe(2);
 
     // Subsequent moves reuse cached bounding rect (0 additional rect reads!)
     const readsAfterFirst = svg.rectReads;
     for (let px = 100; px <= 500; px += 20) svg.dispatch("pointermove", { clientX: px, clientY: 150 });
     expect(svg.rectReads).toBe(readsAfterFirst);
-    expect(tip.offsetReads).toBe(0);
 
     // Window scroll invalidates cached rect -> next move refreshes once
     doc.dispatchWindow("scroll");

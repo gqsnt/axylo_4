@@ -47,6 +47,7 @@ import {
   lowerBound,
   project,
   renderCartesianFrame,
+  fitYAxis,
   xOrder,
   type Domain,
   type FrameAxis,
@@ -931,7 +932,9 @@ function measureAndRender(
     axisW = (a: Axis | null): number => (a ? (a.o?.label || a.o?.unit ? 82 : 66) : 16),
     left = axisW(state.l),
     right = axisW(state.r),
-    plot: Plot = { left, top: 16, width: w - left - right, height: h - 72 - (state.nt ? 18 : 0) };
+    plot: Plot = { left, top: 16, width: w - left - right, height: h - 72 - (state.nt ? 18 : 0) },
+    tickCount = Math.max(2, Math.floor(plot.height / 36)),
+    y = fitYAxis(plot, w, frameAxis(state.l, tickCount, env.locale, state.sk, "Left Y"));
   state.plot = null;
   const attrs: Record<string, string | number> = {
     viewBox: `0 0 ${Math.max(1, w)} ${h}`,
@@ -981,17 +984,14 @@ function measureAndRender(
       },
     });
   }
-  const tickCount = Math.max(2, Math.floor(plot.height / 36));
-  renderCartesianFrame(svg, {
+  const root = renderCartesianFrame(svg, {
     plot,
     xDomain: state.xd,
     yDomain: state.l.d,
     x,
-    y: frameAxis(state.l, tickCount, env.locale, state.sk, "Left Y"),
-    paths: [],
-    colors: [],
+    y,
   });
-  const root = svg.children[4]!;
+  clearSvg(root);
   const dpr = svg.ownerDocument.defaultView?.devicePixelRatio ?? 1,
     ratio = finite(dpr) && dpr > 0 ? dpr : 1;
   for (const l of state.layers)

@@ -66,6 +66,9 @@ ${following(LIGHT, DARK)}
     .axylo {
 ${forced}
     }
+    .axylo .axylo-cell { fill: Canvas; stroke: CanvasText; }
+    .axylo .axylo-cell-value { fill: CanvasText; }
+    .axylo .axylo-tile-label { fill: CanvasText; stroke: Canvas; forced-color-adjust: none; }
   }
 
   .axylo-visually-hidden {
@@ -95,6 +98,7 @@ ${forced}
      * pointer-events: none here and re-enabled it inline per chart; vNext needs neither.
      */
     .axylo-svg { display: block; position: absolute; left: 0; top: 0; overflow: hidden; }
+    .axylo-axis { fill: var(--axylo-axis, var(--axylo-default-axis)); font-size: 12px; }
     .axylo-cartesian-table-button { position: absolute; right: 0; bottom: 0; z-index: 1; }
     .axylo-note { font-size: max(12px, .875em); color: var(--axylo-text, currentColor); }
     /* The chart's focus stops (svg, table scroller, pager buttons) share one ring. */
