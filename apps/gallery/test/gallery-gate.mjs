@@ -1,0 +1,168 @@
+// Director-run Chrome gate for the gallery (plan §3.3). Not run in worker lanes or under the sandbox.
+// Usage: node apps/gallery/build.mjs && node apps/gallery/test/gallery-gate.mjs [--chrome /path/to/chrome] [--only 01,30] [--out <dir>]
+//
+// For every built showcase page, in 1440×900 light / dark / forced colors, 390×844 light and light with reduced
+// motion, it asserts: 0 console errors, page errors and CSP violations; 0 `<style>` elements and 0 `style=`
+// attributes in the live DOM and open shadow roots (at rest and after interaction); 0 axe-core WCAG 2.2 A/AA
+// violations; 0 requests off the local origin. On each chart it moves a real pointer over a mark, clicks it,
+// tabs in and drives ArrowRight / Enter / Escape, checking that a reading appears and focus comes back.
+// Writes one screenshot per load plus a JSON report (default apps/gallery/dist/gate, git-ignored); exits 1 on any failure. A skipped page is a failure.
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { chromium } from 'playwright-core';
+import { serve } from '../serve.mjs';
+
+const require = createRequire(import.meta.url);
+const here = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const arg = name => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
+const outDir = path.resolve(arg('--out') ?? path.join(here, 'dist', 'gate'));
+const only = arg('--only')?.split(',');
+const chromePath = arg('--chrome') ?? process.env.CHROME_PATH ?? '/usr/bin/google-chrome';
+const axeSource = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
+
+if (!fs.existsSync(path.join(here, 'dist/index.html'))) { console.error('gate: build first (node apps/gallery/build.mjs)'); process.exit(1); }
+fs.mkdirSync(outDir, { recursive: true });
+
+const MODES = [
+  { id: 'light', viewport: { width: 1440, height: 900 }, theme: 'light' },
+  { id: 'dark', viewport: { width: 1440, height: 900 }, theme: 'dark', colorScheme: 'dark' },
+  { id: 'forced', viewport: { width: 1440, height: 900 }, theme: 'light', forcedColors: 'active' },
+  { id: 'mobile', viewport: { width: 390, height: 844 }, theme: 'light', isMobile: true, hasTouch: true },
+  { id: 'reduced', viewport: { width: 1440, height: 900 }, theme: 'light', reducedMotion: 'reduce' },
+];
+
+const server = await serve({ port: 0, dir: path.join(here, 'dist') });
+const origin = new URL(server.url).origin;
+const browser = await chromium.launch({ executablePath: chromePath, args: ['--force-device-scale-factor=1', '--lang=en-US'] });
+const version = browser.version();
+const failures = [];
+const report = { chrome: version, url: server.url, loads: [] };
+const fail = (where, what) => { failures.push(`${where}: ${what}`); };
+
+/** Discovers showcases and their pages from the running gallery itself, so nothing is hand-listed here. */
+async function discover() {
+  const page = await browser.newPage();
+  await page.goto(server.url);
+  const ids = await page.$$eval('.g-nav-link', as => as.map(a => a.dataset.id));
+  const routes = [];
+  for (const id of ids) {
+    if (only && !only.includes(id)) continue;
+    await page.goto(`${server.url}#/${id}`);
+    await page.waitForSelector('.g-page, .g-empty');
+    const tabs = await page.$$eval('.g-tab', as => as.map(a => a.getAttribute('href')));
+    if (!tabs.length) continue; // a slot whose showcase has not landed
+    for (const href of tabs) routes.push({ id, href });
+  }
+  await page.close();
+  return routes;
+}
+
+const inlineStyleProbe = () => {
+  let styles = 0, attrs = 0;
+  const visit = root => {
+    styles += root.querySelectorAll('style').length;
+    attrs += root.querySelectorAll('[style]').length;
+    for (const el of root.querySelectorAll('*')) if (el.shadowRoot) visit(el.shadowRoot);
+  };
+  visit(document);
+  return { styles, attrs };
+};
+
+async function probeCharts(page, where) {
+  const figures = await page.$$('.g-page .g-chart');
+  let probed = 0;
+  for (const [i, host] of figures.entries()) {
+    const svg = await host.$('svg');
+    if (!svg) continue; // edge-state cards may render a message instead of a plot
+    const box = await svg.boundingBox();
+    if (!box || box.width < 10) continue;
+    await host.scrollIntoViewIfNeeded();
+    const b = await svg.boundingBox();
+    // A real pointer: move across the plot centre band so some mark is under it.
+    for (const fx of [0.5, 0.35, 0.65]) await page.mouse.move(b.x + b.width * fx, b.y + b.height * 0.55, { steps: 4 });
+    await page.mouse.click(b.x + b.width * 0.5, b.y + b.height * 0.55);
+    const focusable = await host.$('[tabindex="0"]');
+    if (focusable) {
+      await focusable.focus();
+      await page.keyboard.press('ArrowRight');
+      const reading = await page.evaluate(h => h.querySelector('[aria-live]')?.textContent?.trim() ?? '', await host.evaluateHandle(h => h.closest('.g-card') ?? h));
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Escape');
+      const kept = await page.evaluate(h => h.contains(document.activeElement), host);
+      if (!kept) fail(where, `chart ${i}: focus left the chart after Escape`);
+      if (!reading) fail(where, `chart ${i}: no live reading after keyboard focus`);
+    } else fail(where, `chart ${i}: no keyboard-focusable element`);
+    probed++;
+  }
+  return probed;
+}
+
+const routes = await discover();
+if (!routes.length) fail('discover', 'no showcase pages found');
+for (const mode of MODES) {
+  const context = await browser.newContext({
+    viewport: mode.viewport, deviceScaleFactor: 1, locale: 'en-US', timezoneId: 'UTC',
+    colorScheme: mode.colorScheme ?? 'light', forcedColors: mode.forcedColors ?? 'none', reducedMotion: mode.reducedMotion ?? 'no-preference',
+    isMobile: mode.isMobile ?? false, hasTouch: mode.hasTouch ?? false,
+  });
+  await context.addInitScript(theme => {
+    try { localStorage.setItem('axylo-gallery-theme', theme); } catch { /* ignore */ }
+    window.__csp = [];
+    document.addEventListener('securitypolicyviolation', e => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`));
+  }, mode.theme);
+  for (const route of routes) {
+    const where = `${mode.id} ${route.href}`;
+    const page = await context.newPage();
+    const errors = [];
+    page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+    page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
+    page.on('request', r => { const u = new URL(r.url()); if (u.origin !== origin && u.protocol !== 'data:' && u.protocol !== 'blob:') errors.push(`external request: ${r.url()}`); });
+    await page.goto(`${server.url}${route.href}`);
+    await page.waitForSelector('.g-page');
+    await page.waitForTimeout(400);
+    const rest = await page.evaluate(inlineStyleProbe);
+    const probed = await probeCharts(page, where);
+    const after = await page.evaluate(inlineStyleProbe);
+    // Exercise the shared filter where the page has one, then re-check.
+    const filter = await page.$('.g-filters .g-seg-btn:nth-child(2)');
+    if (filter) { await filter.click(); await page.waitForTimeout(200); }
+    const filtered = await page.evaluate(inlineStyleProbe);
+    // Injected through the DevTools protocol, which the page's CSP does not govern; an inline <script> would be
+    // (rightly) blocked and would also count as a violation.
+    await page.evaluate(`${axeSource}\n;true`).catch(e => fail(where, `could not inject axe-core: ${e.message}`));
+    const axe = await page.evaluate(async () => {
+      if (!window.axe) return null;
+      const r = await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] } });
+      return r.violations.map(v => `${v.id} (${v.nodes.length})`);
+    });
+    const csp = await page.evaluate(() => window.__csp);
+    const shot = path.join(outDir, `${route.id}-${route.href.split('/')[2]?.split('?')[0] ?? 'p'}-${mode.id}.png`);
+    await page.screenshot({ path: shot, fullPage: true });
+    for (const e of errors) fail(where, e);
+    for (const v of csp) fail(where, `CSP violation ${v}`);
+    for (const [label, s] of [['rest', rest], ['interaction', after], ['filtered', filtered]]) {
+      if (s.styles) fail(where, `${s.styles} <style> element(s) at ${label}`);
+      if (s.attrs) fail(where, `${s.attrs} style= attribute(s) at ${label}`);
+    }
+    if (axe === null) fail(where, 'axe-core did not run');
+    else for (const v of axe) fail(where, `axe ${v}`);
+    if (!probed) fail(where, 'no chart could be probed');
+    report.loads.push({ mode: mode.id, route: route.href, probed, rest, after, filtered, axe, errors, csp, screenshot: path.relative(here, shot) });
+    await page.close();
+  }
+  await context.close();
+}
+
+await browser.close();
+await server.close();
+report.failures = failures;
+fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2));
+console.log(`gate: Chrome ${version}, ${report.loads.length} loads over ${routes.length} pages × ${MODES.length} modes`);
+console.log(`gate: report and screenshots in ${path.relative(process.cwd(), outDir)}`);
+if (failures.length) {
+  console.error(`gate: FAIL ${failures.length} problem(s)`);
+  for (const f of failures.slice(0, 200)) console.error(`  ${f}`);
+  process.exit(1);
+}
+console.log('gate: PASS');
