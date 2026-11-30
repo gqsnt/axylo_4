@@ -20,7 +20,7 @@ const cwd = fixture('npm');
 const KiB = 1024;
 
 const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph', 'parallel'];
-const FEATURES = ['tooltip', 'zoom', 'stream', 'time', 'rows', 'styles'];
+const FEATURES = ['tooltip', 'interactive', 'zoom', 'stream', 'time', 'rows', 'styles'];
 /** Export key -> its source base under dist/<flavour>/ and dist/ (declarations). */
 const SUBPATHS: Record<string, { js: string; types: string }> = {
   '.': { js: 'index', types: 'index' },
@@ -61,7 +61,8 @@ const CAPS: Record<string, number> = {
   'axylo/network': 18.5 * KiB,
   'axylo/charts/parallel': 16 * KiB,
   'axylo/parallel': 16 * KiB,
-  axylo: 80 * KiB,
+  axylo: 85 * KiB,
+  'axylo/features/interactive': 3 * KiB,
   'axylo/stats': 3.5 * KiB,
   'axylo/sync': 3.5 * KiB,
   'axylo/export': 3.5 * KiB,
@@ -101,7 +102,7 @@ describe('import for effect, with side-effect hints ignored', () => {
   }
 });
 
-describe('packed sizes stay under the phase M3 gzip-9 caps', () => {
+describe('packed sizes stay under their gzip-9 caps', () => {
   for (const [specifier, cap] of Object.entries(CAPS)) {
     it(`${specifier}: everything it exports is at most ${cap} B gzip-9`, async () => {
       const r = await consumerBuild(`export * from '${specifier}';`);
@@ -112,4 +113,11 @@ describe('packed sizes stay under the phase M3 gzip-9 caps', () => {
       expect(gz).toBeLessThanOrEqual(cap);
     });
   }
+
+  it('the interactive line from axylo is at most 15360 B gzip-9', async () => {
+    const r = await consumerBuild("export { line } from 'axylo';");
+    const bytes = r.outputFiles![0]!.contents;
+    expect(bytes.length).toBeGreaterThan(0);
+    expect(gzipSync(bytes, { level: 9 }).length).toBeLessThanOrEqual(15 * KiB);
+  });
 });

@@ -447,7 +447,7 @@ describe("axylo/shell packed resolution", () => {
     );
   });
 
-  it("keeps packed production axylo/charts/line free of E1-B modules and within 9728 B gzip-9", async () => {
+  it("keeps packed production axylo/charts/line free of E1-B modules and within 12288 B gzip-9", async () => {
     const { code, inputs } = await bundle(`export * from 'axylo/charts/line';`, "production");
     expect(inputs.filter((f) => /radar|polar|gauge|bullet|funnel/.test(path.basename(f)))).toEqual([]);
     expect(gzipSync(code, { level: 9 }).length).toBeLessThanOrEqual(12 * 1024);
@@ -463,7 +463,7 @@ describe("axylo/shell packed resolution", () => {
     );
   });
 
-  it("keeps packed production axylo/charts/line free of E2-A modules and within 10 KiB gzip-9", async () => {
+  it("keeps packed production axylo/charts/line free of E2-A modules and within 12288 B gzip-9", async () => {
     const { code, inputs } = await bundle(`export * from 'axylo/charts/line';`, "production");
     expect(inputs.filter((f) => /sankey|chord|flow/.test(path.basename(f)))).toEqual([]);
     expect(gzipSync(code, { level: 9 }).length).toBeLessThanOrEqual(12 * 1024);

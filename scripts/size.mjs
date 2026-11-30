@@ -13,14 +13,6 @@
 // downloads it inside its JavaScript and needs no axylo.css; the script-tag snippet also links axylo.css, so
 // that row adds the file. "total" is what each page downloads.
 //
-// Targets (spec DX7; owner decision 2026-11-27, aligned with the post-R2 / Wave 4 2b3868f measurements of
-// 132.91 KiB line and 155.28 KiB everything): 158 KiB everything, 135 KiB a page that uses only `line`. The
-// growth over the 2026-11-24 targets (128 / 108 KiB) came from the 2026-11-25 R2 speed/memory campaign; deeper
-// architectural size cuts are deferred to a later campaign (docs/progress/n10a-hardening-ledger.md).
-// CI runs this script without --check until the targets are met: the flag is correct,
-// but it is not a gate yet. The rows for each other chart kind alone and for `validate` alone have no target;
-// they show what tree-shaking leaves.
-//
 // The per-module breakdown cannot come from the packed files, which are one pre-bundled file each: it rebuilds
 // packages/axylo/src with the release build's production settings, imported from scripts/build.mjs (the
 // minified stylesheet, PRODUCTION constants), reads esbuild's metafile, and states how far that rebuild is from
@@ -41,13 +33,12 @@ const gzip = bytes => gzipSync(bytes, { level: LEVEL }).length;
 const kib = bytes => +(bytes / 1024).toFixed(2);
 
 /**
- * The size targets (spec DX7, updated by the owner on 2026-11-27 after the p2_ext_gap_audit), by row:
- * the one place they are written. The acceptance checker reads them from here, not from a measurement record.
+ * The size targets by row, including the Campaign 4 caps for the interactive root and the lean line subpath.
  */
 export const SIZE_TARGETS = Object.freeze({
-  "line only (export { line } from 'axylo')": 12,
+  "line only (export { line } from 'axylo')": 15,
   "line (export * from 'axylo/charts/line')": 12,
-  "everything (export * from 'axylo')": 80,
+  "everything (export * from 'axylo')": 85,
   "stats (export * from 'axylo/stats')": 3.5,
   "radar (export * from 'axylo/charts/radar')": 14,
   "polar-bar (export * from 'axylo/charts/polar-bar')": 14,
@@ -69,6 +60,7 @@ export const SIZE_TARGETS = Object.freeze({
   "compact (export * from 'axylo/charts/compact')": 3.0,
   "features/tooltip (export * from 'axylo/features/tooltip')": 2.0,
   "features/crosshair (export * from 'axylo/features/crosshair')": 2.0,
+  "features/interactive (export * from 'axylo/features/interactive')": 3,
   "features/zoom (export * from 'axylo/features/zoom')": 2.5,
   "features/brush (export * from 'axylo/features/brush')": 3.0,
   "features/chrome (export * from 'axylo/features/chrome')": 3.5,
@@ -106,7 +98,7 @@ async function main() {
   const css = axyloFile('axylo.css');
 
   const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph', 'parallel', 'compact'];
-  const FEATURES = ['tooltip', 'crosshair', 'zoom', 'brush', 'chrome', 'stream'];
+  const FEATURES = ['tooltip', 'crosshair', 'interactive', 'zoom', 'brush', 'chrome', 'stream'];
   const row = (entry, contents, external = []) => ({ entry, targetKiB: SIZE_TARGETS[entry] ?? null, cssFile: false, build: () => consumer({ cwd: npm, contents, external }) });
   const peerExt = ['axylo', 'axylo/*'];
   const cases = [
