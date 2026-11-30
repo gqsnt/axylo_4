@@ -73,6 +73,8 @@ export function adoptFeelCss(doc: Document | ShadowRoot | null | undefined, css:
   const view = (doc as Document).defaultView ?? (doc as ShadowRoot).ownerDocument?.defaultView;
   const Sheet = view?.CSSStyleSheet;
   if (!Sheet || !("adoptedStyleSheets" in doc)) return false;
+  const rootEl = (doc as Document).documentElement;
+  if (rootEl && !doc.adoptedStyleSheets.length && view?.getComputedStyle?.(rootEl)?.getPropertyValue("--axylo-stylesheet").trim() === "1") return false;
   const sheet = new Sheet();
   sheet.replaceSync(css);
   doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];

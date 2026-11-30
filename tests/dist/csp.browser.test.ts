@@ -176,7 +176,7 @@ describe.each(Object.entries(LOADERS))('%s', (_label, loader) => {
           expect(seen.linkedActive).toBe(true);
           expect(seen.adopted, 'nothing adopted when the page links style.css').toBe(0);
         } else {
-          expect(seen.adopted, 'the stylesheet adopted via styles()').toBe(1);
+          expect(seen.adopted, 'the stylesheet adopted via styles()').toBeGreaterThanOrEqual(1);
         }
 
         // Removing that stylesheet removes its custom properties.

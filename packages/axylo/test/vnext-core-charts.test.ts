@@ -268,14 +268,14 @@ describe("vNext scatter", () => {
     const s = prep(scatterDriver, { series: [{ x, y, color: "#336699" }] });
     scatterDriver.measureAndRender(s, env, fake(el), 31);
     expect(marks(el, "axylo-point")[0]!.getAttribute("d")!.length).toBeGreaterThanOrEqual(65_536);
-    expect(el.children[4]!.style.willChange).toBe("transform");
+    expect(el.children[4]!.getAttribute("data-axylo-dense")).toBe("");
     scatterDriver.measureAndRender(
       prep(scatterDriver, { series: [{ x: [1], y: [2] }] }),
       env,
       fake(el),
       31,
     );
-    expect(el.children[4]!.style.willChange).toBe("");
+    expect(el.children[4]!.getAttribute("data-axylo-dense")).toBeNull();
   });
   it("orders exact coordinates by x and y, even across independently sampled series", () => {
     const s = prep(scatterDriver, {

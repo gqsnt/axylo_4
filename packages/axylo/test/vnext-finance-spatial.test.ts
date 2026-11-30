@@ -769,7 +769,7 @@ describe("vNext bubble", () => {
       31,
     );
     expect(cls(el, "axylo-point")[0]!.getAttribute("d")!.length).toBeGreaterThanOrEqual(65_536);
-    expect(el.children[4]!.style.willChange).toBe("transform");
+    expect(el.children[4]!.getAttribute("data-axylo-dense")).toBe("");
   });
 });
 
