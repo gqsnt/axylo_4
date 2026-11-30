@@ -30,6 +30,8 @@ function sourcesPlugin() {
     setup(b) {
       b.onResolve({ filter: /^axylo(\/.*)?$/ }, a => ({ path: file(pkg('axylo'), a.path === 'axylo' ? 'index' : a.path.slice(6)) }));
       b.onResolve({ filter: /^@axylo\/geo(\/.*)?$/ }, a => ({ path: file(pkg('geo'), a.path === '@axylo/geo' ? 'index' : a.path.slice(11)) }));
+      b.onResolve({ filter: /^@axylo\/ssr(\/.*)?$/ }, a => ({ path: file(pkg('ssr'), a.path === '@axylo/ssr' ? 'index' : a.path.slice(11)) }));
+      b.onResolve({ filter: /^@axylo\/web-components$/ }, () => ({ path: file(pkg('web-components'), 'index') }));
     },
   };
 }
@@ -53,8 +55,9 @@ async function axyloCss() {
     return import('data:text/javascript;base64,' + Buffer.from(r.outputFiles[0].contents).toString('base64'));
   };
   const { AXYLO_CSS } = await evaluate(path.join(root, 'packages/axylo/src/theme/css.ts'));
+  const { feelCss } = await evaluate(path.join(root, 'packages/axylo/src/theme/feel-css.ts'));
   const { minifyCss } = await evaluate(path.join(root, 'packages/axylo/src/theme/minify.ts'));
-  return minifyCss(AXYLO_CSS);
+  return minifyCss(AXYLO_CSS + feelCss());
 }
 
 fs.rmSync(out, { recursive: true, force: true });

@@ -13,7 +13,10 @@
       "axylo/shell": ["../../packages/axylo/src/shell/index.ts"],
       "axylo/*": ["../../packages/axylo/src/*.ts"],
       "@axylo/geo": ["../../packages/geo/src/index.ts"],
-      "@axylo/geo/*": ["../../packages/geo/src/*.ts"]
+      "@axylo/geo/*": ["../../packages/geo/src/*.ts"],
+      "@axylo/ssr": ["../../packages/ssr/src/index.ts"],
+      "@axylo/ssr/*": ["../../packages/ssr/src/*.ts"],
+      "@axylo/web-components": ["../../packages/web-components/src/index.ts"]
     }
   },
   "include": ["shell/**/*.ts", "data/**/*.ts", "showcases/**/*.ts", "manifest.ts", "test/**/*.ts", "../../packages/axylo/src/core/globals.d.ts"]
