@@ -26,18 +26,6 @@ import {
   type ShowcaseDefinition,
 } from "../../shell/kit.ts";
 
-const galleryCartesian = {
-  ...cartesianDriver,
-  measureAndRender(...args: Parameters<typeof cartesianDriver.measureAndRender>): void {
-    // The stage already has a fixed height from the gallery stylesheet.
-    try {
-      cartesianDriver.measureAndRender(...args);
-    } finally {
-      args[2].removeAttribute("style");
-    }
-  },
-};
-
 const effects = ["Allocation", "Selection", "Currency", "Fees"];
 const limits = ["Equity beta", "Duration", "Credit", "Currency", "Liquidity"];
 const sleeves = [
@@ -222,7 +210,7 @@ function market(ctx: PageContext): () => void {
     const label = `${benchmark} turnover in US dollars by session`;
     const series = { name: "Traded value", x: sessions, y: turnover };
     const chart = logScale
-      ? mount(activity.host, galleryCartesian, {
+      ? mount(activity.host, cartesianDriver, {
           options: {
             label,
             xAxis: sessionAxis,

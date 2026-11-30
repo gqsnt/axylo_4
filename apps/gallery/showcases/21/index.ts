@@ -18,18 +18,6 @@ import {
   type ShowcaseDefinition,
 } from "../../shell/kit.ts";
 
-const galleryCartesian = {
-  ...cartesianDriver,
-  measureAndRender(...args: Parameters<typeof cartesianDriver.measureAndRender>): void {
-    // The stage already has a fixed height from the gallery stylesheet.
-    try {
-      cartesianDriver.measureAndRender(...args);
-    } finally {
-      args[2].removeAttribute("style");
-    }
-  },
-};
-
 const hours = Float64Array.from({ length: 48 }, (_, i) => i);
 const lastHour = hours.length - 1;
 const shifts = ["00–06", "06–12", "12–18", "18–24"];
@@ -163,7 +151,7 @@ function dispatch(ctx: PageContext): () => void {
   };
   showPeak(initialPeak);
 
-  const profile = mount(load.host, galleryCartesian, {
+  const profile = mount(load.host, cartesianDriver, {
     options: {
       label: "Hourly heat demand and heat delivered in megawatts",
       xAxis: { label: "Operating hour", format: hourLabel },

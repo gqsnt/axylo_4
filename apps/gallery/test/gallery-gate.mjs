@@ -70,11 +70,14 @@ const inlineStyleProbe = () => {
 };
 
 async function probeCharts(page, where) {
-  const figures = await page.$$('.g-page .g-chart');
+  const charts = page.locator('.g-page .g-chart');
+  const count = await charts.count();
   let probed = 0;
-  for (const [i, host] of figures.entries()) {
-    const svg = await host.$('svg');
-    if (!svg) continue; // edge-state cards may render a message instead of a plot
+  for (let i = 0; i < count; i++) {
+    // A click or Enter can remount the page. Resolve the same slot on demand.
+    const host = charts.nth(i);
+    const svg = host.locator('svg').first();
+    if (!(await svg.count())) continue; // edge-state cards may render a message instead of a plot
     const box = await svg.boundingBox();
     if (!box || box.width < 10) continue;
     await host.scrollIntoViewIfNeeded();
@@ -82,16 +85,30 @@ async function probeCharts(page, where) {
     // A real pointer: move across the plot centre band so some mark is under it.
     for (const fx of [0.5, 0.35, 0.65]) await page.mouse.move(b.x + b.width * fx, b.y + b.height * 0.55, { steps: 4 });
     await page.mouse.click(b.x + b.width * 0.5, b.y + b.height * 0.55);
-    const focusable = await host.$('[tabindex="0"]');
-    if (focusable) {
+    const focusable = host.locator('svg[tabindex="0"]').first();
+    if (await focusable.count()) {
       await focusable.focus();
       await page.keyboard.press('ArrowRight');
-      const reading = await page.evaluate(h => h.querySelector('[aria-live]')?.textContent?.trim() ?? '', await host.evaluateHandle(h => h.closest('.g-card') ?? h));
+      const { reading, empty } = await focusable.evaluate(plot => {
+        const figure = plot.closest('figure');
+        const panel = plot.closest('.g-card');
+        return {
+          reading: figure?.querySelector('[aria-live]')?.textContent?.trim() ?? '',
+          empty: !!figure?.querySelector('.axylo-empty, .axylo-message') || !!panel?.hasAttribute('data-expect-empty'),
+        };
+      });
       await page.keyboard.press('Enter');
+      // Some activations deliberately focus a linked chart. Escape must keep focus on that active plot.
+      const [activePlot] = await charts.locator('svg[tabindex="0"]:focus').elementHandles();
       await page.keyboard.press('Escape');
-      const kept = await page.evaluate(h => h.contains(document.activeElement), host);
-      if (!kept) fail(where, `chart ${i}: focus left the chart after Escape`);
-      if (!reading) fail(where, `chart ${i}: no live reading after keyboard focus`);
+      if (!activePlot) fail(where, `chart ${i}: focus left the charts after Enter`);
+      else {
+        if (!(await activePlot.evaluate(plot => plot.isConnected && plot.matches(':focus')))) {
+          fail(where, `chart ${i}: focus left the chart after Escape`);
+        }
+        await activePlot.dispose();
+      }
+      if (!reading && !empty) fail(where, `chart ${i}: no live reading after keyboard focus`);
     } else fail(where, `chart ${i}: no keyboard-focusable element`);
     probed++;
   }
@@ -131,11 +148,12 @@ for (const mode of MODES) {
     // Injected through the DevTools protocol, which the page's CSP does not govern; an inline <script> would be
     // (rightly) blocked and would also count as a violation.
     await page.evaluate(`${axeSource}\n;true`).catch(e => fail(where, `could not inject axe-core: ${e.message}`));
-    const axe = await page.evaluate(async () => {
+    const axeDetails = await page.evaluate(async () => {
       if (!window.axe) return null;
       const r = await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] } });
-      return r.violations.map(v => `${v.id} (${v.nodes.length})`);
+      return r.violations.map(v => ({ id: v.id, targets: v.nodes.map(n => n.target) }));
     });
+    const axe = axeDetails?.map(v => `${v.id} (${v.targets.length})`) ?? null;
     const csp = await page.evaluate(() => window.__csp);
     const shot = path.join(outDir, `${route.id}-${route.href.split('/')[2]?.split('?')[0] ?? 'p'}-${mode.id}.png`);
     await page.screenshot({ path: shot, fullPage: true });
@@ -148,7 +166,7 @@ for (const mode of MODES) {
     if (axe === null) fail(where, 'axe-core did not run');
     else for (const v of axe) fail(where, `axe ${v}`);
     if (!probed) fail(where, 'no chart could be probed');
-    report.loads.push({ mode: mode.id, route: route.href, probed, rest, after, filtered, axe, errors, csp, screenshot: path.relative(here, shot) });
+    report.loads.push({ mode: mode.id, route: route.href, probed, rest, after, filtered, axe, axeDetails, errors, csp, screenshot: path.relative(here, shot) });
     await page.close();
   }
   await context.close();

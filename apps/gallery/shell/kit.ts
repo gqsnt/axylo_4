@@ -169,7 +169,7 @@ export const fmt = {
 
 /**
  * Re-renders a page whenever the shared filter changes, for pages whose charts are cheapest to rebuild. Filter
- * listeners registered inside are scoped to one render, and keyboard focus returns to the same filter button.
+ * listeners registered inside are scoped to one render, and keyboard focus returns to the rebuilt filter button or plot.
  */
 export function remountOnFilter(ctx: PageContext, render: (ctx: PageContext) => () => void): () => void {
   let inner: (() => void) | null = null;
@@ -183,11 +183,22 @@ export function remountOnFilter(ctx: PageContext, render: (ctx: PageContext) => 
   const mountInner = () => {
     const active = document.activeElement;
     const refocus = active instanceof HTMLElement && ctx.root.contains(active) && active.dataset.value !== undefined ? active.dataset.value : null;
+    const chartHost = active?.matches('svg[tabindex="0"]') ? active.closest('.g-chart') : null;
+    const chartIndex = chartHost ? Array.from(ctx.root.querySelectorAll('.g-chart')).indexOf(chartHost) : -1;
     inner?.();
     scoped = new Set();
     ctx.root.replaceChildren();
     inner = render(child);
     if (refocus !== null) ctx.root.querySelector<HTMLElement>(`.g-filters [data-value="${CSS.escape(refocus)}"]`)?.focus();
+    if (chartIndex >= 0) {
+      const replacement = ctx.root.querySelectorAll('.g-chart')[chartIndex];
+      // The chart shell inserts its first frame in a microtask. Leave focus alone if another control took it.
+      queueMicrotask(() => {
+        if (replacement?.isConnected && document.activeElement === document.body) {
+          replacement.querySelector<SVGSVGElement>('svg[tabindex="0"]')?.focus({ preventScroll: true });
+        }
+      });
+    }
   };
   mountInner();
   const off = ctx.onFilter(() => mountInner());

@@ -120,4 +120,5 @@ a { color: inherit; }
 @media (forced-colors: active) {
   .g-card, .g-kpi, .g-filters, .g-tile, .g-seg, .g-btn { border-color: CanvasText; }
   .g-seg-btn[aria-pressed="true"], .g-btn[aria-pressed="true"], .g-nav-link[aria-current="page"], .g-tab[aria-current="page"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+  .g-nav-link[aria-current="page"] .g-nav-id { color: HighlightText; }
 }

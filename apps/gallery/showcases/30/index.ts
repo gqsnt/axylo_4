@@ -98,13 +98,14 @@ function keyboardPage(ctx: PageContext): () => void {
 
 function statesPage(ctx: PageContext): () => void {
   const d = disposer();
-  const make = (title: string, sub: string, mountIt: (h: HTMLElement) => Chart) => {
+  const make = (title: string, sub: string, mountIt: (h: HTMLElement) => Chart, expectEmpty = false) => {
     const p = panel(title, sub);
+    p.root.toggleAttribute('data-expect-empty', expectEmpty);
     try { const c = mountIt(p.host); d.add(c); p.status.textContent = c.diagnostics().map(x => x.code).join(', ') || 'No diagnostics'; } catch (error) { p.status.textContent = `Fatal: ${String(error)}`; }
     return p.root;
   };
   ctx.root.append(grid(2,
-    make('Empty', 'No rows: the chart says so instead of drawing axes over nothing', h => cast(line(h, { label: 'Empty series', data: { x: [], series: [{ name: 'None', values: [] }] } }))),
+    make('Empty', 'No rows: the chart says so instead of drawing axes over nothing', h => cast(line(h, { label: 'Empty series', data: { x: [], series: [{ name: 'None', values: [] }] } })), true),
     make('Fatal', 'Mismatched column lengths are reported, not guessed', h => cast(line(h, { label: 'Invalid input', data: { x: [1, 2, 3], series: [{ name: 'Bad', values: [1] }] } }))),
     make('Singleton', 'One point still gets a mark and a reading', h => cast(line(h, { label: 'Single reading', data: { x: [0], series: [{ name: 'Only', values: [42] }] } }, { features: [tooltip()] }))),
     make('All hidden', 'Every series toggled off from the legend', h => {

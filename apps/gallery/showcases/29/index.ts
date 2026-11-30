@@ -64,13 +64,14 @@ function widgetsPage(ctx: PageContext): () => void {
   seats.status.textContent = `${fmt.pct.format(assigned / (assigned + free))} of seats assigned`;
 
   // Embedded widgets must degrade visibly; each state card reports the diagnostics codes it raised.
-  const state = (title: string, sub: string, mountIt: (h: HTMLElement) => Chart) => {
+  const state = (title: string, sub: string, mountIt: (h: HTMLElement) => Chart, expectEmpty = false) => {
     const p = panel(title, sub, 'short');
+    p.root.toggleAttribute('data-expect-empty', expectEmpty);
     try { const c = mountIt(p.host); d.add(c); p.status.textContent = c.diagnostics().map(g => g.code).join(', ') || 'No diagnostics'; } catch (error) { p.status.textContent = `Fatal: ${String(error)}`; }
     return p.root;
   };
   const states = grid(3,
-    state('New tenant (no data)', 'A widget with no rows says so', h => cast(bar(h, { label: 'Errors by endpoint, new tenant', categories: [], series: [{ name: 'Errors', values: [] }] }))),
+    state('New tenant (no data)', 'A widget with no rows says so', h => cast(bar(h, { label: 'Errors by endpoint, new tenant', categories: [], series: [{ name: 'Errors', values: [] }] })), true),
     state('First day', 'One reading still draws and reads out', h => cast(line(h, { label: 'API calls, day one', data: { x: [0], series: [{ name: 'Calls', values: [daily[0]!] }] } }, { features: [tooltip()] }))),
     state('Bad payload', 'Mismatched lengths are reported, not guessed', h => cast(line(h, { label: 'API calls, malformed feed', data: { x: [0, 1, 2], series: [{ name: 'Calls', values: [1] }] } }))));
 

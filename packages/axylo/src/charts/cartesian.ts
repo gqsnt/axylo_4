@@ -942,8 +942,6 @@ function measureAndRender(
     "aria-label": chartLabel(state),
   };
   for (const k in attrs) svg.setAttribute(k, String(attrs[k]));
-  // Keep the SVG in the stage's flow so an auto-height host reserves space for the chart and its table.
-  if (svg.style) Object.assign(svg.style, { position: "relative", display: "block", outlineOffset: "-2px" });
   const narrow = plot.width < 120 || plot.height < 80;
   if (narrow && !state.nr)
     report(state.sk, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
@@ -1287,7 +1285,7 @@ export function cartesian(
           const b = svg.ownerDocument.createElement("button");
           b.type = "button";
           b.textContent = "View as table";
-          Object.assign(b.style, { position: "absolute", right: "0", bottom: "0" });
+          b.className = "axylo-cartesian-table-button";
           b.addEventListener("click", () => chart.openTable());
           svg.parentElement.insertBefore((tableButton = b), svg);
         }

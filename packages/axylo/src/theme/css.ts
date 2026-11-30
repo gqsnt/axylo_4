@@ -95,6 +95,7 @@ ${forced}
      * pointer-events: none here and re-enabled it inline per chart; vNext needs neither.
      */
     .axylo-svg { display: block; position: absolute; left: 0; top: 0; overflow: hidden; }
+    .axylo-cartesian-table-button { position: absolute; right: 0; bottom: 0; z-index: 1; }
     .axylo-note { font-size: max(12px, .875em); color: var(--axylo-text, currentColor); }
     /* The chart's focus stops (svg, table scroller, pager buttons) share one ring. */
     :is(.axylo-svg, .axylo-table-scroll, .axylo-pager button):focus-visible {

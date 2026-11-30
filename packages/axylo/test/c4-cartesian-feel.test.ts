@@ -4,7 +4,7 @@ import { areaDriver } from "../src/charts/area.js";
 import { barDriver } from "../src/charts/bar.js";
 import { bubbleDriver } from "../src/charts/bubble.js";
 import { candlestickDriver } from "../src/charts/candlestick.js";
-import { cartesianDriver } from "../src/charts/cartesian.js";
+import { cartesian, cartesianDriver } from "../src/charts/cartesian.js";
 import { dumbbellDriver } from "../src/charts/dumbbell.js";
 import { heatmapDriver } from "../src/charts/heatmap.js";
 import { line, lineDriver } from "../src/charts/line.js";
@@ -27,12 +27,24 @@ class Element extends FakeElement {
   constructor(doc: FakeDocument, tag: string, ns?: string) {
     super(doc, tag, ns);
     // CSSOM property writes also make it into serialized markup.
-    Object.defineProperty(this.style, "willChange", {
-      set: (value: string) => this.setAttribute("style", `will-change: ${value}`),
-    });
+    for (const property of [
+      "willChange",
+      "position",
+      "display",
+      "outlineOffset",
+      "right",
+      "bottom",
+    ]) {
+      Object.defineProperty(this.style, property, {
+        set: (value: string) => this.setAttribute("style", `${property}: ${value}`),
+      });
+    }
   }
   get localName() {
     return this.tagName;
+  }
+  set className(value: string) {
+    this.setAttribute("class", value);
   }
   get parentElement() {
     return this.parentNode;
@@ -207,6 +219,24 @@ it("renders dense scatter, bubble, heatmap and mixed Cartesian SVG without inlin
   draw(heatmapDriver, { values: [1], cols: 1 }, heatmap);
   for (const root of [scatter, bubble, heatmap]) {
     expect(root.all((node) => node.hasAttribute("data-axylo-dense"))).toEqual([]);
+  }
+});
+
+it("mounts Cartesian plot and table control without inline styles", async () => {
+  const doc = new Document();
+  const host = doc.createElement("div");
+  doc.body.append(host);
+  const chart = cartesian(host as unknown as HTMLElement, {
+    layers: [{ kind: "line", x: [0, 1], y: [2, 3] }],
+  });
+  try {
+    await chart.ready;
+    expect(
+      byClass(host, "axylo-cartesian-table-button").map((button) => button.textContent),
+    ).toEqual(["View as table"]);
+    expect(host.all((node) => node.hasAttribute("style") || node.style.props.size > 0)).toEqual([]);
+  } finally {
+    chart.destroy();
   }
 });
 

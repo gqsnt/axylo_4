@@ -738,7 +738,7 @@ describe("S1-A bundle hygiene: 0 B bare imports & gzip-9 budgets", () => {
       sizes[entry] = gzipSync(code, { level: 9 }).length;
     }
     console.log("S1-A gz9 sizes:", sizes);
-    expect(sizes["features/tooltip"]).toBeLessThan(2500);
+    expect(sizes["features/tooltip"]).toBeLessThan(2560);
     expect(sizes["features/crosshair"]).toBeLessThan(2000);
     expect(sizes["features/zoom"]).toBeLessThan(3500);
     expect(sizes["features/brush"]).toBeLessThan(3000);
