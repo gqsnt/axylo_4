@@ -1,8 +1,10 @@
 // Builds the showcase gallery into apps/gallery/dist from the library sources (no packed dist needed).
 // Usage: node apps/gallery/build.mjs [--no-size-check]
 //
-// One ESM chunk per showcase (esbuild splitting over the glob import in manifest.ts), so a route loads only the
-// drivers and data it uses. The Axylo stylesheet (theme/css.ts, evaluated here) and shell/style.css are
+// One ESM chunk per showcase (esbuild splitting over the glob import in catalog.ts), so a route loads only the
+// drivers and data it uses. Each showcase may `import './style.css'` from its index.ts; esbuild collects every such
+// sheet (lazy chunks included) into the entry's app.css, which is appended to gallery.css below, so no showcase ever
+// needs an inline style element or attribute under the strict CSP. The Axylo stylesheet (theme/css.ts, evaluated here) and shell/style.css are
 // concatenated into one file, because the page's CSP has no 'unsafe-inline' and only same-origin stylesheets.
 // The shell budget (<= 12 KiB gzip JS, excluding Axylo, data and showcases) is measured by a second build in
 // which those inputs are external or stubbed, so the number is the shell's own code and nothing else.
@@ -45,6 +47,7 @@ function shellOnlyPlugin() {
     setup(b) {
       b.onResolve({ filter: /^(axylo|@axylo\/)/ }, a => ({ path: a.path, external: true }));
       b.onLoad({ filter: /\.ts$/ }, a => (a.path.startsWith(data) || a.path.startsWith(showcases) ? { contents: 'export default {};', loader: 'js' } : undefined));
+      b.onLoad({ filter: /\.css$/ }, () => ({ contents: '', loader: 'css' }));
     },
   };
 }
@@ -65,14 +68,19 @@ fs.mkdirSync(out, { recursive: true });
 
 const common = { bundle: true, format: 'esm', target: 'es2022', define, logLevel: 'warning', legalComments: 'none' };
 const [main, shell, css] = await Promise.all([
-  build({ ...common, entryPoints: { app: path.join(here, 'shell/app.ts') }, outdir: out, splitting: true, minify: true, metafile: true, chunkNames: 'chunks/[name]-[hash]', plugins: [sourcesPlugin()] }),
-  build({ ...common, entryPoints: [path.join(here, 'shell/app.ts')], write: false, minify: true, outfile: path.join(out, 'shell-measure.js'), plugins: [shellOnlyPlugin()] }),
+  build({ ...common, entryPoints: { app: path.join(here, 'shell/main.ts') }, outdir: out, splitting: true, minify: true, metafile: true, chunkNames: 'chunks/[name]-[hash]', plugins: [sourcesPlugin()] }),
+  build({ ...common, entryPoints: [path.join(here, 'shell/main.ts')], write: false, minify: true, outfile: path.join(out, 'shell-measure.js'), plugins: [shellOnlyPlugin()] }),
   axyloCss(),
 ]);
 
 const galleryCss = fs.readFileSync(path.join(here, 'shell/style.css'), 'utf8');
-// The library sheet first, in its own `@layer axylo`; the gallery's rules are unlayered so they win where needed.
-fs.writeFileSync(path.join(out, 'gallery.css'), `${css.trim()}\n/* gallery shell */\n${galleryCss.trim()}\n`);
+const showcaseCssFile = path.join(out, 'app.css');
+const showcaseCss = fs.existsSync(showcaseCssFile) ? fs.readFileSync(showcaseCssFile, 'utf8') : '';
+fs.rmSync(showcaseCssFile, { force: true });
+for (const f of fs.readdirSync(path.join(out, 'chunks'), { withFileTypes: true })) if (f.isFile() && f.name.endsWith('.css')) fs.rmSync(path.join(out, 'chunks', f.name));
+// The library sheet first, in its own `@layer axylo`; the gallery's rules are unlayered so they win where needed, and
+// the showcases' own sheets come last so each recreation can override the shell's defaults on its own page.
+fs.writeFileSync(path.join(out, 'gallery.css'), `${css.trim()}\n/* gallery shell */\n${galleryCss.trim()}\n/* showcases */\n${showcaseCss.trim()}\n`);
 fs.copyFileSync(path.join(here, 'index.html'), path.join(out, 'index.html'));
 
 const shellBytes = zlib.gzipSync(shell.outputFiles[0].contents, { level: 9 }).length;

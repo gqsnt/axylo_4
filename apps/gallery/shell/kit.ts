@@ -1,4 +1,5 @@
-// The showcase kit: the only shell module a showcase imports. Every element is built with createElement and
+// The showcase kit: the only shell module a showcase imports. Every helper is optional: a showcase owns its whole
+// full-bleed page (layout, palette, type) and may compose bespoke DOM without any of the .g-* boxes below. Every element is built with createElement and
 // classes from style.css; nothing here writes style properties, markup strings or inline styles, because the
 // gallery runs under `style-src 'self'` without 'unsafe-inline'.
 
@@ -27,6 +28,8 @@ export interface ShowcaseDefinition {
   readonly id: string;
   readonly title: string;
   readonly lede: string;
+  /** True while the folder holds a placeholder; the shell shows a planned-page notice instead of mounting it. */
+  readonly stub?: boolean;
   readonly pages: readonly ShowcasePage[];
 }
 
@@ -230,3 +233,23 @@ export function tableToggle(chart: { openTable(): void; closeTable(): void }): H
 /** Month labels for x = 1..12, fixed English so screenshots are deterministic. */
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 export const monthLabel = (v: number): string => MONTHS[(Math.round(v) - 1 + 120) % 12] ?? '';
+
+/** Single-format export buttons for bespoke toolbars (the exporters come from `axylo/export` in the showcase). */
+export const svgButton = (name: string, svg: () => Blob, className = 'g-btn'): HTMLButtonElement => {
+  const b = actionButton('SVG', () => download(svg(), `${name}.svg`)); b.className = className; return b;
+};
+export const csvButton = (name: string, csv: () => string, className = 'g-btn'): HTMLButtonElement => {
+  const b = actionButton('CSV', () => download(new Blob([csv()], { type: 'text/csv' }), `${name}.csv`)); b.className = className; return b;
+};
+export const pngButton = (name: string, png: () => Promise<Blob>, className = 'g-btn'): HTMLButtonElement => {
+  const b = actionButton('PNG', () => { void png().then(blob => download(blob, `${name}.png`)); }); b.className = className; return b;
+};
+
+/** A tiny shared-focus channel so bespoke readouts (KPI tiles, legends) can follow a hovered x across charts. */
+export function focusChannel<T>(): { set(value: T | null): void; on(listener: (value: T | null) => void): () => void } {
+  const listeners = new Set<(value: T | null) => void>();
+  return {
+    set(value) { for (const l of [...listeners]) l(value); },
+    on(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+  };
+}

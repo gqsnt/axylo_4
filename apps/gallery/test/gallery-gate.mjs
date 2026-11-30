@@ -46,7 +46,7 @@ const fail = (where, what) => { failures.push(`${where}: ${what}`); };
 async function discover() {
   const page = await browser.newPage();
   await page.goto(server.url);
-  const ids = await page.$$eval('.g-nav-link', as => as.map(a => a.dataset.id));
+  const ids = await page.$$eval('.g-jump-link', as => as.map(a => a.dataset.id));
   const routes = [];
   for (const id of ids) {
     if (only && !only.includes(id)) continue;
@@ -75,7 +75,8 @@ const inlineStyleProbe = () => {
 };
 
 async function probeCharts(page, where) {
-  const charts = page.locator('.g-page .g-chart');
+  // Bespoke full-bleed pages may skip the kit's .g-chart host, so the figure itself is the probe target; a host that wraps one is not counted twice.
+  const charts = page.locator('.g-page .axylo-figure, .g-page [data-axylo-chart]:not(:has(.axylo-figure)), .g-page .g-chart:not(:has(.axylo-figure))');
   const count = await charts.count();
   let probed = 0;
   for (let i = 0; i < count; i++) {

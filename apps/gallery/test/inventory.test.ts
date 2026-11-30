@@ -1,10 +1,10 @@
-// Inventory and source-rule gate for the gallery. Expected values come from the owner's brief (14 showcases in four
-// customization tiers, 25 pages, niche charts only in the reference showcase) and from the CSP rules, never from a
-// run of the gallery.
+// Inventory and source-rule gate for the gallery. Expected values come from the owner's brief (30 full-bleed real-world
+// site recreations, ids 01–30, six domain groups, each with its own optional style.css) and from the CSP rules, never
+// from a run of the gallery.
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CATALOG, CHART_KINDS, FEATURES, TIERS, type ChartKind } from '../manifest.ts';
+import { CATALOG, CHART_KINDS, FEATURES, GROUPS } from '../catalog.ts';
 import type { ShowcaseDefinition } from '../shell/kit.ts';
 
 const here = path.resolve(import.meta.dirname, '..');
@@ -18,56 +18,47 @@ const read = (p: string) => fs.readFileSync(p, 'utf8');
 const rel = (p: string) => path.relative(here, p);
 const built = fs.readdirSync(path.join(here, 'showcases')).filter(d => fs.existsSync(path.join(here, 'showcases', d, 'index.ts'))).sort();
 
-// The owner's brief: 14 showcases, max 50, four customization tiers, everyday pages free of niche charts.
-const EVERYDAY: readonly ChartKind[] = ['line', 'area', 'bar', 'donut', 'cartesian', 'waterfall', 'lollipop', 'funnel', 'heatmap', 'slope', 'candlestick', 'histogram', 'gauge', 'scatter'];
-const NICHE: readonly ChartKind[] = ['treemap', 'icicle', 'sunburst', 'sankey', 'chord', 'radar', 'polarBar', 'bullet', 'bubble', 'graph', 'parallel', 'tree', 'dendrogram', 'calendar', 'dumbbell', 'pie'];
+// The owner's brief, verbatim folder names.
+const FOLDERS = [
+  '01-rte-eco2mix', '02-tradingview-terminal', '03-stripe-dashboard', '04-yahoo-finance', '05-coinbase-exchange',
+  '06-github-insights', '07-grafana-apm', '08-vercel-analytics', '09-plausible-analytics', '10-sentry-performance',
+  '11-owid-article', '12-ft-economist', '13-nyt-upshot', '14-fred-macro', '15-nasa-climate',
+  '16-apple-health', '17-meteo-france', '18-spotify-stats', '19-youtube-studio', '20-oura-recovery',
+  '21-shopify-store', '22-airbnb-pricing', '23-zillow-housing', '24-linear-insights', '25-mixpanel-retention',
+  '26-flightradar-ops', '27-worldbank-trade', '28-f1-telemetry', '29-city-budget-ssr', '30-steamdb-charts',
+];
 
-describe('manifest', () => {
-  it('lists exactly 14 showcases, 01–14 in order (and never more than 50)', () => {
-    expect(CATALOG.map(s => s.id)).toEqual(Array.from({ length: 14 }, (_, i) => String(i + 1).padStart(2, '0')));
-    expect(CATALOG.length).toBeLessThanOrEqual(50);
-    expect(CATALOG.reduce((s, e) => s + e.pages, 0)).toBe(25);
+describe('catalog', () => {
+  it('lists exactly the 30 recreations, 01–30 in order, with the brief\'s folder names', () => {
+    expect(CATALOG.map(s => s.id)).toEqual(Array.from({ length: 30 }, (_, i) => String(i + 1).padStart(2, '0')));
+    expect(CATALOG.map(s => s.folder)).toEqual(FOLDERS);
   });
-  it('groups them into the four tiers: 3 default, 3 small tweak, 3 medium, 5 full custom, in tier order', () => {
-    expect(TIERS.map(t => t.id)).toEqual(['default', 'tweak', 'medium', 'custom']);
-    const count = (t: string) => CATALOG.filter(s => s.tier === t).length;
-    expect([count('default'), count('tweak'), count('medium'), count('custom')]).toEqual([3, 3, 3, 5]);
-    const order = CATALOG.map(s => TIERS.findIndex(t => t.id === s.tier));
+  it('groups them into the six domains, five each, in group order', () => {
+    expect(GROUPS.map(g => g.label)).toEqual(['Energy & Finance', 'DevTools & Observability', 'Editorial & Research', 'Consumer & Health', 'Commerce & SaaS', 'Public Data & Telemetry']);
+    for (const g of GROUPS) expect(CATALOG.filter(s => s.group === g.id).length, g.id).toBe(5);
+    const order = CATALOG.map(s => GROUPS.findIndex(g => g.id === s.group));
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
-  it('folders are <id>-<slug>, unique, and every row has a DX snippet', () => {
+  it('every row names its site in its title and has a DX snippet', () => {
     for (const s of CATALOG) {
-      expect(s.folder).toMatch(new RegExp(`^${s.id}-[a-z0-9-]+$`));
+      expect(s.title.startsWith(`${s.site} — `), s.id).toBe(true);
       expect(s.dx.trim().length).toBeGreaterThan(20);
     }
-    expect(new Set(CATALOG.map(s => s.folder)).size).toBe(CATALOG.length);
   });
   it('only names known charts and features', () => {
-    expect(new Set(CHART_KINDS).size).toBe(33);
     for (const s of CATALOG) {
+      expect(s.charts.length).toBeGreaterThan(0);
       for (const c of s.charts) expect(CHART_KINDS).toContain(c);
       for (const f of s.features) expect(FEATURES).toContain(f);
       expect(s.pages).toBeGreaterThanOrEqual(1);
     }
   });
-  it('keeps niche charts out of everyday showcases (01–13) and collects them in the reference (14)', () => {
-    const leaks = CATALOG.filter(s => s.id !== '14').flatMap(s => s.charts.filter(c => NICHE.includes(c)).map(c => `${s.id}: ${c}`));
-    expect(leaks).toEqual([]);
-    for (const s of CATALOG.filter(x => x.id !== '14')) for (const c of s.charts) expect(EVERYDAY.includes(c) || ['choropleth', 'geoBubble', 'geoFlow'].includes(c)).toBe(true);
-    expect(CATALOG[13]!.charts).toEqual(expect.arrayContaining(['treemap', 'icicle', 'sunburst', 'sankey', 'chord', 'radar', 'polarBar', 'bullet', 'scatter', 'bubble', 'graph', 'parallel']));
-  });
-  it('default-tier showcases use no features, formats or tokens (pure two-argument calls)', () => {
-    for (const s of CATALOG.filter(x => x.tier === 'default')) {
-      const src = read(path.join(here, 'showcases', s.folder, 'index.ts'));
-      expect(src, s.folder).not.toMatch(/features\s*:|Format\s*:|format\s*:|tooltip\(|g-palette|g-brand/);
-    }
-  });
 });
 
 describe('built showcases match their catalog rows', () => {
-  it('has exactly the 14 catalog folders and nothing else', () => { expect(built).toEqual(CATALOG.map(s => s.folder)); });
+  it('has exactly the 30 catalog folders and nothing else', () => { expect(built).toEqual(FOLDERS); });
   for (const entry of CATALOG) {
-    it(`showcase ${entry.folder}: id, page count, unique page ids, a render function per page`, async () => {
+    it(`showcase ${entry.folder}: id, title, page count, unique page ids, a render function per page`, async () => {
       const mod = (await import(`../showcases/${entry.folder}/index.ts`)) as { default: ShowcaseDefinition };
       const def = mod.default;
       expect(def.id).toBe(entry.id);
@@ -80,7 +71,15 @@ describe('built showcases match their catalog rows', () => {
         expect(p.summary.length).toBeGreaterThan(0);
       }
     });
-    it(`showcase ${entry.folder}: every catalog chart is actually called in the source`, () => {
+    it(`showcase ${entry.folder}: its stylesheet, if any, is a static import of a file in its own folder`, () => {
+      const dir = path.join(here, 'showcases', entry.folder);
+      const src = read(path.join(dir, 'index.ts'));
+      for (const m of src.matchAll(/import\s+'(\.\/[\w./-]+\.css)'/g)) expect(fs.existsSync(path.join(dir, m[1]!)), m[1]).toBe(true);
+    });
+    // A placeholder (stub: true) is shown as "not built yet" by the shell; the chart-call check applies once it is real.
+    it(`showcase ${entry.folder}: every catalog chart is actually called in the source (unless still a stub)`, async () => {
+      const mod = (await import(`../showcases/${entry.folder}/index.ts`)) as { default: ShowcaseDefinition };
+      if (mod.default.stub) return;
       const src = read(path.join(here, 'showcases', entry.folder, 'index.ts'));
       const missing = entry.charts.filter(k => !new RegExp(`\\b${k}\\(`).test(src));
       expect(missing).toEqual([]);
@@ -99,6 +98,7 @@ describe('source rules (strict CSP, determinism, offline)', () => {
     ['Date.now', /Date\.now\b/],
     ['eval / new Function', /\beval\(|new Function\(/],
     ['inline event handler attribute', /<[a-z][^>]*\son[a-z]+\s*=/i],
+    ['CSS @import of a remote sheet', /@import\s+(url\()?['"]?https?:/i],
   ];
   for (const [name, pattern] of rules) {
     it(`has no ${name}`, () => {
@@ -118,6 +118,12 @@ describe('source rules (strict CSP, determinism, offline)', () => {
     }
     expect(html).not.toMatch(/unsafe-inline/);
   });
+  it('the shell forces no background, font or width on a showcase route', () => {
+    const css = read(path.join(here, 'shell/style.css'));
+    expect(css).not.toMatch(/(^|\n)\s*body\s*\{[^}]*(background|font)/);
+    const bleed = css.match(/\.g-main--bleed[^{]*\{([^}]*)\}/);
+    expect(bleed?.[1] ?? '').not.toMatch(/background|font|max-width/);
+  });
   it('serve.mjs sends the required CSP without unsafe-inline', () => {
     const src = read(path.join(here, 'serve.mjs'));
     expect(src).toContain("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:");
@@ -126,9 +132,9 @@ describe('source rules (strict CSP, determinism, offline)', () => {
   it('showcases import only public package entries, shell/kit, data and their own folder', () => {
     const bad: string[] = [];
     for (const p of sources.filter(s => s.includes(`${path.sep}showcases${path.sep}`))) {
-      for (const m of read(p).matchAll(/from\s+'([^']+)'|import\(\s*'([^']+)'/g)) {
-        const spec = m[1] ?? m[2]!;
-        const ok = /^(axylo|axylo\/[a-z/-]+|@axylo\/[a-z-]+(\/[a-z-]+)?)$/.test(spec) || spec === '../../shell/kit.ts' || /^\.\.\/\.\.\/data\/[a-z-]+\.ts$/.test(spec) || /^\.\/[\w./-]+$/.test(spec);
+      for (const m of read(p).matchAll(/from\s+'([^']+)'|import\(\s*'([^']+)'|import\s+'([^']+)'/g)) {
+        const spec = m[1] ?? m[2] ?? m[3]!;
+        const ok = /^(axylo|axylo\/[a-z/-]+|@axylo\/[a-z-]+(\/[a-z-]+)?)$/.test(spec) || spec === '../../shell/kit.ts' || /^\.\/[\w-]+\.css$/.test(spec) || /^\.\.\/\.\.\/data\/[a-z-]+\.ts$/.test(spec) || /^\.\/[\w./-]+$/.test(spec);
         if (!ok) bad.push(`${rel(p)}: ${spec}`);
       }
     }

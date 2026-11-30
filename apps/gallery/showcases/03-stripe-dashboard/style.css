@@ -1,0 +1,2 @@
+/* Owned by showcase 03. Scope every rule under .sc-03: all showcase sheets ship in one bundled file. */
+.sc-03 { min-height: calc(100vh - 40px); padding: 32px; }
