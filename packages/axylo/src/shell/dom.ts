@@ -78,3 +78,23 @@ export function attachDetachSentinel(doc: Document, figure: HTMLElement, onDetac
     return true;
   };
 }
+
+// The fatal note left in a host whose options were refused; the next mount there removes it.
+const fatal = new WeakMap<object, Element>();
+/**
+ * Shows (or, with `on` false, clears) a visible note where a chart could not be drawn, so the reader sees a
+ * reason instead of an empty box. Never throws: the mount's own error is the one the caller must get.
+ */
+export function showFatal(element: HTMLElement, on: boolean): void {
+  try {
+    fatal.get(element)?.remove();
+    fatal.delete(element);
+    if (!on) return;
+    const note = element.ownerDocument.createElement('p');
+    note.className = 'axylo axylo-note axylo-message';
+    note.setAttribute('role', 'alert');
+    note.textContent = 'This chart could not be drawn.';
+    element.append(note);
+    fatal.set(element, note);
+  } catch { /* a host that cannot take the note still gets the throw */ }
+}

@@ -1,7 +1,9 @@
 // axylo/features/chrome: composable legend, title bar, and exportable annotations (0 B when unused).
 import type { ChartGeometry, FeaturePlugin, ShellEvent } from "../shell/contracts.js";
-import { svgOf } from "../shell/runtime.js";
+import { internalsOf, svgOf } from "../shell/runtime.js";
 import { color as defaultSeriesColor } from "../charts/basic-core.js";
+import { adoptFeelCss, AXYLO_FEEL_CHROME_CSS } from "../theme/feel-css.js";
+import { clearSeriesVisibility, setSeriesVisible } from "../inspection/visibility.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const REF_COLOR = "var(--axylo-reference, var(--axylo-default-reference, #6b7280))";
@@ -55,6 +57,8 @@ export interface LegendOptions {
   readonly position?: "top" | "bottom";
   /** Fired whenever a series visibility toggles. */
   readonly onToggle?: (index: number, visible: boolean) => void;
+  /** Text of the recovery button shown while every series is hidden (default "All series hidden. Show all"). */
+  readonly showAllLabel?: string;
 }
 
 export interface LegendCapability {
@@ -110,8 +114,6 @@ function collectByDataSeries(root: Element): Map<number, Element[]> {
 function setNodeVisible(el: Element, vis: boolean): void {
   if (vis) el.removeAttribute("display");
   else el.setAttribute("display", "none");
-  const styled = el as SVGElement;
-  if (styled.style) styled.style.display = vis ? "" : "none";
 }
 
 export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, LegendCapability, "legend"> {
@@ -125,8 +127,27 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
       const buttons: HTMLButtonElement[] = [];
       const clickHandlers: (() => void)[] = [];
       let container: HTMLDivElement | null = null;
+      // Shown only while every series is hidden, so an emptied chart always offers a way back.
+      let reset: HTMLButtonElement | null = null;
       let svg: SVGSVGElement | null = host.svg ?? null;
       let gone = false;
+      adoptFeelCss(host.element.ownerDocument, AXYLO_FEEL_CHROME_CSS);
+      const showAll = (): void => { for (let i = 0; i < state.length; i++) setVisible(i, true); };
+      const syncReset = (): void => {
+        if (!container) return;
+        const none = state.length > 0 && !state.includes(true);
+        if (none && !reset) {
+          reset = container.ownerDocument.createElement("button");
+          reset.type = "button";
+          reset.setAttribute("type", "button");
+          reset.className = "axylo-legend-reset";
+          reset.textContent = opts.showAllLabel ?? "All series hidden. Show all";
+          reset.addEventListener("click", showAll);
+        }
+        if (!reset) return;
+        if (none) { if (reset.parentNode !== container) container.append(reset); }
+        else reset.remove();
+      };
 
       const clearButtons = (): void => {
         for (let i = 0; i < buttons.length; i++) buttons[i]!.removeEventListener("click", clickHandlers[i]!);
@@ -146,11 +167,18 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
           btn.setAttribute("type", "button");
           btn.className = "axylo-legend-item";
           btn.setAttribute("aria-pressed", String(state[i]!));
-          if (btn.style) Object.assign(btn.style, { display: "inline-flex", alignItems: "center", gap: "6px", minHeight: "24px", ...(state[i] ? {} : { opacity: "0.45" }) });
-          const swatch = doc.createElement("span");
-          swatch.className = "axylo-legend-swatch";
+          // The swatch colour is an SVG fill attribute: an inline background would need style=, which CSP forbids.
+          const swatch = doc.createElementNS(SVG_NS, "svg");
+          swatch.setAttribute("class", "axylo-legend-swatch");
           swatch.setAttribute("aria-hidden", "true");
-          if (swatch.style) Object.assign(swatch.style, { display: "inline-block", width: "10px", height: "10px", borderRadius: "2px", backgroundColor: item.color });
+          swatch.setAttribute("width", "10");
+          swatch.setAttribute("height", "10");
+          const fill = doc.createElementNS(SVG_NS, "rect");
+          fill.setAttribute("width", "10");
+          fill.setAttribute("height", "10");
+          fill.setAttribute("rx", "2");
+          fill.setAttribute("fill", item.color);
+          swatch.append(fill);
           const label = doc.createElement("span");
           label.className = "axylo-legend-label";
           label.textContent = item.name;
@@ -161,6 +189,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
           clickHandlers.push(onClick);
           container.append(btn);
         }
+        syncReset();
       };
 
       const refreshItems = (): void => {
@@ -170,8 +199,10 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         const prevVis = new Map<string, boolean>();
         for (let i = 0; i < items.length; i++) prevVis.set(items[i]!.name, state[i]!);
         items = next;
+        const before = state.length;
         state.length = 0;
         for (let i = 0; i < items.length; i++) state.push(prevVis.get(items[i]!.name) ?? true);
+        for (let i = 0; i < Math.max(before, state.length); i++) setSeriesVisible(host.chart, i, state[i] ?? true);
         populateButtons();
       };
 
@@ -203,15 +234,18 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         const btn = buttons[index];
         if (!btn) return;
         const vis = state[index]!;
+        // The dimmed look comes from the feel sheet's [aria-pressed="false"] rule.
         btn.setAttribute("aria-pressed", String(vis));
-        if (btn.style) btn.style.opacity = vis ? "" : "0.45";
       };
 
       const setVisible = (index: number, next: boolean): void => {
         if (gone || index < 0 || index >= state.length) return;
         const changed = state[index] !== next;
         state[index] = next;
+        // One mask per mount: pointer lookup, keyboard order and readout read it, not the legend's own state.
+        setSeriesVisible(host.chart, index, next);
         syncButton(index);
+        syncReset();
         syncSvg();
         if (changed) opts.onToggle?.(index, next);
       };
@@ -228,7 +262,6 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         container.className = "axylo-legend";
         container.setAttribute("role", "group");
         container.setAttribute("aria-label", opts.label ?? "Legend");
-        if (container.style) Object.assign(container.style, { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" });
         populateButtons();
         if (opts.position === "top") {
           const stage = findChildByClass(figure, "axylo-stage");
@@ -243,6 +276,23 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
       const offRender = host.chart.on?.("render", () => {
         refreshItems();
         syncSvg();
+      });
+      // Keyboard order follows the mask: focus that lands on a hidden series moves to the same datum on the
+      // nearest visible one (the driver's keyed sync hooks find it), so arrows never read what is not drawn.
+      const offFocus = host.chart.on?.("focus", (detail) => {
+        const r = detail as { readonly index?: unknown; readonly point?: { readonly seriesIndex?: unknown } | null } | null;
+        const at = r?.point?.seriesIndex;
+        if (gone || typeof at !== "number" || typeof r?.index !== "number" || state[at] !== false) return;
+        const inner = internalsOf(host.chart);
+        const key = inner?.keyOf(r.index);
+        if (!inner || key == null) return;
+        for (let d = 1; d < state.length; d++) {
+          for (const s of [at + d, at - d]) {
+            const index = state[s] ? inner.resolveKey(key, s) : -1;
+            // After this event finishes, so every listener sees the hidden reading first and the visible one last.
+            if (index >= 0) { queueMicrotask(() => { if (!gone) inner.point(index); }); return; }
+          }
+        }
       });
       host.chart.ready.then(
         () => {
@@ -266,9 +316,12 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         cleanup() {
           gone = true;
           offRender?.();
+          offFocus?.();
           clearButtons();
+          reset?.removeEventListener("click", showAll);
+          clearSeriesVisibility(host.chart);
           container?.remove();
-          container = svg = null;
+          container = svg = reset = null;
         },
       };
     },
@@ -295,6 +348,7 @@ export function title(opts: TitleOptions): FeaturePlugin<ChromeHost, TitleCapabi
     id: "title",
     setup(host) {
       let currentTitle = opts.title;
+      adoptFeelCss(host.element.ownerDocument, AXYLO_FEEL_CHROME_CSS);
       let currentSubtitle = opts.subtitle;
       let bar: HTMLDivElement | null = null;
       let heading: HTMLDivElement | null = null;
@@ -309,7 +363,6 @@ export function title(opts: TitleOptions): FeaturePlugin<ChromeHost, TitleCapabi
           if (!subEl) {
             subEl = doc.createElement("div");
             subEl.className = "axylo-subtitle";
-            if (subEl.style) subEl.style.opacity = "0.75";
             bar.append(subEl);
           }
           subEl.hidden = false;
@@ -331,7 +384,6 @@ export function title(opts: TitleOptions): FeaturePlugin<ChromeHost, TitleCapabi
         const id = `axylo-t-${++titleCounter}`;
         heading.id = id;
         heading.setAttribute("id", id);
-        if (heading.style) heading.style.fontWeight = "600";
         heading.textContent = currentTitle;
         bar.append(heading);
         syncSubtitle(doc);

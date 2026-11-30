@@ -7,7 +7,10 @@ export interface InteractiveOptions {
   readonly crosshair?: CrosshairOptions;
 }
 
-/** `[tooltip(), crosshair()]`, so `line(el, opts, { features: interactive() })` reads and snaps in one call. */
+/**
+ * `[tooltip(), crosshair()]`, so `line(el, opts, { features: interactive() })` reads and snaps in one call.
+ * The guide is anchored to the active datum unless `crosshair.snap` says otherwise.
+ */
 export function interactive(opts: InteractiveOptions = {}) {
-  return [tooltip(opts.tooltip), crosshair(opts.crosshair)] as const;
+  return [tooltip(opts.tooltip), crosshair({ snap: true, ...opts.crosshair })] as const;
 }

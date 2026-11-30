@@ -49,8 +49,9 @@ export function svg<K extends keyof SVGElementTagNameMap>(doc: Document, name: K
   return e;
 }
 
+// Presentation attributes, never inline style: strict CSP forbids `style=`, and attributes accept var() paints.
 export function paint(e: Element, property: string, value: string): void {
-  (e as SVGElement).style.setProperty(property, value);
+  e.setAttribute(property, value);
 }
 
 /** Paints as CSS expressions: the author's public property first, then the hierarchy stylesheet's default (styles.ts). */
@@ -87,7 +88,7 @@ function isDense(from: number, end: number, visible: (i: number) => boolean): bo
 
 export function clearMarks(marks: SVGGElement): void {
   marks.replaceChildren();
-  marks.style.removeProperty('will-change');
+  marks.removeAttribute('data-axylo-dense');
 }
 
 export function renderMarks(
@@ -113,7 +114,9 @@ export function renderMarks(
 export function flushPaths(ctx: RenderContext, paths: string[], append: (slot: number, d: string) => void): void {
   paths.forEach((d, slot) => {
     append(slot, d);
-    if (d.length >= 65_536) paint(ctx.marks, 'will-change', 'transform');
+    // will-change has no attribute form and inline style is forbidden (strict CSP), so the layer is flagged
+    // for a stylesheet rule ([data-axylo-dense] { will-change: transform }) instead.
+    if (d.length >= 65_536) ctx.marks.setAttribute('data-axylo-dense', '');
   });
   paths.length = 0;
 }

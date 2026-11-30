@@ -18,6 +18,7 @@
  */
 import type { KeyboardReading, ShellChartBase, SyncKey } from './shell/contracts.js';
 import { hoverDetail, internalsOf, type MountInternals } from './shell/runtime.js';
+import { adoptFeelCss, AXYLO_FEEL_READOUT_CSS } from './theme/feel-css.js';
 import { onZoomDomain, type ZoomCapability } from './features/zoom.js';
 
 export type { SyncKey };
@@ -116,7 +117,11 @@ export function createSyncGroup(options: SyncOptions = {}): SyncGroup {
   const propagateReading = (chart: object, srcInner: MountInternals | null, detail: unknown, isHover: boolean): void => {
     const apply = (peerInner: MountInternals, idx: number): void => {
       // Peers get the same datum-snapped payload a local hover emits, so their crosshairs follow the datum.
-      if (isHover) peerInner.hover(idx, hoverDetail(peerInner, idx));
+      if (isHover) {
+        // A peer mounted without features still paints the hover mark, so it needs the feel sheet too.
+        if (idx >= 0) adoptFeelCss(peerInner.element.ownerDocument, AXYLO_FEEL_READOUT_CSS);
+        peerInner.hover(idx, hoverDetail(peerInner, idx));
+      }
       else peerInner.point(idx);
     };
     const index = indexOf(detail);

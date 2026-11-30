@@ -8,6 +8,8 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import { hoverDetail, internalsOf, lookupOf, readPointOf, svgOf } from "../shell/runtime.js";
+import { adoptFeelCss, AXYLO_FEEL_READOUT_CSS } from "../theme/feel-css.js";
+import { hasHiddenSeries, isSeriesVisible } from "../inspection/visibility.js";
 
 export interface TooltipOptions {
   /** Text for a hit; defaults to the lookup's reader, else the chart driver's keyboard reading of the point. */
@@ -65,21 +67,48 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         gone = false,
         // The datum Escape dismissed; the tip stays hidden until the pointer reaches another one.
         dismissed = -1,
-        current = -1;
+        current = -1,
+        // The datum a click pinned; while >= 0 the readout ignores pointer moves and leaves.
+        pinned = -1,
+        dockEl: HTMLElement | null = null,
+        dock = "",
+        docked = "";
+      adoptFeelCss(host.element.ownerDocument, AXYLO_FEEL_READOUT_CSS);
+      // The readout is docked by classes on its parent (the stage), never by inline left/top: strict CSP
+      // forbids style=, and the tip's own class stays exactly "axylo-tooltip" for existing selectors.
+      const applyDock = (): void => {
+        const next = dock + (pinned >= 0 ? " axylo-pinned" : "");
+        if (!dockEl || next === docked) return;
+        docked = next;
+        const base = String(dockEl.className ?? "").replace(/\s*axylo-(tip-[a-z]+|pinned)/g, "");
+        dockEl.className = next ? (base ? base + " " : "") + next : base;
+      };
+      // A series the legend hid is not inspectable: its hit reads as no hit.
+      const hiddenHit = (index: number): boolean => {
+        if (!hasHiddenSeries(host.chart)) return false;
+        const at = (readPointOf(host.chart, index)?.point as { readonly seriesIndex?: unknown } | null | undefined)?.seriesIndex;
+        return typeof at === "number" && !isSeriesVisible(host.chart, at);
+      };
       const mode: LookupMode =
         opts.mode && opts.mode !== "auto" ? opts.mode : (host.defaultLookupMode ?? "nearest");
       const radius = opts.radius ?? (mode === "x" ? Infinity : 40);
       // A shell mount paints the hover mark and emits the unified payload itself; bare hosts get the event only.
-      const mark = (index: number, detail: HoverDetail | null): void => {
+      const mark = (index: number, detail: HoverDetail | null): { readonly fx?: number; readonly fy?: number } | null => {
         const inner = internalsOf(host.chart);
-        if (inner) inner.hover(index, hoverDetail(inner, index, detail?.label, detail?.px, detail?.py));
-        else host.emit?.("hover", detail);
+        if (!inner) { host.emit?.("hover", detail); return null; }
+        const payload = hoverDetail(inner, index, detail?.label, detail?.px, detail?.py);
+        inner.hover(index, payload);
+        return payload;
       };
       const invalidateRect = (): void => {
         rect = null;
       };
       const offResize = host.chart.on?.("resize", invalidateRect);
-      const offRender = host.chart.on?.("render", invalidateRect);
+      const offRender = host.chart.on?.("render", () => {
+        rect = null;
+        // New data can retire the pinned datum; a pin must never describe a point that is gone.
+        if (pinned >= 0 && readPointOf(host.chart, pinned) === null) { pinned = -1; applyDock(); clearHover(); }
+      });
 
       const clearHover = (): void => {
         if (tip && !tip.hidden) tip.hidden = true;
@@ -91,7 +120,7 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
       };
 
       const apply = (clientX: number, clientY: number): void => {
-        if (gone || !svg) return;
+        if (gone || !svg || pinned >= 0) return;
         let box = rect;
         if (!box) {
           box = svg.getBoundingClientRect();
@@ -100,7 +129,8 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         const px = clientX - box.left,
           py = clientY - box.top;
         const lookup = (host.lookup ? host.lookup() : lookupOf(host as unknown as ShellHost)) as Readable | null;
-        const hit = lookup?.hit(px, py, mode);
+        const found = lookup?.hit(px, py, mode);
+        const hit = found && hiddenHit(found.index) ? null : found;
         // Custom text wins, then the lookup's own reader, then the driver's keyboard reading (every chart has one);
         // an explicit null from the first available reader still suppresses the tip.
         const label =
@@ -122,24 +152,21 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
           tip.className = "axylo-tooltip";
           tip.setAttribute("role", "presentation");
           // Inside the stage, chrome above the plot (title, legend) cannot shift the tip off its datum.
-          (svg.parentElement ?? host.figure ?? host.element).append(tip);
+          dockEl = svg.parentElement ?? host.figure ?? host.element;
+          dockEl.append(tip);
         }
         if (tip.hidden) tip.hidden = false;
         if (tip.textContent !== label) tip.textContent = label;
-        // Zero forced synchronous layouts: position strictly from the cached SVG box and estimated tip bounds
-        // (never reading offsetWidth/offsetHeight or clientWidth/clientHeight after writing textContent).
-        const fw = box.width;
-        const fh = box.height;
-        const maxW = fw > 0 ? Math.min(320, fw) : 320;
-        const rawW = label.length * 8 + 20;
-        const tw = Math.min(maxW, Math.max(80, rawW));
-        const th = Math.max(1, Math.ceil(rawW / Math.max(80, maxW))) * 20 + 8;
-        const leftPx = `${Math.max(0, Math.min(px + 12, Math.max(0, fw - tw)))}px`;
-        const topPx = `${Math.max(0, Math.min(py - 28, Math.max(0, fh - th)))}px`;
-        if (tip.style.left !== leftPx) tip.style.left = leftPx;
-        if (tip.style.top !== topPx) tip.style.top = topPx;
         hovered = true;
-        mark(hit.index, { index: hit.index, px, py, label });
+        const at = mark(hit.index, { index: hit.index, px, py, label });
+        // Dock in the corner opposite the active mark (its datum position when the driver knows it, else the
+        // pointer), from the cached SVG box alone: no layout read, no measured tip size.
+        const ax = at?.fx ?? px,
+          ay = at?.fy ?? py;
+        dock =
+          "axylo-tip-" + (ay < box.height / 2 ? "b" : "t") + (ax < box.width / 2 ? "r" : "l") +
+          (box.width < 240 || box.height < 140 ? " axylo-tip-strip" : "");
+        applyDock();
       };
 
       const move = (e: PointerEvent): void => {
@@ -165,12 +192,24 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         }
       };
 
-      const leave = (): void => { cancelRaf(); clearHover(); };
+      const leave = (): void => { cancelRaf(); if (pinned < 0) clearHover(); };
       const key = (e: KeyboardEvent): void => {
         if (e.key !== "Escape" || !hovered) return;
+        const wasPinned = pinned >= 0;
+        pinned = -1;
+        applyDock();
         dismissed = current;
         cancelRaf();
         clearHover();
+        // Unpinning hands the keyboard back to the chart, so arrow keys continue from the reading focus.
+        if (wasPinned) svg?.focus?.();
+      };
+      // Click pins the active datum; a second click releases it and the readout follows the pointer again.
+      const click = (): void => {
+        if (pinned >= 0) pinned = -1;
+        else if (hovered) pinned = current;
+        else return;
+        applyDock();
       };
       // Touch and pen have no hover: a tap inspects, without preventDefault, so the page still scrolls.
       const tap = (e: PointerEvent): void => { if (e.pointerType !== "mouse") apply(e.clientX, e.clientY); };
@@ -185,6 +224,7 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
           svg.addEventListener("pointerleave", leave);
           svg.addEventListener("pointerdown", tap);
           svg.addEventListener("keydown", key);
+          svg.addEventListener("click", click);
           const v = svg.ownerDocument.defaultView;
           if (v && typeof v.addEventListener === "function") {
             view = v;
@@ -209,9 +249,13 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         svg?.removeEventListener("pointerleave", leave);
         svg?.removeEventListener("pointerdown", tap);
         svg?.removeEventListener("keydown", key);
+        svg?.removeEventListener("click", click);
+        pinned = -1;
+        dock = "";
+        applyDock();
         clearHover();
         tip?.remove();
-        svg = tip = rect = null;
+        svg = tip = rect = dockEl = null;
       };
     },
   };
