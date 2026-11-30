@@ -127,7 +127,7 @@ export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
     for (let i = 0; i < m; i++) guides += `M${px(i)},${plot.top}v${plot.height}`;
     svgChild(group, "path", { class: "axylo-guide", d: guides, fill: "none", stroke: "currentColor", "stroke-opacity": 0.25 });
     series.forEach((one, k) => {
-      const g = svgChild(group, "g", { class: "axylo-series" }),
+      const g = svgChild(group, "g", { class: "axylo-series", "data-series": k }),
         paint = one.color ?? color(k);
       let d = "",
         pen = false;
@@ -153,7 +153,7 @@ export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
       }
       for (let i = 0; i < m; i++)
         if (Number.isFinite(one.values[i]))
-          svgChild(g, "circle", { class: "axylo-point", cx: s.cx[k * m + i]!, cy: s.cy[k * m + i]!, r: 4, fill: paint });
+          svgChild(g, "circle", { class: "axylo-point", "data-index": k * m + i, cx: s.cx[k * m + i]!, cy: s.cy[k * m + i]!, r: 4, fill: paint });
       const endY = s.cy[k * m + m - 1]!,
         label = nameOf(one.name, k);
       if (Number.isFinite(one.values[m - 1]) && Number.isFinite(endY) && availRight >= label.length * 6.5 && labelled.every((y) => Math.abs(y - endY) >= 14)) {

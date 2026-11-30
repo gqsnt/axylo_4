@@ -163,7 +163,7 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
     const [group, , along, catStart, vp] = frame,
       [vlo, vhi] = s.valueDomain,
       band = (0.7 * along) / Math.max(1, n),
-      series = svgChild(group, "g", { class: "axylo-series" });
+      series = svgChild(group, "g", { class: "axylo-series", "data-series": 0 });
     let connectors = "";
     for (let i = 0; i < n; i++) {
       const c = project(i, categoryDomain, catStart, along),
@@ -192,6 +192,7 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
       setBox(s.bounds, i, rx, ry, rx + rw, ry + rh);
       svgChild(series, "rect", {
         class: "axylo-bar",
+        "data-index": i,
         x: round(rx),
         y: round(ry),
         width: round(rw),
@@ -200,7 +201,7 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
       });
     }
     if (connectors)
-      svgChild(group, "path", {
+      svgChild(series, "path", {
         class: "axylo-connector",
         d: connectors,
         fill: "none",

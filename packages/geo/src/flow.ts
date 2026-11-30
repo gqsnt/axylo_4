@@ -330,16 +330,16 @@ export const geoFlowDriver: GeoDriver<GeoFlowOptions, GeoFlowState, GeoFlowPoint
         peakY[i] = NaN;
         continue;
       }
-      const x0 = p0[0];
-      const y0 = p0[1];
-      const x1 = p1[0];
-      const y1 = p1[1];
-      const mx = (x0 + x1) * 0.5;
-      const my = (y0 + y1) * 0.5;
-      const cx = mx - (y1 - y0) * curvature;
-      const cy = my + (x1 - x0) * curvature;
-      const pkX = 0.25 * x0 + 0.5 * cx + 0.25 * x1;
-      const pkY = 0.25 * y0 + 0.5 * cy + 0.25 * y1;
+      const dx = p1[0] - p0[0];
+      const dy = p1[1] - p0[1];
+      const x0 = r1(p0[0]);
+      const y0 = r1(p0[1]);
+      const x1 = r1(p1[0]);
+      const y1 = r1(p1[1]);
+      const cx = r1(p0[0] + dx * 0.5 - dy * curvature);
+      const cy = r1(p0[1] + dy * 0.5 + dx * curvature);
+      const pkX = (x0 + 2 * cx + x1) * 0.25;
+      const pkY = (y0 + 2 * cy + y1) * 0.25;
 
       curves[off] = x0;
       curves[off + 1] = y0;
@@ -354,7 +354,8 @@ export const geoFlowDriver: GeoDriver<GeoFlowOptions, GeoFlowState, GeoFlowPoint
 
       svgEl(flowGroup, 'path', {
         class: 'axylo-geo-flow',
-        d: `M${r1(x0)},${r1(y0)}Q${r1(cx)},${r1(cy)} ${r1(x1)},${r1(y1)}`,
+        'data-index': i,
+        d: `M${x0},${y0}Q${cx},${cy} ${x1},${y1}`,
         fill: 'none',
         stroke: it.color ?? defaultStroke,
         'stroke-width': r1(it.width),
@@ -462,7 +463,7 @@ export const geoFlowDriver: GeoDriver<GeoFlowOptions, GeoFlowState, GeoFlowPoint
     const x = s.peakX[index]!;
     const y = s.peakY[index]!;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-    return { x, y, r: Math.max(5, s.items[index]!.width + 2) };
+    return { x, y, r: Math.max(5, r1(s.items[index]!.width) / 2 + 3) };
   },
   keyOf(s, index): SyncKey | null {
     if (!Number.isInteger(index) || index < 0 || index >= s.items.length) return null;

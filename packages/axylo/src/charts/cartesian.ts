@@ -1006,6 +1006,7 @@ function measureAndRender(
         svgChild(root, "g", {
           class: "axylo-cartesian-layer",
           "data-kind": l.k,
+          "data-series": l.i,
           "data-y-axis": l.s,
         }),
         env,

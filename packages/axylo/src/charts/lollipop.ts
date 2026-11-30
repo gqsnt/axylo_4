@@ -153,7 +153,7 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
       slot = (0.7 * along * s.band) / (phi - plo),
       r = Math.max(2, Math.min(6, slot / k / 3));
     s.series.forEach((one, si) => {
-      const g = svgChild(group, "g", { class: "axylo-series" }),
+      const g = svgChild(group, "g", { class: "axylo-series", "data-series": si }),
         paint = one.color ?? color(si);
       let stems = "";
       for (let i = 0; i < n; i++) {
@@ -174,7 +174,7 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
           (horizontal ? c : Math.max(base, p)) + r,
         );
         stems += horizontal ? `M${round(base)},${round(c)}H${round(p)}` : `M${round(c)},${round(base)}V${round(p)}`;
-        svgChild(g, "circle", { class: "axylo-point", cx: round(cx), cy: round(cy), r: round(r), fill: paint });
+        svgChild(g, "circle", { class: "axylo-point", "data-index": at, cx: round(cx), cy: round(cy), r: round(r), fill: paint });
       }
       if (stems) g.insertBefore(svgChild(g, "path", { class: "axylo-stem", d: stems, fill: "none", stroke: paint, "stroke-width": 2 }), g.firstChild);
     });
