@@ -65,7 +65,10 @@ html, body { margin: 0; }
 .g-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .g-card-head { display: flex; justify-content: space-between; gap: 8px; }
 .g-card-title { margin: 0; font-size: 1em; }
-.g-card-sub, .g-card-status { margin: 0; opacity: 0.75; font-size: 0.9em; }
+.g-card-sub, .g-card-status { margin: 0; font-size: 0.9em; }
+@media (forced-colors: active) {
+  .g-bar, .g-bar button, .g-bar a, .g-page, .g-page * { background-color: Canvas !important; color: CanvasText !important; }
+}
 .g-chart { position: relative; height: 280px; min-width: 0; }
 .g-chart--tall { height: 420px; }
 .g-chart--short { height: 180px; }

@@ -2,6 +2,7 @@ import type {
   AnyFeature,
   CapabilitiesOf,
   FeatureIdCheck,
+  LookupIndex,
   MountOptions,
   ShellChart,
   ShellHost,
@@ -9,7 +10,16 @@ import type {
 import { mount } from "../shell/index.js";
 import type { TableDriver } from "../shell/runtime.js";
 import { svgChild, report, noHit } from "./basic-core.js";
-import { axes, boxPath, inPlot, inRange, numberText, plotFor, pointFocusCoords, type CartesianOptions } from "./basic-cartesian.js";
+import {
+  axes,
+  boxPath,
+  inPlot,
+  inRange,
+  numberText,
+  plotFor,
+  pointFocusCoords,
+  type CartesianOptions,
+} from "./basic-cartesian.js";
 import {
   align,
   alignedFocusCoords,
@@ -44,6 +54,7 @@ interface BarState extends AlignedState {
   readonly band: number;
   dense: boolean;
   outline?: (index: number) => string | null;
+  hit?: LookupIndex["hit"];
 }
 
 export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
@@ -80,7 +91,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
   measureAndRender(s, env, svg, dirty) {
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env, s.sink));
-    s.outline = undefined;
+    s.outline = s.hit = undefined;
     if (!plot) return;
     const horizontal = s.options.orientation === "horizontal";
     const { categoryDomain, yDomain, options, categories } = s;
@@ -104,7 +115,8 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
     const catStart = horizontal ? plot.top : plot.left;
     const valStart = horizontal ? plot.left : plot.top + plot.height;
     const valSpan = horizontal ? across : -across;
-    const valuePixel = (v: number): number => project(v, yDomain, valStart, valSpan);
+    const valuePixel = (v: number): number =>
+      project(Math.min(yDomain[1], Math.max(yDomain[0], v)), yDomain, valStart, valSpan);
     const ratio = env.dpr ?? (svg.ownerDocument.defaultView?.devicePixelRatio || 1);
     const columns = Math.ceil(along * ratio);
     const visible = Math.max(
@@ -141,10 +153,12 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         : s.band / 2 / (categoryDomain[1] / 2 - categoryDomain[0] / 2));
     const width = band / seriesCount;
     const barLeft = (i: number, series: number): number =>
-      project(s.x[i]!, categoryDomain, catStart, along) - band / 2 + (s.positive ? 0 : series * width);
+      project(s.x[i]!, categoryDomain, catStart, along) -
+      band / 2 +
+      (s.positive ? 0 : series * width);
     const rect = (lo: number, hi: number, start: number, end: number): string => {
-      const a = valuePixel(Math.min(yDomain[1], Math.max(yDomain[0], start)));
-      const b = valuePixel(Math.min(yDomain[1], Math.max(yDomain[0], end)));
+      const a = valuePixel(start),
+        b = valuePixel(end);
       return horizontal
         ? boxPath(Math.min(a, b), lo, Math.abs(b - a), hi - lo)
         : boxPath(lo, Math.min(a, b), hi - lo, Math.abs(b - a));
@@ -152,10 +166,48 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
     s.outline = (index) => {
       const count = s.bands.length;
       if (!count || !inRange(index, s.x.length * count)) return null;
-      const series = index % count, i = sourceIndex(s, (index / count) | 0);
+      const series = index % count,
+        i = sourceIndex(s, (index / count) | 0);
       const { start, end } = s.bands[series]!;
-      const left = barLeft(i, series), lo = Math.max(left, catStart), hi = Math.min(left + width, catStart + along);
+      const left = barLeft(i, series),
+        lo = Math.max(left, catStart),
+        hi = Math.min(left + width, catStart + along);
       return hi > lo && Number.isFinite(end[i]) ? rect(lo, hi, start?.[i] ?? 0, end[i]!) : null;
+    };
+    const center = (rank: number): number =>
+      project(s.x[sourceIndex(s, rank)]!, categoryDomain, catStart, along);
+    s.hit = (x, y) => {
+      if (!s.x.length || !inPlot(plot, x, y)) return null;
+      const cat = horizontal ? y : x;
+      const value = horizontal ? x : y;
+      const n = s.x.length;
+      let rank = Math.min(n - 1, lowerBound(n, cat, center));
+      // The bars use less than the minimum category spacing, so only this band can contain the pointer.
+      if (rank && cat - center(rank - 1) < center(rank) - cat) rank--;
+      const i = sourceIndex(s, rank);
+      let zeroIndex = -1;
+      let zeroDistance = Infinity;
+      for (let series = s.bands.length - 1; series >= 0; series--) {
+        const { start, end } = s.bands[series]!;
+        const from = start?.[i] ?? 0;
+        const to = end[i]!;
+        if (!Number.isFinite(to)) continue;
+        const left = barLeft(i, series);
+        if (cat < left || cat > left + width) continue;
+        const a = valuePixel(from),
+          b = valuePixel(to);
+        if (a !== b && value >= Math.min(a, b) && value <= Math.max(a, b))
+          return { index: rank * s.bands.length + series, distance: 0 };
+        // A zero-size mark gets a one-pixel target along the value axis. A filled bar still wins at a shared edge.
+        if (from === to && to >= yDomain[0] && to <= yDomain[1]) {
+          const distance = Math.abs(value - a);
+          if (distance <= 1 && distance < zeroDistance) {
+            zeroIndex = rank * s.bands.length + series;
+            zeroDistance = distance;
+          }
+        }
+      }
+      return zeroIndex < 0 ? null : { index: zeroIndex, distance: zeroDistance };
     };
     // Keep signs separate so a column never fills an empty interval across zero. Reuse the
     // envelopes across series because only one series is encoded at a time.
@@ -192,13 +244,19 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
           const p = catStart + (k % columns) / ratio;
           d += rect(p, Math.min(catStart + along, p + 1 / ratio), low[k]!, high![k]!);
         }
-      if (d) svgChild(group, "path", { d, class: "axylo-bar", "data-series": series, fill: s.colors[series]! });
+      if (d)
+        svgChild(group, "path", {
+          d,
+          class: "axylo-bar",
+          "data-series": series,
+          fill: s.colors[series]!,
+        });
     });
   },
   summary: (s) =>
     `${s.options.label ?? "Bar chart"}: ${s.ys.length} series, ${s.x.length} categories, value axis from ${numberText(s.yDomain[0])} to ${numberText(s.yDomain[1])}.`,
   readPoint(s, index) {
-    const reading = alignedReading(s, index);
+    const reading = alignedReading(s, index, s.options.mode !== "stacked");
     const category = reading && s.categories?.[reading.point.pointIndex];
     return reading && category != null
       ? { ...reading, point: { ...reading.point, category } }
@@ -206,64 +264,14 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
   },
   navigate: alignedNavigate,
   table: alignedTable,
-  createLookup(s) {
-    const { plot, categoryDomain, yDomain } = s;
-    if (!plot || !s.x.length || !s.ys.length) return { hit: noHit };
-    const horizontal = s.options.orientation === "horizontal";
-    const at = (k: number): number => s.x[sourceIndex(s, k)]!;
-    const span = horizontal ? plot.height : plot.width;
-    const origin = horizontal ? plot.top : plot.left;
-    const center = (k: number): number => project(at(k), categoryDomain, origin, span);
-    const domainSpan = categoryDomain[1] - categoryDomain[0];
-    const half =
-      (span / 2) *
-      (Number.isFinite(domainSpan)
-        ? s.band / domainSpan
-        : s.band / 2 / (categoryDomain[1] / 2 - categoryDomain[0] / 2));
-    return {
-      hit(x, y, mode) {
-        if (!inPlot(plot, x, y)) return null;
-        const cat = horizontal ? y : x;
-        const value = horizontal ? x : y;
-        const n = s.x.length;
-        let rank = Math.min(n - 1, lowerBound(n, cat, center));
-        if (rank && cat - center(rank - 1) < center(rank) - cat) rank--;
-        const catDist = Math.abs(center(rank) - cat);
-        if (catDist > half) return null;
-        const i = sourceIndex(s, rank);
-        let distance = Infinity,
-          best = -1;
-        for (let series = 0; series < s.bands.length; series++) {
-          const { start, end } = s.bands[series]!;
-          if (!Number.isFinite(end[i])) continue;
-          const from = horizontal ? plot.left : plot.top + plot.height;
-          const size = horizontal ? plot.width : -plot.height;
-          const a = project(start ? start[i]! : 0, yDomain, from, size),
-            b = project(end[i]!, yDomain, from, size);
-          const delta = Math.max(0, Math.min(a, b) - value, value - Math.max(a, b));
-          const group = s.positive
-            ? 0
-            : Math.abs(
-                cat - (center(rank) + 2 * half * 0.82 * ((series + 0.5) / s.bands.length - 0.5)),
-              );
-          const d = Math.hypot(delta, group);
-          if (d < distance) {
-            distance = d;
-            best = series;
-          }
-        }
-        return best < 0
-          ? null
-          : { index: rank * s.ys.length + best, distance: mode === "x" ? catDist : distance };
-      },
-    };
-  },
+  createLookup: (s) => ({ hit: s.hit ?? noHit }),
   geometry: (s) =>
     s.options.orientation === "horizontal"
       ? alignedGeometry(s, s.yDomain, s.categoryDomain)
       : alignedGeometry(s, s.categoryDomain, s.yDomain),
   focusCoords(s, index) {
-    if (s.options.orientation !== "horizontal") return alignedFocusCoords(s, index, s.categoryDomain);
+    if (s.options.orientation !== "horizontal")
+      return alignedFocusCoords(s, index, s.categoryDomain);
     const c = s.ys.length;
     if (!c || !inRange(index, s.x.length * c)) return null;
     const i = sourceIndex(s, (index / c) | 0);

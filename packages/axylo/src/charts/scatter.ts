@@ -208,6 +208,7 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
     const p = pointOf(s, i);
     return pointFocusCoords(s.plot, p.x, p.y, s.xDomain, s.yDomain);
   },
+  hoverColor: (s, i) => cloudPoint(s, i)[1].color,
   keyOf: pointKeyOf,
   resolveKey: resolvePointKey,
 };

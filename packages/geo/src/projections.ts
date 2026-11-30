@@ -171,22 +171,11 @@ export const mercator: Projection = {
   },
 };
 
+const idProj = (a: number, b: number, out: [number, number]): boolean =>
+  Number.isFinite(a + b) ? ((out[0] = a), (out[1] = b), true) : false;
+
 /** Identity (planar / pre-projected coordinate) projection. */
-export const identity: Projection = {
-  name: 'identity',
-  project(lon, lat, out) {
-    if (!Number.isFinite(lon + lat)) return false;
-    out[0] = lon;
-    out[1] = lat;
-    return true;
-  },
-  invert(x, y, out) {
-    if (!Number.isFinite(x + y)) return false;
-    out[0] = x;
-    out[1] = y;
-    return true;
-  },
-};
+export const identity: Projection = { name: 'identity', project: idProj, invert: idProj };
 
 export function resolveProjection(input?: ProjectionInput): Projection {
   if (!input) return equalEarth;

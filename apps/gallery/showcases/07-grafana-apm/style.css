@@ -1,2 +1,244 @@
-/* Owned by showcase 07. Scope every rule under .sc-07: all showcase sheets ship in one bundled file. */
-.sc-07 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-07 {
+  --signal-border: #343640;
+  --signal-panel: #181920;
+  --signal-muted: #b0b4c3;
+  --axylo-series-1: #5794f2;
+  --axylo-series-2: #ff9830;
+  --axylo-series-3: #b49bff;
+  --axylo-series-4: #73bf69;
+  --axylo-series-5: #ff7185;
+  --axylo-series-6: #f2cc60;
+  --axylo-series-7: #6ed0e0;
+  --axylo-series-8: #ef94c7;
+  --axylo-background: #181920;
+  --axylo-text: #f1f2f7;
+  --axylo-axis: #b0b4c3;
+  --axylo-muted: #b0b4c3;
+  --axylo-grid: #343640;
+  --axylo-focus: #82b4ff;
+  min-height: calc(100vh - 40px);
+  color: var(--axylo-text);
+  background: #111217;
+  color-scheme: dark;
+  font:
+    13px/1.45 Inter,
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.sc-07 :is(h1, h2, p, dl, dd) {
+  margin: 0;
+}
+.sc-07 .signal-top {
+  background: #181920;
+  border-bottom: 1px solid var(--signal-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding: 10px clamp(12px, 2vw, 28px);
+}
+.sc-07 .signal-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.sc-07 .signal-brand strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 19px;
+}
+.sc-07 .signal-brand strong::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border: 3px solid #ff9830;
+  border-right-color: transparent;
+  border-radius: 50%;
+  transform: rotate(-24deg);
+}
+.sc-07 .signal-brand span {
+  color: var(--signal-muted);
+  padding-inline-start: 14px;
+  border-inline-start: 1px solid var(--signal-border);
+}
+.sc-07 .signal-controls {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.sc-07 .signal-time {
+  padding-inline: 5px;
+  color: var(--signal-muted);
+  font:
+    12px ui-monospace,
+    monospace;
+}
+.sc-07 :is(.signal-range, button) {
+  color: inherit;
+  background: #202127;
+  border: 1px solid #4b4d57;
+  border-radius: 4px;
+  min-height: 34px;
+  padding: 4px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+.sc-07 :is(.signal-range, button):hover {
+  background: #2b2d36;
+}
+.sc-07 :is(.signal-range, button):focus-visible {
+  outline-color: #82b4ff;
+}
+.sc-07 .signal-live::before {
+  content: "";
+  display: inline-block;
+  vertical-align: 1px;
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  background: #b0b4c3;
+}
+.sc-07 .signal-live[aria-pressed="true"] {
+  border-color: #73bf69;
+  color: #b9efb6;
+  background: #1c3025;
+}
+.sc-07 .signal-live[aria-pressed="true"]::before {
+  background: #73bf69;
+}
+.sc-07 .signal-body {
+  padding: 15px clamp(12px, 2vw, 28px) 28px;
+}
+.sc-07 .signal-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.sc-07 .signal-env {
+  color: #ffb765;
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+}
+.sc-07 h1 {
+  font-size: clamp(24px, 3vw, 34px);
+  font-weight: 650;
+  letter-spacing: -0.035em;
+}
+.sc-07 .signal-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+}
+.sc-07 .signal-summary div {
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--signal-border);
+}
+.sc-07 .signal-summary dt {
+  color: var(--signal-muted);
+  font-size: 12px;
+}
+.sc-07 .signal-summary dd {
+  font:
+    600 18px/1.45 ui-monospace,
+    monospace;
+  color: #e9edf8;
+}
+.sc-07 .signal-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.sc-07 .signal-panel {
+  min-width: 0;
+  background: var(--signal-panel);
+  border: 1px solid var(--signal-border);
+  border-radius: 4px;
+  padding: 9px 10px 5px;
+}
+.sc-07 .signal-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 5px 16px;
+}
+.sc-07 .signal-panel h2 {
+  font-size: 14px;
+  font-weight: 650;
+}
+.sc-07 .signal-panel p,
+.sc-07 .signal-ramp {
+  color: var(--signal-muted);
+  font-size: 12px;
+}
+.sc-07 .signal-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sc-07 .signal-key {
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+}
+.sc-07 .signal-key::before {
+  display: inline-block;
+  margin-right: 4px;
+}
+.sc-07 .key-0::before {
+  color: var(--axylo-series-1);
+  content: "●";
+}
+.sc-07 .key-1::before {
+  color: var(--axylo-series-2);
+  content: "■";
+}
+.sc-07 .key-2::before {
+  color: var(--axylo-series-3);
+  content: "◆";
+}
+.sc-07 .signal-plot {
+  height: 220px;
+  min-width: 0;
+}
+.sc-07 .signal-traffic {
+  --axylo-series-1: #73bf69;
+}
+.sc-07 .signal-traffic .axylo-area {
+  fill-opacity: 0.24;
+}
+.sc-07 .signal-density .signal-plot,
+.sc-07 .signal-budget .signal-plot {
+  height: 205px;
+}
+.sc-07 .signal-budget .axylo-value {
+  fill: var(--axylo-text);
+  font-size: 24px;
+  font-weight: 650;
+}
+.sc-07 .signal-ramp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sc-07 .signal-ramp-color {
+  width: 78px;
+  height: 7px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #34394b, #b95156, #fbbb63);
+}
+@media (max-width: 710px) {
+  .sc-07 .signal-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

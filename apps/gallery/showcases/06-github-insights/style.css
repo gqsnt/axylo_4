@@ -1,2 +1,318 @@
-/* Owned by showcase 06. Scope every rule under .sc-06: all showcase sheets ship in one bundled file. */
-.sc-06 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-06 {
+  --repo-border: #d0d7de;
+  --repo-muted: #505b67;
+  --repo-subtle: #f6f8fa;
+  --axylo-series-1: #1a7f37;
+  --axylo-series-2: #cf222e;
+  --axylo-series-3: #0969da;
+  --axylo-series-4: #8250df;
+  --axylo-series-5: #9a6700;
+  --axylo-series-6: #116329;
+  --axylo-series-7: #bf3989;
+  --axylo-series-8: #57606a;
+  --axylo-background: #fff;
+  --axylo-text: #1f2328;
+  --axylo-axis: #505b67;
+  --axylo-muted: #505b67;
+  --axylo-grid: #e4e9ef;
+  --axylo-focus: #0969da;
+  min-height: calc(100vh - 40px);
+  color: var(--axylo-text);
+  background: #fff;
+  color-scheme: light;
+  font:
+    14px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    system-ui,
+    sans-serif;
+}
+.sc-06 :is(h1, h2, p, ol) {
+  margin: 0;
+}
+.sc-06 [hidden] {
+  display: none;
+}
+.sc-06 .repo-header {
+  padding: 0 clamp(16px, 4vw, 56px);
+  background: var(--repo-subtle);
+  border-bottom: 1px solid var(--repo-border);
+}
+.sc-06 .repo-context {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 17px 0 12px;
+}
+.sc-06 .repo-brand {
+  font-size: 19px;
+  letter-spacing: -0.04em;
+}
+.sc-06 .repo-path {
+  padding-inline-start: 14px;
+  border-inline-start: 1px solid var(--repo-border);
+}
+.sc-06 .repo-path strong {
+  color: #0758b3;
+}
+.sc-06 .repo-visibility {
+  color: var(--repo-muted);
+  border: 1px solid var(--repo-border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.sc-06 .repo-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.sc-06 button {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.sc-06 button:focus-visible {
+  outline-color: #0969da;
+}
+.sc-06 .repo-tabs button {
+  min-height: 42px;
+  padding: 6px 12px;
+  border-bottom: 2px solid transparent;
+}
+.sc-06 .repo-tabs button:hover {
+  background: #eaeef2;
+}
+.sc-06 .repo-tabs button[aria-pressed="true"] {
+  border-color: #cf5b42;
+  font-weight: 650;
+}
+.sc-06 .repo-content {
+  padding: clamp(18px, 3vw, 38px) clamp(16px, 4vw, 56px) 48px;
+}
+.sc-06 .repo-intro {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.sc-06 h1 {
+  font-size: clamp(24px, 3.2vw, 33px);
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+}
+.sc-06 h2 {
+  font-size: 16px;
+  font-weight: 650;
+}
+.sc-06 p {
+  color: var(--repo-muted);
+}
+.sc-06 .repo-intro p {
+  margin-top: 5px;
+}
+.sc-06 .repo-period {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--repo-muted);
+  font-size: 13px;
+}
+.sc-06 .repo-branch {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #ddf4ff;
+  color: #0758b3;
+  font:
+    600 12px/1.6 ui-monospace,
+    monospace;
+}
+.sc-06 .repo-upper,
+.sc-06 .repo-lower {
+  display: grid;
+  gap: 20px;
+}
+.sc-06 .repo-upper {
+  grid-template-columns: minmax(0, 3.25fr) minmax(220px, 1fr);
+  align-items: start;
+}
+.sc-06 .repo-lower {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 24px;
+}
+.sc-06 .repo-upper[hidden],
+.sc-06 .repo-lower[hidden] {
+  display: none;
+}
+.sc-06 .repo-panel {
+  min-width: 0;
+  border-top: 1px solid var(--repo-border);
+}
+.sc-06 .repo-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 10px 4px;
+}
+.sc-06 .repo-panel-head p,
+.sc-06 .repo-contributors p {
+  font-size: 12px;
+}
+.sc-06 .repo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sc-06 .repo-plot {
+  height: 190px;
+  min-width: 0;
+}
+.sc-06 .repo-calendar {
+  border: 1px solid var(--repo-border);
+  border-radius: 7px;
+  padding: 3px 12px 10px;
+}
+.sc-06 .repo-calendar .repo-panel-head {
+  padding-inline: 3px;
+}
+.sc-06 .repo-calendar .repo-plot {
+  height: clamp(138px, 11vw, 178px);
+}
+.sc-06 .repo-calendar .axylo-tick {
+  fill: var(--axylo-axis);
+  font-size: 11px;
+}
+.sc-06 .repo-calendar .axylo-cell {
+  rx: 2px;
+}
+.sc-06 .repo-calendar .axylo-cell[fill-opacity="0.15"] {
+  fill: #ebedf0;
+  fill-opacity: 1;
+}
+.sc-06 .repo-table {
+  min-height: 32px;
+  border: 1px solid var(--repo-border);
+  border-radius: 6px;
+  background: var(--repo-subtle);
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.sc-06 .repo-table:hover {
+  background: #eaeef2;
+}
+.sc-06 .repo-calendar .axylo-stage > .axylo-table {
+  min-height: 0;
+}
+.sc-06 .repo-scale {
+  display: flex;
+  justify-content: end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  color: var(--repo-muted);
+  font-size: 12px;
+}
+.sc-06 .repo-swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+}
+.sc-06 .swatch-0 {
+  background: #ebedf0;
+}
+.sc-06 .swatch-1 {
+  background: #b7d7c0;
+}
+.sc-06 .swatch-2 {
+  background: #82ba92;
+}
+.sc-06 .swatch-3 {
+  background: #4ea062;
+}
+.sc-06 .swatch-4 {
+  background: #1a7f37;
+}
+.sc-06 .repo-contributors {
+  padding: 12px 14px 6px;
+  border: 1px solid var(--repo-border);
+  border-radius: 7px;
+  background: var(--repo-subtle);
+}
+.sc-06 .repo-contributors ol {
+  padding: 8px 0 0;
+  list-style: none;
+}
+.sc-06 .repo-contributors li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid #d8dee4;
+}
+.sc-06 .repo-avatar {
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  border-radius: 50%;
+  background: #d2e8fc;
+  color: #034480;
+  font-size: 12px;
+  font-weight: 700;
+}
+.sc-06 .avatar-1 {
+  background: #e9dcff;
+  color: #49218c;
+}
+.sc-06 .avatar-2 {
+  background: #d3efdb;
+  color: #145326;
+}
+.sc-06 .avatar-3 {
+  background: #fde4ce;
+  color: #733b15;
+}
+.sc-06 .repo-person {
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.sc-06 .repo-key {
+  font-size: 12px;
+  font-weight: 650;
+}
+.sc-06 .repo-added {
+  color: #176f32;
+}
+.sc-06 .repo-removed {
+  color: #b42330;
+}
+.sc-06 .repo-stars {
+  grid-column: 1 / -1;
+  --axylo-series-1: #9a6700;
+}
+.sc-06 .repo-star-value {
+  color: #795000;
+  font-size: 19px;
+}
+.sc-06 .repo-stars .repo-plot {
+  height: 175px;
+}
+@media (max-width: 760px) {
+  .sc-06 .repo-upper,
+  .sc-06 .repo-lower {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

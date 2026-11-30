@@ -1,2 +1,24 @@
 /* Owned by showcase 25. Scope every rule under .sc-25: all showcase sheets ship in one bundled file. */
-.sc-25 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-25 { min-height: calc(100vh - 40px); background: #f5f4fa; color: #1b1a26; font: 14px/1.5 "Inter", -apple-system, "Segoe UI", sans-serif;
+  --axylo-series-1: #6440f5; --axylo-series-2: #e0457b; --axylo-series-3: #0f8a7a; --axylo-text: #1b1a26; --axylo-muted: #595769; --axylo-grid: #e6e4f0; --axylo-background: #ffffff; }
+.sc-25 .sc25-app { display: grid; grid-template-columns: 76px 1fr; min-height: calc(100vh - 40px); }
+.sc-25 .sc25-rail { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 16px 6px; background: #ffffff; border-right: 1px solid #e6e4f0; }
+.sc-25 .sc25-mark { width: 36px; height: 36px; border-radius: 10px; background: #5b30e6; color: #ffffff; display: grid; place-items: center; font-weight: 800; }
+.sc-25 .sc25-rail-item { font-size: 11px; color: #595769; text-align: center; }
+.sc-25 .sc25-rail-item--on { color: #4a24d6; font-weight: 700; }
+.sc-25 .sc25-main { padding: 20px 28px 40px; }
+.sc-25 .sc25-head { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
+.sc-25 .sc25-crumb { margin: 0; color: #595769; font-size: 12px; }
+.sc-25 .sc25-title { margin: 2px 0 0; font-size: 24px; font-weight: 700; }
+.sc-25 .sc25-pills { display: flex; gap: 6px; background: #ffffff; padding: 4px; border-radius: 10px; border: 1px solid #e6e4f0; }
+.sc-25 .sc25-pill { border: 0; background: transparent; color: #1b1a26; padding: 6px 14px; border-radius: 7px; font: inherit; font-weight: 600; cursor: pointer; }
+.sc-25 .sc25-pill[aria-pressed="true"] { background: #5b30e6; color: #ffffff; }
+.sc-25 .sc25-pill:focus-visible { outline: 2px solid #5b30e6; outline-offset: 2px; }
+.sc-25 .sc25-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.sc-25 .g-card { background: #ffffff; border: 1px solid #e6e4f0; border-radius: 12px; padding: 18px 20px; box-shadow: 0 1px 2px rgba(27, 26, 38, 0.05); }
+.sc-25 .g-card-title { font-size: 15px; color: #1b1a26; }
+.sc-25 .g-card-sub, .sc-25 .g-card-status { color: #595769; }
+.sc-25 .g-btn { color: #4a24d6; border-color: #c9bdf9; background: #ffffff; }
+.sc-25 .g-chart { height: 280px; }
+.sc-25 .g-chart--tall { height: 300px; }
+@media (max-width: 900px) { .sc-25 .sc25-app, .sc-25 .sc25-grid { grid-template-columns: 1fr; } }

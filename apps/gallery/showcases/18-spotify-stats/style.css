@@ -1,2 +1,239 @@
-/* Owned by showcase 18. Scope every rule under .sc-18: all showcase sheets ship in one bundled file. */
-.sc-18 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-18 {
+  --primary: #f7f7f7;
+  --secondary: #bfbfbf;
+  --green: #1db954;
+  --axylo-axis: #b9b9b9;
+  --axylo-grid: #363b39;
+  --axylo-text: var(--primary);
+  --axylo-background: #151515;
+  --axylo-surface: #151515;
+  --axylo-surface-muted: #262626;
+  --axylo-focus: #53e084;
+  --axylo-series-1: #1db954;
+  --axylo-series-2: #cf83ff;
+  --axylo-series-3: #7cb6ff;
+  --axylo-series-4: #fb8e78;
+  --axylo-series-5: #efc96a;
+  color-scheme: dark;
+  color: var(--primary);
+  background: #121212;
+  min-height: calc(100dvh - 40px);
+  font:
+    15px/1.5 "Helvetica Neue",
+    Arial,
+    system-ui,
+    sans-serif;
+}
+.sc-18 :is(h1, h2, p, ul) {
+  margin: 0;
+}
+.sc-18 .spotify-nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  background: #080808;
+  padding: 9px clamp(14px, 5vw, 72px);
+}
+.sc-18 .spotify-brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 23px;
+  font-weight: 780;
+  letter-spacing: -0.05em;
+}
+.sc-18 .brand-disc {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  color: #080808;
+  background: var(--green);
+  font-size: 26px;
+  line-height: 1;
+}
+.sc-18 .profile {
+  border-radius: 999px;
+  padding: 5px 12px;
+  color: var(--primary);
+  background: #292929;
+  font-weight: 700;
+}
+.sc-18 .listening-hero {
+  background: linear-gradient(118deg, #194535, #182f2c 60%, #16201f);
+}
+.sc-18 .hero-inner,
+.sc-18 .listening-main {
+  max-width: 1540px;
+  margin-inline: auto;
+  padding-inline: clamp(14px, 5vw, 72px);
+}
+.sc-18 .hero-inner {
+  display: flex;
+  align-items: center;
+  gap: clamp(16px, 4vw, 47px);
+  padding-block: 29px;
+}
+.sc-18 .dates {
+  color: #d3efe0;
+  font-size: 14px;
+  font-weight: 700;
+}
+.sc-18 h1 {
+  font-size: clamp(32px, 6vw, 82px);
+  line-height: 1;
+  letter-spacing: -0.068em;
+  margin: 6px 0 11px;
+}
+.sc-18 .total {
+  color: #e0ede5;
+}
+.sc-18 .total strong {
+  color: white;
+  font-size: 19px;
+}
+.sc-18 .vinyl-art {
+  flex: 0 0 clamp(58px, 16vw, 174px);
+  position: relative;
+  aspect-ratio: 1;
+  isolation: isolate;
+}
+.sc-18 .vinyl-disc {
+  position: absolute;
+  width: 86%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  right: -5%;
+  top: 7%;
+  background:
+    radial-gradient(circle, #f8d57e 0 3%, #c67cf3 4% 19%, transparent 20%),
+    repeating-radial-gradient(circle, #101415 0 3px, #29312d 4px 5px);
+  box-shadow: 0 8px 18px #0008;
+}
+.sc-18 .vinyl-sleeve {
+  position: absolute;
+  inset: 3% 27% 3% 0;
+  background:
+    repeating-linear-gradient(45deg, transparent 0 7px, #141b2d60 8px 10px),
+    radial-gradient(ellipse at 30% 84%, #fad283 0 16%, transparent 17%),
+    linear-gradient(145deg, #82ee9a, #54c185 37%, #9a6ffc 71%, #5128a3);
+  border-radius: 4px;
+  box-shadow: 0 9px 22px #0007;
+}
+.sc-18 .listening-main {
+  padding-block: 18px 58px;
+}
+.sc-18 .ranges {
+  margin-bottom: 20px;
+}
+.sc-18 .ranges button {
+  min-height: 36px;
+  border-radius: 999px;
+  border: 0;
+  background: #292929;
+  color: var(--primary);
+  font: inherit;
+  font-weight: 700;
+  padding: 4px 15px;
+  cursor: pointer;
+}
+.sc-18 .ranges button[aria-pressed="true"] {
+  color: #102015;
+  background: var(--green);
+}
+.sc-18 button:focus-visible {
+  outline-color: var(--axylo-focus);
+}
+.sc-18 .listening-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.33fr) minmax(0, 1fr);
+  column-gap: clamp(20px, 5vw, 68px);
+}
+.sc-18 .listening-layout > section {
+  min-width: 0;
+  border-top: 1px solid #3c3c3c;
+  padding: 18px 0 23px;
+}
+.sc-18 h2 {
+  font-size: clamp(21px, 3vw, 31px);
+  letter-spacing: -0.045em;
+}
+.sc-18 .muted {
+  color: var(--secondary);
+  font-size: 14px;
+}
+.sc-18 .artist-chart {
+  height: 260px;
+}
+.sc-18 .dna-chart {
+  height: clamp(204px, 24vw, 265px);
+}
+.sc-18 .dna-chart .axylo-axis-label {
+  fill: var(--axylo-axis);
+  font-size: 12px;
+}
+.sc-18 .time-chart {
+  height: 255px;
+}
+.sc-18 .genre-chart {
+  height: 165px;
+  margin-top: 10px;
+}
+.sc-18 .genre-key {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 6px 17px;
+  list-style: none;
+  padding: 12px 0 0;
+}
+.sc-18 .genre-key li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+.sc-18 .genre-key strong {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+.sc-18 .dot {
+  flex: 0 0 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.sc-18 .genre-0 {
+  background: var(--axylo-series-1);
+}
+.sc-18 .genre-1 {
+  background: var(--axylo-series-2);
+}
+.sc-18 .genre-2 {
+  background: var(--axylo-series-3);
+}
+.sc-18 .genre-3 {
+  background: var(--axylo-series-4);
+}
+.sc-18 .genre-4 {
+  background: var(--axylo-series-5);
+}
+.sc-18 .axylo-legend-item,
+.sc-18 .axylo-legend-reset {
+  min-height: 28px;
+  padding: 2px 6px;
+  background: #222;
+  border: 1px solid #676767;
+  border-radius: 4px;
+  color: var(--primary);
+}
+.sc-18 .axylo-legend [aria-pressed="false"] {
+  opacity: 1;
+  text-decoration: line-through;
+}
+@media (max-width: 760px) {
+  .sc-18 .listening-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

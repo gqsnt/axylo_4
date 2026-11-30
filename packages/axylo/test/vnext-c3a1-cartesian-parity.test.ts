@@ -255,8 +255,14 @@ describe("C3-A1 cartesian family v2 parity", () => {
     expect(geom.xDomain).toEqual([0, 10]);
 
     for (let i = 0; i < 5; i++) {
-      const fc = histogramDriver.focusCoords!(s, i);
-      expectInsidePlot(fc, geom.plot);
+      const rect = histogramDriver.focusCoords!(s, i)!;
+      const { left, top, width, height } = geom.plot;
+      const count = [2, 2, 1, 0, 3][i]!;
+      const barHeight = height * count / geom.yDomain![1];
+      expect(rect.x).toBeCloseTo(left + i * width / 5);
+      expect(rect.y).toBeCloseTo(top + height - barHeight);
+      expect(rect.width).toBeCloseTo(width / 5);
+      expect(rect.height).toBeCloseTo(barHeight);
       const key = histogramDriver.keyOf!(s, i) as number;
       const bin = histogramDriver.readPoint(s, i)!.point;
       expect(key).toBeCloseTo((bin.start + bin.end) / 2, 10);

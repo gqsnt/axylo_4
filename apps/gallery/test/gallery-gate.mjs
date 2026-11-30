@@ -173,9 +173,9 @@ for (const mode of MODES) {
     else for (const v of axe) fail(where, `axe ${v}`);
     // Pages whose primary content is server-rendered or custom-element widgets still need one probeable chart.
     if (!probed) fail(where, 'no chart could be probed');
-    // The "How it's configured" panel must exist and open by keyboard.
-    const dx = await page.$('.g-dx-sum');
-    if (!dx) fail(where, 'missing "How it\'s configured" panel');
+    // The "Inspect DX" button must exist in the launcher bar.
+    const dx = await page.$('.g-dx-btn');
+    if (!dx) fail(where, 'missing "Inspect DX" button');
     report.loads.push({ mode: mode.id, route: route.href, probed, rest, after, filtered, axe, axeDetails, errors, csp, screenshot: path.relative(here, shot) });
     await page.close();
   }

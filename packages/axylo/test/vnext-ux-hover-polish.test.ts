@@ -3,6 +3,8 @@
 // interactive() installs tooltip + crosshair. Expected values come from the fixture geometry (plot 48..628 x 12..272).
 import { describe, expect, it } from "vitest";
 import { line } from "../src/charts/line";
+import { bar } from "../src/charts/bar";
+import { tooltip } from "../src/features/tooltip";
 import { zoom } from "../src/features/zoom";
 import { interactive } from "../src/features/interactive";
 import { syncCharts } from "../src/sync";
@@ -247,7 +249,7 @@ describe("UX hover polish", () => {
   it("hover paints point markers on the source and synced peer, Escape dismisses, leave clears", async () => {
     const doc = new FakeDoc();
     const ea = doc.createElement("div"), eb = doc.createElement("div");
-    const data = { x: [0, 10, 20], series: [{ name: "S", values: [2, 5, 8] }] };
+    const data = { x: [0, 10, 20], series: [{ name: "S", values: [2, 5, 8], color: "#087e8b" }] };
     const a = line(asEl(ea), { data, yDomain: [0, 10] }, { features: interactive() });
     const b = line(asEl(eb), { data, yDomain: [0, 10] }, { features: interactive() });
     await Promise.all([a.ready, b.ready]);
@@ -259,6 +261,8 @@ describe("UX hover polish", () => {
     sa.dispatch("pointermove", { clientX: 338, clientY: 140 });
     expect(ring(sa)?.getAttribute("class")).toBe("axylo-hover-dot");
     expect(ring(sb)?.getAttribute("class")).toBe("axylo-hover-dot");
+    expect(ring(sa)?.getAttribute("fill")).toBe("var(--axylo-active, #087e8b)");
+    expect(ring(sb)?.getAttribute("fill")).toBe("var(--axylo-active, #087e8b)");
     const d = peer[0] as { index: number; px: number; label: string; reading: unknown };
     expect(d.index).toBe(1);
     // The peer's payload is snapped to its datum, not to a cursor it never saw.
@@ -276,6 +280,34 @@ describe("UX hover polish", () => {
     group.destroy();
     a.destroy();
     b.destroy();
+  });
+
+  it("uses one grouped datum for the outline and tooltip, and clears both in the gap above it", async () => {
+    const doc = new FakeDoc();
+    const el = doc.createElement("div");
+    const chart = bar(asEl(el), {
+      categories: ["A"],
+      series: [{ name: "Tall", values: [10] }, { name: "Short", values: [2] }],
+      yDomain: [0, 10],
+    }, { features: [tooltip()] });
+    await chart.ready;
+    const svg = el.querySelectorAll("svg.axylo-svg")[0]!;
+    const readings: unknown[] = [];
+    chart.on("hover", (reading) => readings.push(reading));
+    const short = svg.querySelectorAll(".axylo-bar")[1]!;
+    // Both series meet at the category centre, x = 338. The short bar reaches y = 220.
+    svg.dispatch("pointermove", { clientX: 345, clientY: 240 });
+    const tip = el.querySelectorAll(".axylo-tooltip")[0]!;
+    expect(tip.textContent).toBe("A: Short: 2, Tall: 10");
+    expect(readings.at(-1)).toMatchObject({ index: 1, point: { seriesIndex: 1, y: 2 } });
+    expect(ring(svg)?.getAttribute("d")).toBe(short.getAttribute("d"));
+    expect(ring(svg)?.getAttribute("class")).toBe("axylo-hover");
+    expect(ring(svg)?.getAttribute("fill")).toBe("none");
+    svg.dispatch("pointermove", { clientX: 345, clientY: 200 });
+    expect(tip.hidden).toBe(true);
+    expect(ring(svg)?.getAttribute("d")).toBe("");
+    expect(readings.at(-1)).toBeNull();
+    chart.destroy();
   });
 
   it("'x' mode reads a sparse line across gaps wider than the default 40 px radius", async () => {

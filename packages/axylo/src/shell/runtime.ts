@@ -11,6 +11,7 @@ import { clampPage, closeTable, openTable, TABLE_PAGE_SIZE, type OpenTable } fro
 
 export const DIRTY_DATA = 1, DIRTY_SIZE = 2, DIRTY_THEME = 4, DIRTY_FOCUS = 8, DIRTY_TABLE = 16, DIRTY_ALL = 31;
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const FOCUS_PAINT = 'var(--axylo-focus, var(--axylo-default-focus, #1f5fcc))';
 const SUMMARY_INTERVAL = 1000;
 const BASE_KEYS = ['ready', 'update', 'resize', 'destroy', 'focus', 'openTable', 'closeTable', 'readout', 'diagnostics', 'on'];
 const KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Enter', ' ', 'Escape'];
@@ -39,6 +40,8 @@ export type TableDriver<O, S, P, D = never> = Omit<ChartDriver<O, S, P, D>, 'tab
   readonly cssTheme?: true;
   /** Shape outline for marks whose geometry is not represented by their keyboard focus coordinates. */
   hoverPath?(state: S, index: number): string | null;
+  /** Paint of a point mark, including points whose radius also encodes a value. */
+  hoverColor?(state: S, index: number): string | undefined;
   table(state: S, page: number, pageSize: number, format?: NumberText): TablePage;
 };
 
@@ -189,25 +192,27 @@ export function mountChart<Options, State, Point, Delta>(
   const syncFocusRing = (): void => {
     const active = hoverIndex >= 0 ? hoverIndex : focusIndex;
     const fc = active >= 0 ? driver.focusCoords?.(state, active) : null;
-    if (!fc || !Number.isFinite(fc.x + fc.y)) {
+    const outline = hoverIndex >= 0 && tableDriver.hoverPath?.(state, active);
+    if (!outline && (!fc || !Number.isFinite(fc.x + fc.y))) {
       focusRingEl?.setAttribute('d', '');
       return;
     }
     if (!focusRingEl) {
       focusRingEl = doc.createElementNS(SVG_NS, 'path') as SVGElement;
       focusRingEl.setAttribute('data-axylo-transient', '1');
-      focusRingEl.setAttribute('fill', 'none');
-      focusRingEl.setAttribute('stroke', 'var(--axylo-focus, var(--axylo-default-focus, #1f5fcc))');
+      focusRingEl.setAttribute('stroke', FOCUS_PAINT);
       focusRingEl.setAttribute('stroke-width', '2');
       getOverlay().append(focusRingEl);
     }
-    const r = fc.r ?? 5;
-    const box = fc.width !== undefined && fc.height !== undefined;
-    const outline = hoverIndex >= 0 && tableDriver.hoverPath?.(state, active);
-    focusRingEl.setAttribute('class', hoverIndex < 0 ? '' : outline || box || r > 6 ? 'axylo-hover' : 'axylo-hover-dot');
+    const { x, y, width, height, r = 5 } = fc ?? {};
+    const box = width !== undefined && height !== undefined;
+    const color = hoverIndex >= 0 && tableDriver.hoverColor?.(state, active);
+    const dot = hoverIndex >= 0 && !outline && !box && (color || r <= 6);
+    focusRingEl.setAttribute('class', hoverIndex < 0 ? '' : dot ? 'axylo-hover-dot' : 'axylo-hover');
+    focusRingEl.setAttribute('fill', dot ? `var(--axylo-active, ${color || FOCUS_PAINT})` : 'none');
     focusRingEl.setAttribute('d', outline || (box
-      ? `M${fc.x},${fc.y}h${fc.width}v${fc.height}h${-fc.width}Z`
-      : `M${fc.x - r},${fc.y}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0`));
+      ? `M${x},${y}h${width}v${height}h${-width}Z`
+      : `M${x! - r},${y}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0`));
   };
 
   let resolveReady!: () => void;

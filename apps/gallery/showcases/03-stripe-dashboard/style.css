@@ -1,2 +1,35 @@
 /* Owned by showcase 03. Scope every rule under .sc-03: all showcase sheets ship in one bundled file. */
-.sc-03 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-03 { min-height: calc(100vh - 40px); display: grid; grid-template-columns: 228px minmax(0, 1fr); background: #ffffff; color: #1a2540;
+  font-family: -apple-system, "Segoe UI", "Helvetica Neue", sans-serif; font-size: 14px;
+  --axylo-series-1: #635bff; --axylo-series-2: #8792a2; --axylo-series-3: #0073e6; --axylo-series-4: #00a2b3;
+  --axylo-series-5: #e5622a; --axylo-series-6: #b14ad6; --axylo-series-7: #1a2540; --axylo-series-8: #3d8b40;
+  --axylo-background: #ffffff; --axylo-text: #1a2540; --axylo-axis: #5d6a80; --axylo-grid: #ebeef1; }
+.sc-03 .sc-03-side { background: #f6f8fa; border-right: 1px solid #e3e8ee; padding: 18px 12px; }
+.sc-03 .sc-03-acct { display: flex; align-items: center; gap: 10px; font-weight: 600; margin-bottom: 20px; }
+.sc-03 .sc-03-mark { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; background: #635bff; color: #ffffff; font-weight: 700; }
+.sc-03 .sc-03-nav { display: flex; flex-direction: column; gap: 2px; }
+.sc-03 .sc-03-nav-item { padding: 6px 10px; border-radius: 6px; color: #414552; }
+.sc-03 .sc-03-nav-on { color: #533afd; background: #ecebff; font-weight: 600; }
+.sc-03 .sc-03-main { padding: 16px 40px 48px; min-width: 0; }
+.sc-03 .sc-03-search { display: flex; justify-content: space-between; color: #5d6a80; border-bottom: 1px solid #ebeef1; padding-bottom: 12px; }
+.sc-03 .sc-03-test { color: #8a3a00; background: #fff1e0; border-radius: 4px; padding: 1px 8px; font-weight: 600; font-size: 12px; }
+.sc-03 .sc-03-head { display: flex; align-items: center; justify-content: space-between; margin: 24px 0 12px; }
+.sc-03 .sc-03-h1 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.01em; }
+.sc-03 .sc-03-tabs { display: inline-flex; gap: 4px; background: #f6f8fa; border: 1px solid #e3e8ee; border-radius: 8px; padding: 3px; }
+.sc-03 .sc-03-tab { border: 0; background: transparent; color: #414552; border-radius: 6px; padding: 5px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+.sc-03 .sc-03-tab[aria-pressed="true"] { background: #ffffff; color: #533afd; box-shadow: 0 1px 2px rgb(26 37 64 / .16); }
+.sc-03 .sc-03-tab:focus-visible { outline: 2px solid #635bff; }
+.sc-03 .sc-03-hero { border-bottom: 1px solid #ebeef1; padding-bottom: 20px; }
+.sc-03 .sc-03-label { margin: 0; font-size: 14px; font-weight: 600; color: #414552; }
+.sc-03 .sc-03-row { display: flex; align-items: center; gap: 12px; }
+.sc-03 .sc-03-big { margin: 4px 0; font-size: 40px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.sc-03 .sc-03-mid { margin: 4px 0 8px; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sc-03 .sc-03-pill { border-radius: 999px; padding: 2px 9px; font-size: 13px; font-weight: 600; }
+.sc-03 .sc-03-pill--up { background: #d7f7c2; color: #05690d; }
+.sc-03 .sc-03-pill--down { background: #ffe7f2; color: #b3093c; }
+.sc-03 .sc-03-compare, .sc-03 .sc-03-sub { margin: 0 0 8px; color: #5d6a80; }
+.sc-03 .sc-03-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; margin-top: 24px; }
+.sc-03 .sc-03-card { min-width: 0; }
+.sc-03 .sc-03-chart { height: 260px; }
+.sc-03 .sc-03-chart--tall { height: 340px; }
+@media (max-width: 900px) { .sc-03 { grid-template-columns: 1fr; } .sc-03 .sc-03-side { display: none; } .sc-03 .sc-03-grid { grid-template-columns: 1fr; } .sc-03 .sc-03-main { padding: 16px; } }

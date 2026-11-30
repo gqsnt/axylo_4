@@ -21,6 +21,7 @@ import {
   AXYLO_FEEL_CHROME_CSS,
   AXYLO_FEEL_READOUT_CSS,
   feelCss,
+  feelRoot,
 } from "../src/theme/feel-css";
 
 class DomNode {
@@ -358,6 +359,31 @@ describe("C4-2 stylesheet split", () => {
     ).toBe(false);
     expect(created).toEqual([]);
     expect(adoptFeelCss(null, AXYLO_FEEL_READOUT_CSS)).toBe(false);
+  });
+
+  it("uses linked feel CSS only in the document and adopts each part inside the shadow root", () => {
+    class Sheet {
+      replaceSync(_text: string): void {}
+    }
+    const doc = {
+      defaultView: {
+        CSSStyleSheet: Sheet,
+        getComputedStyle: () => ({ getPropertyValue: () => "1" }),
+      },
+      documentElement: {},
+      adoptedStyleSheets: [] as Sheet[],
+    };
+    const root = { nodeType: 11, host: {}, ownerDocument: doc, adoptedStyleSheets: [] as Sheet[] };
+    const element = { ownerDocument: doc, getRootNode: () => root } as unknown as HTMLElement;
+    expect(feelRoot(element)).toBe(root);
+    expect(adoptFeelCss(doc as unknown as Document, AXYLO_FEEL_READOUT_CSS)).toBe(false);
+    expect(adoptFeelCss(feelRoot(element), AXYLO_FEEL_READOUT_CSS)).toBe(true);
+    expect(adoptFeelCss(feelRoot(element), AXYLO_FEEL_READOUT_CSS)).toBe(true);
+    expect(adoptFeelCss(feelRoot(element), AXYLO_FEEL_CHROME_CSS)).toBe(true);
+    expect(root.adoptedStyleSheets).toHaveLength(2);
+    expect(doc.adoptedStyleSheets).toHaveLength(0);
+    const detached = { ownerDocument: doc, getRootNode: () => ({ nodeType: 11 }) };
+    expect(feelRoot(detached as unknown as HTMLElement)).toBe(doc);
   });
 });
 

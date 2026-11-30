@@ -1,2 +1,32 @@
-/* Owned by showcase 11. Scope every rule under .sc-11: all showcase sheets ship in one bundled file. */
-.sc-11 { min-height: calc(100vh - 40px); padding: 32px; }
+/* Owned by showcase 11. Our World in Data: Oxford blue masthead, serif editorial body, white figure cards. */
+.sc-11 { min-height: calc(100vh - 40px); background: #f7f7f7; color: #1d3d63; font-family: Lato, "Helvetica Neue", Arial, sans-serif;
+  --axylo-font-family: Lato, "Helvetica Neue", Arial, sans-serif; --axylo-ink: #3d4a5c; --axylo-muted: #5b6573; --axylo-grid: #e4e7eb;
+  --axylo-series-1: #6d3e91; --axylo-series-2: #c05917; --axylo-series-3: #58ac8c; --axylo-series-4: #286bbb; --axylo-series-5: #883039; --axylo-series-6: #bc8e5a; }
+.sc-11 .sc11-masthead { display: flex; align-items: center; gap: 32px; background: #002147; color: #ffffff; padding: 14px 32px; }
+.sc-11 .sc11-brand { font-family: "Playfair Display", Georgia, serif; font-size: 1.35rem; font-weight: 700; }
+.sc-11 .sc11-nav { display: flex; gap: 20px; font-size: 0.9rem; color: #dbe5f0; }
+.sc-11 .sc11-article { max-width: 1120px; margin: 0 auto; padding: 32px 24px 48px; }
+.sc-11 .sc11-kicker { text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.8rem; color: #5b6573; margin: 0; }
+.sc-11 .sc11-title { font-family: "Playfair Display", Georgia, "Times New Roman", serif; font-size: 2.8rem; font-weight: 400; margin: 6px 0 10px; color: #002147; }
+.sc-11 .sc11-lede { font-family: Georgia, serif; font-size: 1.15rem; line-height: 1.55; max-width: 760px; color: #3d4a5c; }
+.sc-11 .sc11-figure { background: #ffffff; border: 1px solid #dadfe5; margin: 24px 0 0; padding: 20px 24px; }
+.sc-11 .sc11-figure-title { font-family: "Playfair Display", Georgia, serif; font-size: 1.35rem; font-weight: 400; margin: 0 0 4px; color: #002147; }
+.sc-11 .sc11-figure-sub { margin: 0 0 12px; color: #5b6573; font-size: 0.92rem; }
+.sc-11 .sc11-controls { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; border-bottom: 1px solid #dadfe5; padding-bottom: 12px; margin-bottom: 12px; }
+.sc-11 .sc11-tabs { display: flex; border: 1px solid #c8ced6; }
+.sc-11 .sc11-tab { border: 0; border-right: 1px solid #c8ced6; background: #ffffff; color: #3d4a5c; padding: 7px 18px; font: inherit; cursor: pointer; }
+.sc-11 .sc11-tab:last-child { border-right: 0; }
+.sc-11 .sc11-tab[aria-selected="true"] { background: #002147; color: #ffffff; }
+.sc-11 .sc11-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.sc-11 .sc11-pill { border: 1px solid #c8ced6; border-radius: 999px; background: #ffffff; color: #3d4a5c; padding: 4px 12px; font: inherit; font-size: 0.85rem; cursor: pointer; }
+.sc-11 .sc11-pill[aria-pressed="true"] { background: #dbe5f0; border-color: #1d3d63; color: #002147; }
+.sc-11 .sc11-tab:focus-visible, .sc-11 .sc11-pill:focus-visible, .sc-11 .sc11-btn:focus-visible { outline: 2px solid #ce261e; outline-offset: 2px; }
+.sc-11 .sc11-host { height: 300px; }
+.sc-11 .sc11-host--main { height: 420px; }
+.sc-11 .sc11-hidden { display: none; }
+.sc-11 .sc11-note { color: #5b6573; }
+.sc-11 .sc11-source { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #dadfe5; font-size: 0.82rem; color: #5b6573; }
+.sc-11 .sc11-export { display: flex; gap: 6px; }
+.sc-11 .sc11-btn { border: 1px solid #1d3d63; background: #ffffff; color: #1d3d63; padding: 4px 10px; font: inherit; font-size: 0.8rem; cursor: pointer; }
+.sc-11 .sc11-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 24px; }
+.sc-11 .sc11-cite { margin-top: 28px; font-size: 0.85rem; color: #5b6573; font-family: Georgia, serif; }

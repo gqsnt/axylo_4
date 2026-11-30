@@ -1,2 +1,25 @@
 /* Owned by showcase 23. Scope every rule under .sc-23: all showcase sheets ship in one bundled file. */
-.sc-23 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-23 { min-height: calc(100vh - 40px); background: #f7f7f7; color: #2a2a33; font: 15px/1.5 "Open Sans", -apple-system, "Segoe UI", sans-serif;
+  --axylo-series-1: #006aff; --axylo-series-2: #0041d9; --axylo-series-3: #d0021b; --axylo-text: #2a2a33; --axylo-muted: #54545a; --axylo-grid: #e0e0e5; --axylo-background: #ffffff; }
+.sc-23 .sc23-bar { display: flex; align-items: center; gap: 24px; background: #ffffff; padding: 14px 40px; border-bottom: 1px solid #d1d1d5; }
+.sc-23 .sc23-logo { color: #0041d9; font-weight: 800; font-size: 24px; margin-right: 16px; }
+.sc-23 .sc23-nav { color: #2a2a33; font-weight: 600; padding-bottom: 4px; }
+.sc-23 .sc23-nav--on { color: #0041d9; border-bottom: 3px solid #006aff; }
+.sc-23 .sc23-main { max-width: 1280px; margin: 0 auto; padding: 28px 40px 48px; display: grid; gap: 20px; }
+.sc-23 .sc23-hero { display: grid; grid-template-columns: 1fr auto auto; align-items: end; gap: 28px; background: #ffffff; padding: 24px 28px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08); }
+.sc-23 .sc23-title { margin: 0; font-size: 28px; font-weight: 700; }
+.sc-23 .sc23-lede { margin: 4px 0 0; color: #54545a; }
+.sc-23 .sc23-value { display: grid; text-align: right; }
+.sc-23 .sc23-value strong { font-size: 34px; color: #2a2a33; }
+.sc-23 .sc23-value span { color: #006e1c; font-weight: 600; }
+.sc-23 .sc23-label { display: grid; gap: 4px; font-weight: 600; font-size: 13px; color: #54545a; }
+.sc-23 .sc23-select { font: inherit; padding: 8px 12px; border: 1px solid #a7a6ab; border-radius: 4px; background: #ffffff; color: #2a2a33; min-width: 200px; }
+.sc-23 .sc23-select:focus-visible { outline: 2px solid #006aff; outline-offset: 1px; }
+.sc-23 .sc23-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 20px; }
+.sc-23 .g-card { background: #ffffff; border: 0; border-radius: 8px; padding: 20px 24px; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08); }
+.sc-23 .g-card-title { font-size: 17px; color: #2a2a33; }
+.sc-23 .g-card-sub, .sc-23 .g-card-status { color: #54545a; }
+.sc-23 .g-btn { background: #ffffff; color: #0041d9; border: 1px solid #006aff; border-radius: 4px; font-weight: 600; }
+.sc-23 .g-chart { height: 340px; }
+.sc-23 .g-chart--tall { height: 380px; }
+@media (max-width: 900px) { .sc-23 .sc23-hero, .sc-23 .sc23-grid { grid-template-columns: 1fr; } .sc-23 .sc23-value { text-align: left; } }

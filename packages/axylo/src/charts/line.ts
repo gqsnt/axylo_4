@@ -464,6 +464,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
         }
       : null;
   },
+  hoverColor: (s, i) => s.colors[Math.floor(i / s.n)],
   keyOf: (s, i) => pointOf(s, i)?.x ?? null,
   resolveKey: (s, key, si = 0) => {
     const k = resolveNumericX(s.x, s.order, s.n, key);

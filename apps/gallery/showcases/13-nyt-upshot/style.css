@@ -1,2 +1,27 @@
-/* Owned by showcase 13. Scope every rule under .sc-13: all showcase sheets ship in one bundled file. */
-.sc-13 { min-height: calc(100vh - 40px); padding: 32px; }
+/* Owned by showcase 13. Upshot newsroom: white page, serif headline, thin grey rules, red/blue polling colours. */
+.sc-13 { min-height: calc(100vh - 40px); background: #ffffff; color: #121212; font-family: "Franklin Gothic", "Libre Franklin", "Helvetica Neue", Arial, sans-serif;
+  --axylo-background: #ffffff; --axylo-ink: #121212; --axylo-muted: #5a5a5a; --axylo-grid: #e2e2e2;
+  --axylo-series-1: #2b6cb0; --axylo-series-2: #c93135; --axylo-reference: #5a5a5a; }
+.sc-13 .sc13-mast { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 24px 10px; border-bottom: 1px solid #121212; }
+.sc-13 .sc13-paper { font-family: "Old English Text MT", "UnifrakturMaguntia", Georgia, serif; font-size: 1.9rem; }
+.sc-13 .sc13-section { font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.78rem; }
+.sc-13 .sc13-article { max-width: 1000px; margin: 0 auto; padding: 32px 24px 56px; }
+.sc-13 .sc13-headline { font-family: Cheltenham, Georgia, "Times New Roman", serif; font-size: 2.7rem; font-weight: 700; line-height: 1.1; margin: 0 0 12px; text-align: center; }
+.sc-13 .sc13-dek { font-family: Georgia, serif; font-size: 1.15rem; line-height: 1.5; color: #363636; text-align: center; max-width: 720px; margin: 0 auto 24px; }
+.sc-13 .sc13-topline { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid #c7c7c7; border-bottom: 1px solid #c7c7c7; margin-bottom: 24px; }
+.sc-13 .sc13-cand { display: flex; flex-direction: column; align-items: center; padding: 14px; }
+.sc-13 .sc13-cand-name { font-weight: 700; font-size: 0.9rem; text-transform: uppercase; letter-spacing: 0.05em; }
+.sc-13 .sc13-cand-num { font-size: 2.6rem; font-weight: 700; }
+.sc-13 .sc13-cand--dem .sc13-cand-num { color: #2b6cb0; }
+.sc-13 .sc13-cand--rep .sc13-cand-num { color: #c93135; }
+.sc-13 .sc13-block { margin: 24px 0; padding-top: 12px; border-top: 1px solid #e2e2e2; }
+.sc-13 .sc13-h2 { font-size: 1.15rem; font-weight: 700; margin: 0 0 4px; }
+.sc-13 .sc13-note { color: #5a5a5a; font-size: 0.88rem; margin: 0 0 8px; }
+.sc-13 .sc13-toggle { display: inline-flex; border: 1px solid #121212; border-radius: 3px; margin: 6px 0; }
+.sc-13 .sc13-toggle-btn { border: 0; background: #ffffff; color: #121212; padding: 5px 14px; font: inherit; font-size: 0.85rem; cursor: pointer; }
+.sc-13 .sc13-toggle-btn[aria-pressed="true"] { background: #121212; color: #ffffff; }
+.sc-13 .sc13-toggle-btn:focus-visible { outline: 2px solid #2b6cb0; outline-offset: 2px; }
+.sc-13 .sc13-host { height: 300px; }
+.sc-13 .sc13-host--tall { height: 400px; }
+.sc-13 .sc13-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 32px; }
+.sc-13 .sc13-method { font-size: 0.8rem; color: #5a5a5a; border-top: 1px solid #e2e2e2; padding-top: 12px; }

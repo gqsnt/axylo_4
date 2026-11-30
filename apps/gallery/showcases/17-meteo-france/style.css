@@ -1,2 +1,228 @@
-/* Owned by showcase 17. Scope every rule under .sc-17: all showcase sheets ship in one bundled file. */
-.sc-17 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-17 {
+  --navy: #14324b;
+  --secondary: #3e5a71;
+  --axylo-axis: #465f73;
+  --axylo-grid: #dce8f1;
+  --axylo-text: var(--navy);
+  --axylo-background: #fff;
+  --axylo-focus: #005b94;
+  --axylo-series-1: #006eaa;
+  --axylo-series-2: #00796b;
+  min-height: calc(100dvh - 40px);
+  background: #eaf3f9;
+  color: var(--navy);
+  color-scheme: light;
+  font:
+    16px/1.45 "Segoe UI",
+    system-ui,
+    sans-serif;
+}
+.sc-17 :is(h1, h2, h3, p, dl, dd) {
+  margin: 0;
+}
+.sc-17 .weather-brand {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px clamp(16px, 5vw, 78px);
+  background: #fff;
+}
+.sc-17 .weather-brand strong {
+  color: #0c4a6e;
+  font-size: 22px;
+  letter-spacing: -0.045em;
+}
+.sc-17 .weather-brand span {
+  color: var(--secondary);
+  font-size: 14px;
+}
+.sc-17 .sky {
+  background:
+    linear-gradient(#092e4d44, #092e4d44),
+    radial-gradient(ellipse at 82% 5%, #0284c7, transparent 56%),
+    linear-gradient(120deg, #0c4a6e 14%, #104b72 52%, #075985);
+  color: #fff;
+}
+.sc-17 .sky-inner,
+.sc-17 .forecast {
+  max-width: 1540px;
+  margin-inline: auto;
+  padding-inline: clamp(14px, 5vw, 78px);
+}
+.sc-17 .sky-inner {
+  padding-block: 27px 32px;
+}
+.sc-17 .sky-top,
+.sc-17 .conditions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.sc-17 .region {
+  color: #e2f2ff;
+  font-weight: 650;
+}
+.sc-17 h1 {
+  font-size: clamp(32px, 5vw, 67px);
+  line-height: 1.1;
+  letter-spacing: -0.052em;
+  overflow-wrap: anywhere;
+}
+.sc-17 .cities {
+  gap: 6px;
+}
+.sc-17 .cities button {
+  border: 1px solid #c5e8ff;
+  border-radius: 6px;
+  background: #104869;
+  color: white;
+  font: inherit;
+  font-weight: 650;
+  padding: 8px 13px;
+  cursor: pointer;
+  min-height: 40px;
+}
+.sc-17 .cities button[aria-pressed="true"] {
+  background: white;
+  color: #0c4a6e;
+}
+.sc-17 .cities button:focus-visible {
+  outline-color: #fff;
+}
+.sc-17 .conditions {
+  margin-top: 21px;
+}
+.sc-17 .current {
+  display: flex;
+  align-items: center;
+  gap: 17px;
+}
+.sc-17 .current-temp {
+  font-size: clamp(61px, 10vw, 110px);
+  line-height: 0.96;
+  letter-spacing: -0.075em;
+  font-weight: 320;
+}
+.sc-17 .condition {
+  margin-top: 8px;
+  font-size: 19px;
+  font-weight: 650;
+}
+.sc-17 .sky-icon {
+  display: block;
+  position: relative;
+  width: clamp(57px, 10vw, 114px);
+  aspect-ratio: 1.45;
+}
+.sc-17 .sky-icon::before {
+  content: "";
+  position: absolute;
+  width: 57%;
+  aspect-ratio: 1;
+  background: #ffce63;
+  border-radius: 50%;
+  left: 7%;
+  top: -4%;
+  box-shadow: 0 0 24px #ffcf6650;
+}
+.sc-17 .sky-icon::after {
+  content: "";
+  position: absolute;
+  width: 72%;
+  height: 48%;
+  left: 25%;
+  bottom: 4%;
+  border-radius: 999px;
+  background: #e4f3fc;
+  box-shadow: -10px -8px 0 -3px #e4f3fc;
+}
+.sc-17 .sky-lyon::before {
+  background: #b6d4e5;
+  box-shadow: none;
+}
+.sc-17 .sky-marseille::after {
+  display: none;
+}
+.sc-17 .facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.sc-17 .facts > div {
+  padding: 9px 13px;
+  background: #0c4569;
+  border-radius: 5px;
+}
+.sc-17 .facts dt {
+  color: #e2f2ff;
+  font-size: 13px;
+}
+.sc-17 .facts dd {
+  font-weight: 750;
+}
+.sc-17 .forecast {
+  padding-block: 23px 56px;
+}
+.sc-17 .forecast-heading {
+  margin-bottom: 14px;
+}
+.sc-17 h2 {
+  font-size: clamp(24px, 3.5vw, 35px);
+  letter-spacing: -0.039em;
+}
+.sc-17 .forecast p {
+  color: var(--secondary);
+  font-size: 14px;
+}
+.sc-17 .forecast-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr);
+  gap: 15px;
+}
+.sc-17 .forecast-track,
+.sc-17 .forecast-side {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+  align-content: start;
+  border: 1px solid #ccdfea;
+  background: #ccdfea;
+  border-radius: 8px;
+}
+.sc-17 .forecast-panel {
+  min-width: 0;
+  background: #fff;
+  padding: clamp(12px, 2vw, 21px);
+}
+.sc-17 .forecast-panel:first-child {
+  border-radius: 7px 7px 0 0;
+}
+.sc-17 .forecast-panel:last-child {
+  border-radius: 0 0 7px 7px;
+}
+.sc-17 .temp-chart {
+  height: 267px;
+  margin-top: 10px;
+}
+.sc-17 .rain-chart {
+  height: 225px;
+}
+.sc-17 .wind-chart {
+  height: 242px;
+}
+.sc-17 .wind-chart .axylo-axis-label {
+  fill: var(--axylo-axis);
+  font-size: 12px;
+}
+.sc-17 .feels-chart {
+  height: 185px;
+}
+@media (max-width: 760px) {
+  .sc-17 .forecast-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

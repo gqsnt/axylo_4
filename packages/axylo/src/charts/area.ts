@@ -147,6 +147,7 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
   },
   geometry: (s) => alignedGeometry(s),
   focusCoords: (s, index) => alignedFocusCoords(s, index),
+  hoverColor: (s, i) => s.colors[i % s.colors.length],
   keyOf: alignedKeyOf,
   resolveKey: alignedResolveKey,
 };

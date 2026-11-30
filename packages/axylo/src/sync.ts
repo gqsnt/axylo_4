@@ -18,7 +18,7 @@
  */
 import type { KeyboardReading, ShellChartBase, SyncKey } from './shell/contracts.js';
 import { hoverDetail, internalsOf, type MountInternals } from './shell/runtime.js';
-import { adoptFeelCss, AXYLO_FEEL_READOUT_CSS } from './theme/feel-css.js';
+import { adoptFeelCss, AXYLO_FEEL_READOUT_CSS, feelRoot } from './theme/feel-css.js';
 import { onZoomDomain, type ZoomCapability } from './features/zoom.js';
 
 export type { SyncKey };
@@ -119,7 +119,7 @@ export function createSyncGroup(options: SyncOptions = {}): SyncGroup {
       // Peers get the same datum-snapped payload a local hover emits, so their crosshairs follow the datum.
       if (isHover) {
         // A peer mounted without features still paints the hover mark, so it needs the feel sheet too.
-        if (idx >= 0) adoptFeelCss(peerInner.element.ownerDocument, AXYLO_FEEL_READOUT_CSS);
+        if (idx >= 0) adoptFeelCss(feelRoot(peerInner.element), AXYLO_FEEL_READOUT_CSS);
         peerInner.hover(idx, hoverDetail(peerInner, idx));
       }
       else peerInner.point(idx);

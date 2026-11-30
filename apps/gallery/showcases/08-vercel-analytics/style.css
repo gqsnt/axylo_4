@@ -1,2 +1,281 @@
-/* Owned by showcase 08. Scope every rule under .sc-08: all showcase sheets ship in one bundled file. */
-.sc-08 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-08 {
+  --edge-border: #262626;
+  --edge-muted: #a3a3a3;
+  --axylo-series-1: #60a5fa;
+  --axylo-series-2: #a3a3a3;
+  --axylo-series-3: #34d399;
+  --axylo-series-4: #c4b5fd;
+  --axylo-series-5: #f0abfc;
+  --axylo-series-6: #fbbf24;
+  --axylo-series-7: #67e8f9;
+  --axylo-series-8: #fb7185;
+  --axylo-background: #0a0a0a;
+  --axylo-text: #ededed;
+  --axylo-axis: #a3a3a3;
+  --axylo-muted: #a3a3a3;
+  --axylo-grid: #262626;
+  --axylo-focus: #93c5fd;
+  min-height: calc(100vh - 40px);
+  color: var(--axylo-text);
+  background: #000;
+  color-scheme: dark;
+  font:
+    14px/1.5 Geist,
+    Inter,
+    "Segoe UI",
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.sc-08 :is(h1, h2, p) {
+  margin: 0;
+}
+.sc-08 .edge-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px clamp(16px, 4vw, 56px);
+  border-bottom: 1px solid var(--edge-border);
+}
+.sc-08 .edge-context {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 11px;
+}
+.sc-08 .edge-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 17px;
+}
+.sc-08 .edge-brand::before {
+  content: "";
+  width: 14px;
+  height: 13px;
+  background: #ededed;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+.sc-08 .edge-context > :nth-child(2) {
+  border-inline-start: 1px solid #444;
+  padding-inline-start: 12px;
+  color: var(--edge-muted);
+}
+.sc-08 .edge-project::before {
+  content: "/";
+  margin-right: 10px;
+  color: var(--edge-muted);
+}
+.sc-08 .edge-env {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #b7efda;
+  font:
+    12px/1.6 ui-monospace,
+    monospace;
+}
+.sc-08 .edge-env::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34d399;
+}
+.sc-08 .edge-body {
+  padding: clamp(18px, 3.2vw, 40px) clamp(16px, 4vw, 56px) 42px;
+}
+.sc-08 .edge-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.sc-08 h1 {
+  font-size: clamp(27px, 3.4vw, 38px);
+  line-height: 1.15;
+  letter-spacing: -0.05em;
+  font-weight: 650;
+}
+.sc-08 .edge-heading p,
+.sc-08 .edge-section-head p,
+.sc-08 .edge-vital-note {
+  color: var(--edge-muted);
+  margin-top: 5px;
+}
+.sc-08 .edge-range,
+.sc-08 .edge-period {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.sc-08 .edge-dates {
+  color: var(--edge-muted);
+  font:
+    12px/1.4 ui-monospace,
+    monospace;
+}
+.sc-08 .edge-period {
+  gap: 3px;
+  border: 1px solid #3c3c3c;
+  padding: 3px;
+  border-radius: 6px;
+  background: #0a0a0a;
+}
+.sc-08 .edge-period button {
+  min-height: 29px;
+  min-width: 39px;
+  color: #c4c4c4;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  font:
+    12px/1.4 ui-monospace,
+    monospace;
+}
+.sc-08 .edge-period button:hover {
+  background: #202020;
+}
+.sc-08 .edge-period button[aria-pressed="true"] {
+  color: #fff;
+  background: #292929;
+}
+.sc-08 .edge-period button:focus-visible {
+  outline-color: #93c5fd;
+}
+.sc-08 .edge-traffic {
+  border: 1px solid var(--edge-border);
+  background: #0a0a0a;
+  border-radius: 7px 7px 0 0;
+}
+.sc-08 .edge-traffic-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: stretch;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--edge-border);
+}
+.sc-08 .edge-stat {
+  display: grid;
+  align-content: center;
+  gap: 1px;
+  padding: 11px 16px;
+}
+.sc-08 .edge-cache-stat {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  padding-inline-end: 16px;
+  border-inline-start: 1px solid var(--edge-border);
+}
+.sc-08 h2 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.sc-08 .edge-stat > :first-child {
+  color: #b3b3b3;
+  font-size: 13px;
+}
+.sc-08 .edge-total,
+.sc-08 .edge-share {
+  font-size: clamp(21px, 3vw, 29px);
+  line-height: 1.21;
+  letter-spacing: -0.04em;
+}
+.sc-08 .edge-share {
+  color: #70deb0;
+}
+.sc-08 .edge-spark {
+  width: 76px;
+  height: 34px;
+}
+.sc-08 .edge-plot {
+  height: 209px;
+  min-width: 0;
+  margin-inline: 8px;
+}
+.sc-08 .edge-traffic .edge-plot {
+  height: clamp(224px, 23vw, 330px);
+}
+.sc-08 .edge-traffic .axylo-area {
+  fill-opacity: 0.35;
+}
+.sc-08 .edge-chart-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: 6px 16px;
+  padding: 4px 16px 12px;
+  color: #c4c4c4;
+  font-size: 12px;
+}
+.sc-08 .edge-key::before {
+  content: "";
+  display: inline-block;
+  vertical-align: 1px;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  background: var(--axylo-series-1);
+}
+.sc-08 .edge-origin::before {
+  background: var(--axylo-series-2);
+  border-radius: 50%;
+}
+.sc-08 .edge-east::before {
+  border-radius: 50%;
+}
+.sc-08 .edge-europe::before {
+  background: var(--axylo-series-2);
+}
+.sc-08 .edge-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.32fr);
+  border: 1px solid var(--edge-border);
+  border-top: 0;
+  border-radius: 0 0 7px 7px;
+  background: #0a0a0a;
+}
+.sc-08 .edge-details > section {
+  min-width: 0;
+}
+.sc-08 .edge-latency {
+  border-inline-start: 1px solid var(--edge-border);
+  --axylo-series-2: #34d399;
+}
+.sc-08 .edge-vitals {
+  --axylo-series-1: #34d399;
+}
+.sc-08 .edge-section-head {
+  padding: 14px 16px 0;
+}
+.sc-08 .edge-section-head p,
+.sc-08 .edge-vital-note {
+  font-size: 12px;
+}
+.sc-08 .edge-vital-note {
+  padding: 0 16px 12px;
+}
+@media (max-width: 680px) {
+  .sc-08 .edge-details {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sc-08 .edge-latency {
+    border-inline-start: 0;
+    border-top: 1px solid var(--edge-border);
+  }
+}
+@media (max-width: 395px) {
+  .sc-08 .edge-cache-stat {
+    width: 100%;
+    border-inline-start: 0;
+    border-top: 1px solid var(--edge-border);
+  }
+}

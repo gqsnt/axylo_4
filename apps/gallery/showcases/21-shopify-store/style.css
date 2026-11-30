@@ -1,2 +1,29 @@
 /* Owned by showcase 21. Scope every rule under .sc-21: all showcase sheets ship in one bundled file. */
-.sc-21 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-21 { min-height: calc(100vh - 40px); background: #f6f6f7; color: #202223; font: 14px/1.45 -apple-system, "Segoe UI", Inter, sans-serif;
+  --axylo-series-1: #008060; --axylo-series-2: #2c6ecb; --axylo-series-3: #b98900; --axylo-text: #202223; --axylo-muted: #5c5f62; --axylo-grid: #e1e3e5; --axylo-background: #ffffff; }
+.sc-21 .sc21-app { display: grid; grid-template-columns: 220px 1fr; min-height: calc(100vh - 40px); }
+.sc-21 .sc21-nav { background: #1a1a1a; color: #e3e3e3; padding: 18px 12px; display: flex; flex-direction: column; gap: 4px; }
+.sc-21 .sc21-logo { font-weight: 800; font-size: 20px; color: #ffffff; padding: 0 10px 16px; letter-spacing: -0.02em; }
+.sc-21 .sc21-nav-item { padding: 7px 10px; border-radius: 8px; color: #e3e3e3; }
+.sc-21 .sc21-nav-item--on { background: #303030; color: #ffffff; font-weight: 600; }
+.sc-21 .sc21-main { padding: 24px 32px; }
+.sc-21 .sc21-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 16px; }
+.sc-21 .sc21-title { margin: 0; font-size: 22px; font-weight: 700; }
+.sc-21 .sc21-sub { margin: 2px 0 0; color: #5c5f62; }
+.sc-21 .sc21-ticker { display: flex; align-items: center; gap: 10px; background: #ffffff; border-radius: 12px; padding: 10px 16px; box-shadow: 0 1px 0 #e1e3e5, 0 0 0 1px #e1e3e5; }
+.sc-21 .sc21-dot { width: 10px; height: 10px; border-radius: 50%; background: #008060; box-shadow: 0 0 0 4px #cdeee2; }
+.sc-21 .sc21-ticker-label { color: #5c5f62; }
+.sc-21 .sc21-ticker-value { font-size: 22px; color: #00573f; font-variant-numeric: tabular-nums; }
+.sc-21 .sc21-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 0 0 16px; }
+.sc-21 .sc21-metric { background: #ffffff; border-radius: 12px; padding: 14px 16px; box-shadow: 0 0 0 1px #e1e3e5; }
+.sc-21 .sc21-metric dt { color: #5c5f62; font-size: 13px; }
+.sc-21 .sc21-metric dd { margin: 4px 0 0; font-size: 24px; font-weight: 700; }
+.sc-21 .sc21-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; }
+.sc-21 .g-card { background: #ffffff; border-radius: 12px; box-shadow: 0 0 0 1px #e1e3e5; border: 0; padding: 16px; }
+.sc-21 .g-card-title { font-size: 15px; color: #202223; }
+.sc-21 .g-card-sub, .sc-21 .g-card-status { color: #5c5f62; }
+.sc-21 .g-chart { height: 260px; }
+.sc-21 .g-chart--tall { height: 340px; }
+.sc-21 .sc21-toggle { background: #008060; color: #ffffff; border: 0; border-radius: 8px; padding: 6px 12px; font-weight: 600; }
+.sc-21 .sc21-toggle[aria-pressed="false"] { background: #ffffff; color: #202223; box-shadow: 0 0 0 1px #8c9196; }
+@media (max-width: 900px) { .sc-21 .sc21-app, .sc-21 .sc21-grid { grid-template-columns: 1fr; } .sc-21 .sc21-metrics { grid-template-columns: repeat(2, 1fr); } }

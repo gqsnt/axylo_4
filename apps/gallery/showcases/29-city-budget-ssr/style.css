@@ -1,2 +1,303 @@
-/* Owned by showcase 29. Scope every rule under .sc-29: all showcase sheets ship in one bundled file. */
-.sc-29 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-29 {
+  --city-ink: #0f172a;
+  --city-muted: #40536a;
+  --city-rule: #cbd9e1;
+  --city-teal: #155e75;
+  --axylo-axis: #33475e;
+  --axylo-grid: #cbd9e1;
+  --axylo-muted: #40536a;
+  --axylo-background: #fff;
+  --axylo-text: #0f172a;
+  --axylo-focus: #0d6375;
+  --axylo-series-1: #155e75;
+  --axylo-series-2: #268778;
+  --axylo-series-3: #7675b8;
+  --axylo-series-4: #ca7d46;
+  --axylo-series-5: #4979a7;
+  --axylo-series-6: #a35b82;
+  color-scheme: light;
+  color: var(--city-ink);
+  background: #f8fafc;
+  min-height: calc(100dvh - 40px);
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+}
+.sc-29 :is(h1, h2, h3, p) {
+  margin: 0;
+}
+.sc-29 .city-mast {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  padding: 10px clamp(16px, 5vw, 76px);
+  min-height: 65px;
+  color: #fff;
+  background: #0f172a;
+  border-bottom: 4px solid #60c5b6;
+}
+.sc-29 .city-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  font-size: 19px;
+}
+.sc-29 .city-mark {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  background: #a2e3d7;
+  color: #073345;
+  font-size: 19px;
+  border-radius: 6px;
+}
+.sc-29 .city-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.sc-29 .city-nav button {
+  border-color: transparent;
+  background: transparent;
+  color: #e4edf7;
+}
+.sc-29 .city-nav button:hover {
+  color: #fff;
+  background: #2a384e;
+}
+.sc-29 .city-nav button:focus-visible {
+  outline-color: #9de6d9;
+}
+.sc-29 .city-fy {
+  margin-inline-start: auto;
+  font:
+    650 12px/1.4 ui-monospace,
+    monospace;
+  color: #b7d9de;
+}
+.sc-29 .city-hero {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px 34px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 36px clamp(16px, 5vw, 76px);
+  background: linear-gradient(110deg, #e1efef 10%, #eff6fa 65%, #d7eced);
+  border-bottom: 1px solid var(--city-rule);
+}
+.sc-29 .city-kicker {
+  color: #175365;
+  font:
+    750 12px/1.4 ui-monospace,
+    monospace;
+  letter-spacing: 0.07em;
+}
+.sc-29 h1 {
+  margin: 7px 0;
+  font:
+    700 clamp(38px, 5vw, 72px)/1.07 Georgia,
+    serif;
+  letter-spacing: -0.055em;
+}
+.sc-29 .city-intro {
+  color: var(--city-muted);
+  font-size: 16px;
+}
+.sc-29 .city-total {
+  display: grid;
+  gap: 2px;
+  padding-inline-start: 18px;
+  border-left: 4px solid #258677;
+  color: #214456;
+}
+.sc-29 .city-total strong {
+  color: #0f3f53;
+  font-size: clamp(32px, 4vw, 51px);
+  line-height: 1.08;
+  letter-spacing: -0.06em;
+}
+.sc-29 .city-main {
+  padding: 25px clamp(16px, 5vw, 76px) 55px;
+}
+.sc-29 .city-section {
+  margin-bottom: 28px;
+  padding: clamp(13px, 2.4vw, 28px);
+  border: 1px solid var(--city-rule);
+  border-radius: 8px;
+  background: #fff;
+}
+.sc-29 .city-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--city-rule);
+}
+.sc-29 h2 {
+  font:
+    700 clamp(24px, 3vw, 37px)/1.15 Georgia,
+    serif;
+  letter-spacing: -0.035em;
+  scroll-margin-top: 55px;
+}
+.sc-29 h3 {
+  font-size: 15px;
+}
+.sc-29 .city-section-head p,
+.sc-29 .city-hydration {
+  color: var(--city-muted);
+  font-size: 14px;
+}
+.sc-29 .city-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sc-29 button {
+  min-height: 36px;
+  border: 1px solid #73929f;
+  background: #f6f9fa;
+  color: #0d4154;
+  font:
+    650 13px/1.3 system-ui,
+    sans-serif;
+  padding: 6px 12px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.sc-29 button:hover {
+  background: #e1f1f0;
+}
+.sc-29 button[aria-pressed="true"] {
+  background: #155e75;
+  color: #fff;
+}
+.sc-29 button:focus-visible {
+  outline-color: #0d6375;
+}
+.sc-29 .city-allocation {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(200px, 1fr);
+  align-items: center;
+  gap: 15px 25px;
+  margin-top: 15px;
+}
+.sc-29 .city-treemap {
+  height: 306px;
+}
+.sc-29 .city-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  color: #23374d;
+  font-size: 13px;
+}
+.sc-29 .city-legend li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 0;
+  border-bottom: 1px solid #e0e9ee;
+}
+.sc-29 .city-legend li::before,
+.sc-29 .city-revenue-key span::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  min-width: 12px;
+  border-radius: 2px;
+  background: var(--city-swatch);
+}
+.sc-29 .city-legend strong {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+.sc-29 .city-safety,
+.sc-29 .city-tax-key {
+  --city-swatch: #155e75;
+}
+.sc-29 .city-transport {
+  --city-swatch: #268778;
+}
+.sc-29 .city-housing {
+  --city-swatch: #7675b8;
+}
+.sc-29 .city-parks {
+  --city-swatch: #ca7d46;
+}
+.sc-29 .city-administration {
+  --city-swatch: #4979a7;
+}
+.sc-29 .city-libraries {
+  --city-swatch: #a35b82;
+}
+.sc-29 .city-grant-key {
+  --city-swatch: #41a293;
+}
+.sc-29 .city-revenue-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  color: var(--city-muted);
+  font-size: 13px;
+}
+.sc-29 .city-revenue-key span {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+.sc-29 .city-hydration {
+  margin-top: 9px;
+}
+.sc-29 .city-two {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 14px;
+  margin-top: 17px;
+}
+.sc-29 .city-two > section {
+  min-width: 0;
+  background: #f5f8fa;
+  border: 1px solid var(--city-rule);
+  border-radius: 5px;
+  padding: 13px;
+}
+.sc-29 .city-icicle,
+.sc-29 .city-sunburst {
+  height: 248px;
+}
+.sc-29 .city-revenue,
+.sc-29 .city-waterfall {
+  height: 235px;
+}
+.sc-29 .city-embeds {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.sc-29 .city-dom {
+  color: #175365;
+  font:
+    650 12px/1.4 ui-monospace,
+    monospace;
+}
+.sc-29 .city-embedded-chart {
+  display: block;
+  height: 205px;
+}
+@media (max-width: 780px) {
+  .sc-29 .city-allocation,
+  .sc-29 .city-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sc-29 .city-fy {
+    margin-inline-start: 0;
+  }
+}
+.sc-29 .city-treemap [data-axylo-ssr] .axylo-svg {
+  width: 100%;
+  height: 100%;
+}

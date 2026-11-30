@@ -1,2 +1,30 @@
 /* Owned by showcase 02. Scope every rule under .sc-02: all showcase sheets ship in one bundled file. */
-.sc-02 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-02 { min-height: calc(100vh - 40px); background: #131722; color: #d1d4dc; font-family: -apple-system, "Trebuchet MS", Roboto, sans-serif; font-size: 13px;
+  --axylo-series-1: #2962ff; --axylo-series-2: #ff9800; --axylo-series-3: #e040fb; --axylo-series-4: #26a69a;
+  --axylo-series-5: #ef5350; --axylo-series-6: #b2b5be; --axylo-series-7: #00bcd4; --axylo-series-8: #ffeb3b;
+  --axylo-background: #131722; --axylo-text: #d1d4dc; --axylo-axis: #9598a1; --axylo-grid: #2a2e39; }
+.sc-02 .sc-02-top { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 12px; border-bottom: 1px solid #2a2e39; background: #1e222d; }
+.sc-02 .sc-02-logo { font-weight: 800; color: #ffffff; background: #2962ff; border-radius: 4px; padding: 3px 7px; }
+.sc-02 .sc-02-group { display: flex; gap: 2px; }
+.sc-02 .sc-02-sep { width: 1px; height: 22px; background: #434651; }
+.sc-02 .sc-02-pill { background: transparent; color: #d1d4dc; border: 0; border-radius: 4px; padding: 6px 9px; font: inherit; font-weight: 600; cursor: pointer; }
+.sc-02 .sc-02-pill:hover { background: #2a2e39; }
+.sc-02 .sc-02-pill[aria-pressed="true"] { color: #8fb0ff; background: #1c2a4d; }
+.sc-02 .sc-02-pill:focus-visible { outline: 2px solid #5b8cff; }
+.sc-02 .sc-02-mode { margin-left: auto; color: #9598a1; }
+.sc-02 .sc-02-body { display: grid; grid-template-columns: minmax(0, 1fr) 260px; }
+.sc-02 .sc-02-panes { padding: 8px 12px 20px; border-right: 1px solid #2a2e39; min-width: 0; }
+.sc-02 .sc-02-legend { display: flex; flex-wrap: wrap; gap: 14px; align-items: baseline; padding: 4px 0 8px; }
+.sc-02 .sc-02-symname { color: #ffffff; font-weight: 600; font-size: 14px; }
+.sc-02 .sc-02-ohlc { display: flex; gap: 10px; }
+.sc-02 .sc-02-ohlc b { color: #9598a1; font-weight: 400; }
+.sc-02 .sc-02-up { color: #2ebd85; }
+.sc-02 .sc-02-down { color: #f7525f; }
+.sc-02 .sc-02-pane-label { margin: 8px 0 2px; color: #9598a1; border-top: 1px solid #2a2e39; padding-top: 6px; }
+.sc-02 .sc-02-chart--main { height: 380px; }
+.sc-02 .sc-02-chart--ma { height: 220px; }
+.sc-02 .sc-02-chart--vol { height: 150px; }
+.sc-02 .sc-02-side { padding: 10px 12px; background: #131722; }
+.sc-02 .sc-02-h2 { margin: 0 0 8px; font-size: 13px; color: #ffffff; text-transform: uppercase; letter-spacing: .06em; }
+.sc-02 .sc-02-watch { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; padding: 7px 0; border-bottom: 1px solid #2a2e39; }
+@media (max-width: 900px) { .sc-02 .sc-02-body { grid-template-columns: 1fr; } .sc-02 .sc-02-mode { display: none; } .sc-02 .sc-02-top { flex-wrap: wrap; height: auto; padding: 8px; } }

@@ -1,2 +1,34 @@
 /* Owned by showcase 05. Scope every rule under .sc-05: all showcase sheets ship in one bundled file. */
-.sc-05 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-05 { min-height: calc(100vh - 40px); background: #0a0b0d; color: #ffffff; font-family: "Inter", -apple-system, "Segoe UI", sans-serif; font-size: 14px;
+  --axylo-series-1: #578bfa; --axylo-series-2: #f0616d; --axylo-series-3: #27ad75; --axylo-series-4: #f7931a;
+  --axylo-series-5: #8a63d2; --axylo-series-6: #8a919e; --axylo-series-7: #3cc8c8; --axylo-series-8: #ffd25f;
+  --axylo-background: #0a0b0d; --axylo-text: #ffffff; --axylo-axis: #8a919e; --axylo-grid: #1e2025; }
+.sc-05 .sc-05-bar { display: flex; align-items: center; gap: 28px; height: 64px; padding: 0 32px; border-bottom: 1px solid #1e2025; }
+.sc-05 .sc-05-logo { color: #578bfa; font-weight: 800; font-size: 22px; letter-spacing: -.02em; }
+.sc-05 .sc-05-nav { display: flex; gap: 20px; color: #c3c7ce; font-weight: 600; }
+.sc-05 .sc-05-nav-on { color: #ffffff; }
+.sc-05 .sc-05-cta { margin-left: auto; background: #0052ff; color: #ffffff; border-radius: 999px; padding: 9px 18px; font-weight: 700; }
+.sc-05 .sc-05-main { padding: 24px 32px 48px; }
+.sc-05 .sc-05-hero { background: #121418; border: 1px solid #1e2025; border-radius: 16px; padding: 22px 24px; }
+.sc-05 .sc-05-asset { display: flex; align-items: center; gap: 10px; }
+.sc-05 .sc-05-coin { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #f7931a; color: #0a0b0d; font-weight: 800; }
+.sc-05 .sc-05-h1 { margin: 0; font-size: 24px; }
+.sc-05 .sc-05-ticker { color: #8a919e; font-weight: 600; }
+.sc-05 .sc-05-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 14px; margin: 10px 0 6px; }
+.sc-05 .sc-05-price { margin: 0; font-size: 38px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sc-05 .sc-05-move { font-weight: 600; font-size: 16px; }
+.sc-05 .sc-05-up { color: #27ad75; }
+.sc-05 .sc-05-down { color: #f0616d; }
+.sc-05 .sc-05-live { margin-left: auto; background: #1e2025; color: #ffffff; border: 1px solid #32353d; border-radius: 999px; padding: 7px 16px; font: inherit; font-weight: 700; cursor: pointer; }
+.sc-05 .sc-05-live[aria-pressed="true"] { background: #0052ff; border-color: #0052ff; }
+.sc-05 .sc-05-live:focus-visible { outline: 2px solid #578bfa; outline-offset: 2px; }
+.sc-05 .sc-05-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 16px 0 0; }
+.sc-05 .sc-05-stat dt { color: #8a919e; font-size: 13px; }
+.sc-05 .sc-05-stat dd { margin: 2px 0 0; font-weight: 700; font-size: 16px; }
+.sc-05 .sc-05-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 18px; }
+.sc-05 .sc-05-card { background: #121418; border: 1px solid #1e2025; border-radius: 16px; padding: 18px 20px; min-width: 0; }
+.sc-05 .sc-05-h2 { margin: 0; font-size: 17px; }
+.sc-05 .sc-05-sub { margin: 2px 0 10px; color: #8a919e; font-size: 13px; }
+.sc-05 .sc-05-chart { height: 260px; }
+.sc-05 .sc-05-chart--tall { height: 360px; }
+@media (max-width: 1000px) { .sc-05 .sc-05-grid { grid-template-columns: 1fr; } .sc-05 .sc-05-stats { grid-template-columns: repeat(2, 1fr); } .sc-05 .sc-05-nav { display: none; } }

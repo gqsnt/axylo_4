@@ -26,7 +26,6 @@ import {
   numberText,
   plotFor,
   plotGeometry,
-  pointFocusCoords,
   type AxisOptions,
 } from "./basic-cartesian.js";
 import { domainOf, project, type Domain, type Plot } from "./cartesian-core.js";
@@ -55,6 +54,22 @@ interface HistogramState {
   plot: Plot | null;
 }
 const MAX_BINS = 100_000;
+
+// Keep the stored boundaries exact for picking and CSV. Only round their display, and
+// retain full precision when two adjacent boundaries would otherwise read the same.
+function edgeText(s: HistogramState, i: number): string {
+  const edge = s.edges[i]!;
+  const rounded = edge.toPrecision(12);
+  return rounded === s.edges[i - 1]?.toPrecision(12) || rounded === s.edges[i + 1]?.toPrecision(12)
+    ? numberText(edge)
+    : numberText(Number(rounded));
+}
+
+const binX = (s: HistogramState, plot: Plot, i: number): number =>
+  project(s.edges[i]!, s.xDomain, plot.left, plot.width);
+const binY = (s: HistogramState, plot: Plot, i: number): number =>
+  project(s.counts[i]!, s.yDomain, plot.top + plot.height, -plot.height);
+
 const mix = (a: number, b: number, t: number): number => {
   const span = b - a;
   return Number.isFinite(span) ? a + span * t : a * (1 - t) + b * t;
@@ -90,11 +105,17 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
     const warnBins = (msg: string, count?: number): void =>
       report(
         sink,
-        count === undefined ? { code: "AX150", severity: "warning", field: "bins" } : { code: "AX150", severity: "warning", field: "bins", count },
+        count === undefined
+          ? { code: "AX150", severity: "warning", field: "bins" }
+          : { code: "AX150", severity: "warning", field: "bins", count },
         msg,
       );
     if (typeof rule === "number" && (!Number.isInteger(rule) || rule < 1 || rule > MAX_BINS)) {
-      warnBins(__DEV__ ? "The bin count must be an integer from 1 to 100,000. Use an automatic rule for larger counts." : "");
+      warnBins(
+        __DEV__
+          ? "The bin count must be an integer from 1 to 100,000. Use an automatic rule for larger counts."
+          : "",
+      );
       return { ok: false };
     }
     let min = Infinity,
@@ -114,7 +135,13 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
     if (first >= 0) {
       report(
         sink,
-        { code: "AX103", severity: "warning", field: "values", index: first, count: values.length - total },
+        {
+          code: "AX103",
+          severity: "warning",
+          field: "values",
+          index: first,
+          count: values.length - total,
+        },
         __DEV__ ? "Non-finite samples are omitted from binning." : "",
       );
       if (options.strict) return { ok: false };
@@ -122,7 +149,10 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
     let edges = new Float64Array(0);
     if (total && min === max) {
       const pad = Math.max(0.5, Math.abs(min) * 0.05);
-      edges = Float64Array.of(Math.max(-Number.MAX_VALUE, min - pad), Math.min(Number.MAX_VALUE, max + pad));
+      edges = Float64Array.of(
+        Math.max(-Number.MAX_VALUE, min - pad),
+        Math.min(Number.MAX_VALUE, max + pad),
+      );
     } else if (total) {
       let n = typeof rule === "number" ? rule : Math.ceil(1 + Math.log2(total));
       const scale = Math.max(Math.abs(min), Math.abs(max)),
@@ -166,7 +196,12 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
         if (v > scratch[used - 1]! && v < max) scratch[used++] = v;
       }
       if (used < n) {
-        warnBins(__DEV__ ? "Some boundaries cannot be distinguished at the precision of these values." : "", n - used);
+        warnBins(
+          __DEV__
+            ? "Some boundaries cannot be distinguished at the precision of these values."
+            : "",
+          n - used,
+        );
         if (options.strict) return { ok: false };
       }
       scratch[used++] = max;
@@ -199,32 +234,46 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env, s.sink));
     if (!plot) return;
-    const group = axes(svg, env, plot, s.options, s.sink, s.xDomain, s.yDomain, undefined, undefined, "y"),
-      base = plot.top + plot.height,
-      px = (v: number): number => project(v, s.xDomain, plot.left, plot.width);
+    const group = axes(
+        svg,
+        env,
+        plot,
+        s.options,
+        s.sink,
+        s.xDomain,
+        s.yDomain,
+        undefined,
+        undefined,
+        "y",
+      ),
+      base = plot.top + plot.height;
     let d = "";
     for (let i = 0; i < s.counts.length; i++)
       if (s.counts[i])
-        d += `M${px(s.edges[i]!)},${base}V${project(s.counts[i]!, s.yDomain, base, -plot.height)}H${px(s.edges[i + 1]!)}V${base}Z`;
+        d += `M${binX(s, plot, i)},${base}V${binY(s, plot, i)}H${binX(s, plot, i + 1)}V${base}Z`;
     if (d) svgChild(group, "path", { class: "axylo-bin", d, fill: s.options.color ?? color(0) });
   },
   summary: (s) =>
-    `${s.options.label ?? "Histogram"}: ${s.total} finite samples in ${s.counts.length} bins${s.total ? ` from ${numberText(s.xDomain[0])} to ${numberText(s.xDomain[1])}` : ""}.`,
+    `${s.options.label ?? "Histogram"}: ${s.total} finite samples in ${s.counts.length} bins${s.total ? ` from ${edgeText(s, 0)} to ${edgeText(s, s.counts.length)}` : ""}.`,
   readPoint(s, index) {
     if (!inRange(index, s.counts.length)) return null;
     const point = binOf(s, index);
     return {
       index,
       point,
-      text: `${numberText(point.start)} to ${numberText(point.end)} (${index + 1 === s.counts.length ? "inclusive" : "exclusive"} end): ${point.count}, ${formatPercentExact(point.share)}`,
+      text: `${edgeText(s, index)} to ${edgeText(s, index + 1)} (${index + 1 === s.counts.length ? "inclusive" : "exclusive"} end): ${point.count}, ${formatPercentExact(point.share)}`,
     };
   },
   navigate: (s, current, key) => navigateIndex(s.counts.length, current, key),
   table: (s, page, size, raw?: NumberText) =>
     pageOf(["Bin Start", "Bin End", "Count", "Share"], s.counts.length, page, size, (i) => {
-      const { start, end, count, share } = binOf(s, i),
-        t = raw ?? numberText;
-      return [t(start), t(end), String(count), raw ? raw(share) : formatPercentExact(share)];
+      const { start, end, count, share } = binOf(s, i);
+      return [
+        raw ? raw(start) : edgeText(s, i),
+        raw ? raw(end) : edgeText(s, i + 1),
+        String(count),
+        raw ? raw(share) : formatPercentExact(share),
+      ];
     }),
   createLookup(s) {
     const plot = s.plot;
@@ -232,15 +281,21 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
     return {
       hit: (x, y) =>
         inPlot(plot, x, y)
-          ? { index: binAt(s.edges, mix(s.xDomain[0], s.xDomain[1], (x - plot.left) / plot.width)), distance: 0 }
+          ? {
+              index: binAt(s.edges, mix(s.xDomain[0], s.xDomain[1], (x - plot.left) / plot.width)),
+              distance: 0,
+            }
           : null,
     };
   },
   geometry: (s) => plotGeometry(s.plot, s.xDomain, s.yDomain),
-  focusCoords: (s, i) =>
-    inRange(i, s.counts.length)
-      ? pointFocusCoords(s.plot, mix(s.edges[i]!, s.edges[i + 1]!, 0.5), s.counts[i]!, s.xDomain, s.yDomain)
-      : null,
+  focusCoords(s, i) {
+    const { plot } = s;
+    if (!plot || !inRange(i, s.counts.length)) return null;
+    const x = binX(s, plot, i);
+    const y = binY(s, plot, i);
+    return { x, y, width: binX(s, plot, i + 1) - x, height: plot.top + plot.height - y };
+  },
   keyOf: (s, i) => (inRange(i, s.counts.length) ? mix(s.edges[i]!, s.edges[i + 1]!, 0.5) : null),
   resolveKey: (s, k) =>
     typeof k === "number" && s.counts.length && k >= s.edges[0]! && k <= s.edges[s.counts.length]!

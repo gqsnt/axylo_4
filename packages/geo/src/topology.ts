@@ -600,14 +600,8 @@ export function computeMinArea(fitted: FittedProjection, dpr: number, toleranceP
   return tolerancePx2 * unit * unit;
 }
 
-function fmtTenthInt(n: number): string {
-  const d = n % 10;
-  return d ? (n > 0 ? `${(n - d) / 10}.${d}` : `-${(-n + d) / 10}.${-d}`) : String(n / 10);
-}
-
-export function fmtTenth(v: number): string {
-  return fmtTenthInt(Math.round(v * 10));
-}
+const fmtTenthInt = (n: number): string => String(n / 10 || 0);
+export const fmtTenth = (v: number): string => fmtTenthInt(Math.round(v * 10));
 
 /** Pre-encoded shared-arc projection cache: each unique arc is projected, simplified, and quantized ONCE. */
 export interface ProjectedArcCache {
@@ -619,10 +613,7 @@ export interface ProjectedArcCache {
 }
 
 function flushMeshRun(meshParts: string[], ptBuf: string[], start: number, end: number): void {
-  if (end - start < 2) return;
-  let ms = `M${ptBuf[start]!.slice(1)}`;
-  for (let i = start + 1; i < end; i++) ms += ptBuf[i]!;
-  meshParts.push(ms);
+  if (end - start > 1) meshParts.push(`M${ptBuf.slice(start, end).join('').slice(1)}`);
 }
 
 /**
@@ -899,16 +890,10 @@ export function createGeoLookup(
     built = true;
     const fN = topology.featureCount;
     G = gridSize ?? (fN > 1024 ? 64 : fN > 256 ? 32 : 16);
-    if (precomputed) {
-      px = precomputed.px;
-      py = precomputed.py;
-      projBbox = precomputed.projBbox ?? computeProjectedBboxes(topology, px, py);
-    } else {
-      const proj = projectTopologyVertices(topology, fitted);
-      px = proj.px;
-      py = proj.py;
-      projBbox = computeProjectedBboxes(topology, px, py);
-    }
+    const proj = precomputed ?? projectTopologyVertices(topology, fitted);
+    px = proj.px;
+    py = proj.py;
+    projBbox = precomputed?.projBbox ?? computeProjectedBboxes(topology, px, py);
 
     const counts = new Int32Array(G * G);
     invW = plot.width > 0 ? G / plot.width : 0;
@@ -925,18 +910,13 @@ export function createGeoLookup(
         if (topology.featureRingStarts[f] === topology.featureRingStarts[f + 1]) hasPts = true;
         continue;
       }
-      const x0 = clampG(Math.floor((minX - plot.left) * invW));
-      const y0 = clampG(Math.floor((projBbox[b + 1]! - plot.top) * invH));
-      const x1 = clampG(Math.floor((projBbox[b + 2]! - plot.left) * invW));
-      const y1 = clampG(Math.floor((projBbox[b + 3]! - plot.top) * invH));
-      gBox[b] = x0;
-      gBox[b + 1] = y0;
-      gBox[b + 2] = x1;
-      gBox[b + 3] = y1;
-      for (let gy = y0; gy <= y1; gy++) {
-        const row = gy * G;
-        for (let gx = x0; gx <= x1; gx++) counts[row + gx] = counts[row + gx]! + 1;
-      }
+      const x0 = clampG(((minX - plot.left) * invW) | 0);
+      const y0 = clampG(((projBbox[b + 1]! - plot.top) * invH) | 0);
+      const x1 = clampG(((projBbox[b + 2]! - plot.left) * invW) | 0);
+      const y1 = clampG(((projBbox[b + 3]! - plot.top) * invH) | 0);
+      gBox[b] = x0; gBox[b + 1] = y0; gBox[b + 2] = x1; gBox[b + 3] = y1;
+      for (let gy = y0; gy <= y1; gy++)
+        for (let gx = x0, row = gy * G; gx <= x1; gx++) counts[row + gx]!++;
     }
 
     offsets = new Int32Array(G * G + 1);
@@ -1069,15 +1049,10 @@ export function clearSvg(node: Element): void {
   while (node.lastElementChild) node.lastElementChild.remove();
 }
 
-export function geoPlotRect(svg: SVGSVGElement, env: RenderEnv, padding: number): PlotRect | null {
-  const top = padding + (env.inset?.top ?? 0);
-  const left = padding + (env.inset?.left ?? 0);
-  const width = env.width - left - padding - (env.inset?.right ?? 0);
-  const height = env.height - top - padding - (env.inset?.bottom ?? 0);
-  if (!(width > 1 && height > 1) || !Number.isFinite(env.width + env.height)) {
-    clearSvg(svg);
-    return null;
-  }
+export function geoPlotRect(svg: SVGSVGElement, env: RenderEnv, p: number): PlotRect | null {
+  const ins = env.inset, top = p + (ins?.top ?? 0), left = p + (ins?.left ?? 0);
+  const width = env.width - left - p - (ins?.right ?? 0), height = env.height - top - p - (ins?.bottom ?? 0);
+  if (!(width > 1 && height > 1) || !Number.isFinite(env.width + env.height)) return clearSvg(svg), null;
   svg.setAttribute('viewBox', `0 0 ${env.width} ${env.height}`);
   return { left, top, width, height };
 }

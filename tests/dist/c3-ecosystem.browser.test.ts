@@ -44,6 +44,10 @@ beforeAll(async () => {
   ssrCompactHtml = ssrParsed.compactHtml;
 
   server = await startServer();
+  server.pages.set('/vendor/axe.min.js', {
+    html: fs.readFileSync(axeSource, 'utf8'),
+    headers: { 'content-type': 'text/javascript; charset=utf-8' },
+  });
   await launch();
 
   bundleUrl = (await bundle({
@@ -212,10 +216,10 @@ beforeAll(async () => {
         chart: unknown;
       };
       wcShadow.driver = lineDriver;
-      wcShadow.features = [tooltip()];
+      wcShadow.features = [tooltip(), legend()];
       wcShadow.options = {
         label: 'WC Shadow Line',
-        data: { x: [1, 2, 3, 4], series: [{ name: 'Shadow', values: [7, 13, 9, 17] }] },
+        data: { x: [1, 2, 3, 4], series: [{ name: 'Shadow', values: [7, 13, 9, 17], color: '#087e8b' }] },
       };
 
       (window as unknown as Record<string, unknown>).__c3 = {
@@ -273,16 +277,53 @@ const pageHtml = () => `<!doctype html>
 </html>`;
 
 describe('Campaign 3 packed ecosystem in real Chrome under strict CSP + axe-core', () => {
+  it('positions and paints a shadow chart tooltip even when the document links the full stylesheet', async () => {
+    const at = '/shadow-tooltip.html';
+    server.pages.set(at, {
+      html: pageHtml(),
+      headers: { 'content-security-policy': cspPolicy('shadow-tooltip') },
+    });
+    const w = await open(server);
+    try {
+      await w.page.goto(`${server.origin}${at}`);
+      const svg = w.page.locator('#wc-shadow .axylo-svg');
+      const dot = w.page.locator('#wc-shadow .axylo-hover-dot');
+      await svg.hover();
+      const tip = w.page.locator('#wc-shadow .axylo-tooltip');
+      await tip.waitFor({ state: 'visible' });
+      const layout = await tip.evaluate((node: HTMLElement) => {
+        const stage = node.closest('.axylo-stage')!;
+        const bounds = node.getBoundingClientRect();
+        const outer = stage.getBoundingClientRect();
+        const css = getComputedStyle(node);
+        const root = node.getRootNode() as ShadowRoot;
+        return {
+          absolute: css.position === 'absolute' && node.offsetParent === stage,
+          inside: bounds.left >= outer.left && bounds.top >= outer.top
+            && bounds.right <= outer.right && bounds.bottom <= outer.bottom,
+          background: css.backgroundColor,
+          linkedCss: getComputedStyle(document.documentElement).getPropertyValue('--axylo-stylesheet').trim(),
+          legendDisplay: getComputedStyle(root.querySelector('.axylo-legend')!).display,
+        };
+      });
+      expect(layout).toMatchObject({ absolute: true, inside: true, linkedCss: '1', legendDisplay: 'flex' });
+      expect(layout.background).not.toBe('rgba(0, 0, 0, 0)');
+      expect(await tip.textContent()).toContain('Shadow');
+      expect(await dot.evaluate(node => getComputedStyle(node).fill)).toBe('rgb(8, 126, 139)');
+      expect(await dot.evaluate(node => getComputedStyle(node).stroke)).toBe(layout.background);
+      expect(server.reports.get('shadow-tooltip') ?? []).toEqual([]);
+      expect(problems(w)).toEqual([]);
+    } finally {
+      await w.context.close();
+    }
+  });
+
   it('verifies @axylo/geo, UX/chrome, keyed sync v2, @axylo/ssr hydration, and @axylo/web-components with 0 CSP and 0 axe violations', async () => {
     expect(ssrLineHtml).toContain('data-axylo-ssr="1"');
     expect(/\sstyle=/.test(ssrLineHtml)).toBe(false);
     expect(/\sstyle=/.test(ssrCompactHtml)).toBe(false);
 
     const at = '/c3/ecosystem.html';
-    server.pages.set('/vendor/axe.min.js', {
-      html: fs.readFileSync(axeSource, 'utf8'),
-      headers: { 'content-type': 'text/javascript; charset=utf-8' },
-    });
     server.pages.set(at, {
       html: pageHtml(),
       headers: { 'content-security-policy': cspPolicy('c3-ecosystem') },

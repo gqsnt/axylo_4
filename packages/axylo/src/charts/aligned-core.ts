@@ -223,6 +223,7 @@ const xText = (s: AlignedState, i: number): string => s.categories?.[i] ?? numbe
 export function alignedReading(
   s: AlignedState,
   index: number,
+  selectedFirst = false,
 ): KeyboardReading<AlignedPoint> | null {
   const seriesCount = s.ys.length;
   if (!Number.isInteger(index) || index < 0 || index >= s.x.length * seriesCount) return null;
@@ -232,7 +233,8 @@ export function alignedReading(
   const y = s.ys[seriesIndex]![i]!;
   const point: AlignedPoint = { seriesIndex, seriesName, pointIndex: i, x: s.x[i]!, y };
   const total = stackText(s, i);
-  const values = s.ys.map((column, j) => `${s.names[j]}: ${numberText(column[i]!)}`).join(", ");
+  const values = s.ys.map((column, j) => `${s.names[j]}: ${numberText(column[i]!)}`);
+  if (selectedFirst && seriesIndex) values.unshift(values.splice(seriesIndex, 1)[0]!);
   return {
     index,
     point: s.positive
@@ -243,7 +245,7 @@ export function alignedReading(
           incomplete: !!s.incomplete![i],
         }
       : point,
-    text: `${xText(s, i)}: ${values}${total ? `; ${total}` : ""}`,
+    text: `${xText(s, i)}: ${values.join(", ")}${total ? `; ${total}` : ""}`,
   };
 }
 

@@ -101,6 +101,50 @@ it("maps choropleth hover and keyboard focus to the same feature, including miss
   expect(batched.lookup.hit(458, 158)?.index).toBe(1);
 });
 
+it("outlines an irregular region and its hole inside a batched fill path", () => {
+  const [west, east] = topology.features;
+  const { svg, state, lookup } = draw(choroplethDriver, {
+    topology: {
+      type: "FeatureCollection",
+      features: [
+        {
+          ...west!,
+          geometry: {
+            type: "Polygon",
+            coordinates: [
+              [
+                [0, 0],
+                [10, 0],
+                [10, 10],
+                [0, 0],
+              ],
+              [
+                [5, 2],
+                [6, 3],
+                [7, 2],
+                [5, 2],
+              ],
+            ],
+          },
+        },
+        east!,
+      ],
+    },
+    projection: "identity",
+    simplifyTolerance: 0,
+    values: [34, 20],
+    bins: 1,
+  });
+  const path = svg.children[0]!.children.find(
+    (node) => node.getAttribute("class") === "axylo-geo-bin",
+  )!;
+  expect(lookup.hit(248, 248)).toEqual({ index: 0, distance: 0 });
+  const westOutline = choroplethDriver.hoverPath(state, 0);
+  expect(westOutline?.match(/M/g)).toHaveLength(2);
+  expect(path.getAttribute("d")).toBe(westOutline + choroplethDriver.hoverPath(state, 1)!);
+  expect(choroplethDriver.hoverPath(state, -1)).toBeNull();
+});
+
 it("picks the topmost geo bubble and fits the ring to the painted disk", () => {
   const driver = geoBubbleDriver;
   const { svg, state, lookup } = draw(driver, {

@@ -1,2 +1,20 @@
 /* Owned by showcase 24. Scope every rule under .sc-24: all showcase sheets ship in one bundled file. */
-.sc-24 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-24 { min-height: calc(100vh - 40px); background: #0d0e11; color: #e6e6eb; font: 13px/1.5 "Inter", -apple-system, "Segoe UI", sans-serif; letter-spacing: -0.005em;
+  --axylo-series-1: #8f98ff; --axylo-series-2: #4cb782; --axylo-series-3: #f2994a; --axylo-text: #e6e6eb; --axylo-muted: #a3a6b0; --axylo-grid: #23252b; --axylo-background: #141519; }
+.sc-24 .sc24-app { display: grid; grid-template-columns: 220px 1fr; min-height: calc(100vh - 40px); }
+.sc-24 .sc24-side { display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; border-right: 1px solid #23252b; background: #0b0c0e; }
+.sc-24 .sc24-ws { font-weight: 600; padding: 4px 8px 14px; color: #f7f8f8; }
+.sc-24 .sc24-group { color: #a3a6b0; font-size: 12px; padding: 14px 8px 4px; }
+.sc-24 .sc24-link { padding: 5px 8px; border-radius: 6px; color: #d0d2d9; }
+.sc-24 .sc24-link--on { background: #1f2028; color: #f7f8f8; }
+.sc-24 .sc24-main { padding: 20px 28px 40px; display: grid; gap: 16px; align-content: start; }
+.sc-24 .sc24-head { display: flex; align-items: center; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid #23252b; }
+.sc-24 .sc24-title { margin: 0 12px 0 0; font-size: 15px; font-weight: 600; color: #f7f8f8; }
+.sc-24 .sc24-chip { border: 1px solid #2e3038; border-radius: 999px; padding: 2px 10px; color: #c9ccff; background: #1a1b2e; }
+.sc-24 .sc24-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.sc-24 .g-card { background: #141519; border: 1px solid #23252b; border-radius: 10px; padding: 16px 18px; box-shadow: none; color: #e6e6eb; }
+.sc-24 .g-card-title { font-size: 14px; font-weight: 600; color: #f7f8f8; }
+.sc-24 .g-card-sub, .sc-24 .g-card-status { color: #a3a6b0; }
+.sc-24 .g-chart { height: 240px; }
+.sc-24 .g-chart--tall { height: 320px; }
+@media (max-width: 900px) { .sc-24 .sc24-app, .sc-24 .sc24-grid { grid-template-columns: 1fr; } }

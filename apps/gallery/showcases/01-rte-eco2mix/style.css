@@ -1,2 +1,27 @@
 /* Owned by showcase 01. Scope every rule under .sc-01: all showcase sheets ship in one bundled file. */
-.sc-01 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-01 { min-height: calc(100vh - 40px); background: #eef2f7; color: #0b1f3a; font-family: "Segoe UI", Arial, sans-serif;
+  --axylo-series-1: #c8a200; --axylo-series-2: #3bb9b0; --axylo-series-3: #f29200; --axylo-series-4: #2772b2;
+  --axylo-series-5: #c2185b; --axylo-series-6: #156956; --axylo-series-7: #0b1f3a; --axylo-series-8: #6b7a8f;
+  --axylo-background: #ffffff; --axylo-text: #0b1f3a; --axylo-axis: #4a5a70; --axylo-grid: #dfe5ee; }
+.sc-01 .sc-01-bar { display: flex; align-items: center; gap: 32px; padding: 0 28px; height: 58px; background: #0b1f3a; color: #ffffff; }
+.sc-01 .sc-01-brand { display: flex; align-items: baseline; gap: 10px; }
+.sc-01 .sc-01-logo { background: #ffffff; color: #0b1f3a; font-weight: 800; padding: 2px 8px; border-radius: 3px; letter-spacing: .04em; }
+.sc-01 .sc-01-app { font-size: 20px; font-weight: 700; }
+.sc-01 .sc-01-nav { display: flex; gap: 22px; font-size: 14px; }
+.sc-01 .sc-01-nav-on { border-bottom: 3px solid #5fb0ff; padding-bottom: 4px; }
+.sc-01 .sc-01-main { padding: 24px 28px 40px; }
+.sc-01 .sc-01-h1 { margin: 0 0 14px; font-size: 24px; font-weight: 700; }
+.sc-01 .sc-01-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; margin-bottom: 18px; }
+.sc-01 .sc-01-tabs { display: inline-flex; border: 1px solid #1d4f91; border-radius: 4px; overflow: hidden; }
+.sc-01 .sc-01-tab { background: #ffffff; color: #1d4f91; border: 0; padding: 8px 18px; font: inherit; font-weight: 600; cursor: pointer; }
+.sc-01 .sc-01-tab[aria-pressed="true"] { background: #1d4f91; color: #ffffff; }
+.sc-01 .sc-01-tab:focus-visible { outline: 3px solid #f29200; outline-offset: -3px; }
+.sc-01 .sc-01-total { margin: 0; font-size: 14px; color: #33435a; }
+.sc-01 .sc-01-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.sc-01 .sc-01-card { background: #ffffff; border-top: 4px solid #1d4f91; padding: 16px 18px; box-shadow: 0 1px 3px rgb(11 31 58 / .12); min-width: 0; }
+.sc-01 .sc-01-card--wide { grid-column: 1 / -1; }
+.sc-01 .sc-01-h2 { margin: 0; font-size: 16px; }
+.sc-01 .sc-01-sub { margin: 2px 0 10px; font-size: 13px; color: #4a5a70; }
+.sc-01 .sc-01-chart { height: 280px; }
+.sc-01 .sc-01-chart--tall { height: 380px; }
+@media (max-width: 900px) { .sc-01 .sc-01-grid { grid-template-columns: 1fr; } .sc-01 .sc-01-nav { display: none; } }

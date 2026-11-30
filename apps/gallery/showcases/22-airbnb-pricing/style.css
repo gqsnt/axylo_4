@@ -1,2 +1,25 @@
 /* Owned by showcase 22. Scope every rule under .sc-22: all showcase sheets ship in one bundled file. */
-.sc-22 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-22 { min-height: calc(100vh - 40px); background: #ffffff; color: #222222; font: 15px/1.5 "Circular", -apple-system, "Helvetica Neue", sans-serif;
+  --axylo-series-1: #e00b41; --axylo-series-2: #6a6a6a; --axylo-series-3: #008489; --axylo-text: #222222; --axylo-muted: #6a6a6a; --axylo-grid: #ebebeb; --axylo-background: #ffffff; }
+.sc-22 .sc22-top { display: flex; align-items: center; gap: 32px; padding: 16px 40px; border-bottom: 1px solid #ebebeb; }
+.sc-22 .sc22-logo { color: #e00b41; font-weight: 800; font-size: 24px; letter-spacing: -0.03em; }
+.sc-22 .sc22-search { border: 1px solid #dddddd; border-radius: 40px; padding: 10px 22px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08); font-weight: 600; }
+.sc-22 .sc22-main { max-width: 1240px; margin: 0 auto; padding: 28px 40px 48px; display: grid; gap: 20px; }
+.sc-22 .sc22-title { margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.01em; }
+.sc-22 .sc22-pills { display: flex; flex-wrap: wrap; gap: 10px; }
+.sc-22 .sc22-pill { border: 1px solid #dddddd; background: #ffffff; color: #222222; border-radius: 30px; padding: 8px 18px; font: inherit; font-size: 14px; cursor: pointer; }
+.sc-22 .sc22-pill:hover { border-color: #222222; }
+.sc-22 .sc22-pill[aria-pressed="true"] { background: #222222; color: #ffffff; border-color: #222222; }
+.sc-22 .sc22-pill:focus-visible { outline: 2px solid #e00b41; outline-offset: 2px; }
+.sc-22 .sc22-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; margin: 0; border: 1px solid #dddddd; border-radius: 16px; }
+.sc-22 .sc22-stat { padding: 16px 20px; border-left: 1px solid #ebebeb; }
+.sc-22 .sc22-stat:first-child { border-left: 0; }
+.sc-22 .sc22-stat dt { color: #6a6a6a; font-size: 13px; }
+.sc-22 .sc22-stat dd { margin: 2px 0 0; font-size: 24px; font-weight: 700; }
+.sc-22 .sc22-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.sc-22 .g-card { border: 1px solid #dddddd; border-radius: 16px; padding: 20px; background: #ffffff; box-shadow: none; }
+.sc-22 .g-card-title { font-size: 17px; color: #222222; }
+.sc-22 .g-card-sub, .sc-22 .g-card-status { color: #6a6a6a; }
+.sc-22 .g-chart { height: 260px; }
+.sc-22 .g-chart--tall { height: 220px; }
+@media (max-width: 900px) { .sc-22 .sc22-grid { grid-template-columns: 1fr; } .sc-22 .sc22-stats { grid-template-columns: repeat(2, 1fr); } }

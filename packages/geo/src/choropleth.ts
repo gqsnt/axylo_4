@@ -38,6 +38,7 @@ import {
   svgEl,
   type GeoTopology,
   type IngestOptions,
+  type ProjectedArcCache,
   type TopologyInput,
 } from './topology.js';
 
@@ -47,17 +48,9 @@ declare const __DEV__: boolean | undefined;
 const RAMP = [0xeff3ff, 0xc6dbef, 0x9ecae1, 0x6baed6, 0x4292c6, 0x2171b5, 0x084594] as const;
 
 function rampHex(index: number, count: number): string {
-  const pos = (count <= 1 ? 0.6 : index / (count - 1)) * (RAMP.length - 1);
-  const lo = Math.floor(pos);
-  const hi = Math.min(RAMP.length - 1, lo + 1);
-  const f = pos - lo;
-  const a = RAMP[lo]!;
-  const b = RAMP[hi]!;
-  const ch = (s: number): string =>
-    Math.round(((a >> s) & 255) + (((b >> s) & 255) - ((a >> s) & 255)) * f)
-      .toString(16)
-      .padStart(2, '0');
-  return `#${ch(16)}${ch(8)}${ch(0)}`;
+  const pos = (count <= 1 ? 0.6 : index / (count - 1)) * 6, lo = pos | 0, f = pos - lo;
+  const a = RAMP[lo]!, b = RAMP[lo < 6 ? lo + 1 : 6]!;
+  return `#${[16, 8, 0].map((s) => Math.round(((a >> s) & 255) + (((b >> s) & 255) - ((a >> s) & 255)) * f).toString(16).padStart(2, '0')).join('')}`;
 }
 
 export type ChoroplethValues =
@@ -112,13 +105,14 @@ export interface ChoroplethState {
   proj: { readonly px: Float32Array; readonly py: Float32Array; readonly projBbox: Float32Array } | null;
   projCx: Float32Array | null;
   projCy: Float32Array | null;
-  projBbox: Float32Array | null;
+  arcs: ProjectedArcCache | null;
 }
 
 type NumberFormatter = (v: number) => string;
 
 type GeoDriver<O, S, P> = Omit<ChartDriver<O, S, P>, 'table'> & {
   readonly cssTheme: true;
+  readonly hoverPath: (state: S, index: number) => string | null;
   readonly table: (state: S, page: number, pageSize: number, format?: NumberFormatter) => TablePage;
 };
 
@@ -155,22 +149,14 @@ const hasFeature = (s: ChoroplethState, i: number): boolean =>
   Number.isInteger(i) && i >= 0 && i < s.topology.featureCount;
 
 function prepare(options: ChoroplethOptions, sink: DiagnosticSink): Prepared<ChoroplethState> {
-  const reject = (code: 'AX100' | 'AX101', message?: string): Prepared<ChoroplethState> => {
-    reportDiag(sink, { code, severity: 'error', field: 'topology' }, message);
-    return { ok: false };
-  };
-  if (!options?.topology) {
-    return reject('AX100', typeof __DEV__ !== 'undefined' && __DEV__ ? 'Choropleth requires a topology.' : undefined);
-  }
+  const reject = (code: 'AX100' | 'AX101', msg?: string): Prepared<ChoroplethState> => (
+    reportDiag(sink, { code, severity: 'error', field: 'topology' }, msg), { ok: false }
+  );
+  if (!options?.topology) return reject('AX100', typeof __DEV__ !== 'undefined' && __DEV__ ? 'Choropleth requires a topology.' : undefined);
   let topology: GeoTopology;
-  try {
-    topology = ingestTopology(options.topology, options.topologyOptions);
-  } catch {
-    return reject('AX100', typeof __DEV__ !== 'undefined' && __DEV__ ? 'Unable to parse geo topology.' : undefined);
-  }
-  if (!topology.featureCount) {
-    return reject('AX101', typeof __DEV__ !== 'undefined' && __DEV__ ? 'Topology contains no features.' : undefined);
-  }
+  try { topology = ingestTopology(options.topology, options.topologyOptions); }
+  catch { return reject('AX100', typeof __DEV__ !== 'undefined' && __DEV__ ? 'Unable to parse geo topology.' : undefined); }
+  if (!topology.featureCount) return reject('AX101', typeof __DEV__ !== 'undefined' && __DEV__ ? 'Topology contains no features.' : undefined);
 
   const req = options.breaks ? options.breaks.length + 1 : options.colors ? options.colors.length : (options.bins ?? 5);
   const binCount = Math.max(1, Math.min(16, Math.floor(req)));
@@ -223,7 +209,7 @@ function prepare(options: ChoroplethOptions, sink: DiagnosticSink): Prepared<Cho
       proj: null,
       projCx: null,
       projCy: null,
-      projBbox: null,
+      arcs: null,
     },
   };
 }
@@ -237,7 +223,7 @@ export const choroplethDriver: GeoDriver<ChoroplethOptions, ChoroplethState, Cho
     if (!(dirty & 3) && s.fitted) return;
     const plot = (s.plot = geoPlotRect(svg, env, s.options.padding ?? 8));
     if (!plot) {
-      s.fitted = s.proj = s.projCx = s.projCy = s.projBbox = null;
+      s.fitted = s.proj = s.projCx = s.projCy = s.arcs = null;
       return;
     }
 
@@ -248,14 +234,13 @@ export const choroplethDriver: GeoDriver<ChoroplethOptions, ChoroplethState, Cho
       bottom: env.height - plot.top - plot.height,
     }));
 
-    const dpr = env.dpr ?? svg.ownerDocument.defaultView?.devicePixelRatio ?? 1;
-    const minArea = computeMinArea(fitted, dpr, s.options.simplifyTolerance ?? 0.25);
+    const minArea = computeMinArea(fitted, env.dpr ?? 1, s.options.simplifyTolerance ?? 0.25);
     const { px, py } = projectTopologyVertices(s.topology, fitted);
 
     const stroke = s.options.stroke ?? 'var(--axylo-geo-stroke, var(--axylo-background, #ffffff))';
     const sw = s.options.strokeWidth ?? 0.5;
     const meshParts = stroke !== 'none' && sw > 0 ? ([] as string[]) : undefined;
-    const cache = encodeArcCache(s.topology, px, py, minArea, meshParts);
+    const cache = (s.arcs = encodeArcCache(s.topology, px, py, minArea, meshParts));
 
     // Slot zero is missing data. Track which paths represent a single reading while keeping bins batched.
     const binParts: string[][] = Array.from({ length: s.binCount + 1 }, () => []);
@@ -272,18 +257,14 @@ export const choroplethDriver: GeoDriver<ChoroplethOptions, ChoroplethState, Cho
       const before = parts.length;
       appendCachedFeaturePath(parts, s.topology, f, cache);
       if (parts.length !== before) single[bin] = before ? 0 : f + 1;
-      if (fitted.project(centroids[f * 2]!, centroids[f * 2 + 1]!, pt)) {
-        projCx[f] = pt[0];
-        projCy[f] = pt[1];
-      } else {
-        projCx[f] = projCy[f] = NaN;
-      }
+      const ok = fitted.project(centroids[f * 2]!, centroids[f * 2 + 1]!, pt);
+      projCx[f] = ok ? pt[0] : NaN;
+      projCy[f] = ok ? pt[1] : NaN;
     }
 
     s.projCx = projCx;
     s.projCy = projCy;
-    s.projBbox = computeProjectedBboxes(s.topology, px, py, cache.arcBbox);
-    s.proj = { px, py, projBbox: s.projBbox };
+    s.proj = { px, py, projBbox: computeProjectedBboxes(s.topology, px, py, cache.arcBbox) };
 
     clearSvg(svg);
     const layer = svgEl(svg, 'g', { class: 'axylo-geo-layer' });
@@ -339,15 +320,13 @@ export const choroplethDriver: GeoDriver<ChoroplethOptions, ChoroplethState, Cho
     };
   },
   navigate(s, currentIndex, key) {
-    const n = s.topology.featureCount;
+    const n = s.topology.featureCount, c = s.topology.featureCentroids;
     if (s.projCx && s.projCy) return azimuthNavigate(s.projCx, s.projCy, n, currentIndex, key);
-    const xs = new Float32Array(n);
-    const ys = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      xs[i] = s.topology.featureCentroids[i * 2]!;
-      ys[i] = -s.topology.featureCentroids[i * 2 + 1]!;
-    }
-    return azimuthNavigate(xs, ys, n, currentIndex, key);
+    return azimuthNavigate(
+      Float32Array.from({ length: n }, (_, i) => c[i * 2]!),
+      Float32Array.from({ length: n }, (_, i) => -c[i * 2 + 1]!),
+      n, currentIndex, key,
+    );
   },
   table(s, page, pageSize, format) {
     const fmt = format ?? s.options.formatValue ?? formatNum;
@@ -363,17 +342,19 @@ export const choroplethDriver: GeoDriver<ChoroplethOptions, ChoroplethState, Cho
   geometry: (s) => (s.plot ? { plot: s.plot } : null),
   focusCoords(s, index): FocusCoords | null {
     if (!hasFeature(s, index)) return null;
-    if (s.projBbox) {
-      const b = index * 4;
-      const x = s.projBbox[b]!;
-      const y = s.projBbox[b + 1]!;
-      const w = s.projBbox[b + 2]! - x;
-      const h = s.projBbox[b + 3]! - y;
+    const bb = s.proj?.projBbox;
+    if (bb) {
+      const b = index * 4, x = bb[b]!, y = bb[b + 1]!, w = bb[b + 2]! - x, h = bb[b + 3]! - y;
       if (Math.max(w, h) >= 4) return { x, y, width: Math.max(4, w), height: Math.max(4, h) };
     }
-    return s.projCx && s.projCy && Number.isFinite(s.projCx[index]! + s.projCy[index]!)
-      ? { x: s.projCx[index]!, y: s.projCy[index]!, r: 6 }
-      : null;
+    const cx = s.projCx?.[index], cy = s.projCy?.[index];
+    return cx !== undefined && cy !== undefined && Number.isFinite(cx + cy) ? { x: cx, y: cy, r: 6 } : null;
+  },
+  hoverPath(s, index) {
+    if (!s.arcs || !hasFeature(s, index)) return null;
+    const parts: string[] = [];
+    appendCachedFeaturePath(parts, s.topology, index, s.arcs);
+    return parts.join('') || null;
   },
   keyOf: (s, index): SyncKey | null => hasFeature(s, index) ? s.topology.featureIds[index]! : null,
   resolveKey: (s, key): number => s.idToIndex.get(String(key)) ?? -1,

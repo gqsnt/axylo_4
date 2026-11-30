@@ -1,6 +1,6 @@
 # Axylo Campaign 4 — Certification Ledger (`C4-0 → C4-1 → C4-2 → C4-3 → C4-4 → C4-5 → C4-6 → C4-Z`)
 
-- **Date:** 2026-11-30
+- **Date:** 2026-12-01
 - **Branch:** `campaign4/base` (awaiting owner merge grant into `main` per Decision `D3-A`)
 - **Prior Baseline:** `05bb6aa` (`campaign3-certified`)
 - **Runtime / Browser:** Chrome `158.0.8127.88` headless (Linux x86_64), Node 24, TypeScript 7.0.2, Vitest 5.1.0
@@ -13,13 +13,13 @@
 | Gate | Command | Result |
 |---|---|---|
 | Typecheck (all 4 packages + `docs/api` + `tests/dist` + `apps/gallery`) | `npm run typecheck && npx tsc -p apps/gallery --noEmit` | **PASS (0 errors)** |
-| Unit & Property Suite (62 files) | `npm test` | **PASS (1,004 passed, 0 failed)** |
-| Gallery Inventory & Strict-CSP Source Rules (14 realistic showcases, 25 pages) | `npx vitest run --config apps/gallery/vitest.config.ts` | **PASS (49/49)** |
+| Unit & Property Suite (62 files) | `npm test` | **PASS (1,010 passed, 0 failed)** |
+| Gallery Inventory & Strict-CSP Source Rules (30 full-bleed real-world recreations) | `npx vitest run --config apps/gallery/vitest.config.ts` | **PASS (111/111)** |
 | Production & Dev Build (`axylo`, `@axylo/geo`, `@axylo/ssr`, `@axylo/web-components`) | `npm run build` | **PASS** |
 | Packed Download Size & Drift Gate (all 4 packages + bare imports) | `node scripts/size.mjs --check` | **PASS (0 B drift)** |
 | Packed Dist & Satellite Tarball Verification (15 files) | `npm run test:dist` | **PASS (479/479)** |
-| Real Chrome 158 Dist Browser Suite (strict CSP, `axe-core` AA, export, ecosystem, stage sizing) | `npm run test:dist:browser` | **PASS (8/8 files, 26/26)** |
-| **Real Chrome 158 14-Showcase Realistic Gallery Gate (25 pages × 5 modes)** | `node apps/gallery/test/gallery-gate.mjs` | **PASS (125/125 loads, 0 errors, 0 CSP, 0 `<style>`, 0 axe AA)** |
+| Real Chrome 158 Dist Browser Suite (strict CSP, `axe-core` AA, export, ecosystem, Shadow DOM tooltip, stage sizing) | `npm run test:dist:browser` | **PASS (8/8 files, 27/27)** |
+| **Real Chrome 158 30 Full-Bleed Real-World Site Recreations Gate (30 sites × 5 modes)** | `node apps/gallery/test/gallery-gate.mjs` | **PASS (150/150 loads, 0 errors, 0 CSP, 0 `<style>`, 0 axe AA)** |
 
 ---
 
@@ -28,20 +28,21 @@
 - **Default-Excellent Root Entry Points (`C4-1`):**
   - Root `axylo` (30 core charts + presets) and `@axylo/geo` (3 geo charts) are **interactive by default** (hover highlight, snapped datum guide, cursor-adjacent tooltip, click-to-pin, keyboard reading, lazy on first pointer/focus intent).
   - Pass `{ features: [] }` to opt out, or pass an explicit `features` list to use it verbatim.
-  - `axylo/charts/*`, family barrels, `mount()`, `hydrate()`, `<axylo-chart>`, and `compact()` stay ultra-lean.
-- **Visual UX Polish Verified in Real Chrome 158 (Active Hover & Layout Audit):**
-  - **Unfilled Area/Tile Hover Outlines:** Split `.axylo-hover` (`fill: none`, 2 px high-contrast stroke) from `.axylo-hover-dot` (filled dot + halo for point marks) in `shell/runtime.ts` and `theme/feel-css.ts` so hovering `icicle`, `heatmap`, `treemap`, `bar`, `calendar`, `donut`, or `pie` never covers cell/tile text with an opaque fill.
-  - **Cursor-Adjacent Tooltip Placement:** Replaced corner-docked tooltips with ~12 px cursor/datum-adjacent positioning that flips cleanly at stage boundaries (`features/tooltip.ts`, strict CSP `style-src 'self'` compliant via CSSOM, retaining click-to-pin and `Escape` dismissal).
-  - **Dynamic Axis Gutters & Tick Thinning:** Measured actual Y-tick text width for dynamic left margins (`yLabel` anchored cleanly at `x=12` with zero Y-tick collision) and thinned X-ticks by estimated width (`charts/cartesian-core.ts`, `basic-cartesian.ts`, `bar.ts`, `line.ts`, `candlestick.ts`, `cartesian.ts`, `heatmap.ts`).
-  - **Dark-Mode & Cell Contrast:** Axis labels follow theme tokens, heatmap values switch black/white by WCAG luminance, and icicle labels render with a contrast halo.
-  - **Stage-Aware Chrome Sizing:** `shell/runtime.ts` now measures and observes `.axylo-stage` alongside the host container so `.axylo-legend` and `.axylo-title-bar` never overlap the SVG in fixed-height containers (covered by `tests/dist/stage-sizing.browser.test.ts`).
-- **14 Realistic 4-Tier Local Showcases Gallery (`apps/gallery/`):**
-  - Replaced the 30 cookie-cutter showcases with **14 realistic, distinct local showcases (25 pages total)** organized across **4 Customization Tiers**:
-    - **Default (2-arg out-of-the-box):** `01-saas-overview`, `02-personal-finance`, `03-web-traffic`
-    - **Small Tweak:** `04-quarterly-report`, `05-climate-weather`, `06-conversion-funnel`
-    - **Medium:** `07-live-telemetry`, `08-cohort-retention`, `09-trading-desk`
-    - **Full Custom:** `10-editorial-story`, `11-regional-sales`, `12-ssr-web-components`, `13-custom-analytics-app`, `14-specialized-reference` (isolating specialized charts so everyday dashboards stay realistic)
-  - Light theme by default with Dark & Contrast toggles, 4 distinct layout styles (`dashboard`, `editorial`, `hero-split`, `report`), collapsible "How it's configured (DX)" snippet on every showcase, **22 JS chunks**, **5,320 B** gzip shell JS (cap `12,288 B`), **48 ms** offline build.
+- **Visual UX Polish Verified in Real Chrome 158 (Round 1 + Round 2):**
+  - **Adaptive Hover Colors & Unfilled Shape Outlines (`runtime.ts`, `feel-css.ts`):** Point marks (`line`, `area`, `scatter`, `bubble`) match the **hovered series color** with a `--axylo-background` halo; filled shapes (`bar`, `histogram`, `heatmap`, `treemap`, `icicle`, `sunburst`, `pie`, `donut`, `choropleth`) use a **high-contrast neutral ink outline** (`var(--axylo-hover-stroke, var(--axylo-text, currentColor))`, `fill: none`) so hover never obscures text or clashes with orange/teal/blue series; keyboard focus retains `--axylo-focus` for WCAG 2.2 AA compliance.
+  - **Clean IEEE-754 Float Formatting & Histogram Bin Outline (`histogram.ts`, `aligned-core.ts`):** Strips floating-point noise in bin edges and outlines the full hovered histogram bin rectangle.
+  - **Exact Grouped Bar Hit-Testing (`bar.ts`):** Checks exact bar-rectangle containment first so hovering in empty space never jumps unpredictably or mismatches the tooltip readout.
+  - **Shadow DOM Feel-CSS Adoption (`tooltip.ts`, `chrome.ts`, `sync.ts`, `feel-css.ts`):** Adopts feel CSS into `host.element.getRootNode()` so `<axylo-chart shadow>` tooltips and chrome style and position identically to Light DOM (verified in `tests/dist/c3-ecosystem.browser.test.ts`).
+  - **Choropleth Polygon `hoverPath` (`packages/geo/src/choropleth.ts`):** Hover outlines hug the exact projected geographic polygon border rather than an axis-aligned bounding box.
+  - **Cursor-Adjacent Tooltip, Dynamic Y-Gutter, X-Tick Thinning & Stage-Aware Legend/Title Sizing:** Verified in Chrome 158 (`tests/dist/stage-sizing.browser.test.ts`).
+- **30 Full-Bleed Real-World Site Recreations (`apps/gallery/`):**
+  - Minimal 40 px collapsible launcher bar + 6-domain index grid; every showcase route mounts **full-bleed** with its own authentic brand palette, typography, layout, interactive controls, and scoped `style.css` (`61 JS chunks`, `6,231 B` gzip shell JS against `12,288 B` cap, `54 ms` offline build):
+    - **Energy & Finance (`01–05`):** RTE éCO2mix, TradingView, Stripe, Yahoo Finance, Coinbase
+    - **DevTools & Observability (`06–10`):** GitHub Insights, Grafana APM, Vercel Edge, Plausible, Sentry
+    - **Editorial & Research (`11–15`):** Our World in Data, Financial Times, NYT Upshot, FRED Macro, NASA/IPCC Climate
+    - **Consumer & Health (`16–20`):** Apple Health / Strava, Météo-France, Spotify Stats, YouTube Studio, Oura / Whoop
+    - **Commerce & SaaS (`21–25`):** Shopify Store, Airbnb Pricing, Zillow Housing, Linear Insights, Mixpanel Retention
+    - **Public Data & Telemetry (`26–30`):** Flightradar24, World Bank Trade, Formula 1 Telemetry, Open City Budget (SSR + Web Components), SteamDB
 
 ---
 
@@ -49,8 +50,8 @@
 
 | Entrypoint | Packed Gzip-9 | Budget | Status |
 |---|---|---|---|
-| `axylo/charts/line` (lean subpath, Decision `D2-A`) | **`12,402 B`** (`12.11 KiB`) | `<= 12,800 B` (`12.5 KiB`) | **PASS** |
-| `export { line } from 'axylo'` (default-interactive root) | **`15,352 B`** (`14.99 KiB`) | `<= 15,360 B` (`15.0 KiB`) | **PASS** |
-| `export * from 'axylo'` (everything) | **`86,331 B`** (`84.31 KiB`) | `<= 87,040 B` (`85.0 KiB`) | **PASS** |
+| `axylo/charts/line` (lean subpath, Decision `D2-A`) | **`12,480 B`** (`12.19 KiB`) | `<= 12,800 B` (`12.5 KiB`) | **PASS** |
+| `export { line } from 'axylo'` (default-interactive root) | **`15,357 B`** (`15.00 KiB`) | `<= 15,360 B` (`15.0 KiB`) | **PASS** |
+| `export * from 'axylo'` (everything) | **`86,542 B`** (`84.51 KiB`) | `<= 87,040 B` (`85.0 KiB`) | **PASS** |
 | `@axylo/geo` (`choropleth` + `axylo/shell`) | **`<= 14,336 B`** (`14.00 KiB`) | `<= 14,336 B` | **PASS** |
 | Bare imports (`axylo`, `@axylo/geo`, `@axylo/ssr`, `@axylo/web-components`) | **`0 B`** (all 4) | `0 B` | **PASS** |

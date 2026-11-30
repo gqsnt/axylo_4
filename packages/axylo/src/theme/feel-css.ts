@@ -8,26 +8,23 @@
  * sheet, so any unlayered page rule still wins.
  */
 export const AXYLO_FEEL_READOUT_CSS = `@layer axylo {
-  .axylo {
-    .axylo-tooltip, .axylo-readout {
-      contain: layout style; position: absolute; inset: 0 auto auto 0; z-index: 3; box-sizing: border-box;
-      max-width: min(320px, 100%); max-height: 100%; padding: 4px 8px; border: 1px solid var(--axylo-axis, var(--axylo-default-axis)); border-radius: 4px;
-      background: var(--axylo-readout-bg, var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background))));
-      color: var(--axylo-readout-fg, var(--axylo-text, currentColor));
-      font-size: max(14px, .875em); line-height: 1.4; font-variant-numeric: tabular-nums; overflow: auto; overflow-wrap: anywhere;
-    }
-    .axylo-tip-strip > .axylo-tooltip { width: 100%; max-width: none; border-radius: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .axylo-pinned > .axylo-tooltip { box-shadow: inset 0 0 0 1px var(--axylo-axis, var(--axylo-default-axis)); }
-    .axylo-hover { fill: none; stroke: var(--axylo-active, var(--axylo-focus, var(--axylo-default-focus))); stroke-width: 2; }
-    .axylo-hover-dot, .axylo-active { fill: var(--axylo-active, var(--axylo-focus, var(--axylo-default-focus))); stroke: var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background))); }
-    .axylo-dim { opacity: var(--axylo-dim, .35); }
-  }
-  @media (forced-colors: active) {
-    .axylo { --axylo-active: Highlight !important; --axylo-dim: 1 !important; --axylo-readout-bg: Canvas !important; --axylo-readout-fg: CanvasText !important; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .axylo :is(.axylo-tooltip, .axylo-readout, .axylo-hover, .axylo-hover-dot, .axylo-active, .axylo-dim) { transition: none !important; animation: none !important; }
-  }
+.axylo{
+.axylo-tooltip, .axylo-readout {contain: layout style;position:absolute;inset:0 auto auto 0;z-index:3;box-sizing:border-box;max-width:min(320px,100%);max-height:100%;padding:4px 8px;border:1px solid var(--axylo-axis,var(--axylo-default-axis));border-radius:4px;background:var(--axylo-readout-bg,var(--axylo-background,var(--axylo-backdrop,var(--axylo-default-background))));color:var(--axylo-readout-fg,var(--axylo-text,currentColor));font-size:max(14px,.875em);line-height:1.4;font-variant-numeric:tabular-nums;overflow:auto;overflow-wrap:anywhere}
+.axylo-tip-strip>.axylo-tooltip{width:100%;max-width:none;border-radius:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.axylo-pinned>.axylo-tooltip{box-shadow:inset 0 0 0 1px var(--axylo-axis,var(--axylo-default-axis));}
+.axylo-hover{fill:none;stroke:var(--axylo-hover-stroke,var(--axylo-text,currentColor));stroke-width:2;}
+.axylo-active{fill:var(--axylo-active,var(--axylo-focus,var(--axylo-default-focus)));}
+.axylo-hover-dot,.axylo-active{stroke:var(--axylo-background,var(--axylo-backdrop,var(--axylo-default-background)));}
+.axylo-dim{opacity:var(--axylo-dim,.35);}
+}
+@media (forced-colors: active){
+.axylo{--axylo-active:Highlight!important;--axylo-dim:1!important;--axylo-readout-bg:Canvas!important;--axylo-readout-fg:CanvasText!important;}
+.axylo .axylo-hover{stroke:Highlight!important;}
+.axylo :is(.axylo-hover,.axylo-hover-dot){forced-color-adjust:none;}
+}
+@media (prefers-reduced-motion: reduce){
+.axylo :is(.axylo-tooltip,.axylo-readout,.axylo-hover,.axylo-hover-dot,.axylo-active,.axylo-dim){transition:none!important;animation:none!important;}
+}
 }
 `;
 
@@ -53,6 +50,11 @@ export function feelCss(): string {
 // Which parts each document (or shadow root) already adopted.
 const adopted = new WeakMap<object, string[]>();
 
+export function feelRoot(element: HTMLElement): Document | ShadowRoot {
+  const root = element.getRootNode?.();
+  return root?.nodeType === 11 && "host" in root ? (root as ShadowRoot) : element.ownerDocument;
+}
+
 /**
  * Adopts one part of the feel sheet into `doc` once, as a constructable stylesheet: no <style> element, so it
  * passes `style-src 'self'`. Returns false where constructable sheets are unavailable; a page there loads
@@ -60,17 +62,22 @@ const adopted = new WeakMap<object, string[]>();
  */
 export function adoptFeelCss(doc: Document | ShadowRoot | null | undefined, css: string): boolean {
   if (!doc) return false;
-  let parts = adopted.get(doc);
-  if (parts?.includes(css)) return true;
-  const view = (doc as Document).defaultView ?? (doc as ShadowRoot).ownerDocument?.defaultView;
+  const parts = adopted.get(doc) ?? [];
+  if (parts.includes(css)) return true;
+  const view = "defaultView" in doc ? doc.defaultView : doc.ownerDocument?.defaultView;
   const Sheet = view?.CSSStyleSheet;
   if (!Sheet || !("adoptedStyleSheets" in doc)) return false;
   const rootEl = (doc as Document).documentElement;
-  if (rootEl && !doc.adoptedStyleSheets.length && view?.getComputedStyle?.(rootEl)?.getPropertyValue("--axylo-stylesheet").trim() === "1") return false;
+  if (
+    rootEl &&
+    !doc.adoptedStyleSheets.length &&
+    view?.getComputedStyle?.(rootEl)?.getPropertyValue("--axylo-stylesheet").trim() === "1"
+  )
+    return false;
   const sheet = new Sheet();
   sheet.replaceSync(css);
-  doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
-  if (!parts) adopted.set(doc, (parts = []));
+  doc.adoptedStyleSheets.push(sheet);
   parts.push(css);
+  adopted.set(doc, parts);
   return true;
 }

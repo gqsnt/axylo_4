@@ -5,11 +5,11 @@ import type {
   LookupIndex,
   LookupMode,
   ShellEvent,
-  ShellHost,
 } from "../shell/contracts.js";
-import { hoverDetail, internalsOf, lookupOf, readPointOf, svgOf } from "../shell/runtime.js";
-import { adoptFeelCss, AXYLO_FEEL_READOUT_CSS } from "../theme/feel-css.js";
+import { hoverDetail, internalsOf } from "../shell/runtime.js";
+import { adoptFeelCss, AXYLO_FEEL_READOUT_CSS, feelRoot } from "../theme/feel-css.js";
 import { hasHiddenSeries, isSeriesVisible } from "../inspection/visibility.js";
+import { pointerFrame } from "./pointer-frame.js";
 
 export interface TooltipOptions {
   /** Text for a hit; defaults to the lookup's reader, else the chart driver's keyboard reading of the point. */
@@ -59,14 +59,10 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
   return {
     id: "tooltip",
     setup(host) {
+      const inner = internalsOf(host.chart);
       let svg: SVGSVGElement | null = null,
         tip: HTMLDivElement | null = null,
         rect: Rect | null = null,
-        rafId = 0,
-        rafPending = false,
-        hasPending = false,
-        pendingX = 0,
-        pendingY = 0,
         gone = false,
         // The datum Escape dismissed; the tip stays hidden until the pointer reaches another one.
         dismissed = -1,
@@ -75,25 +71,25 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         stage: HTMLElement | null = null,
         width = 0,
         height = 0,
+        strip = true,
         tipWidth = 0,
         tipHeight = 0,
         anchorX = 0,
         anchorY = 0;
-      adoptFeelCss(host.element.ownerDocument, AXYLO_FEEL_READOUT_CSS);
-      const setStageState = (strip = width < 200 || height < 120): void => {
+      adoptFeelCss(feelRoot(host.element), AXYLO_FEEL_READOUT_CSS);
+      const setStageState = (showStrip = strip): void => {
         if (!stage) return;
         const cls = stage.getAttribute("class") ?? "";
         const next =
           cls.replace(/ axylo-(tip-strip|pinned)\b/g, "") +
-          (strip ? " axylo-tip-strip" : "") +
+          (showStrip ? " axylo-tip-strip" : "") +
           (pinned ? " axylo-pinned" : "");
         if (cls !== next) stage.setAttribute("class", next);
       };
       const place = (): void => {
         if (!tip) return;
-        const strip = width < 200 || height < 120;
         if (!tipWidth) {
-          setStageState(strip);
+          setStageState();
           // The width is intrinsic to the readout. Measure again when its content or available space changes.
           tipWidth = tip.offsetWidth;
           tipHeight = tip.offsetHeight;
@@ -109,6 +105,7 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         const h = svg!.clientHeight || box.height;
         width = Math.min(w, stage?.clientWidth || w);
         height = Math.min(h, stage?.clientHeight || h);
+        strip = width < 200 || height < 120;
         return (rect = {
           left: box.left,
           top: box.top,
@@ -117,25 +114,20 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         });
       };
       // A series the legend hid is not inspectable: its hit reads as no hit.
-      const hiddenHit = (index: number): boolean => {
-        if (!hasHiddenSeries(host.chart)) return false;
+      const visibleHit = (index: number): boolean => {
+        if (!hasHiddenSeries(host.chart)) return true;
         const at = (
-          readPointOf(host.chart, index)?.point as
-            | { readonly seriesIndex?: unknown }
-            | null
-            | undefined
+          inner?.readPoint(index)?.point as { readonly seriesIndex?: unknown } | null | undefined
         )?.seriesIndex;
-        return typeof at === "number" && !isSeriesVisible(host.chart, at);
+        return typeof at !== "number" || isSeriesVisible(host.chart, at);
       };
       const mode: LookupMode =
         opts.mode && opts.mode !== "auto" ? opts.mode : (host.defaultLookupMode ?? "nearest");
       const radius = opts.radius ?? (mode === "x" ? Infinity : 40);
       // A shell mount paints the hover mark and emits the unified payload itself; bare hosts get the event only.
-      const mark = (index: number, detail: HoverDetail | null): void => {
-        const inner = internalsOf(host.chart);
-        if (inner)
-          inner.hover(index, hoverDetail(inner, index, detail?.label, detail?.px, detail?.py));
-        else host.emit?.("hover", detail);
+      const mark = (index: number, label?: string, px?: number, py?: number): void => {
+        if (inner) inner.hover(index, hoverDetail(inner, index, label, px, py));
+        else host.emit?.("hover", label ? { index, px, py, label } : null);
       };
       const invalidateRect = (): void => {
         rect = null;
@@ -145,51 +137,38 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
           place();
         }
       };
-      const offResize = host.chart.on?.("resize", invalidateRect);
-      const offRender = host.chart.on?.("render", () => {
+      const onRender = (): void => {
         // New data can retire the pinned datum; a pin must never describe a point that is gone.
-        if (pinned && readPointOf(host.chart, current) === null) {
+        if (pinned && inner?.readPoint(current) === null) {
           pinned = false;
           setStageState();
           clearHover();
         }
         invalidateRect();
-      });
+      };
 
       const clearHover = (): void => {
         if (tip && !tip.hidden) {
           tip.hidden = true;
-          mark(-1, null);
+          mark(-1);
         }
       };
-      const cancelRaf = (): void => {
-        hasPending = false;
-        if (rafPending) {
-          svg?.ownerDocument.defaultView?.cancelAnimationFrame?.(rafId);
-          rafPending = false;
-          rafId = 0;
-        }
-      };
-
       const apply = (clientX: number, clientY: number): void => {
         if (gone || !svg || pinned) return;
         const box = rect ?? bounds();
         const px = (clientX - box.left) / box.sx,
           py = (clientY - box.top) / box.sy;
-        const lookup = (
-          host.lookup ? host.lookup() : lookupOf(host as unknown as ShellHost)
-        ) as Readable | null;
-        const found = lookup?.hit(px, py, mode);
-        const hit = found && hiddenHit(found.index) ? null : found;
+        const lookup = host.lookup?.() as Readable | null | undefined;
+        const hit = lookup?.hit(px, py, mode);
         // Custom text wins, then the lookup's own reader, then the driver's keyboard reading (every chart has one);
         // an explicit null from the first available reader still suppresses the tip.
         const label =
-          hit && hit.distance <= radius
+          hit && visibleHit(hit.index) && hit.distance <= radius
             ? opts.text
               ? opts.text(hit.index)
               : lookup?.read
                 ? lookup.read(hit.index)
-                : (readPointOf(host.chart, hit.index)?.text ?? null)
+                : inner?.readPoint(hit.index)?.text
             : null;
         if (!label || !hit || hit.index === dismissed) {
           clearHover();
@@ -216,34 +195,13 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
           tipWidth = 0;
         }
         place();
-        mark(hit.index, { index: hit.index, px, py, label });
+        mark(hit.index, label, px, py);
       };
 
-      const move = (e: PointerEvent): void => {
-        if (gone || !svg) return;
-        if (!rafPending) {
-          apply(e.clientX, e.clientY);
-          const v = svg.ownerDocument.defaultView;
-          if (typeof v?.requestAnimationFrame === "function") {
-            rafPending = true;
-            rafId = v.requestAnimationFrame(() => {
-              rafPending = false;
-              rafId = 0;
-              if (hasPending) {
-                hasPending = false;
-                apply(pendingX, pendingY);
-              }
-            });
-          }
-        } else {
-          pendingX = e.clientX;
-          pendingY = e.clientY;
-          hasPending = true;
-        }
-      };
+      const pointer = pointerFrame(apply, () => svg?.ownerDocument.defaultView);
 
       const leave = (e: PointerEvent): void => {
-        cancelRaf();
+        pointer.cancel();
         if (!pinned && e.relatedTarget !== tip && e.relatedTarget !== svg) clearHover();
       };
       const key = (e: KeyboardEvent): void => {
@@ -252,7 +210,7 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         pinned = false;
         setStageState();
         dismissed = current;
-        cancelRaf();
+        pointer.cancel();
         clearHover();
         // Unpinning hands the keyboard back to the chart, so arrow keys continue from the reading focus.
         if (wasPinned) svg?.focus?.();
@@ -271,35 +229,41 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
       // The figure is attached only after setup returns, so the svg is bound once the chart is ready.
       // One table for attach and detach, so the two cannot drift apart.
       const listeners: readonly (readonly [string, EventListener])[] = [
-        ["pointermove", move as EventListener],
+        ["pointermove", pointer.move as EventListener],
         ["pointerleave", leave as EventListener],
         ["pointerdown", tap as EventListener],
         ["keydown", key as EventListener],
         ["click", click],
       ];
+      const offResize = host.chart.on?.("resize", invalidateRect);
+      const offRender = host.chart.on?.("render", onRender);
+      const viewListeners = [
+        ["scroll", true],
+        ["resize", false],
+      ] as const;
 
       host.chart.ready.then(
         () => {
           if (gone) return;
-          svg = host.svg ?? svgOf(host.chart);
+          svg = host.svg ?? inner?.svg ?? null;
           if (!svg) return;
           stage = svg.parentElement ?? host.figure ?? host.element;
           for (const [type, listener] of listeners) svg.addEventListener(type, listener);
           const v = svg.ownerDocument.defaultView;
-          v?.addEventListener?.("scroll", invalidateRect, { passive: true, capture: true });
-          v?.addEventListener?.("resize", invalidateRect, { passive: true });
+          for (const [type, capture] of viewListeners)
+            v?.addEventListener?.(type, invalidateRect, { passive: true, capture });
         },
         () => {},
       );
 
       return () => {
         gone = true;
-        cancelRaf();
+        pointer.cancel();
         offResize?.();
         offRender?.();
         const v = svg?.ownerDocument.defaultView;
-        v?.removeEventListener?.("scroll", invalidateRect, { capture: true });
-        v?.removeEventListener?.("resize", invalidateRect);
+        for (const [type, capture] of viewListeners)
+          v?.removeEventListener?.(type, invalidateRect, capture);
         for (const [type, listener] of listeners) svg?.removeEventListener(type, listener);
         pinned = false;
         setStageState(false);

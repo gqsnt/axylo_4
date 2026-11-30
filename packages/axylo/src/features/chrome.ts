@@ -2,7 +2,7 @@
 import type { ChartGeometry, FeaturePlugin, ShellEvent } from "../shell/contracts.js";
 import { internalsOf, svgOf } from "../shell/runtime.js";
 import { color as defaultSeriesColor } from "../charts/basic-core.js";
-import { adoptFeelCss, AXYLO_FEEL_CHROME_CSS } from "../theme/feel-css.js";
+import { adoptFeelCss, AXYLO_FEEL_CHROME_CSS, feelRoot } from "../theme/feel-css.js";
 import { clearSeriesVisibility, setSeriesVisible } from "../inspection/visibility.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -131,7 +131,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
       let reset: HTMLButtonElement | null = null;
       let svg: SVGSVGElement | null = host.svg ?? null;
       let gone = false;
-      adoptFeelCss(host.element.ownerDocument, AXYLO_FEEL_CHROME_CSS);
+      adoptFeelCss(feelRoot(host.element), AXYLO_FEEL_CHROME_CSS);
       const showAll = (): void => { for (let i = 0; i < state.length; i++) setVisible(i, true); };
       const syncReset = (): void => {
         if (!container) return;
@@ -339,7 +339,7 @@ export function title(opts: TitleOptions): FeaturePlugin<ChromeHost, TitleCapabi
     id: "title",
     setup(host) {
       let currentTitle = opts.title;
-      adoptFeelCss(host.element.ownerDocument, AXYLO_FEEL_CHROME_CSS);
+      adoptFeelCss(feelRoot(host.element), AXYLO_FEEL_CHROME_CSS);
       let currentSubtitle = opts.subtitle;
       let bar: HTMLDivElement | null = null;
       let heading: HTMLDivElement | null = null;

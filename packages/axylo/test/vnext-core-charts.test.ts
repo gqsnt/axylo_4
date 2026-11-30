@@ -172,6 +172,47 @@ describe("vNext bar", () => {
     expect(barDriver.readPoint(s, 9_990)?.point).toMatchObject({ y: -100, negativeTotal: -100 });
     expect(sink.list.some((d) => d.code === "AX132")).toBe(true);
   });
+
+  it.each(["vertical", "horizontal"] as const)(
+    "picks only the exact %s grouped bar",
+    (orientation) => {
+      fc.assert(
+        fc.property(
+          fc.integer({ min: 1, max: 4 }),
+          fc.integer({ min: 6, max: 10 }),
+          (short, tall) => {
+            const s = prep(barDriver, {
+              categories: ["A", "B"],
+              series: [
+                { name: "Tall", values: [tall, -tall] },
+                { name: "Short", values: [short, -short] },
+              ],
+              yDomain: [-10, 10],
+              orientation,
+            });
+            barDriver.measureAndRender(s, env, fake(svg()), 31);
+            const { left, top, width, height } = barDriver.geometry!(s)!.plot;
+            const horizontal = orientation === "horizontal";
+            const lookup = barDriver.createLookup!(s);
+            const pick = (category: number, value: number) => {
+              const unit = (value + 10) / 20;
+              return horizontal
+                ? lookup.hit(left + unit * width, top + category * height, "x")
+                : lookup.hit(left + category * width, top + (1 - unit) * height, "x");
+            };
+            expect(pick(0.24, 5)).toEqual({ index: 0, distance: 0 });
+            expect(pick(0.26, 5)).toBeNull();
+            expect(pick(0.26, short / 2)).toEqual({ index: 1, distance: 0 });
+            expect(pick(0.5, 1)).toBeNull();
+            expect(pick(0.74, -5)).toEqual({ index: 2, distance: 0 });
+            expect(pick(0.76, -short / 2)).toEqual({ index: 3, distance: 0 });
+            expect(barDriver.readPoint(s, 1)?.text).toBe(`A: Short: ${short}, Tall: ${tall}`);
+          },
+        ),
+        { numRuns: 20 },
+      );
+    },
+  );
 });
 
 describe("vNext histogram", () => {
@@ -208,6 +249,20 @@ describe("vNext histogram", () => {
     histogramDriver.measureAndRender(s, env, fake(el), 31);
     expect(histogramDriver.createLookup!(s).hit(218, 200)?.index).toBe(1);
     expect(marks(el, "axylo-bin")[0]!.getAttribute("d")).toContain("H218");
+  });
+
+  it("rounds computed boundaries for display while preserving the original boundary for CSV", () => {
+    const s = prep(histogramDriver, { values: [-0.809, -0.1, 0.4, 0.568], bins: 3 });
+    expect(histogramDriver.readPoint(s, 1)?.text).toBe("-0.35 to 0.109 (exclusive end): 1, 25%");
+    expect(histogramDriver.table(s, 0, 3).rows[1]).toEqual(["-0.35", "0.109", "1", "25%"]);
+    const raw = histogramDriver.readPoint(s, 1)!.point;
+    expect(histogramDriver.table(s, 0, 3, String).rows[1]?.slice(0, 2)).toEqual([
+      String(raw.start),
+      String(raw.end),
+    ]);
+
+    const close = prep(histogramDriver, { values: [1, 1.000000000000001], bins: 2 });
+    expect(histogramDriver.table(close, 0, 2).rows[1]?.[1]).toBe("1.000000000000001");
   });
 
   it("preserves constants and rejects non-finite samples only in strict mode", () => {
@@ -764,7 +819,12 @@ describe("vNext scatter culling guard", () => {
     const drawn = (values: Record<string, string>, color?: string) => {
       const el = svg(),
         s = prep(scatterDriver, { series: [{ x, y, ...(color ? { color } : {}) }] });
-      scatterDriver.measureAndRender(s, { ...env, theme: { values, forcedColors: false } }, fake(el), 31);
+      scatterDriver.measureAndRender(
+        s,
+        { ...env, theme: { values, forcedColors: false } },
+        fake(el),
+        31,
+      );
       return marks(el, "axylo-point").reduce(
         (sum, p) => sum + (p.getAttribute("d")?.match(/M/g)?.length ?? 0),
         0,

@@ -289,6 +289,7 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
     const p = pointOf(s, i);
     return pointFocusCoords(s.plot, p.x, p.y, s.xDomain, s.yDomain, (bubbleRadius(p.size, s.maxSize, s.maxRadius) || 2) + 3);
   },
+  hoverColor: (s, i) => cloudPoint(s, i)[1].paint,
   keyOf: pointKeyOf,
   resolveKey: resolvePointKey,
 };

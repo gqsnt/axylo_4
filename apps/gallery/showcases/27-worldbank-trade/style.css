@@ -1,2 +1,249 @@
-/* Owned by showcase 27. Scope every rule under .sc-27: all showcase sheets ship in one bundled file. */
-.sc-27 { min-height: calc(100vh - 40px); padding: 32px; }
+.sc-27 {
+  --wb-navy: #002244;
+  --wb-blue: #0071bc;
+  --wb-muted: #445b70;
+  --wb-line: #d3dfe9;
+  --axylo-axis: #334e65;
+  --axylo-grid: #d3dfe9;
+  --axylo-muted: #445b70;
+  --axylo-background: #fff;
+  --axylo-text: #142b41;
+  --axylo-focus: #005b94;
+  --axylo-series-1: #0071bc;
+  --axylo-font-family: Arial, sans-serif;
+  color-scheme: light;
+  min-height: calc(100dvh - 40px);
+  background: #fff;
+  color: #142b41;
+  font:
+    15px/1.5 Arial,
+    sans-serif;
+}
+.sc-27 :is(h1, h2, p, dl, dd) {
+  margin: 0;
+}
+.sc-27 .wb-container {
+  width: min(100% - clamp(32px, 8vw, 128px), 1390px);
+  margin-inline: auto;
+}
+.sc-27 .wb-mast {
+  min-height: 62px;
+  padding: 10px clamp(16px, 4vw, 72px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #fff;
+  background: var(--wb-navy);
+  font-size: 19px;
+  letter-spacing: 0.025em;
+}
+.sc-27 .wb-globe {
+  font-size: 30px;
+  line-height: 1;
+}
+.sc-27 .wb-mast-label {
+  font-size: 13px;
+  font-weight: 400;
+  color: #cde5f4;
+  padding-left: 14px;
+  border-left: 1px solid #6f899e;
+}
+.sc-27 .wb-hero {
+  padding: 27px 0 42px;
+  background: linear-gradient(110deg, #e1eef6, #f8fbfd);
+  border-bottom: 4px solid var(--wb-blue);
+}
+.sc-27 .wb-breadcrumb {
+  color: #34566e;
+  font-size: 13px;
+}
+.sc-27 h1 {
+  margin: 15px 0 8px;
+  color: var(--wb-navy);
+  font-size: clamp(32px, 5.2vw, 66px);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.05em;
+}
+.sc-27 .wb-intro {
+  color: #28465c;
+  max-width: 62ch;
+  font-size: 17px;
+}
+.sc-27 .wb-body {
+  display: grid;
+  grid-template-columns: minmax(185px, 0.7fr) minmax(0, 3fr);
+  gap: 32px;
+  padding: 34px 0 60px;
+}
+.sc-27 .wb-context {
+  padding-inline-end: 22px;
+  border-inline-end: 1px solid var(--wb-line);
+}
+.sc-27 .wb-period {
+  display: grid;
+  gap: 8px;
+}
+.sc-27 :is(button, select) {
+  color: #07375a;
+  font: inherit;
+  background: white;
+  border: 1px solid #7691a7;
+  min-height: 38px;
+  padding: 6px 12px;
+  cursor: pointer;
+  border-radius: 0;
+}
+.sc-27 :is(button, select):hover {
+  background: #e8f4fc;
+}
+.sc-27 :is(button, select):focus-visible {
+  outline-color: #005b94;
+}
+.sc-27 button[aria-pressed="true"],
+.sc-27 .wb-actions button:last-child {
+  background: #005a94;
+  color: #fff;
+  border-color: #005a94;
+}
+.sc-27 .wb-actions button:last-child:hover {
+  background: #004877;
+}
+.sc-27 .wb-totals > div {
+  padding: 17px 0;
+  border-bottom: 1px solid var(--wb-line);
+}
+.sc-27 .wb-totals dt,
+.sc-27 .wb-source {
+  color: var(--wb-muted);
+  font-size: 13px;
+}
+.sc-27 .wb-totals dd {
+  font-size: clamp(22px, 3vw, 36px);
+  font-weight: 700;
+  color: var(--wb-navy);
+  letter-spacing: -0.045em;
+}
+.sc-27 .wb-source {
+  margin-top: 20px;
+}
+.sc-27 .wb-body > :is(.wb-story, .wb-pair) {
+  grid-column: 1 / -1;
+}
+.sc-27 .wb-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 32px;
+}
+.sc-27 .wb-atlas {
+  min-width: 0;
+}
+.sc-27 .wb-story {
+  min-width: 0;
+  border-top: 2px solid var(--wb-navy);
+}
+.sc-27 .wb-story-head {
+  min-height: 75px;
+  padding: 12px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px 24px;
+  flex-wrap: wrap;
+}
+.sc-27 .wb-story-head h2 {
+  font-size: clamp(19px, 2.4vw, 26px);
+  line-height: 1.18;
+  letter-spacing: -0.03em;
+  color: var(--wb-navy);
+  margin-bottom: 4px;
+}
+.sc-27 .wb-story-head p {
+  color: var(--wb-muted);
+  font-size: 14px;
+}
+.sc-27 .wb-map {
+  height: clamp(310px, 40vw, 480px);
+  background: #f0f7fb;
+  border: 1px solid var(--wb-line);
+}
+.sc-27 .wb-map-key {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 0;
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+.sc-27 .wb-map-key li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.sc-27 .wb-map-key li::before {
+  content: "";
+  width: 15px;
+  height: 15px;
+  background: var(--wb-bin);
+  border: 1px solid #536e84;
+}
+.sc-27 .wb-bin-0 {
+  --wb-bin: #d7eaf6;
+}
+.sc-27 .wb-bin-1 {
+  --wb-bin: #9dcae6;
+}
+.sc-27 .wb-bin-2 {
+  --wb-bin: #5a9ec9;
+}
+.sc-27 .wb-bin-3 {
+  --wb-bin: #1d71a9;
+}
+.sc-27 .wb-bin-4 {
+  --wb-bin: #00365c;
+}
+.sc-27 .wb-flow {
+  height: 395px;
+  background: #f7fafc;
+  border-block: 1px solid var(--wb-line);
+}
+.sc-27 .wb-chord,
+.sc-27 .wb-balance {
+  height: 350px;
+}
+.sc-27 .wb-bubble {
+  height: 285px;
+}
+.sc-27 .wb-actions {
+  display: flex;
+  gap: 6px;
+}
+@media (max-width: 800px) {
+  .sc-27 .wb-body,
+  .sc-27 .wb-pair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .sc-27 .wb-context {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 10px 22px;
+    border: 0;
+    padding: 0;
+  }
+  .sc-27 .wb-totals {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 18px;
+  }
+  .sc-27 .wb-totals > div {
+    padding: 0;
+    border: 0;
+  }
+  .sc-27 .wb-source {
+    width: 100%;
+    margin-top: 0;
+  }
+}

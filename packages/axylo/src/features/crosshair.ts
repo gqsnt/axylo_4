@@ -2,6 +2,7 @@
 import type { FeaturePlugin } from "../shell/contracts.js";
 import { svgOf } from "../shell/runtime.js";
 import type { PointerHost } from "./tooltip.js";
+import { pointerFrame } from "./pointer-frame.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const STROKE = "var(--axylo-axis, var(--axylo-default-axis, #5f6470))";
@@ -26,6 +27,14 @@ type Rect = {
 const setAttr = (el: Element, k: string, v: string): void => {
   if (el.getAttribute(k) !== v) el.setAttribute(k, v);
 };
+
+function positionLine(line: SVGLineElement, x1: number, x2: number, y1: number, y2: number): void {
+  setAttr(line, "x1", String(x1));
+  setAttr(line, "x2", String(x2));
+  setAttr(line, "y1", String(y1));
+  setAttr(line, "y2", String(y2));
+  if (line.hasAttribute("display")) line.removeAttribute("display");
+}
 
 function makeLine(doc: Document): SVGLineElement {
   const line = doc.createElementNS(SVG_NS, "line") as SVGLineElement;
@@ -53,11 +62,6 @@ export function crosshair(
         vLine: SVGLineElement | null = null,
         hLine: SVGLineElement | null = null,
         rect: Rect | null = null,
-        rafId = 0,
-        rafPending = false,
-        hasPending = false,
-        pendingX = 0,
-        pendingY = 0,
         hoverActive = false,
         gone = false;
 
@@ -117,22 +121,8 @@ export function crosshair(
         if (!ensureLines()) return;
         const x = Math.min(right, Math.max(left, px));
         const y = Math.min(bottom, Math.max(top, py));
-        if (vLine) {
-          const xs = String(x);
-          setAttr(vLine, "x1", xs);
-          setAttr(vLine, "x2", xs);
-          setAttr(vLine, "y1", String(top));
-          setAttr(vLine, "y2", String(bottom));
-          if (vLine.hasAttribute("display")) vLine.removeAttribute("display");
-        }
-        if (hLine) {
-          const ys = String(y);
-          setAttr(hLine, "x1", String(left));
-          setAttr(hLine, "x2", String(right));
-          setAttr(hLine, "y1", ys);
-          setAttr(hLine, "y2", ys);
-          if (hLine.hasAttribute("display")) hLine.removeAttribute("display");
-        }
+        if (vLine) positionLine(vLine, x, x, top, bottom);
+        if (hLine) positionLine(hLine, left, right, y, y);
       };
 
       const applyPointer = (clientX: number, clientY: number): void => {
@@ -146,37 +136,11 @@ export function crosshair(
         place(clientX - box.left, clientY - box.top, false);
       };
 
-      const move = (e: PointerEvent): void => {
-        if (gone || !svg) return;
-        if (!rafPending) {
-          applyPointer(e.clientX, e.clientY);
-          const v = svg.ownerDocument.defaultView;
-          if (typeof v?.requestAnimationFrame === "function") {
-            rafPending = true;
-            rafId = v.requestAnimationFrame(() => {
-              rafPending = false;
-              rafId = 0;
-              if (hasPending) {
-                hasPending = false;
-                applyPointer(pendingX, pendingY);
-              }
-            });
-          }
-        } else {
-          pendingX = e.clientX;
-          pendingY = e.clientY;
-          hasPending = true;
-        }
-      };
+      const pointer = pointerFrame(applyPointer, () => svg?.ownerDocument.defaultView);
 
       const leave = (): void => {
-        hasPending = false;
+        pointer.cancel();
         hoverActive = false;
-        if (rafPending) {
-          svg?.ownerDocument.defaultView?.cancelAnimationFrame?.(rafId);
-          rafPending = false;
-          rafId = 0;
-        }
         hide();
       };
 
@@ -211,7 +175,7 @@ export function crosshair(
           if (gone) return;
           svg = host.svg ?? svgOf(host.chart);
           if (!svg) return;
-          svg.addEventListener("pointermove", move);
+          svg.addEventListener("pointermove", pointer.move);
           svg.addEventListener("pointerleave", leave);
           const v = svg.ownerDocument.defaultView;
           if (v && typeof v.addEventListener === "function") {
@@ -225,12 +189,7 @@ export function crosshair(
 
       return () => {
         gone = true;
-        hasPending = false;
-        if (rafPending) {
-          svg?.ownerDocument.defaultView?.cancelAnimationFrame?.(rafId);
-          rafPending = false;
-          rafId = 0;
-        }
+        pointer.cancel();
         offResize?.();
         offRender?.();
         offHover?.();
@@ -239,7 +198,7 @@ export function crosshair(
           view.removeEventListener("resize", invalidateRect);
           view = null;
         }
-        svg?.removeEventListener("pointermove", move);
+        svg?.removeEventListener("pointermove", pointer.move);
         svg?.removeEventListener("pointerleave", leave);
         vLine?.remove();
         hLine?.remove();
