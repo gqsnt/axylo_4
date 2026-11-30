@@ -116,13 +116,14 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
     bottom = plot.top + plot.height,
     cellSize = ring ? 6 : 2 * s.maxRadius + 2;
   let heavy = false;
-  for (const item of s.series) {
+  for (let series = 0; series < s.series.length; series++) {
+    const item = s.series[series]!;
     const { paint, alpha, literal } = item;
     if (!alpha) continue;
     const opaque = literal && alpha === 1,
       emit = (d: string, eff = alpha): void => {
         heavy ||= d.length >= 65_536;
-        mark(group, "path", { d }, paint, eff, ring);
+        mark(group, "path", { d, "data-series": series }, paint, eff, ring);
       };
     let used = 0,
       wide: Map<string, number> | undefined;
@@ -231,20 +232,22 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
     const plot = (s.plot = plotFor(svg, env, s.sink));
     if (!plot) return;
     const group = axes(svg, env, plot, s.options, s.sink, s.xDomain, s.yDomain) as SVGGElement;
+    group.removeAttribute("data-axylo-dense");
     if (s.count > 1_000) {
-      group.style.willChange = dense(s, plot, group, env) ? "transform" : "";
+      if (dense(s, plot, group, env)) group.setAttribute("data-axylo-dense", "");
       return;
     }
     const order = ensurePointOrder(s);
     for (let rank = 0; rank < s.count; rank++) {
       const at = order?.[rank] ?? rank,
-        item = s.series[s.seriesAt?.[at] ?? 0]!,
+        series = s.seriesAt?.[at] ?? 0,
+        item = s.series[series]!,
         i = s.rowAt?.[at] ?? at,
         x = project(item.x[i]!, s.xDomain, plot.left, plot.width),
         y = project(item.y[i]!, s.yDomain, plot.top + plot.height, -plot.height),
         r = bubbleRadius(item.size[i]!, s.maxSize, s.maxRadius);
       if (!item.alpha || (!r && s.maxSize) || !inPlot(plot, x, y, r || 2.5)) continue;
-      mark(group, "circle", { cx: x, cy: y, r: r || 2 }, item.paint, item.alpha, !r);
+      mark(group, "circle", { cx: x, cy: y, r: r || 2, "data-series": series, "data-index": rank }, item.paint, item.alpha, !r);
     }
   },
   summary: (s) =>
@@ -284,7 +287,7 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
   focusCoords(s, i) {
     if (!inRange(i, s.count)) return null;
     const p = pointOf(s, i);
-    return pointFocusCoords(s.plot, p.x, p.y, s.xDomain, s.yDomain, bubbleRadius(p.size, s.maxSize, s.maxRadius) + 3);
+    return pointFocusCoords(s.plot, p.x, p.y, s.xDomain, s.yDomain, (bubbleRadius(p.size, s.maxSize, s.maxRadius) || 2) + 3);
   },
   keyOf: pointKeyOf,
   resolveKey: resolvePointKey,

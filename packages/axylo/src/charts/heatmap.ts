@@ -250,7 +250,8 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
         numberText(values[i]!),
       );
     }
-    group.style.willChange = heavy ? "transform" : "";
+    if (heavy) group.setAttribute("data-axylo-dense", "");
+    else group.removeAttribute("data-axylo-dense");
   },
   summary: (s) =>
     `${s.options.label ?? "Heatmap"}: ${s.rows} rows by ${s.cols} columns, values from ${numberText(s.low)} to ${numberText(s.high)}.`,

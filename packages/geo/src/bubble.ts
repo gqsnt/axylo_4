@@ -256,14 +256,15 @@ export const geoBubbleDriver: GeoDriver<GeoBubbleOptions, GeoBubbleState, GeoBub
         projY[i] = NaN;
         continue;
       }
-      const x = pt[0];
-      const y = pt[1];
+      const x = r1(pt[0]);
+      const y = r1(pt[1]);
       projX[i] = x;
       projY[i] = y;
       svgEl(bubbleGroup, 'circle', {
         class: 'axylo-geo-bubble',
-        cx: r1(x),
-        cy: r1(y),
+        'data-index': i,
+        cx: x,
+        cy: y,
         r: r1(it.radius),
         fill: it.color ?? defaultFill,
         'fill-opacity': fillOpacity,
@@ -319,14 +320,12 @@ export const geoBubbleDriver: GeoDriver<GeoBubbleOptions, GeoBubbleState, GeoBub
           const cx = projX[i]!;
           const cy = projY[i]!;
           if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue;
-          const r = s.items[i]!.radius;
+          const r = r1(s.items[i]!.radius);
           const dist = Math.hypot(x - cx, y - cy);
           if (dist <= r) {
-            // Smaller bubbles are at higher indices and drawn on top; prefer topmost inside hit.
-            if (bestInside < 0 || i > bestInside || dist < bestInsideDist) {
-              bestInside = i;
-              bestInsideDist = dist;
-            }
+            // Later circles are drawn on top, including equally sized bubbles.
+            bestInside = i;
+            bestInsideDist = dist;
           } else if (dist <= Math.max(r + 8, 16) && dist < bestNearDist) {
             bestNear = i;
             bestNearDist = dist;
@@ -347,7 +346,7 @@ export const geoBubbleDriver: GeoDriver<GeoBubbleOptions, GeoBubbleState, GeoBub
     const x = s.projX[index]!;
     const y = s.projY[index]!;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-    return { x, y, r: s.items[index]!.radius + 3 };
+    return { x, y, r: r1(s.items[index]!.radius) + 3 };
   },
   keyOf(s, index): SyncKey | null {
     if (!Number.isInteger(index) || index < 0 || index >= s.items.length) return null;

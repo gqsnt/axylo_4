@@ -18,6 +18,7 @@ import {
   coincidentAt,
   coincidentSuffix,
   diskPath,
+  ensurePointOrder,
   inPlot,
   inRange,
   numberText,
@@ -102,21 +103,30 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
       bytes = Math.ceil((stride * height) / 8),
       dense = s.count > 2_000,
       bottom = plot.top + plot.height;
-    let heavy = false;
-    for (const { x: xs, y: ys, color: fill, radius: r, opacity } of s.series) {
-      if (!opacity) continue;
-      if (!dense) {
-        for (let i = 0; i < xs.length; i++) {
-          const ax = xs[i]!,
-            ay = ys[i]!;
-          if (!fin(ax) || !fin(ay)) continue;
-          const x = project(ax, s.xDomain, plot.left, plot.width),
-            y = project(ay, s.yDomain, bottom, -plot.height);
-          if (inPlot(plot, x, y, r))
-            svgChild(group, "circle", { class: "axylo-point", cx: x, cy: y, r, fill, "fill-opacity": opacity });
-        }
-        continue;
+    group.removeAttribute("data-axylo-dense");
+    if (!dense) {
+      const order = ensurePointOrder(s);
+      // Use reading indices on marks while keeping coincident circles in source paint order.
+      const ranks = order && new Uint32Array(order.length);
+      ranks?.forEach((_, rank) => { ranks[order![rank]!] = rank; });
+      for (let at = 0; at < s.count; at++) {
+        const series = s.seriesAt?.[at] ?? 0,
+          i = s.rowAt?.[at] ?? at,
+          { x: xs, y: ys, color: fill, radius: r, opacity } = s.series[series]!,
+          cx = project(xs[i]!, s.xDomain, plot.left, plot.width),
+          cy = project(ys[i]!, s.yDomain, bottom, -plot.height);
+        if (opacity && inPlot(plot, cx, cy, r))
+          svgChild(group, "circle", {
+            class: "axylo-point", "data-series": series, "data-index": ranks?.[at] ?? at,
+            cx, cy, r, fill, "fill-opacity": opacity,
+          });
       }
+      return;
+    }
+    let heavy = false;
+    for (let series = 0; series < s.series.length; series++) {
+      const { x: xs, y: ys, color: fill, radius: r, opacity } = s.series[series]!;
+      if (!opacity) continue;
       const opaque = opacity === 1 && opaquePaint(fill),
         pixels = opaque && bytes <= 1 << 20;
       if (pixels) {
@@ -168,10 +178,10 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
       }
       for (const d of Object.values(paths)) {
         heavy ||= d.length >= 65_536;
-        svgChild(group, "path", { class: "axylo-point", d, fill, "fill-opacity": opacity });
+        svgChild(group, "path", { class: "axylo-point", "data-series": series, d, fill, "fill-opacity": opacity });
       }
     }
-    group.style.willChange = heavy ? "transform" : "";
+    if (heavy) group.setAttribute("data-axylo-dense", "");
   },
   summary: (s) =>
     `${s.options.label ?? "Scatter chart"}: ${s.count} points, ${s.series.length} series.`,

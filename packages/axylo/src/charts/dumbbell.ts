@@ -111,6 +111,7 @@ export const dumbbellDriver: TableDriver<DumbbellOptions, DumbbellState, Dumbbel
       stems = svgChild(group, "g", { class: "axylo-series" }),
       starts = svgChild(group, "g", { class: "axylo-series" }),
       ends = svgChild(group, "g", { class: "axylo-series" });
+    group.setAttribute("data-series", "0");
     let d = "";
     for (let i = 0; i < n; i++) {
       const c = project(i, categoryDomain, catStart, along),
@@ -124,8 +125,8 @@ export const dumbbellDriver: TableDriver<DumbbellOptions, DumbbellState, Dumbbel
       s.cy[i] = (y0 + y1) / 2;
       setBox(s.bounds, i, Math.min(x0, x1) - 5, Math.min(y0, y1) - 5, Math.max(x0, x1) + 5, Math.max(y0, y1) + 5);
       if (a && b) d += `M${x0},${y0}L${x1},${y1}`;
-      if (a) svgChild(starts, "circle", { class: "axylo-point", cx: x0, cy: y0, r: 5, fill: SERIES_PAINT[0] });
-      if (b) svgChild(ends, "circle", { class: "axylo-point", cx: x1, cy: y1, r: 5, fill: SERIES_PAINT[1], stroke: "currentColor", "stroke-width": 1 });
+      if (a) svgChild(starts, "circle", { class: "axylo-point", "data-index": i, cx: x0, cy: y0, r: 5, fill: SERIES_PAINT[0] });
+      if (b) svgChild(ends, "circle", { class: "axylo-point", "data-index": i, cx: x1, cy: y1, r: 5, fill: SERIES_PAINT[1], stroke: "currentColor", "stroke-width": 1 });
     }
     if (d) svgChild(stems, "path", { class: "axylo-stem", d, fill: "none", stroke: "currentColor", "stroke-opacity": 0.5, "stroke-width": 2 });
   },

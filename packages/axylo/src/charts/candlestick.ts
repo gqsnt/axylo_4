@@ -325,11 +325,12 @@ export const candlestickDriver: TableDriver<
       );
     const upC = o.upColor ?? "#2a9d58",
       downC = o.downColor ?? "#d1495b";
+    group.setAttribute("data-series", "0");
     if (wicks) svgChild(group, "path", { class: "axylo-wick", d: wicks, stroke: "currentColor", fill: "none" });
     if (up) svgChild(group, "path", { class: "axylo-candle-up", d: up, fill: upC });
     if (down) svgChild(group, "path", { class: "axylo-candle-down", d: down, fill: downC });
     if (pane) {
-      const layer = svgChild(svg, "g", { class: "axylo-volume" });
+      const layer = svgChild(svg, "g", { class: "axylo-volume", "data-series": 0 });
       if (volUp) svgChild(layer, "path", { class: "axylo-volume-up", d: volUp, fill: upC, "fill-opacity": 0.5 });
       if (volDown) svgChild(layer, "path", { class: "axylo-volume-down", d: volDown, fill: downC, "fill-opacity": 0.5 });
     }
