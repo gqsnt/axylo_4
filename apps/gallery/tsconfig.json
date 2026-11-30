@@ -1,0 +1,20 @@
+{
+  // Type-checks the gallery against the library sources (no packed dist needed): `npx tsc -p apps/gallery`.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "paths": {
+      "axylo": ["../../packages/axylo/src/index.ts"],
+      "axylo/charts/*": ["../../packages/axylo/src/charts/*.ts"],
+      "axylo/features/*": ["../../packages/axylo/src/features/*.ts"],
+      "axylo/shell": ["../../packages/axylo/src/shell/index.ts"],
+      "axylo/*": ["../../packages/axylo/src/*.ts"],
+      "@axylo/geo": ["../../packages/geo/src/index.ts"],
+      "@axylo/geo/*": ["../../packages/geo/src/*.ts"]
+    }
+  },
+  "include": ["shell/**/*.ts", "data/**/*.ts", "showcases/**/*.ts", "manifest.ts", "test/**/*.ts", "../../packages/axylo/src/core/globals.d.ts"]
+}
