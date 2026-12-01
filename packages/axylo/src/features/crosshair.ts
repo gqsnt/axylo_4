@@ -1,11 +1,14 @@
 // axylo/features/crosshair: transient SVG crosshair lines in the shell overlay, synced to hover or pointermove.
 import type { FeaturePlugin } from "../shell/contracts.js";
-import { svgOf } from "../shell/runtime.js";
+import { internalsOf, svgOf } from "../shell/runtime.js";
 import type { PointerHost } from "./tooltip.js";
 import { pointerFrame } from "./pointer-frame.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const STROKE = "var(--axylo-axis, var(--axylo-default-axis, #5f6470))";
+// Radial, hierarchy, flow, network and geo charts have no x/y axis a guide could read against.
+const NON_CARTESIAN =
+  /^(donut|pie|treemap|sunburst|icicle|radar|polarBar|gauge|sankey|chord|graph|funnel|choropleth|tree)$/;
 
 export interface CrosshairOptions {
   /** Which guideline(s) to draw: 'x' (vertical, default), 'y' (horizontal), or 'both'. */
@@ -91,7 +94,7 @@ export function crosshair(
       };
 
       const place = (px: number, py: number, clampToPlot: boolean): void => {
-        if (gone) return;
+        if (gone || NON_CARTESIAN.test(internalsOf(host.chart)?.kind ?? "")) return;
         const geom = host.geometry?.();
         let left = 0,
           top = 0,
@@ -121,7 +124,11 @@ export function crosshair(
         if (!ensureLines()) return;
         const x = Math.min(right, Math.max(left, px));
         const y = Math.min(bottom, Math.max(top, py));
-        if (vLine) positionLine(vLine, x, x, top, bottom);
+        // The tooltip's column scrub already draws one solid guide; a second dashed line on it reads as noise.
+        const scrub = host.overlay?.().querySelector?.(".axylo-scrub");
+        if (vLine && scrub && scrub.getAttribute("display") !== "none")
+          setAttr(vLine, "display", "none");
+        else if (vLine) positionLine(vLine, x, x, top, bottom);
         if (hLine) positionLine(hLine, left, right, y, y);
       };
 

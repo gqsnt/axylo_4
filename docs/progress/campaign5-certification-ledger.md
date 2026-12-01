@@ -13,12 +13,12 @@
 | Gate | Command | Result |
 |---|---|---|
 | Typecheck (all 4 packages + `docs/api` + `tests/dist` + `apps/gallery`) | `npm run typecheck && npx tsc -p apps/gallery --noEmit` | **PASS (0 errors)** |
-| Unit & Property Suite (66 files) | `npm test` | **PASS (1,039 passed, 0 failed)** |
+| Unit & Property Suite (67 files) | `npm test` | **PASS (1,046 passed, 0 failed)** |
 | Packed Download Size & Drift Gate (all 4 packages + bare imports) | `node scripts/size.mjs --check` | **PASS (0 B drift)** |
 | Packed Dist & Satellite Tarball Verification (15 files) | `npm run test:dist` | **PASS (479/479)** |
 | Real Chrome 158 Dist Browser Suite (strict CSP, **Trusted Types**, **SVG Text Legibility**, `axe-core` AA, Shadow DOM, export, stage sizing) | `npm run test:dist:browser` | **PASS (9/9 files, 33/33)** |
 | Gallery Inventory & Strict-CSP Source Rules (30 full-bleed real-world recreations) | `npx vitest run --config apps/gallery/vitest.config.ts` | **PASS (111/111)** |
-| **Real Chrome 158 30 Full-Bleed Real-World Site Recreations Gate (30 sites × 5 modes)** | `node apps/gallery/test/gallery-gate.mjs` | **PASS (150/150 loads, 0 errors, 0 CSP, 0 `<style>`, 0 axe AA)** |
+| **Real Chrome 158 30 Full-Bleed Real-World Site Recreations Gate (30 sites × 5 modes + active-hover UX assertions)** | `node apps/gallery/test/gallery-gate.mjs` | **PASS (150/150 loads, 0 errors, 0 CSP, 0 `<style>`, 0 axe AA, 0 active-hover contrast/clipping/crosshair/epoch defects)** |
 
 ---
 
@@ -42,6 +42,12 @@
   - Reusable `.axylo-text-halo` (`paint-order: stroke fill`, `3.5 px` background halo, forced-colors `Canvas`/`CanvasText` safe, preserved in `export.ts` via `paint-order` allowlist) applied across annotations, `radar`, `polar-bar`, `chord`, `sankey`, `graph`, `parallel`, `slope`, `tree`, and unparseable/variable slice fills.
   - Eliminated hardcoded `fill="white"` on `donut`/`pie`: WCAG luminance ink (`>= 4.5:1`) for known hex fills, theme ink + halo for variable fills, 9-point ring/chord containment check (ellipsize or omit when too narrow — zero white-on-white overflow), plus 8×8 swatches on wide side legends.
   - ViewBox edge clamping & `fitTick` across `chrome.ts` annotations, `funnel`, `radar`, `polar-bar`, `chord`, `sankey`, `graph`, `parallel`, and `bullet` — verified in real Chrome 158 light + dark by `tests/dist/svg-text.browser.test.ts`.
+- **Interactive UX Sync, Emphasis Specificity & Active-State Chrome QA (`Campaign 5.6` — `features/{crosshair,tooltip}.ts`, `shell/runtime.ts`, `charts/{aligned-core,cartesian-core,donut,parallel}.ts`, `theme/feel-css.ts`, `apps/gallery/test/gallery-gate.mjs`):**
+  - Crosshair automatically skips non-Cartesian charts (`donut`, `pie`, `treemap`, `sunburst`, `icicle`, `radar`, `polarBar`, `gauge`, `sankey`, `chord`, `graph`, `funnel`, `choropleth`, `tree`) and yields whenever `tooltip.ts` draws its snapped multi-series column guide (eliminating duplicate vertical lines).
+  - Keyboard arrows (`Left`/`Right` = `x`, `Up`/`Down` = series) resume from the last hovered/clicked/pinned datum and drive the actual structured tooltip + guide + active dots instead of an orphaned focus ring.
+  - Fixed CSS specificity bug (`[data-axylo-emphasis]:where(:not([data-axylo-emphasis=""]))`) so active series stay at full opacity `1` while non-active series dim cleanly, and fixed `.axylo-hover:not([d*=A])` so rounded bars never get a harsh 2 px outline.
+  - Tooltip background now inherits `--axylo-background` before `--axylo-tip-solid` so light showcases (`11-owid-article`) stay readable even under dark OS `color-scheme`.
+  - Wide donut side legends widen to `min(width * 0.44, 220)` with `fitRow` middle-ellipsis fallback so `%` shares never clip at the right SVG edge; 13-digit epoch-ms x values format cleanly as local date/time; fixed 2 additional SVG text overflows (`cartesian-core.ts` x-axis title + `parallel.ts` last-axis ticks) caught immediately by the upgraded active-hover Chrome 158 `gallery-gate.mjs`.
 - **Chrome `modern-web-guidance` (MWG 1.0.3) Hygiene & Accessibility:**
   - **T1-a:** Zero forced layout reads on `'render'` / pinned-tooltip paths in `tooltip`, `crosshair`, `zoom`, and `brush`.
   - **T1-b:** Idempotent `lostpointercapture` cleanup in `zoom` & `brush` (interrupted brushes never commit; interrupted pinches never leak pointers).

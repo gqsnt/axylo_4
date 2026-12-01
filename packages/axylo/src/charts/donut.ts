@@ -169,7 +169,7 @@ export function polarRender(s: PolarState<PolarOptions>, { width, height }: Rend
   s.geometry = null;
   if (!beginSvg(svg, width, height)) return;
   const legendCount = sliceCount(s), x = width / 2, y = height / 2;
-  const left = width - Math.min(width * 0.44, 180);
+  const left = width - Math.min(width * 0.44, 220);
   const side = width >= 550 && legendCount * 16 + 8 <= height;
   const outer = Math.min(x, y) - 4, radius = side ? Math.min(left / 2, y) - 4 : outer;
   const g = { x: side ? left / 2 : x, y, outer: radius, inner: radius * s.ratio };
@@ -194,7 +194,8 @@ export function polarRender(s: PolarState<PolarOptions>, { width, height }: Rend
     for (let i = 0; i < legendCount; i++) {
       const y = 15 + i * 16;
       svgChild(svg, "rect", { x: left + 4, y: y - 9, width: 8, height: 8, rx: 2, fill: paintOf(s, i), class: "axylo-swatch" });
-      svgChild(svg, "text", { x: left + 16, y, class: "axylo-slice-label" }, sliceText(s, sliceOf(s, i)));
+      // Past the 8 px swatch and its 16 px offset, with a 6 px right margin, so a long row never clips at the edge.
+      svgChild(svg, "text", { x: left + 16, y, "font-size": 12, class: "axylo-slice-label" }, fitRow(sliceText(s, sliceOf(s, i)), width - left - 22));
     }
   } else if (s.geometry && g.outer - g.inner >= 16) {
     // Mid-ring leaves the most room for a horizontal label in a ring; a pie has more width further out.
@@ -215,6 +216,11 @@ export function polarRender(s: PolarState<PolarOptions>, { width, height }: Rend
   }
 }
 
+// 12 px text at about 7 px per character; a middle ellipsis keeps the value and share at the row's end.
+const fitRow = (text: string, pixels: number): string => {
+  const n = Math.floor(pixels / 7), head = n >> 1;
+  return text.length <= n ? text : n > 1 ? text.slice(0, head) + "\u2026" + text.slice(text.length - n + head + 1) : "\u2026";
+};
 const paintOf = (s: PolarState<PolarOptions>, i: number): string => s.slices[i]?.color ?? color(i);
 // Slice labels are 12 px text: about 7 px per character, 4 px of padding each side, 7 px above and below centre.
 const labelWidth = (text: string): number => Array.from(text).length * 7 + 8;

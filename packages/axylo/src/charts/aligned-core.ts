@@ -10,7 +10,7 @@ import type {
 import type { NumberText } from "../shell/runtime.js";
 import { color, nameOf, navigateIndex, pageOf, report } from "./basic-core.js";
 import { numberText, validDomains, zeroDomain, type CartesianOptions } from "./basic-cartesian.js";
-import { domainOf, project, resolveNumericX, xOrder, type Domain, type Plot } from "./cartesian-core.js";
+import { domainOf, project, resolveNumericX, xOrder, xValueText, type Domain, type Plot } from "./cartesian-core.js";
 
 export interface AlignedSeries {
   readonly name?: string;
@@ -218,7 +218,7 @@ export function stackText(s: AlignedState, i: number, text: NumberText = numberT
   return total + (s.incomplete![i] ? " (incomplete)" : "");
 }
 
-const xText = (s: AlignedState, i: number): string => s.categories?.[i] ?? numberText(s.x[i]!);
+const xText = (s: AlignedState, i: number): string => s.categories?.[i] ?? xValueText(s.x[i]!, numberText);
 
 export function alignedReading(
   s: AlignedState,
@@ -250,7 +250,16 @@ export function alignedReading(
 }
 
 export function alignedNavigate(s: AlignedState, current: number, key: NavigationKey): number {
-  return navigateIndex(s.x.length * s.ys.length, current, key);
+  const c = s.ys.length, n = s.x.length * c;
+  // Readings are rank-major, so with several series Left/Right step a whole column (along x) and Up/Down
+  // walk the series inside it, the same as the line chart.
+  if (c > 1 && current >= 0 && current < n && key.startsWith("Arrow")) {
+    const across = key === "ArrowLeft" || key === "ArrowRight";
+    const next = current + (key === "ArrowRight" ? c : key === "ArrowLeft" ? -c : key === "ArrowDown" ? 1 : -1);
+    if (across) return next >= 0 && next < n ? next : current;
+    return Math.floor(next / c) === Math.floor(current / c) ? next : current;
+  }
+  return navigateIndex(n, current, key);
 }
 
 export function alignedTable(

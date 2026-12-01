@@ -33,7 +33,7 @@ const specifierOf = (key: string) => (key === '.' ? 'axylo' : `axylo/${key.slice
 
 const CAPS: Record<string, number> = {
   'axylo/charts/line': 13.0 * KiB,
-  'axylo/charts/donut': 10 * KiB,
+  'axylo/charts/donut': 10.5 * KiB,
   'axylo/charts/pie': 10 * KiB,
   'axylo/charts/treemap': 16 * KiB,
   'axylo/charts/sunburst': 16 * KiB,
@@ -62,7 +62,7 @@ const CAPS: Record<string, number> = {
   'axylo/charts/parallel': 16 * KiB,
   'axylo/parallel': 16 * KiB,
   axylo: 90.0 * KiB,
-  'axylo/features/interactive': 5.0 * KiB,
+  'axylo/features/interactive': 5.25 * KiB,
   'axylo/stats': 3.5 * KiB,
   'axylo/sync': 3.5 * KiB,
   'axylo/export': 3.5 * KiB,

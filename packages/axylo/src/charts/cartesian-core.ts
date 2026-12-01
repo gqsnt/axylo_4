@@ -165,6 +165,14 @@ export function fitLeft(plot: Plot, width: number, chars: number, title?: string
   plot.left = left;
 }
 
+/**
+ * An x value for a reading or tooltip header: a 13-digit integer is an epoch-ms timestamp (2001 to 2286), so it
+ * reads as a date rather than "1,764,828,000,000"; anything else keeps the chart's number text.
+ */
+export function xValueText(v: number, numberText: (v: number) => string): string {
+  return Number.isInteger(v) && v >= 1e12 && v < 1e13 ? new Date(v).toLocaleString() : numberText(v);
+}
+
 export function fitTick(label: string, pixels: number): string {
   const chars = Math.floor(pixels / 7);
   if (label.length <= chars) return label;
@@ -433,7 +441,7 @@ function writeAxis(
       if (!title) grid += `M${left},${pos}h${width}`;
     }
     set(el, "x", horizontal ? pos : "" + (title ? 12 : left - 6));
-    set(el, "y", horizontal ? "" + (bottom + (title ? 27 : 16)) : title ? pos : coordinate(p + 4));
+    set(el, "y", horizontal ? "" + (bottom + (title ? 25 : 16)) : title ? pos : coordinate(p + 4));
     set(el, "text-anchor", horizontal || title ? "middle" : "end");
     if (el.textContent !== label) el.textContent = label;
   }
@@ -652,7 +660,7 @@ export function alignedColumn(
   const rank = Math.floor(index / c),
     i = s.order ? s.order[rank]! : rank;
   return {
-    header: s.categories?.[i] ?? numberText(s.x[i]!),
+    header: s.categories?.[i] ?? xValueText(s.x[i]!, numberText),
     rows: s.ys.map((col, k) => ({
       index: rank * c + k,
       seriesIndex: k,

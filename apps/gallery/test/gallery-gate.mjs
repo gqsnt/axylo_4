@@ -8,6 +8,9 @@
 // inline style would surface as a CSP violation anyway. 0 axe-core WCAG 2.2 A/AA
 // violations; 0 requests off the local origin. On each chart it moves a real pointer over a mark, clicks it,
 // tabs in and drives ArrowRight / Enter / Escape, checking that a reading appears and focus comes back.
+// While the pointer still rests on the mark it also checks the hover state: a visible tooltip must not show raw epoch
+// milliseconds and must pass axe color-contrast (plus a computed text/background ratio), no visible SVG <text> may
+// overflow its <svg> by more than 2px, and donut/pie plots must never draw a vertical crosshair or scrub guide.
 // Writes one screenshot per load plus a JSON report (default apps/gallery/dist/gate, git-ignored); exits 1 on any failure. A skipped page is a failure.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -74,6 +77,99 @@ const inlineStyleProbe = () => {
   return { styles, attrs };
 };
 
+// 13-digit Unix milliseconds rendered through a grouping formatter, e.g. 1,764,828,000,000 (2023–2027 range).
+const EPOCH_TEXT = /\b1[67]\d{2},\d{3},\d{3},\d{3}\b/;
+
+/** Runs in the page while the pointer rests on a mark. Pure DOM reads; no layout writes. */
+const hoverProbe = plot => {
+  const visible = el => {
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const parse = c => {
+    const m = c.match(/rgba?\(([^)]+)\)/);
+    if (!m) return null;
+    const [r, g, b, a = 1] = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+    return { r, g, b, a };
+  };
+  const lum = ({ r, g, b }) => {
+    const ch = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+  };
+  // The first opaque-enough background walking up from the element; transparent layers fall through to the page.
+  const backgroundOf = el => {
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      const c = parse(getComputedStyle(n).backgroundColor);
+      if (c && c.a >= 0.5) return c;
+    }
+    return { r: 255, g: 255, b: 255, a: 1 };
+  };
+  const figure = plot.closest('figure') ?? plot.parentElement;
+  const tips = [...document.querySelectorAll('.axylo-tooltip')].filter(visible);
+  const tooltips = tips.map(tip => {
+    const text = tip.textContent ?? '';
+    let worst = Infinity;
+    for (const n of [tip, ...tip.querySelectorAll('*')]) {
+      if (![...n.childNodes].some(c => c.nodeType === 3 && c.textContent.trim())) continue;
+      const fg = parse(getComputedStyle(n).color);
+      if (!fg) continue;
+      const bg = backgroundOf(n);
+      const [hi, lo] = [lum(fg), lum(bg)].sort((a, b) => b - a);
+      worst = Math.min(worst, (hi + 0.05) / (lo + 0.05));
+    }
+    return { text: text.trim().slice(0, 200), contrast: worst };
+  });
+  const overflow = [];
+  for (const svg of (figure ?? plot).querySelectorAll('svg')) {
+    const box = svg.getBoundingClientRect();
+    if (box.width < 10) continue;
+    for (const t of svg.querySelectorAll('text')) {
+      if (!visible(t) || !t.textContent.trim()) continue;
+      const r = t.getBoundingClientRect();
+      const over = Math.max(box.left - r.left, r.right - box.right, box.top - r.top, r.bottom - box.bottom);
+      if (over > 2) overflow.push(`"${t.textContent.trim().slice(0, 40)}" by ${over.toFixed(1)}px`);
+    }
+  }
+  const radial = !!(figure ?? plot).querySelector('.axylo-arc');
+  const guides = radial
+    ? [...(figure ?? plot).querySelectorAll('.axylo-crosshair, .axylo-scrub-guide')].filter(l => {
+        if (!visible(l)) return false;
+        const r = l.getBoundingClientRect();
+        return r.height > 4 && r.width <= 2;
+      }).length
+    : 0;
+  return { tooltips, overflow, radial, guides };
+};
+
+async function checkHover(page, where, i, svg) {
+  const handle = await svg.elementHandle();
+  if (!handle) return;
+  const h = await handle.evaluate(hoverProbe).catch(e => ({ error: e.message }));
+  if (h.error) { fail(where, `chart ${i}: hover probe failed: ${h.error}`); return; }
+  for (const t of h.tooltips) {
+    if (EPOCH_TEXT.test(t.text)) fail(where, `chart ${i}: tooltip shows a raw epoch timestamp: "${t.text}"`);
+    if (t.contrast < 4.5) fail(where, `chart ${i}: tooltip text contrast ${t.contrast.toFixed(2)}:1 < 4.5:1 ("${t.text.slice(0, 60)}")`);
+  }
+  for (const o of h.overflow) fail(where, `chart ${i}: SVG text overflows its <svg> ${o}`);
+  if (h.radial && h.guides) fail(where, `chart ${i}: donut/pie draws ${h.guides} vertical crosshair line(s) on hover`);
+  // axe sees the tooltip only while it is shown, so color-contrast runs now, scoped to the visible tooltips.
+  if (h.tooltips.length) {
+    const injected = await page.evaluate(() => !!window.axe);
+    if (!injected) await page.evaluate(`${axeSource}\n;true`).catch(e => fail(where, `could not inject axe-core: ${e.message}`));
+    const bad = await page.evaluate(async () => {
+      if (!window.axe) return null;
+      const tips = [...document.querySelectorAll('.axylo-tooltip')].filter(t => t.getBoundingClientRect().width > 0);
+      if (!tips.length) return [];
+      const r = await window.axe.run({ include: tips }, { runOnly: { type: 'rule', values: ['color-contrast'] } });
+      return r.violations.flatMap(v => v.nodes.map(n => n.failureSummary?.split('\n').pop()?.trim() ?? v.id));
+    }).catch(e => [`axe error: ${e.message}`]);
+    if (bad === null) fail(where, `chart ${i}: axe-core unavailable for tooltip contrast`);
+    else for (const b of bad) fail(where, `chart ${i}: tooltip axe color-contrast: ${b}`);
+  }
+}
+
 async function probeCharts(page, where) {
   // Bespoke full-bleed pages may skip the kit's .g-chart host, so the figure itself is the probe target; a host that wraps one is not counted twice.
   const charts = page.locator('.g-page .axylo-figure, .g-page [data-axylo-chart]:not(:has(.axylo-figure)), .g-page .g-chart:not(:has(.axylo-figure))');
@@ -90,6 +186,9 @@ async function probeCharts(page, where) {
     const b = await svg.boundingBox();
     // A real pointer: move across the plot centre band so some mark is under it.
     for (const fx of [0.5, 0.35, 0.65]) await page.mouse.move(b.x + b.width * fx, b.y + b.height * 0.55, { steps: 4 });
+    // Let the tooltip's rAF positioning and any fade-in settle before reading the hover state.
+    await page.waitForTimeout(120);
+    await checkHover(page, where, i, svg);
     await page.mouse.click(b.x + b.width * 0.5, b.y + b.height * 0.55);
     const focusable = host.locator('svg[tabindex="0"]').first();
     if (await focusable.count()) {

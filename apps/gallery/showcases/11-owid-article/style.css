@@ -1,5 +1,5 @@
 /* Owned by showcase 11. Our World in Data: Oxford blue masthead, serif editorial body, white figure cards. */
-.sc-11 { min-height: calc(100vh - 40px); background: #f7f7f7; color: #1d3d63; font-family: Lato, "Helvetica Neue", Arial, sans-serif;
+.sc-11 { color-scheme: light; --axylo-background: #ffffff; min-height: calc(100vh - 40px); background: #f7f7f7; color: #1d3d63; font-family: Lato, "Helvetica Neue", Arial, sans-serif;
   --axylo-font-family: Lato, "Helvetica Neue", Arial, sans-serif; --axylo-ink: #3d4a5c; --axylo-muted: #5b6573; --axylo-grid: #e4e7eb;
   --axylo-series-1: #6d3e91; --axylo-series-2: #c05917; --axylo-series-3: #58ac8c; --axylo-series-4: #286bbb; --axylo-series-5: #883039; --axylo-series-6: #bc8e5a; }
 .sc-11 .sc11-masthead { display: flex; align-items: center; gap: 32px; background: #002147; color: #ffffff; padding: 14px 32px; }

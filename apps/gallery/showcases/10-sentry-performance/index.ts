@@ -18,6 +18,8 @@ const utc = new Intl.DateTimeFormat("en-GB", {
   minute: "2-digit",
   timeZone: "UTC",
 });
+// The bar chart has no time scale or x formatter for its tooltip, so hours are handed over as ready-made labels.
+const timeLabels = Array.from(times, (value) => utc.format(value));
 const integer = (value: number) => fmt.int.format(value);
 const percent = (value: number) => `${value.toFixed(2)}%`;
 const millis = (value: number) => `${integer(value)} ms`;
@@ -186,8 +188,7 @@ const showcase: ShowcaseDefinition = {
         });
         const timelineOptions = () => ({
           label: "Error events per hour",
-          data: { x: times, series: [{ name: "Errors", values: snapshot.errors }] },
-          xAxis: { format: (value: number) => utc.format(value) },
+          data: { categories: timeLabels, series: [{ name: "Errors", values: snapshot.errors }] },
         });
         const sessionOptions = () => ({
           label: "Crash-free session rate by hour",

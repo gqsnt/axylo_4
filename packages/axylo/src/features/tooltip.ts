@@ -173,6 +173,9 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
       ): void => {
         if (inner) {
           const detail = hoverDetail(inner, index, label, px, py);
+          // The scrub guide is in place before 'hover' fires, so a crosshair can see it and stand down.
+          scrubbed = index < 0 ? undefined : column;
+          syncScrub(index);
           inner.hover(index, detail);
           // CSS dims the other series from one stage attribute, so emphasis costs no SVG repaint; a column
           // scrub reads every series at once and dims none, and a cleared hover has no detail.
@@ -182,8 +185,6 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
               ? ""
               : "" + ((detail?.point as { seriesIndex?: number } | undefined)?.seriesIndex ?? ""),
           );
-          scrubbed = index < 0 ? undefined : column;
-          syncScrub(index);
         } else host.emit?.("hover", label ? { index, px, py, label } : null);
       };
       // The scrub guide plus a halo and dot per visible series, on the transient overlay and reused by
@@ -400,6 +401,23 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         );
       };
 
+      // Arrow keys drive the same readout, guide and dots as the pointer, read at the focused datum; only on
+      // the chart holding DOM focus, so a synced peer's focus opens no second readout.
+      const onFocus = (detail: unknown): void => {
+        const c =
+          svg?.ownerDocument.activeElement === svg &&
+          inner?.driver.focusCoords?.(
+            inner.state(),
+            (detail as { readonly index: number } | null)?.index ?? -1,
+          );
+        const box = c && (rect ?? bounds());
+        // A pin follows the keyboard: the readout moves with the focus instead of staying on the clicked datum.
+        if (box) {
+          pinned = false;
+          apply(c.x * box.sx + box.left, c.y * box.sy + box.top);
+          setStageState();
+        }
+      };
       const pointer = pointerFrame(apply, () => svg?.ownerDocument.defaultView);
 
       const leave = (e: PointerEvent): void => {
@@ -440,6 +458,7 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
       ];
       const offResize = host.chart.on?.("resize", invalidateRect);
       const offRender = host.chart.on?.("render", onRender);
+      const offFocus = host.chart.on?.("focus", onFocus);
       const viewListeners = [
         ["scroll", true],
         ["resize", false],
@@ -464,6 +483,7 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         pointer.cancel();
         offResize?.();
         offRender?.();
+        offFocus?.();
         const v = svg?.ownerDocument.defaultView;
         for (const [type, capture] of viewListeners)
           v?.removeEventListener?.(type, invalidateRect, capture);

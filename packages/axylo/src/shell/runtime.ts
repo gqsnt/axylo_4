@@ -160,6 +160,8 @@ export function mountChart<Options, State, Point, Delta>(
   let dirty = DIRTY_ALL;
   let focusIndex = -1;
   let hoverIndex = -1;
+  // Where arrow keys continue from: the keyboard focus or, if later, the datum the pointer hovered or pinned.
+  let cursor = -1;
   let fixedWidth: number | undefined = mountOptions.size?.width;
   let fixedHeight: number | undefined = mountOptions.size?.height;
   let width = 0, height = 0;
@@ -350,7 +352,7 @@ export function mountChart<Options, State, Point, Delta>(
     return true;
   };
   const moveFocus = (index: number): KeyboardReading<Point> | null => {
-    focusIndex = index;
+    focusIndex = cursor = index;
     hoverIndex = -1;
     const reading = driver.readPoint(state, index);
     live.textContent = reading?.text ?? '';
@@ -365,7 +367,7 @@ export function mountChart<Options, State, Point, Delta>(
     if (!KEYS.includes(key)) return;
     if ((event as KeyboardEvent).shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')) return;
     event.preventDefault();
-    const result = driver.navigate(state, focusIndex, key);
+    const result = driver.navigate(state, cursor, key);
     const entry = typeof result === 'number' ? null : result;
     const index = entry?.focus ?? result as number;
     const select = entry ? entry.select : key === 'Enter' || key === ' ';
@@ -463,6 +465,7 @@ export function mountChart<Options, State, Point, Delta>(
     hover: (index, detail) => {
       if (destroyed) return;
       hoverIndex = index;
+      if (index >= 0) cursor = index;
       syncFocusRing();
       emit('hover', detail ?? null);
     },

@@ -239,8 +239,9 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       const lo = s.domains[2 * d]!, hi = s.domains[2 * d + 1]!;
       scaleY[p] = (one.invert ? plot.height : -plot.height) / (hi - lo);
       baseY[p] = one.invert ? plot.top : bottom;
+      const end = p === m - 1;
       for (const v of [lo, midOf(lo, hi), hi])
-        svgChild(g, "text", { class: "axylo-tick axylo-text-halo", x: x + 4, y: axisY(s, plot, d, v), "dominant-baseline": "central" }, valueText(s, one, v));
+        svgChild(g, "text", { class: "axylo-tick axylo-text-halo", x: end ? x - 4 : x + 4, y: axisY(s, plot, d, v), "text-anchor": end ? "end" : "start", "dominant-baseline": "central" }, valueText(s, one, v));
       const b = s.options.brushes?.[d];
       if (b) {
         const y0 = axisY(s, plot, d, b[0]), y1 = axisY(s, plot, d, b[1]);
