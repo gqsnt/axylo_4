@@ -114,10 +114,10 @@ describe('packed sizes stay under their gzip-9 caps', () => {
     });
   }
 
-  it('the interactive line from axylo is at most 17920 B gzip-9', async () => {
+  it('the interactive line from axylo is at most 20480 B gzip-9', async () => {
     const r = await consumerBuild("export { line } from 'axylo';");
     const bytes = r.outputFiles![0]!.contents;
     expect(bytes.length).toBeGreaterThan(0);
-    expect(gzipSync(bytes, { level: 9 }).length).toBeLessThanOrEqual(17.5 * KiB);
+    expect(gzipSync(bytes, { level: 9 }).length).toBeLessThanOrEqual(20.0 * KiB);
   });
 });

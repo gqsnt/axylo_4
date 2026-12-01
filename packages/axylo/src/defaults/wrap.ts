@@ -52,22 +52,41 @@ function withLegendDefaults<Extras extends { readonly features?: unknown }>(
     : { ...extras, features: [...interactive(), legend()] };
 }
 
+function hasMultiSeries(options: unknown): boolean {
+  const o = options as {
+    readonly data?: { readonly series?: readonly unknown[] };
+    readonly series?: readonly unknown[];
+    readonly layers?: readonly unknown[];
+  } | null;
+  const list = o?.data?.series ?? o?.series ?? o?.layers;
+  return Array.isArray(list) && list.length > 1;
+}
+
+function withMultiLegendDefaults<Extras extends { readonly features?: unknown }>(
+  options: unknown,
+  extras: Extras | undefined,
+) {
+  return extras?.features !== undefined
+    ? extras
+    : { ...extras, features: hasMultiSeries(options) ? [...interactive(), legend()] : interactive() };
+}
+
 // Keep the original overloads, including feature IDs and capabilities for fixed tuples.
 // Creating arrows here instead of calling a factory keeps unused exports removable even without annotations.
 export const line = ((element, options, extras) =>
-  leanLine(element, options, withDefaultFeatures(extras))) satisfies ChartCall<
+  leanLine(element, options, withMultiLegendDefaults(options, extras))) satisfies ChartCall<
   typeof leanLine
 > as typeof leanLine;
 export const area = ((element, options, extras) =>
-  leanArea(element, options, withDefaultFeatures(extras))) satisfies ChartCall<
+  leanArea(element, options, withMultiLegendDefaults(options, extras))) satisfies ChartCall<
   typeof leanArea
 > as typeof leanArea;
 export const themeRiver = ((element, options, extras) =>
-  leanThemeRiver(element, options, withDefaultFeatures(extras))) satisfies ChartCall<
+  leanThemeRiver(element, options, withMultiLegendDefaults(options, extras))) satisfies ChartCall<
   typeof leanThemeRiver
 > as typeof leanThemeRiver;
 export const bar = ((element, options, extras) =>
-  leanBar(element, options, withDefaultFeatures(extras))) satisfies ChartCall<
+  leanBar(element, options, withMultiLegendDefaults(options, extras))) satisfies ChartCall<
   typeof leanBar
 > as typeof leanBar;
 export const histogram = ((element, options, extras) =>
@@ -75,7 +94,7 @@ export const histogram = ((element, options, extras) =>
   typeof leanHistogram
 > as typeof leanHistogram;
 export const scatter = ((element, options, extras) =>
-  leanScatter(element, options, withDefaultFeatures(extras))) satisfies ChartCall<
+  leanScatter(element, options, withMultiLegendDefaults(options, extras))) satisfies ChartCall<
   typeof leanScatter
 > as typeof leanScatter;
 export const donut = ((element, options, extras) =>
@@ -95,7 +114,7 @@ export const sunburst = ((element, options, extras) =>
   typeof leanSunburst
 > as typeof leanSunburst;
 export const cartesian = ((element, options, extras) =>
-  leanCartesian(element, options, withDefaultFeatures(extras))) satisfies ChartCall<
+  leanCartesian(element, options, withMultiLegendDefaults(options, extras))) satisfies ChartCall<
   typeof leanCartesian
 > as typeof leanCartesian;
 export const candlestick = ((element, options, extras) =>
@@ -111,7 +130,7 @@ export const waterfall = ((element, options, extras) =>
   typeof leanWaterfall
 > as typeof leanWaterfall;
 export const lollipop = ((element, options, extras) =>
-  leanLollipop(element, options, withDefaultFeatures(extras))) satisfies ChartCall<
+  leanLollipop(element, options, withMultiLegendDefaults(options, extras))) satisfies ChartCall<
   typeof leanLollipop
 > as typeof leanLollipop;
 export const dumbbell = ((element, options, extras) =>
@@ -119,7 +138,7 @@ export const dumbbell = ((element, options, extras) =>
   typeof leanDumbbell
 > as typeof leanDumbbell;
 export const slope = ((element, options, extras) =>
-  leanSlope(element, options, withDefaultFeatures(extras))) satisfies ChartCall<
+  leanSlope(element, options, withMultiLegendDefaults(options, extras))) satisfies ChartCall<
   typeof leanSlope
 > as typeof leanSlope;
 export const calendar = ((element, options, extras) =>
@@ -127,7 +146,7 @@ export const calendar = ((element, options, extras) =>
   typeof leanCalendar
 > as typeof leanCalendar;
 export const bubble = ((element, options, extras) =>
-  leanBubble(element, options, withDefaultFeatures(extras))) satisfies ChartCall<
+  leanBubble(element, options, withMultiLegendDefaults(options, extras))) satisfies ChartCall<
   typeof leanBubble
 > as typeof leanBubble;
 export const radar = ((element, options, extras) =>

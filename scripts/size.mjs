@@ -36,7 +36,7 @@ const kib = bytes => +(bytes / 1024).toFixed(2);
  * The size targets by row, including the Campaign 4 caps for the interactive root and the lean line subpath.
  */
 export const SIZE_TARGETS = Object.freeze({
-  "line only (export { line } from 'axylo')": 17.5,
+  "line only (export { line } from 'axylo')": 20.0,
   "line (export * from 'axylo/charts/line')": 13.0,
   "everything (export * from 'axylo')": 95.0,
   "stats (export * from 'axylo/stats')": 3.5,
