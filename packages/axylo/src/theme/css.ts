@@ -86,7 +86,7 @@ ${forced}
     position: relative; display: flex; flex-direction: column; box-sizing: border-box;
     font-family: var(--axylo-font-family, inherit); letter-spacing: var(--axylo-letter-spacing, inherit);
     font-size: var(--axylo-font-size, max(12px, 1em)); font-weight: var(--axylo-font-weight, inherit);
-    line-height: var(--axylo-line-height, inherit); margin: 0; padding: 0; height: 100%; min-width: 0; min-height: 0;
+    line-height: var(--axylo-line-height, inherit); font-variant-numeric: tabular-nums; margin: 0; padding: 0; height: 100%; min-width: 0; min-height: 0;
   }
   /* Toggled by shell/table.ts while the data table is open, so a tall table scrolls inside the figure. */
   .axylo-figure.axylo-table-open { overflow: auto; }
@@ -109,8 +109,6 @@ ${forced}
      */
     .axylo-svg { display: block; position: absolute; left: 0; top: 0; overflow: hidden; fill: var(--axylo-text, currentColor); }
     .axylo-axis { fill: var(--axylo-axis, var(--axylo-default-axis)); font-size: 12px; }
-    /* Aligned digits, so ticks and values do not jitter as numbers change. */
-    .axylo-axis, .axylo-tick, .axylo-value { font-variant-numeric: tabular-nums; }
     .axylo-cartesian-table-button { position: absolute; right: 0; bottom: 0; z-index: 1; }
     .axylo-note { font-size: max(12px, .875em); color: var(--axylo-text, currentColor); fill: var(--axylo-muted, var(--axylo-default-muted)); }
     /* The chart's focus stops (svg, table scroller, pager buttons) share one ring. */
@@ -125,7 +123,7 @@ ${forced}
     }
     .axylo-table-scroll { overflow: auto; box-sizing: border-box; min-height: 4.5em; border: 1px solid var(--axylo-grid, var(--axylo-default-grid)); }
     .axylo-table {
-      table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: max(12px, .875em); font-variant-numeric: tabular-nums; }
+      table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: max(12px, .875em); }
       caption { caption-side: top; padding: 4px 8px; text-align: start; font-weight: 600; }
       th, td { padding: 2px 8px; border-bottom: 1px solid var(--axylo-grid, var(--axylo-default-grid)); text-align: end; white-space: nowrap; }
       thead th:first-child { text-align: start; }

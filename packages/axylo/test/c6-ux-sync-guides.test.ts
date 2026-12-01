@@ -324,7 +324,7 @@ describe("C6 guides, legend fit, keyboard sync and tooltip surface", () => {
   it("(b) fits every donut side-legend row inside the viewBox", async () => {
     const doc = new FakeDoc();
     const e = doc.createElement("div");
-    const c = donut(asEl(e), { data: energy.slices });
+    const c = donut(asEl(e), { data: energy.slices, labels: "side" });
     await c.ready;
     const rows = svgOf(e)
       .querySelectorAll("text")

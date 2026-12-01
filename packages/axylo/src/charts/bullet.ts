@@ -110,9 +110,10 @@ export function bulletRender(s: BulletState, { width, height }: RenderEnv, svg: 
   if (!beginSvg(svg, width, height) || !s.items.length) return;
   const n = s.items.length, vert = s.vertical, geometry = new Float64Array(n * 4);
   const slot = (vert ? width : height) / n, band = Math.min(40, slot * 0.6);
+  const gutter = vert ? 0 : clamp(s.items.reduce((max, p) => Math.max(max, p.label.length), 0) * 7 + 16, 64, 120);
   for (let i = 0; i < n; i++) {
     const p = s.items[i]!, off = i * slot + (slot - band) / 2;
-    const x = vert ? off : 100, y = vert ? 8 : off, w = vert ? band : width - 112, h = vert ? height - 32 : band;
+    const x = vert ? off : gutter, y = vert ? 8 : off, w = vert ? band : width - gutter - 12, h = vert ? height - 32 : band;
     if (!(w > 0 && h > 0)) continue;
     s.plot ??= { left: x, top: y, width: vert ? width - 2 * x : w, height: vert ? h : height - 2 * y };
     geometry.set([x, y, w, h], i * 4);
@@ -125,7 +126,7 @@ export function bulletRender(s: BulletState, { width, height }: RenderEnv, svg: 
       });
     };
     for (let r = p.ranges.length - 1; r >= 0; r--)
-      rect(p.ranges[r]!, 0, "axylo-range", { fill: "currentColor", "fill-opacity": 0.08 + (0.24 * (p.ranges.length - 1 - r)) / Math.max(1, p.ranges.length) });
+      rect(p.ranges[r]!, 0, "axylo-range", { fill: "currentColor", "fill-opacity": 0.08 + (0.24 * (p.ranges.length - 1 - r)) / p.ranges.length });
     rect(p.item.value, band / 3, "axylo-bar", { fill: p.item.color ?? color(0), "data-index": i });
     if (p.item.target !== undefined) {
       const t = along(p.item.target);
@@ -136,7 +137,7 @@ export function bulletRender(s: BulletState, { width, height }: RenderEnv, svg: 
     }
     svgChild(svg, "text", vert
       ? { x: x + w / 2, y: height - 8, "text-anchor": "middle", "font-size": 12, class: "axylo-axis-label" }
-      : { x: 92, y: y + h / 2, "text-anchor": "end", "dominant-baseline": "middle", "font-size": 12, class: "axylo-axis-label" }, vert ? p.label : fitTick(p.label, 84));
+      : { x: gutter - 8, y: y + h / 2, "text-anchor": "end", "dominant-baseline": "middle", "font-size": 12, class: "axylo-axis-label" }, fitTick(p.label, vert ? slot - 8 : gutter - 16));
     for (let t = 0; t <= 4; t++) {
       const val = (p.max * t) / 4, pos = along(val), ty = y + h - pos, tx = x + pos;
       svgChild(svg, "line", {

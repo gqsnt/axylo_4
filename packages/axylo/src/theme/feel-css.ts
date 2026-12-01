@@ -11,7 +11,28 @@ export const AXYLO_FEEL_READOUT_CSS = `@layer axylo {.axylo{--axylo-tip-solid:#f
 
 // Minified by hand: this string ships inside axylo/features/chrome, whose gzip budget is tight. Side legends turn the
 // figure (the .axylo element itself, hence `&`) into a wrapping row: title bar first at full width, stage and legend side by side.
-export const AXYLO_FEEL_CHROME_CSS = `@layer axylo{.axylo{.axylo-title{font-weight:600}.axylo-subtitle{opacity:.75}.axylo-legend{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 10px;padding:6px 4px 2px}[data-align=start]{justify-content:flex-start}[data-align=end]{justify-content:flex-end}&[data-legend-side]{flex-direction:row;flex-wrap:wrap}&[data-legend-side]>.axylo-title-bar{flex:0 0 100%;order:-1}&[data-legend-side]>.axylo-stage{flex:1 1 0;min-width:0}&[data-legend-side]>.axylo-legend{flex-direction:column;align-items:flex-start;justify-content:center;padding:4px 8px}&[data-legend-side]>[data-align=center]{align-items:center}&[data-legend-side]>[data-align=end]{align-items:flex-end}.axylo-legend button{display:inline-flex;align-items:center;gap:6px;min-height:24px;font:inherit;color:inherit;appearance:none;background:0 0;border:1px solid transparent;border-radius:999px;padding:3px 10px;cursor:pointer;transition:opacity 140ms,background-color 140ms}.axylo-legend button:hover{background-color:rgb(127 127 127/.14)}.axylo-legend button:focus-visible{outline:2px solid var(--axylo-focus,var(--axylo-default-focus));outline-offset:1px}.axylo-legend [aria-pressed=false]{opacity:.45;text-decoration:line-through}}@supports (background:color-mix(in srgb,red 10%,transparent)){.axylo .axylo-legend button:hover{background-color:color-mix(in srgb,currentColor 10%,transparent)}}@media (forced-colors:active){.axylo .axylo-legend button{border-color:ButtonText}.axylo .axylo-legend [aria-pressed=false]{opacity:1}}@media (prefers-reduced-motion:reduce){.axylo .axylo-legend button{transition:none}}}`;
+export const AXYLO_FEEL_CHROME_CSS = `@layer axylo {
+  .axylo {
+    .axylo-title { font-weight: 600; }
+    .axylo-subtitle { opacity: .75; }
+    .axylo-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; padding: 6px 4px 2px; }
+    .axylo-legend[data-align="start"] { justify-content: flex-start; }
+    .axylo-legend[data-align="end"] { justify-content: flex-end; }
+    &[data-legend-side] { flex-direction: row; flex-wrap: wrap; }
+    &[data-legend-side] > .axylo-title-bar { flex: 0 0 100%; order: -1; }
+    &[data-legend-side] > .axylo-stage { flex: 1 1 0; min-width: 0; }
+    &[data-legend-side] > .axylo-legend { flex-direction: column; align-items: flex-start; justify-content: center; padding: 4px 8px; }
+    &[data-legend-side] > .axylo-legend[data-align="center"] { align-items: center; }
+    &[data-legend-side] > .axylo-legend[data-align="end"] { align-items: flex-end; }
+    .axylo-legend button { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; font: inherit; color: inherit; appearance: none; background: transparent; border: 1px solid transparent; border-radius: 999px; padding: 3px 10px; cursor: pointer; transition: opacity 140ms, background-color 140ms; }
+    .axylo-legend button:hover { background-color: rgb(127 127 127 / .14); }
+    .axylo-legend button:focus-visible { outline: 2px solid var(--axylo-focus, var(--axylo-default-focus)); outline-offset: 1px; }
+    .axylo-legend [aria-pressed="false"] { opacity: .45; text-decoration: line-through; }
+  }
+  @supports (background: color-mix(in srgb, red 10%, transparent)) { .axylo .axylo-legend button:hover { background-color: color-mix(in srgb, currentColor 10%, transparent); } }
+  @media (forced-colors: active) { .axylo .axylo-legend button { border-color: ButtonText; } .axylo .axylo-legend [aria-pressed="false"] { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .axylo .axylo-legend button { transition: none; } }
+}`;
 
 /** The whole feel sheet, for dist/axylo.css. A function, so nothing is concatenated at import time. */
 export function feelCss(): string {

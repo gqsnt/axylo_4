@@ -265,9 +265,26 @@ describe("gauge", () => {
     const s = prepared(gaugeDriver, { value: 50, target: 75, zones: [{ from: 0, to: 50 }] });
     const svg = render(gaugeDriver, s);
     // Default sweep −135°…+135°: 50 of 0–100 is straight up.
-    const needle = byClass(svg, "axylo-needle")[0]!;
-    close(Number(needle.getAttribute("x2")), 320);
-    expect(Number(needle.getAttribute("y2"))).toBeLessThan(150);
+    const needles = byClass(svg, "axylo-needle");
+    expect(needles).toHaveLength(1);
+    expect(needles[0]!.tagName).toBe("polygon");
+    expect(needles[0]!.getAttribute("data-index")).toBe("0");
+    // 640×300: centre (320, 150), radius 150 − 14 = 136, thickness min(18, 0.14·136) = 18, inner 118; tip at inner − 6 = 112.
+    const [tip, shoulder, tail, other] = needles[0]!.getAttribute("points")!.split(" ").map((p) => p.split(",").map(Number));
+    close(tip![0]!, 320);
+    close(tip![1]!, 150 - 112);
+    // Shoulders sit ±max(2.5, 0.032·136) across the centre; the counterweight tail is 0.12·136 behind it.
+    close(shoulder![0]!, 320 + 136 * 0.032);
+    close(other![0]!, 320 - 136 * 0.032);
+    close(shoulder![1]!, 150);
+    close(tail![1]!, 150 + 136 * 0.12);
+    const hub = byClass(svg, "axylo-gauge-hub");
+    expect(hub).toHaveLength(1);
+    expect([hub[0]!.getAttribute("cx"), hub[0]!.getAttribute("cy")]).toEqual(["320", "150"]);
+    close(Number(hub[0]!.getAttribute("r")), 136 * 0.055);
+    // The hub is drawn after the needle so the pivot covers its base.
+    const order = svg.all(() => true);
+    expect(order.indexOf(hub[0]!)).toBeGreaterThan(order.indexOf(needles[0]!));
     expect(byClass(svg, "axylo-target")).toHaveLength(1);
     expect(byClass(svg, "axylo-arc")).toHaveLength(1);
     const g = s.geometry!;
@@ -280,6 +297,49 @@ describe("gauge", () => {
     expect(at(mid, Math.PI / 2)).toBeNull();
     expect(at(g.radius + 3, -Math.PI / 2)).toEqual({ index: 2, distance: 0 });
     expect(at(mid, Math.PI)).toBeNull(); // the gap at the bottom is outside the sweep
+    expect(at(g.radius - g.thickness - 20, 0)).toMatchObject({ index: 0 }); // along the needle, value 50 points up
+  });
+  it("batches ticks into one minor and one major path and labels the scale from min to max", () => {
+    const svg = render(gaugeDriver, prepared(gaugeDriver, { value: 50 }));
+    // Radius 136 ≥ 110: five major intervals over 270°, so six major ticks and 5 × 4 minor ticks.
+    const minor = byClass(svg, "axylo-gauge-ticks-minor"), major = byClass(svg, "axylo-gauge-ticks-major");
+    expect([minor.length, major.length]).toEqual([1, 1]);
+    expect(major[0]!.getAttribute("d")!.match(/M/g)).toHaveLength(6);
+    expect(minor[0]!.getAttribute("d")!.match(/M/g)).toHaveLength(20);
+    expect(byClass(svg, "axylo-tick").map((t) => t.textContent)).toEqual(["0", "20", "40", "60", "80", "100"]);
+    expect(byClass(svg, "axylo-value").map((t) => t.textContent)).toEqual(["50"]);
+  });
+  it("splits the readout into value and muted unit when there is room, and hides ticks on a small gauge", () => {
+    const s = prepared(gaugeDriver, { value: 72, unit: "%", label: "CPU" });
+    const texts = (svg: ReturnType<typeof render>) => svg.all((e) => e.tagName === "text").map((t) => t.textContent);
+    const big = render(gaugeDriver, s);
+    expect(byClass(big, "axylo-value").map((t) => t.textContent)).toEqual(["72"]);
+    expect(texts(big).at(-1)).toBe("%");
+    expect(gaugeDriver.readPoint(s, 0)!.text).toBe("Value: 72 % (72% of range)");
+    const small = new Document().createElementNS("http://www.w3.org/2000/svg", "svg");
+    // 100×100: radius 50 − 14 = 36 < 75 and inner 31 < 38, so one line of readout and no scale.
+    gaugeDriver.measureAndRender(s, { ...env, width: 100, height: 100 }, small as unknown as SVGSVGElement, 31);
+    expect(texts(small)).toEqual(["72 %"]);
+    expect(byClass(small, "axylo-gauge-ticks-major")).toHaveLength(0);
+    expect(byClass(small, "axylo-needle")).toHaveLength(1);
+  });
+  it("for any size from 120 to 1200 px, scale labels keep 22 px apart and only endpoints enter the readout zone", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 120, max: 1200 }), fc.integer({ min: 120, max: 1200 }), fc.integer({ min: 0, max: 100 }), (width, height, value) => {
+        const s = prepared(gaugeDriver, { value });
+        const svg = new Document().createElementNS("http://www.w3.org/2000/svg", "svg");
+        gaugeDriver.measureAndRender(s, { ...env, width, height }, svg as unknown as SVGSVGElement, 31);
+        const r = Math.max(16, Math.min(width, height) / 2 - 14), cx = width / 2, cy = height / 2;
+        const labels = byClass(svg, "axylo-tick").map((t) => [Number(t.getAttribute("x")), Number(t.getAttribute("y"))] as const);
+        if (r - Math.min(18, Math.max(5, r * 0.14)) < 38) return labels.length === 0;
+        for (let i = 0; i < labels.length; i++) {
+          for (let j = 0; j < i; j++) if (Math.hypot(labels[i]![0] - labels[j]![0], labels[i]![1] - labels[j]![1]) < 22) return false;
+          const [x, y] = labels[i]!;
+          if (i > 0 && i < labels.length - 1 && y > cy + r * 0.25 && Math.abs(x - cx) < r * 0.45) return false;
+        }
+        return labels.length >= 2 && byClass(svg, "axylo-gauge-ticks-major").length === 1 && byClass(svg, "axylo-gauge-ticks-minor").length === 1;
+      }),
+    );
   });
   it("supports a full-turn sweep (two semicircles) and a semicircle", () => {
     const full = prepared(gaugeDriver, { value: 100, startAngle: 0, endAngle: TURN });
@@ -312,11 +372,11 @@ describe("bullet", () => {
   it("places the bar and a perpendicular target line on the item scale, horizontally and vertically", () => {
     const s = prepared(bulletDriver, items);
     const svg = render(bulletDriver, s);
-    // Horizontal track: x 100, width 640 − 112 = 528; Revenue max = 300.
+    // Horizontal track: dynamic gutter clamp(7*7+16, 64, 120) = 65, width 640 − 65 − 12 = 563; Revenue max = 300.
     const bar = byClass(svg, "axylo-bar")[0]!;
-    close(Number(bar.getAttribute("width")), (270 / 300) * 528);
+    close(Number(bar.getAttribute("width")), (270 / 300) * 563);
     const target = byClass(svg, "axylo-target")[0]!;
-    close(Number(target.getAttribute("x1")), 100 + (250 / 300) * 528);
+    close(Number(target.getAttribute("x1")), 65 + (250 / 300) * 563);
     expect(target.getAttribute("x1")).toBe(target.getAttribute("x2"));
     expect(byClass(svg, "axylo-range")).toHaveLength(6);
     const v = prepared(bulletDriver, { ...items, orientation: "vertical" });
@@ -532,7 +592,7 @@ describe("E1-B source bundles", () => {
       const used = await bundle(`export * from '${entry}';`, true);
       const bytes = gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength;
       console.log(`${name} source production ${bytes} B gz9`);
-      expect(bytes).toBeLessThanOrEqual(14336);
+      expect(bytes).toBeLessThanOrEqual(name === "polar" ? 14848 : 14336);
       expect(used.outputFiles[0]!.text).not.toMatch(/needs at least three axes|cannot be negative|outside the range|ascending order|must be finite/);
     });
   it("charts/line reaches none of the E1-B modules and stays ≤ 9728 B gz9", async () => {

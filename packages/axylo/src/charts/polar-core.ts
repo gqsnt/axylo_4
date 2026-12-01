@@ -44,10 +44,7 @@ export function polarPoint(c: Centre, radius: number, angle: number): [number, n
   return [c.x + Math.sin(angle) * radius, c.y - Math.cos(angle) * radius];
 }
 
-export const polarXY = (c: Centre, r: number, a: number): string => {
-  const [x, y] = polarPoint(c, r, a);
-  return `${x},${y}`;
-};
+export const polarXY = (c: Centre, r: number, a: number): string => polarPoint(c, r, a).join();
 
 const arcSeg = (c: Centre, r: number, a: number, large: number | boolean, sweep = 1): string =>
   `A${r},${r} 0 ${+large} ${sweep} ${polarXY(c, r, a)}`;
@@ -56,28 +53,22 @@ const arcSeg = (c: Centre, r: number, a: number, large: number | boolean, sweep 
  * An annular sector from `from` to `to` (radians, clockwise). A sweep of a full turn or more is drawn as two
  * semicircles per ring, because a single SVG arc whose end equals its start draws nothing.
  */
+const ring = (c: Centre, r: number, from: number, s = 1): string =>
+  `M${polarXY(c, r, from)}${arcSeg(c, r, from + Math.PI, 0, s)}${arcSeg(c, r, from, 0, s)}`;
+
 export function sectorPath(c: Centre, inner: number, outer: number, from: number, to: number): string {
-  if (to - from >= TURN - 1e-9) {
-    const ring = (r: number, s: number): string =>
-      `M${polarXY(c, r, from)}${arcSeg(c, r, from + Math.PI, 0, s)}${arcSeg(c, r, from, 0, s)}Z`;
-    return inner > 0 ? ring(outer, 1) + ring(inner, 0) : ring(outer, 1);
-  }
+  if (to - from >= TURN - 1e-9) return `${ring(c, outer, from)}Z${inner > 0 ? `${ring(c, inner, from, 0)}Z` : ""}`;
   const large = to - from > Math.PI;
   return `M${polarXY(c, outer, from)}${arcSeg(c, outer, to, large)}${inner > 0 ? `L${polarXY(c, inner, to)}${arcSeg(c, inner, from, large, 0)}` : `L${c.x},${c.y}`}Z`;
 }
 
 /** An open arc stroke (gauge track and zones) along radius `r`. */
 export const arcPath = (c: Centre, r: number, from: number, to: number): string =>
-  `M${polarXY(c, r, from)}` +
-  (to - from >= TURN - 1e-9
-    ? arcSeg(c, r, from + Math.PI, 0) + arcSeg(c, r, from, 0)
-    : arcSeg(c, r, to, to - from > Math.PI));
+  to - from >= TURN - 1e-9 ? ring(c, r, from) : `M${polarXY(c, r, from)}${arcSeg(c, r, to, to - from > Math.PI)}`;
 
 /** Closed polygon through `count` spokes; `radius(i)` gives each vertex distance. */
 export function polygonPoints(c: Centre, count: number, start: number, radius: (i: number) => number): string {
-  let out = "";
-  for (let i = 0; i < count; i++) out += (i ? " " : "") + polarXY(c, radius(i), start + (i * TURN) / count);
-  return out;
+  return Array.from({ length: count }, (_, i) => polarXY(c, radius(i), start + (i * TURN) / count)).join(" ");
 }
 
 /** Pointer position in polar terms, with the angle relative to `start` folded into [0, TURN). */
@@ -144,10 +135,7 @@ export const circleGeom = (s: {
     : null;
 };
 
-export const polarFocus = (c: Centre, r: number, a: number, dot = 6): FocusCoords | null => {
-  const [x, y] = polarPoint(c, r, a);
-  return dotFocus(x, y, dot);
-};
+export const polarFocus = (c: Centre, r: number, a: number, dot = 6): FocusCoords | null => dotFocus(...polarPoint(c, r, a), dot);
 
 export interface LinkGraph {
   readonly ids: readonly string[];

@@ -10,7 +10,7 @@ import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
 import { color, nameOf, navigateIndex, pageOf, report, svgChild } from "./basic-core.js";
 import { clampIndex, validDomains, type CartesianOptions } from "./basic-cartesian.js";
-import { domainOf, project, type Domain } from "./cartesian-core.js";
+import { domainOf, fitTick, project, type Domain } from "./cartesian-core.js";
 import {
   categoryFrame,
   categoryGeometry,
@@ -154,11 +154,10 @@ export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
       for (let i = 0; i < m; i++)
         if (Number.isFinite(one.values[i]))
           svgChild(g, "circle", { class: "axylo-point", "data-index": k * m + i, cx: s.cx[k * m + i]!, cy: s.cy[k * m + i]!, r: 4, fill: paint });
-      const endY = s.cy[k * m + m - 1]!,
-        label = nameOf(one.name, k);
-      if (Number.isFinite(one.values[m - 1]) && Number.isFinite(endY) && availRight >= label.length * 6.5 && labelled.every((y) => Math.abs(y - endY) >= 14)) {
+      const endY = s.cy[k * m + m - 1]!;
+      if (Number.isFinite(one.values[m - 1]) && Number.isFinite(endY) && availRight >= 28 && labelled.every((y) => Math.abs(y - endY) >= 14)) {
         labelled.push(endY);
-        svgChild(g, "text", { class: "axylo-label axylo-text-halo", x: right + 8, y: endY, "dominant-baseline": "central" }, label);
+        svgChild(g, "text", { class: "axylo-label axylo-text-halo", x: right + 8, y: endY, "dominant-baseline": "central" }, fitTick(nameOf(one.name, k), availRight));
       }
     });
   },

@@ -204,7 +204,9 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
       cell = cellOf(size),
       inset = (size - cell) / 2,
       sz = round3(cell),
-      plot = (s.plot = { left: 32, top: 18, width: size * s.weeks, height: size * 7 }),
+      gridW = size * s.weeks,
+      left = Math.max(32, Math.floor((env.width - gridW + 24) / 2)),
+      plot = (s.plot = { left, top: 18, width: gridW, height: size * 7 }),
       start = s.options.weekStart ?? 0;
     let lastRowY = -Infinity;
     for (let r = 0; r < 7; r += 2) {
@@ -215,7 +217,7 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
       svgChild(
         group,
         "text",
-        { class: "axylo-tick", x: 28, y: round(y), "text-anchor": "end", "dominant-baseline": "central" },
+        { class: "axylo-tick", x: left - 4, y: round(y), "text-anchor": "end", "dominant-baseline": "central" },
         WEEKDAYS.slice(w * 3, w * 3 + 3),
       );
     }

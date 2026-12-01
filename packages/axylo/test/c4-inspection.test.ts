@@ -409,7 +409,7 @@ describe("C4-2 CSP-safe styling", () => {
     // The swatch colour is an SVG fill attribute.
     const swatch = e.querySelectorAll(".axylo-legend-swatch")[0]!;
     expect(swatch.localName).toBe("svg");
-    expect(swatch.children[0]!.getAttribute("fill")).toBeTruthy();
+    expect(swatch.children[0]!.getAttribute("fill") || swatch.children[0]!.getAttribute("stroke")).toBeTruthy();
     c.destroy();
   });
 

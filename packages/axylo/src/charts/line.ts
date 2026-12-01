@@ -43,6 +43,7 @@ export interface LineSeries {
   readonly name?: string;
   readonly values: ArrayLike<number>;
   readonly color?: string;
+  readonly dash?: string;
 }
 export interface LineOptions {
   readonly data: {
@@ -89,6 +90,7 @@ export interface LineState {
   ys: ArrayLike<number>[];
   order: Uint32Array | null;
   n: number;
+  readonly dashed?: boolean;
   readonly names: readonly string[];
   readonly colors: readonly string[];
   xDomain: readonly [number, number];
@@ -205,6 +207,7 @@ function prepare(
       ys: sameData ? prev.ys : series.map((s) => s.values),
       order,
       n,
+      dashed: series.some((item) => item.dash),
       names: series.map((s, i) => nameOf(s.name, i)),
       colors: series.map((s, i) => s.color ?? color(i)),
       xDomain,
@@ -275,15 +278,15 @@ function formats(state: LineState) {
   return (state.formats ??= [axisFormat(state, "x"), axisFormat(state, "y")]);
 }
 
-function linePaths(state: LineState, plot: Plot): string[] {
+function renderLinePaths(state: LineState, group: Element, plot: Plot): void {
   // A fallback stream prepare owns fresh snapshots and takes the same cold path as any replacement.
   const cache = state.spec && state.indices !== null ? state : undefined;
   const dpr = state.dpr ?? 1;
   const noGaps = !state.gaps;
-  return state.ys.map((y, s) => {
+  renderSeriesPaths(group, state.ys.length, state.colors, state.options.data.series, (s) => {
     const d = encodeLinePath(
       state.x,
-      y,
+      state.ys[s]!,
       state.order,
       state.n,
       ...state.xDomain,
@@ -339,13 +342,12 @@ export function acceptedData(svg: Element | null): LineOptions["data"] | null {
   const n = st.n,
     cut = (c: ArrayLike<number>): ArrayLike<number> =>
       c.length === n ? c : c instanceof Float64Array ? c.subarray(0, n) : [].slice.call(c, 0, n);
-  const given = st.options.data.series;
   return {
     x: cut(st.x),
     series: st.ys.map((values, i) => ({
+      ...st.options.data.series[i],
       name: st.names[i],
       values: cut(values),
-      color: given[i]?.color,
     })),
   };
 }
@@ -384,12 +386,10 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       x: { ticks: xTicks(state, plot), format: formatX, label: state.options.xAxis?.label },
       y,
     };
-    const paths = linePaths(state, plot);
-    state.spec = spec;
     const series = renderCartesianFrame(svg, spec);
-    renderSeriesPaths(series, paths, state.colors);
+    renderLinePaths(state, series, plot);
+    state.spec = spec;
     series.setAttribute("stroke-linecap", "round");
-    series.setAttribute("stroke-linejoin", "round");
   },
   summary(state) {
     const { n, xDomain, yDomain } = state;
@@ -489,14 +489,14 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       return false;
     state.xDomain = [domain[0], domain[1]];
     const next = (state.spec = viewSpec(state, spec, state.xDomain));
-    renderSeriesPaths(sg, linePaths(state, plot), state.colors);
+    renderLinePaths(state, sg, plot);
     renderXTicks(xg, next);
     return true;
   },
   focusCoords(state, index) {
     const { plot } = state,
       p = plot && pointOf(state, index);
-    return p && p.x - p.x === 0 && p.y - p.y === 0
+    return p && Number.isFinite(p.x) && Number.isFinite(p.y)
       ? {
           x: project(p.x, state.xDomain, plot.left, plot.width),
           y: project(p.y, state.yDomain, plot.top + plot.height, -plot.height),
@@ -562,7 +562,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       xDomain[0] === spec.xDomain[0] && xDomain[1] === spec.xDomain[1]
         ? spec
         : viewSpec(state, spec, xDomain);
-    const chunked = inY && trusted?.paint(state, series, xDomain);
+    const chunked = inY && !state.dashed && trusted?.paint(state, series, xDomain);
     state.x = dx;
     state.indices = state.order = null;
     state.ys = ys as Float64Array[];
@@ -572,7 +572,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     state.dataYMax = ymax;
     state.gaps = gaps;
     state.delta = trusted ? delta : null;
-    if (!chunked) renderSeriesPaths(series, linePaths(state, plot), state.colors);
+    if (!chunked) renderLinePaths(state, series, plot);
     accepted.set(svg, state);
     if (nextSpec !== spec) {
       state.spec = nextSpec;

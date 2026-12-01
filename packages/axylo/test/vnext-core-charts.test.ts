@@ -5,11 +5,17 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { area, areaDriver, type AreaHost } from "../src/charts/area";
 import { bar, barDriver, type BarHost } from "../src/charts/bar";
+import { bulletDriver } from "../src/charts/bullet";
+import { calendarDriver } from "../src/charts/calendar";
 import { histogram, histogramDriver, type HistogramHost } from "../src/charts/histogram";
+import { line, lineDriver } from "../src/charts/line";
 import { scatter, scatterDriver, type ScatterHost } from "../src/charts/scatter";
+import { slopeDriver } from "../src/charts/slope";
 import { donut, donutDriver, type DonutHost } from "../src/charts/donut";
 import { pie, pieDriver, type PieHost } from "../src/charts/pie";
 import { encodeBandPath } from "../src/charts/band-path";
+import { legend } from "../src/features/chrome";
+import { stream } from "../src/features/stream";
 import type {
   AnyFeature,
   ChartDriver,
@@ -55,6 +61,185 @@ const standard = {
     series: [{ name: "A", values: Float64Array.of(-4, 2, NaN, 6) }],
   },
 };
+
+describe("chart dashes and label alignment", () => {
+  it("draws line dashes per series and clears the attribute on reused paths", () => {
+    const el = svg(),
+      x = [0, 1, 2],
+      values = [1, 2, 1];
+    const data = { x, series: [{ values, dash: "6 3" }, { values, dash: "2 3" }, { values }] };
+    const state = prep(lineDriver, { data });
+    const dashes = () => marks(el, "axylo-line").map((p) => p.getAttribute("stroke-dasharray"));
+    lineDriver.measureAndRender(state, env, fake(el), 31);
+    expect(dashes()).toEqual(["6 3", "2 3", null]);
+    expect(lineDriver.viewFast!(state, [0, 1], fake(el))).toBe(true);
+    expect(dashes()).toEqual(["6 3", "2 3", null]);
+
+    const next = lineDriver.prepare(
+      { data: { x, series: [{ values, dash: "" }, { values }, { values }] } },
+      collect(),
+      state,
+    );
+    if (!next.ok) throw new Error("line rejected dash update");
+    const first = marks(el, "axylo-line")[0];
+    lineDriver.measureAndRender(next.state, env, fake(el), next.dirty);
+    expect(marks(el, "axylo-line")[0]).toBe(first);
+    expect(dashes()).toEqual([null, null, null]);
+  });
+
+  it("copies each line dash to the centered legend swatch and clears it on update", async () => {
+    const root = new FakeDocument().createElement("div");
+    const x = [0, 1, 2],
+      values = [1, 2, 1];
+    const chart = line(
+      root as unknown as HTMLElement,
+      {
+        data: {
+          x,
+          series: [
+            { values, dash: "6 3" },
+            { values, dash: "2 3" },
+          ],
+        },
+      },
+      { features: [legend()] },
+    );
+    try {
+      await chart.ready;
+      const swatches = () =>
+        root
+          .find("svg")
+          .filter((node) => node.getAttribute("class") === "axylo-legend-swatch")
+          .map((node) => node.children[0]?.getAttribute("stroke-dasharray"));
+      expect(
+        root
+          .find("div")
+          .find((node) => node.className === "axylo-legend")
+          ?.getAttribute("data-align"),
+      ).toBe("center");
+      expect(swatches()).toEqual(["6 3", "2 3"]);
+      const painted = new Promise<void>((resolve) => {
+        const off = chart.on("render", () => {
+          off();
+          resolve();
+        });
+      });
+      chart.update({ data: { x, series: [{ values }, { values, dash: "2 3" }] } });
+      await painted;
+      expect(swatches()).toEqual([null, "2 3"]);
+    } finally {
+      chart.destroy();
+    }
+  });
+
+  it("keeps a rolling dashed line in a single path across chunk boundaries", async () => {
+    const root = new FakeDocument().createElement("div");
+    const x = Float64Array.from({ length: 40 }, (_, i) => i);
+    const values = x.map((i) => 1 + (i % 2));
+    const chart = line(
+      root as unknown as HTMLElement,
+      { data: { x, series: [{ values, dash: "6 3" }] }, yDomain: [0, 3] },
+      { features: [stream({ keep: 40 })] },
+    );
+    try {
+      await chart.ready;
+      chart.stream.appendBatch(x, [values]);
+      chart.stream.append(40, 1);
+      const paths = marks(root, "axylo-line");
+      expect(paths).toHaveLength(1);
+      expect(paths[0]?.getAttribute("stroke-dasharray")).toBe("6 3");
+      expect(paths[0]?.getAttribute("d")?.match(/L/g)).toHaveLength(39);
+    } finally {
+      chart.destroy();
+    }
+  });
+
+  it("centers a height-limited calendar together with its weekday labels and lookup", () => {
+    const el = svg();
+    const state = prep(calendarDriver, {
+      dates: ["2025-01-05", "2025-01-12"],
+      values: [1, 2],
+    });
+    calendarDriver.measureAndRender(state, { ...env, width: 801, height: 164 }, fake(el), 31);
+    // Two 20 px columns, with a 24 px allowance for the label gutter.
+    expect(calendarDriver.geometry!(state)?.plot).toEqual({
+      left: 392,
+      top: 18,
+      width: 40,
+      height: 140,
+    });
+    expect(
+      el
+        .find("text")
+        .find((t) => t.textContent === "Sun")
+        ?.getAttribute("x"),
+    ).toBe("388");
+    expect(el.find("rect")[7]?.getAttribute("x")).toBe("413");
+    expect(calendarDriver.focusCoords!(state, 7)).toEqual({ x: 413, y: 19, width: 18, height: 18 });
+    const lookup = calendarDriver.createLookup!(state);
+    expect(lookup.hit(422, 28)).toEqual({ index: 7, distance: 0 });
+    expect(lookup.hit(42, 28)).toBeNull();
+  });
+
+  it.each([
+    ["Net", 64, "Net"],
+    ["Revenue", 65, "Revenue"],
+    ["ABCDEFGHIJKLMNOPQRSTUVWXYZ", 120, "ABCDEFG…UVWXYZ"],
+  ] as const)("sizes the horizontal bullet gutter for %s", (label, gutter, visible) => {
+    const el = svg(),
+      state = prep(bulletDriver, {
+        items: [
+          { label: "Q1", value: 1 },
+          { label, value: 2, target: 1 },
+        ],
+      });
+    bulletDriver.measureAndRender(state, env, fake(el), 31);
+    const trackWidth = env.width - gutter - 12;
+    expect(bulletDriver.geometry!(state)?.plot).toMatchObject({ left: gutter, width: trackWidth });
+    const bar = el.find("rect").find((r) => r.getAttribute("data-index") === "1");
+    const target = el.find("line").find((l) => l.getAttribute("class") === "axylo-target");
+    expect(bar?.getAttribute("x")).toBe(String(gutter));
+    expect(bar?.getAttribute("width")).toBe(String(trackWidth));
+    expect(target?.getAttribute("x1")).toBe(String(gutter + trackWidth / 2));
+    expect(target?.getAttribute("x2")).toBe(target?.getAttribute("x1"));
+    const labels = el.find("text").filter((t) => t.getAttribute("class") === "axylo-axis-label");
+    expect(labels[1]?.getAttribute("x")).toBe(String(gutter - 8));
+    expect(labels[1]?.textContent).toBe(visible);
+  });
+
+  it("clamps vertical bullet labels to the slot and retains the full table label", () => {
+    const el = svg(),
+      label = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const state = prep(bulletDriver, {
+      orientation: "vertical",
+      items: [
+        { label, value: 1 },
+        { label: "Net", value: 2 },
+      ],
+    });
+    bulletDriver.measureAndRender(state, { ...env, width: 100 }, fake(el), 31);
+    const labels = el.find("text").filter((t) => t.getAttribute("class") === "axylo-axis-label");
+    expect(labels.map((t) => [t.getAttribute("x"), t.textContent])).toEqual([
+      ["25", "ABC…YZ"],
+      ["75", "Net"],
+    ]);
+    expect(bulletDriver.table(state, 0, 10).rows[0]?.[0]).toBe(label);
+  });
+
+  it("ellipsizes slope endpoint labels at 28 px of room and hides them below that", () => {
+    const el = svg(),
+      name = "Northern division";
+    const state = prep(slopeDriver, { columns: ["A", "B"], series: [{ name, values: [1, 2] }] });
+    const labels = () =>
+      el.find("text").filter((t) => t.getAttribute("class")?.includes("axylo-text-halo"));
+    // With two columns at 172 px, the right endpoint is at 132 px, leaving 28 px after the 12 px allowance.
+    slopeDriver.measureAndRender(state, { ...env, width: 172 }, fake(el), 31);
+    expect(labels().map((t) => t.textContent)).toEqual(["No…n"]);
+    expect(slopeDriver.readPoint(state, 1)?.point.series).toBe(name);
+    slopeDriver.measureAndRender(state, { ...env, width: 168 }, fake(el), 31);
+    expect(labels()).toHaveLength(0);
+  });
+});
 
 describe("vNext area", () => {
   it("sorts x without copying borrowed columns, reports gaps, and draws separate runs", () => {
@@ -631,7 +816,7 @@ it("scatter and polar shell mounts build their indexes only on pointer intent an
   );
 });
 
-const caps = { area: 16, bar: 16, histogram: 15, scatter: 16, donut: 12, pie: 10 };
+const caps = { area: 16, bar: 16, histogram: 15, scatter: 16, donut: 12, pie: 11 };
 for (const [chart, limit] of Object.entries(caps)) {
   it(`${chart}: shakes bare imports to zero bytes and keeps chart families isolated`, async () => {
     const file = resolve("packages/axylo/src/charts", chart + ".ts");

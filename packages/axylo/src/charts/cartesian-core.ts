@@ -492,21 +492,25 @@ export function renderXTicks(
 
 export function renderSeriesPaths(
   group: Element,
-  paths: readonly string[],
+  count: number,
   colors: readonly string[],
+  series: readonly { readonly dash?: string }[],
+  encode: (index: number) => string,
 ): void {
   // child inserts canonical paths ahead of any chunk groups; trim then removes those groups.
-  for (let i = 0; i < paths.length; i++) {
+  for (let i = 0; i < count; i++) {
+    const d = encode(i);
     const p = child(group, "path", i, "axylo-line");
     set(p, "data-series", "" + i);
-    p.setAttribute("d", paths[i]!);
+    p.setAttribute("d", d);
     set(p, "fill", "none");
     set(p, "stroke", colors[i]!);
+    set(p, "stroke-dasharray", series[i]!.dash || null);
     set(p, "stroke-width", "2");
     // Round joins keep sharp turns from mitering into spikes.
     set(p, "stroke-linejoin", "round");
   }
-  trim(group, paths.length);
+  trim(group, count);
 }
 
 /**
