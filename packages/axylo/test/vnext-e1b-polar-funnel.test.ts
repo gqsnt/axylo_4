@@ -338,42 +338,176 @@ describe("bullet", () => {
 });
 
 describe("funnel and pyramid", () => {
-  const options: FunnelOptions = { label: "Signup", stages: [{ name: "Visit", value: 1000 }, { name: "Cart", value: 500 }, { name: "Buy", value: 250 }] };
-  it("draws trapezoids whose top and bottom widths are proportional to the stage and the next stage", () => {
+  const options: FunnelOptions = {
+    label: "Signup",
+    stages: [
+      { name: "Visit", value: 1000 },
+      { name: "Cart", value: 500 },
+      { name: "Buy", value: 250 },
+    ],
+  };
+  it("centers the plot and label column and tapers the final stage", () => {
     const s = prepared(funnelDriver, options);
     const svg = render(funnelDriver, s);
-    // W = 0.6·640 = 384, centre 200, H = 284, three equal bands.
+    // The 20-character label gets 20 · 6.8 + 16 = 152 px. The height caps the plot at 450 px.
+    // The 618 px group gets 11 px of margin on each side in the 640 px viewBox.
     const polys = byClass(svg, "axylo-slice").map((p) => nums(p.getAttribute("points")));
-    expect(polys[0]).toEqual([8, 8, 392, 8, 296, 8 + 284 / 3, 104, 8 + 284 / 3]);
-    expect(polys[2]!.slice(0, 4)).toEqual([152, 8 + (2 * 284) / 3, 248, 8 + (2 * 284) / 3]);
-    expect(polys[2]![4]).toBe(248);
+    expect(svg.getAttribute("viewBox")).toBe("0 0 640 300");
+    expect(s.plot).toEqual({ left: 11, top: 8, width: 450, height: 284 });
+    expect(polys[0]).toEqual([11, 8, 461, 8, 348.5, 8 + 284 / 3, 123.5, 8 + 284 / 3]);
+    const labelX = Number(byClass(svg, "axylo-slice-label")[0]!.getAttribute("x"));
+    expect(labelX).toBe(479);
+    expect(labelX + 152 - 2).toBe(640 - polys[0]![0]!);
+    const last = polys[2]!;
+    expect(last[2]! - last[0]!).toBe(112.5);
+    expect(last[4]! - last[6]!).toBeCloseTo(61.875);
+    expect(last[4]! - last[6]!).toBeLessThan(last[2]! - last[0]!);
     const lookup = funnelDriver.createLookup!(s);
-    expect(lookup.hit(200, 20)).toEqual({ index: 0, distance: 0 });
-    expect(lookup.hit(390, 8 + 284 / 3 - 1)).toBeNull();
+    expect(lookup.hit(236, 20)).toEqual({ index: 0, distance: 0 });
+    expect(lookup.hit(461, 8 + 284 / 3 - 1)).toBeNull();
   });
-  it("reads share of top and step conversion; the summary gives overall conversion", () => {
+  it("connects each visible stage to its side label with matching paint", () => {
+    const stages = options.stages!.map((stage, i) => ({
+      ...stage,
+      color: ["#123", "#456", "#789"][i]!,
+    }));
+    const svg = render(funnelDriver, prepared(funnelDriver, { stages }));
+    const leaders = byClass(svg, "axylo-funnel-leader");
+    const polys = byClass(svg, "axylo-slice");
+    const anchors = svg.all((e) => e.tagName === "circle");
+    expect(leaders).toHaveLength(3);
+    expect(anchors).toHaveLength(3);
+    polys.forEach((stage, i) => {
+      expect(stage.getAttribute("data-series")).toBe(String(i));
+      expect(stage.getAttribute("data-index")).toBe(String(i));
+      expect(stage.getAttribute("stroke")).toContain("--axylo-background");
+      expect(stage.getAttribute("stroke-width")).toBe("1.5");
+      expect(stage.getAttribute("stroke-linejoin")).toBe("round");
+      const leader = leaders[i]!,
+        anchor = anchors[i]!;
+      const [, top, topRight, , bottomRight, bottom] = nums(stage.getAttribute("points"));
+      close(Number(leader.getAttribute("x1")), (topRight! + bottomRight!) / 2 + 2);
+      close(Number(leader.getAttribute("y1")), (top! + bottom!) / 2);
+      expect(leader.getAttribute("y1")).toBe(leader.getAttribute("y2"));
+      expect(leader.getAttribute("x2")).toBe("474");
+      expect(leader.getAttribute("stroke")).toBe(stages[i]!.color);
+      expect(leader.getAttribute("stroke-opacity")).toBe("0.7");
+      expect(leader.getAttribute("stroke-width")).toBe("1.25");
+      expect(anchor.getAttribute("cx")).toBe(leader.getAttribute("x1"));
+      expect(anchor.getAttribute("cy")).toBe(leader.getAttribute("y1"));
+      expect(anchor.getAttribute("fill")).toBe(stages[i]!.color);
+      expect(anchor.getAttribute("r")).toBe("2");
+    });
+  });
+  it("draws concise labels and retains full share and conversion in the readout and summary", () => {
     const s = prepared(funnelDriver, options);
+    expect(byClass(render(funnelDriver, s), "axylo-slice-label").map((e) => e.textContent)).toEqual(
+      ["Visit · 1,000 (100%)", "Cart · 500 (50%)", "Buy · 250 (25%)"],
+    );
     expect(funnelDriver.readPoint(s, 2)!.text).toBe("Buy: 250 (25% of top, 50% from previous)");
-    expect(funnelDriver.summary(s)).toBe("Signup: 3 stages. Visit to Buy: overall conversion 25%. Visit: 1,000 (100% of top). Cart: 500 (50% of top, 50% from previous). Buy: 250 (25% of top, 50% from previous).");
-    expect(funnelDriver.table(s, 0, 5).columns).toEqual(["Stage", "Value", "Share %", "Conversion %"]);
+    expect(funnelDriver.summary(s)).toBe(
+      "Signup: 3 stages. Visit to Buy: overall conversion 25%. Visit: 1,000 (100% of top). Cart: 500 (50% of top, 50% from previous). Buy: 250 (25% of top, 50% from previous).",
+    );
+    expect(funnelDriver.table(s, 0, 5).columns).toEqual([
+      "Stage",
+      "Value",
+      "Share %",
+      "Conversion %",
+    ]);
     expect(csv(funnelDriver, s)[1]).toEqual(["Cart", "500", "50", "50"]);
+  });
+  it("drops the percentage before shortening the name when the side column is narrow", () => {
+    const s = prepared(funnelDriver, {
+      categories: ["Sample", "An unusually long stage name"],
+      values: [100, 50],
+    });
+    const svg = new Document().createElementNS("http://www.w3.org/2000/svg", "svg");
+    funnelDriver.measureAndRender(s, { ...env, width: 250 }, svg as unknown as SVGSVGElement, 31);
+    // The 90 px column has 84 usable pixels after the right margin, enough for 12 characters.
+    expect(byClass(svg, "axylo-slice-label").map((e) => e.textContent)).toEqual([
+      "Sample · 100",
+      "An unusuall…",
+    ]);
+  });
+  it("centers inside labels on stages that fit and omits labels in none mode", () => {
+    const stages = [
+      { name: "Visit", value: 100, color: "#111" },
+      { name: "Cart", value: 40, color: "#eee" },
+      { name: "Buy", value: 3 },
+    ];
+    for (const labelMode of ["inside", "none"] as const) {
+      const s = prepared(funnelDriver, { stages, labelMode });
+      const svg = render(funnelDriver, s);
+      expect(s.plot).toEqual({ left: 95, top: 8, width: 450, height: 284 });
+      expect(byClass(svg, "axylo-funnel-leader")).toHaveLength(0);
+      expect(svg.all((e) => e.tagName === "circle")).toHaveLength(0);
+      const labels = byClass(svg, "axylo-slice-label");
+      if (labelMode === "none") expect(labels).toHaveLength(0);
+      else {
+        expect(labels.map((label) => label.textContent)).toEqual(["Visit · 100 (100%)"]);
+        expect(labels[0]!.getAttribute("x")).toBe("320");
+        expect(labels[0]!.getAttribute("text-anchor")).toBe("middle");
+        expect(labels[0]!.getAttribute("fill")).toBe("contrast-color(#111)");
+      }
+    }
+  });
+  it("honors explicit neck widths, including a point and a full base", () => {
+    const baseWidth = (neckWidth: number) => {
+      const s = prepared(funnelDriver, { ...options, neckWidth, labelMode: "none" });
+      const last = nums(
+        byClass(render(funnelDriver, s), "axylo-slice").at(-1)!.getAttribute("points"),
+      );
+      return last[4]! - last[6]!;
+    };
+    expect(baseWidth(0)).toBe(0);
+    expect(baseWidth(0.4)).toBe(180);
+    expect(baseWidth(1)).toBe(450);
+  });
+  it("uses the 8% width floor without widening an already narrow final stage", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 14 }), (value) => {
+        const s = prepared(funnelDriver, {
+          categories: ["Top", "Last"],
+          values: [100, value],
+          labelMode: "none",
+        });
+        const last = nums(
+          byClass(render(funnelDriver, s), "axylo-slice")[1]!.getAttribute("points"),
+        );
+        expect(last[4]! - last[6]!).toBeCloseTo(Math.min(value * 4.5, 36));
+      }),
+    );
   });
   it("handles zero stages: no conversion after zero and no hit on a zero-width stage", () => {
     const s = prepared(funnelDriver, { categories: ["a", "b", "c"], values: [10, 0, 0] });
     expect(funnelDriver.readPoint(s, 2)!.point.conversion).toBeNull();
     expect(csv(funnelDriver, s)[2]).toEqual(["c", "0", "0", ""]);
     render(funnelDriver, s);
-    expect(funnelDriver.createLookup!(s).hit(200, 280)).toBeNull();
+    expect(funnelDriver.createLookup!(s).hit(s.plot!.left + s.plot!.width / 2, 280)).toBeNull();
     expect(reject(funnelDriver, { stages: [{ name: "x", value: -1 }] })[0]!.code).toBe("AX120");
   });
   it("keeps stage order unless asked; pyramid bands are proportional in height under one triangle", () => {
-    const shuffled = { stages: [{ name: "a", value: 1 }, { name: "b", value: 3 }] };
+    const shuffled = {
+      stages: [
+        { name: "a", value: 1 },
+        { name: "b", value: 3 },
+      ],
+    };
     expect(prepared(funnelDriver, shuffled).stages.map((x) => x.name)).toEqual(["a", "b"]);
-    expect(prepared(funnelDriver, { ...shuffled, sort: "descending" }).stages.map((x) => x.name)).toEqual(["b", "a"]);
-    const p = prepared(funnelDriver, { ...shuffled, mode: "pyramid" });
-    const polys = byClass(render(funnelDriver, p), "axylo-slice").map((e) => nums(e.getAttribute("points")));
-    expect(polys[0]).toEqual([200, 8, 200, 8, 200 + 48, 8 + 71, 200 - 48, 8 + 71]);
-    expect(polys[1]!.slice(4)).toEqual([392, 292, 8, 292]);
+    expect(
+      prepared(funnelDriver, { ...shuffled, sort: "descending" }).stages.map((x) => x.name),
+    ).toEqual(["b", "a"]);
+    const p = prepared(funnelDriver, {
+      ...shuffled,
+      mode: "pyramid",
+      neckWidth: 0,
+      labelMode: "none",
+    });
+    const polys = byClass(render(funnelDriver, p), "axylo-slice").map((e) =>
+      nums(e.getAttribute("points")),
+    );
+    expect(polys[0]).toEqual([320, 8, 320, 8, 376.25, 79, 263.75, 79]);
+    expect(polys[1]!.slice(4)).toEqual([545, 292, 95, 292]);
   });
 });
 

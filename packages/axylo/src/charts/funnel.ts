@@ -15,8 +15,16 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { color, inRange, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
-import { BG_INK, beginSvg, dotFocus, finite, numberFormat, percentFormat, plotOf, readOf, wrapPrepared } from "./polar-core.js";
+import { formatExact, formatPercent1 } from "../format/fast.js";
+import {
+  color,
+  inRange,
+  navigateIndex,
+  pageOf,
+  svgChild,
+  type BasicOptions,
+} from "./basic-core.js";
+import { BG_INK, beginSvg } from "./polar-core.js";
 
 export interface FunnelStage {
   readonly name: string;
@@ -29,8 +37,10 @@ export interface FunnelOptions extends BasicOptions {
   readonly values?: ArrayLike<number>;
   readonly mode?: "funnel" | "pyramid";
   readonly sort?: "none" | "descending" | "ascending";
-  /** Funnel only: bottom edge of the last stage as a fraction of the plot width; default keeps it straight. */
+  /** Funnel only: bottom edge of the last stage as a fraction of the plot width; defaults to a taper. */
   readonly neckWidth?: number;
+  /** Stage label placement. Defaults to "side". */
+  readonly labelMode?: "side" | "inside" | "none";
   readonly locale?: string;
 }
 export interface FunnelPoint {
@@ -53,118 +63,264 @@ export interface FunnelState {
   plot: PlotRect | null;
 }
 
+const validNeck = (value: unknown): value is number =>
+  typeof value === "number" && value >= 0 && value <= 1;
+
 export function prepareFunnel(options: FunnelOptions, sink: DiagnosticSink): FunnelState | null {
   const stages: FunnelStage[] = options.stages
     ? [...options.stages]
     : (options.categories ?? []).map((name, i) => ({ name, value: options.values?.[i] ?? NaN }));
   for (let i = 0; i < stages.length; i++) {
     const v = stages[i]!.value;
-    if (!finite(v)) return (report(sink, { code: "AX103", severity: "error", field: "value", index: i }, __DEV__ ? "Funnel stage values must be finite numbers." : ""), null);
-    if (v < 0) return (report(sink, { code: "AX120", severity: "error", field: "value", index: i }, __DEV__ ? "Funnel stage values cannot be negative." : ""), null);
+    const invalid = !Number.isFinite(v);
+    if (invalid || v < 0) {
+      sink.report({
+        code: invalid ? "AX103" : "AX120",
+        severity: "error",
+        field: "value",
+        index: i,
+        ...(__DEV__
+          ? {
+              message: invalid
+                ? "Funnel stage values must be finite numbers."
+                : "Funnel stage values cannot be negative.",
+            }
+          : null),
+      });
+      return null;
+    }
   }
   const neck = options.neckWidth;
-  if (neck !== undefined && !(finite(neck) && neck >= 0 && neck <= 1)) {
-    report(sink, { code: "AX150", severity: "warning", field: "neckWidth" }, __DEV__ ? "The neck width must be between zero and one; the last stage is drawn straight." : "");
+  if (neck !== undefined && !validNeck(neck)) {
+    sink.report({
+      code: "AX150",
+      severity: "warning",
+      field: "neckWidth",
+      ...(__DEV__
+        ? {
+            message:
+              "The neck width must be between zero and one; the last stage is drawn straight.",
+          }
+        : null),
+    });
     if (options.strict) return null;
   }
   if (options.sort === "descending") stages.sort((a, b) => b.value - a.value);
   else if (options.sort === "ascending") stages.sort((a, b) => a.value - b.value);
-  return { options, stages, pyramid: options.mode === "pyramid", values: numberFormat(options.locale), percents: percentFormat(options.locale), geometry: null, plot: null };
+  const { locale } = options;
+  return {
+    options,
+    stages,
+    pyramid: options.mode === "pyramid",
+    values: { format: (value) => formatExact(value, locale) },
+    percents: { format: (value) => formatPercent1(value, locale) },
+    geometry: null,
+    plot: null,
+  };
 }
 
-export function funnelShape(s: FunnelState, W: number, H: number, visit: (i: number, top: number, bottom: number, wTop: number, wBottom: number) => void): void {
-  const n = s.stages.length;
-  if (!n) return;
-  if (s.pyramid) {
-    let total = 0, at = 0;
-    for (const st of s.stages) total += st.value;
-    const sc = (k: number, v: number): number => (total > 0 ? (k * v) / total : 0);
-    for (let i = 0; i < n; i++) {
-      const next = at + s.stages[i]!.value;
-      visit(i, sc(H, at), sc(H, next), sc(W, at), sc(W, next));
-      at = next;
+export function funnelShape(
+  s: FunnelState,
+  W: number,
+  H: number,
+  visit: (i: number, top: number, bottom: number, wTop: number, wBottom: number) => void,
+): void {
+  const { stages, pyramid } = s,
+    n = stages.length,
+    neck = s.options.neckWidth;
+  let scale = 0;
+  for (const { value } of stages) scale = pyramid ? scale + value : Math.max(scale, value);
+  const scaled = (span: number, value: number): number => (scale > 0 ? (span * value) / scale : 0);
+  let at = 0,
+    top = 0,
+    wTop = pyramid ? 0 : scaled(W, stages[0]?.value ?? 0);
+  for (let end = 1; end <= n; end++) {
+    if (pyramid) at += stages[end - 1]!.value;
+    const bottom = pyramid ? scaled(H, at) : (H * end) / n;
+    let wBottom = scaled(W, pyramid ? at : (stages[end]?.value ?? 0));
+    if (!pyramid && end === n && stages[end - 1]!.value > 0) {
+      wBottom =
+        neck === undefined
+          ? Math.min(wTop, Math.max(W * 0.08, wTop * 0.55))
+          : validNeck(neck)
+            ? neck * W
+            : wTop;
     }
-    return;
-  }
-  let max = 0;
-  for (const st of s.stages) max = Math.max(max, st.value);
-  const width = (v: number): number => (max > 0 ? (W * v) / max : 0), neck = s.options.neckWidth;
-  for (let i = 0; i < n; i++) {
-    const v = s.stages[i]!.value, top = width(v);
-    visit(i, (H * i) / n, (H * (i + 1)) / n, top, i + 1 < n ? width(s.stages[i + 1]!.value) : v > 0 && finite(neck) && neck >= 0 && neck <= 1 ? neck * W : top);
+    visit(end - 1, top, bottom, wTop, wBottom);
+    top = bottom;
+    wTop = wBottom;
   }
 }
+
+const ratio = (value: number, base: number): number | null => (base > 0 ? value / base : null);
 
 function pointOf(s: FunnelState, index: number): FunnelPoint {
-  const st = s.stages[index]!, top = s.stages[0]!.value, prev = index ? s.stages[index - 1]!.value : st.value;
-  return { index, name: st.name, value: st.value, share: top > 0 ? st.value / top : null, conversion: index ? (prev > 0 ? st.value / prev : null) : 1 };
+  const { name, value } = s.stages[index]!;
+  return {
+    index,
+    name,
+    value,
+    share: ratio(value, s.stages[0]!.value),
+    conversion: index ? ratio(value, s.stages[index - 1]!.value) : 1,
+  };
 }
 const pct = (s: FunnelState, v: number | null): string => (v === null ? "—" : s.percents.format(v));
 const text = (s: FunnelState, p: FunnelPoint): string =>
   `${p.name}: ${s.values.format(p.value)} (${pct(s, p.share)} of top${p.index ? `, ${pct(s, p.conversion)} from previous` : ""})`;
 
-/**
- * The stage label cut with an ellipsis to the right gutter, so it never runs past the viewBox (the full text
- * stays in the tooltip and table); null when not even 28 px fit. 12 px text is about 7 px per character.
- */
-function gutterText(label: string, room: number): string | null {
-  const chars = Array.from(label), max = Math.floor(room / 7);
+// Estimate the width of 12 px text without a layout read.
+const CHAR_WIDTH = 6.8;
+function gutterText(label: string, max: number): string {
+  const chars = Array.from(label);
   if (chars.length <= max) return label;
-  return max >= 4 ? chars.slice(0, max - 1).join("").trimEnd() + "\u2026" : null;
+  return max >= 4
+    ? chars
+        .slice(0, max - 1)
+        .join("")
+        .trimEnd() + "…"
+    : "";
 }
 
-export function funnelRender(s: FunnelState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
+export function funnelRender(
+  s: FunnelState,
+  { width, height }: RenderEnv,
+  svg: SVGSVGElement,
+  dirty: number,
+): void {
   if (!(dirty & 3) && s.geometry) return;
   s.geometry = s.plot = null;
   if (!beginSvg(svg, width, height) || !s.stages.length) return;
-  const W = width * 0.6, H = height - 16, cx = W / 2 + 8, y0 = 8;
-  if (!(W > 0 && H > 0)) return;
-  const geometry = new Float64Array(s.stages.length * 5);
-  let drawn = 0;
+  const { stages } = s,
+    { labelMode = "side" } = s.options,
+    side = labelMode === "side",
+    H = height - 16;
+  if (H <= 0 || width <= (side ? 8 + 60 : 24)) return;
+  const topValue = stages[0]!.value;
+  let labelCol = 92;
+  const labels =
+    labelMode === "none"
+      ? null
+      : stages.map(({ name, value }) => {
+          const label = `${name} · ${s.values.format(value)}${topValue > 0 ? ` (${s.percents.format(value / topValue)})` : ""}`;
+          labelCol = Math.max(labelCol, label.length * CHAR_WIDTH + 16);
+          return label;
+        });
+  labelCol = Math.min(width * 0.36, labelCol);
+  const available = Math.min(width - (side ? labelCol + 28 : 24), height * 1.5);
+  const W = side ? Math.max(60, available) : available;
+  const left = side ? Math.max(8, (width - (W + 16 + labelCol)) / 2) : (width - W) / 2;
+  const cx = left + W / 2,
+    labelX = left + W + 18;
+  const sideRoom = width - labelX - left;
+  const geometry = new Float64Array(stages.length * 5);
   funnelShape(s, W, H, (i, top, bottom, wTop, wBottom) => {
-    const a = y0 + top, b = y0 + bottom, ht = wTop / 2, hb = wBottom / 2;
-    if (b > a && (ht > 0 || hb > 0)) {
-      drawn = 1;
-      geometry.set([cx, a, b, ht, hb], i * 5);
-      svgChild(svg, "polygon", {
-        points: `${cx - ht},${a} ${cx + ht},${a} ${cx + hb},${b} ${cx - hb},${b}`,
-        class: "axylo-slice", "data-index": i, fill: s.stages[i]!.color ?? color(i), stroke: BG_INK,
-      });
+    const a = 8 + top,
+      b = 8 + bottom,
+      ht = wTop / 2,
+      hb = wBottom / 2;
+    if (!(b > a && (ht > 0 || hb > 0))) return;
+    s.plot ??= { left, top: 8, width: W, height: H };
+    geometry.set([cx, a, b, ht, hb], i * 5);
+    const stage = stages[i]!,
+      fill = stage.color ?? color(i);
+    svgChild(svg, "polygon", {
+      points: `${cx - ht},${a} ${cx + ht},${a} ${cx + hb},${b} ${cx - hb},${b}`,
+      class: "axylo-slice",
+      "data-index": i,
+      "data-series": i,
+      fill,
+      stroke: BG_INK,
+      "stroke-width": 1.5,
+      "stroke-linejoin": "round",
+    });
+    if (!labels) return;
+    const limit = (side ? sideRoom : Math.min(wTop, wBottom) - 12) / CHAR_WIDTH;
+    let label = labels[i]!;
+    if (label.length > limit) {
+      label = label.replace(/ \([^)]*\)$/, "");
+      if (label.length > limit) label = gutterText(stage.name, limit);
     }
-    const label = gutterText(text(s, pointOf(s, i)), width - W - 24);
-    if (label) svgChild(svg, "text", { x: W + 20, y: (a + b) / 2, "dominant-baseline": "middle", "font-size": 12, class: "axylo-slice-label" }, label);
+    if (!label) return;
+    const y = (a + b) / 2;
+    if (side) {
+      const x = cx + (ht + hb) / 2 + 2;
+      svgChild(svg, "line", {
+        class: "axylo-funnel-leader",
+        x1: x,
+        y1: y,
+        x2: labelX - 5,
+        y2: y,
+        stroke: fill,
+        "stroke-opacity": 0.7,
+        "stroke-width": 1.25,
+      });
+      svgChild(svg, "circle", { cx: x, cy: y, r: 2, fill });
+    }
+    svgChild(
+      svg,
+      "text",
+      {
+        x: side ? labelX : cx,
+        y,
+        "dominant-baseline": "middle",
+        "font-size": 12,
+        class: "axylo-slice-label",
+        ...(side ? null : { "text-anchor": "middle", fill: `contrast-color(${fill})` }),
+      },
+      label,
+    );
   });
   s.geometry = geometry;
-  if (drawn) s.plot = { left: 8, top: y0, width: W, height: H };
 }
 
 export function funnelSummary(s: FunnelState): string {
-  const label = s.options.label ?? (s.pyramid ? "Pyramid chart" : "Funnel chart"), n = s.stages.length;
+  const label = s.options.label ?? (s.pyramid ? "Pyramid chart" : "Funnel chart"),
+    n = s.stages.length;
   if (!n) return `${label}: no stages.`;
-  const first = s.stages[0]!, last = s.stages[n - 1]!;
-  return `${label}: ${n} stages. ${first.name} to ${last.name}: overall conversion ${pct(s, first.value > 0 ? last.value / first.value : null)}. ${s.stages.map((_, i) => text(s, pointOf(s, i))).join(". ")}.`;
+  const first = s.stages[0]!,
+    last = s.stages[n - 1]!;
+  return `${label}: ${n} stages. ${first.name} to ${last.name}: overall conversion ${pct(s, ratio(last.value, first.value))}. ${s.stages.map((_, i) => text(s, pointOf(s, i))).join(". ")}.`;
 }
-export const funnelRead = (s: FunnelState, index: number): KeyboardReading<FunnelPoint> | null =>
-  readOf(s.stages.length, index, s, pointOf, text);
+export function funnelRead(s: FunnelState, index: number): KeyboardReading<FunnelPoint> | null {
+  if (!inRange(index, s.stages.length)) return null;
+  const point = pointOf(s, index);
+  return { index, point, text: text(s, point) };
+}
 export const funnelNavigate = (s: FunnelState, index: number, key: NavigationKey): number =>
   navigateIndex(s.stages.length, index, key);
-export function funnelTable(s: FunnelState, page: number, size: number, format?: NumberText): TablePage {
+export function funnelTable(
+  s: FunnelState,
+  page: number,
+  size: number,
+  format?: NumberText,
+): TablePage {
+  const percent = (v: number | null): string =>
+    format ? (v === null ? "" : format(v * 100)) : pct(s, v);
   return pageOf(["Stage", "Value", "Share %", "Conversion %"], s.stages.length, page, size, (i) => {
-    const p = pointOf(s, i);
-    return format
-      ? [p.name, format(p.value), p.share === null ? "" : format(p.share * 100), p.conversion === null ? "" : format(p.conversion * 100)]
-      : [p.name, s.values.format(p.value), pct(s, p.share), pct(s, p.conversion)];
+    const { name, value, share, conversion } = pointOf(s, i);
+    return [
+      name,
+      format ? format(value) : s.values.format(value),
+      percent(share),
+      percent(conversion),
+    ];
   });
 }
 export function funnelLookup(s: FunnelState): LookupIndex {
   const g = s.geometry;
-  if (!g) return { hit: noHit };
   return {
     hit(x, y) {
-      for (let i = 0; i < s.stages.length; i++) {
-        const o = i * 5, cx = g[o]!, a = g[o + 1]!, b = g[o + 2]!, ht = g[o + 3]!, hb = g[o + 4]!;
-        if (b > a && (ht > 0 || hb > 0) && y >= a && y <= b && Math.abs(x - cx) <= ht + ((hb - ht) * (y - a)) / (b - a) + 0.5)
-          return { index: i, distance: 0 };
+      for (let o = 0; g && o < g.length; o += 5) {
+        const a = g[o + 1]!,
+          b = g[o + 2]!,
+          ht = g[o + 3]!;
+        // A missing band has a === b; its interpolated width is NaN.
+        if (
+          y >= a &&
+          y <= b &&
+          Math.abs(x - g[o]!) <= ht + ((g[o + 4]! - ht) * (y - a)) / (b - a) + 0.5
+        )
+          return { index: o / 5, distance: 0 };
       }
       return null;
     },
@@ -175,22 +331,28 @@ export const funnelDriver: TableDriver<FunnelOptions, FunnelState, FunnelPoint> 
   cssTheme: true,
   kind: "funnel",
   defaultLookupMode: "nearest",
-  prepare: (options, sink) => wrapPrepared(prepareFunnel(options, sink)),
+  prepare(options, sink) {
+    const state = prepareFunnel(options, sink);
+    return state ? { ok: true, dirty: 31, state } : { ok: false };
+  },
   measureAndRender: funnelRender,
   summary: funnelSummary,
   readPoint: funnelRead,
   navigate: funnelNavigate,
   table: funnelTable,
   createLookup: funnelLookup,
-  geometry: plotOf,
+  geometry: ({ plot }) => plot && { plot },
   focusCoords(s, index) {
     const g = s.geometry;
     if (!g || !inRange(index, s.stages.length)) return null;
-    const o = index * 5, a = g[o + 1]!, b = g[o + 2]!;
-    return b > a && (g[o + 3]! > 0 || g[o + 4]! > 0) ? dotFocus(g[o]!, (a + b) / 2) : null;
+    const o = index * 5,
+      a = g[o + 1]!,
+      b = g[o + 2]!;
+    return b > a ? { x: g[o]!, y: a + (b - a) / 2, r: 5 } : null;
   },
   keyOf: (s, index) => (inRange(index, s.stages.length) ? s.stages[index]!.name : null),
-  resolveKey: (s, key) => (typeof key === "string" ? s.stages.findIndex((st) => st.name === key) : -1),
+  resolveKey: (s, key) =>
+    typeof key === "string" ? s.stages.findIndex((st) => st.name === key) : -1,
 };
 
 export type FunnelHost = ShellHost<FunnelOptions, FunnelPoint>;

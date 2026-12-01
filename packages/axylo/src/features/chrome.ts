@@ -6,6 +6,7 @@ import { adoptFeelCss, AXYLO_FEEL_CHROME_CSS, feelRoot } from "../theme/feel-css
 import { clearSeriesVisibility, setSeriesVisible } from "../inspection/visibility.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+const DASH = "stroke-dasharray";
 const REF_COLOR = "var(--axylo-reference, var(--axylo-default-reference, #6b7280))";
 
 /** Structural host subset for composable chrome features; installs on any chart's ShellHost. */
@@ -47,6 +48,10 @@ function resolveFigure(host: ChromeHost, svg: SVGSVGElement | null): HTMLElement
 export interface LegendItem {
   readonly name: string;
   readonly color?: string;
+  /** Swatch shape; inferred from the chart kind (and cartesian layer kind) when omitted. */
+  readonly swatch?: "line" | "area" | "chip" | "dot";
+  /** Stroke dash for line/area swatches; read from the drawn series when omitted. */
+  readonly dash?: string;
 }
 
 export interface LegendOptions {
@@ -55,7 +60,9 @@ export interface LegendOptions {
   /** Accessible group label (default "Legend"). */
   readonly label?: string;
   /** Placement inside the figure (default "bottom"). */
-  readonly position?: "top" | "bottom";
+  readonly position?: "top" | "bottom" | "left" | "right";
+  /** Item alignment (default "center" for top/bottom, "start" for left/right). */
+  readonly align?: "center" | "start" | "end";
   /** Fired whenever a series visibility toggles. */
   readonly onToggle?: (index: number, visible: boolean) => void;
   /** Text of the recovery button shown while every series is hidden (default "All series hidden. Show all"). */
@@ -74,7 +81,33 @@ interface RawSeriesEntry {
   readonly color?: string;
 }
 
-function inferLegendItems(raw: unknown): readonly { readonly name: string; readonly color: string }[] {
+type Item = LegendItem & { readonly color: string };
+
+// Swatch index (0 line, 1 area, 2 dot, 3 chip) from a swatch name or a chart / cartesian layer kind: names only,
+// so the legend reads no layout and the frozen contracts need no swatch hint.
+const swatchOf = (kind = ""): number => {
+  const n = "line slope parallel|area radar band|dot scatter bubble lollipop dumbbell pie donut sunburst tree graph"
+    .split("|")
+    .findIndex((group) => group.split(" ").includes(kind));
+  return n < 0 ? 3 : n;
+};
+
+// Shapes inside the 18x10 viewBox as "tag name=value ..."; an empty value takes the series colour.
+const SHAPES = [
+  "line x1=1 y1=5 x2=17 y2=5 stroke= stroke-width=2",
+  "rect x=1 y=1 width=16 height=8 rx=2 fill= fill-opacity=0.24 stroke= stroke-width=1.5",
+  "circle cx=9 cy=5 r=4 fill=",
+  "rect x=3 y=1 width=12 height=8 rx=2 fill=",
+];
+
+function paint(el: Element, spec: string, color: string): void {
+  for (const a of spec.split(" ")) {
+    const [name, value] = a.split("=");
+    el.setAttribute(name!, value || color);
+  }
+}
+
+function inferLegendItems(raw: unknown): readonly Item[] {
   const o = raw as {
     readonly data?: readonly RawSeriesEntry[] | { readonly series?: readonly RawSeriesEntry[] };
     readonly series?: readonly RawSeriesEntry[];
@@ -121,9 +154,13 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
   return {
     id: "legend",
     setup(host) {
-      let items = opts.items
-        ? opts.items.map((item, i) => ({ name: item.name, color: item.color ?? defaultSeriesColor(i) }))
+      let items: readonly Item[] = opts.items
+        ? opts.items.map((item, i) => ({ ...item, color: item.color ?? defaultSeriesColor(i) }))
         : inferLegendItems(host.options());
+      const kind = internalsOf(host.chart)?.kind;
+      // The drawn shape inside each fixed 18x10 swatch and its index, kept so a dash read later is patched in place.
+      const shapes: Element[] = [];
+      const kinds: number[] = [];
       const state: boolean[] = items.map(() => true);
       const buttons: HTMLButtonElement[] = [];
       const clickHandlers: (() => void)[] = [];
@@ -183,9 +220,15 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
           btn.setAttribute("type", "button");
           btn.className = "axylo-legend-item";
           btn.setAttribute("aria-pressed", String(state[i]!));
-          // The swatch colour is an SVG fill attribute: an inline background would need style=, which CSP forbids.
-          const swatch = svgEl(doc, "svg", { class: "axylo-legend-swatch", "aria-hidden": "true", width: 10, height: 10 });
-          swatch.append(svgEl(doc, "rect", { width: 10, height: 10, rx: 2, fill: item.color }));
+          // The swatch colour is an SVG attribute: an inline background would need style=, which CSP forbids.
+          // One fixed box for every shape, so a dash or shape read after mount never rewraps the legend.
+          const swatch = svgEl(doc, "svg", { class: "axylo-legend-swatch", "aria-hidden": "true", width: 18, height: 10, viewBox: "0 0 18 10" });
+          const k = (kinds[i] = swatchOf(item.swatch ?? (kind === "cartesian" ? (host.options() as { layers?: { kind?: string }[] }).layers?.[i]?.kind : kind)));
+          const [tag, ...spec] = SHAPES[k]!.split(" ");
+          const shape = (shapes[i] = doc.createElementNS(SVG_NS, tag!));
+          paint(shape, spec.join(" ") + (k === 2 && kind === "bubble" ? " fill-opacity=0.72" : ""), item.color);
+          dashSwatch(i, item.dash);
+          swatch.append(shape);
           const label = doc.createElement("span");
           label.className = "axylo-legend-label";
           label.textContent = item.name;
@@ -221,7 +264,12 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         if (tagged.size > 0) {
           for (let i = 0; i < state.length; i++) {
             const list = tagged.get(i);
-            if (list) for (const el of list) setNodeVisible(el, state[i]!);
+            if (!list) continue;
+            for (const el of list) setNodeVisible(el, state[i]!);
+            // A hollow mark gets a hollow dot.
+            if (kinds[i] === 2 && list[0]!.getAttribute("fill") === "none") paint(shapes[i]!, "fill=none stroke= stroke-width=1.75", items[i]!.color);
+            // Slope tags the group and dashes the path inside it.
+            dashSwatch(i, items[i]!.dash ?? list.map((el) => el.getAttribute(DASH) || el.children[0]?.getAttribute(DASH)).find(Boolean));
           }
           return;
         }
@@ -235,6 +283,15 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         for (let i = 0; i < state.length && i < marks.length; i++) {
           setNodeVisible(marks[i]!, state[i]!);
         }
+      };
+
+      // Line and area swatches copy the series dash; a dashed line gets butt caps so short dots stay sharp.
+      const dashSwatch = (i: number, dash?: string | null): void => {
+        const shape = shapes[i];
+        if (!shape || kinds[i]! > 1) return;
+        const d = dash && dash !== "none" ? dash : null;
+        d ? shape.setAttribute(DASH, d) : shape.removeAttribute(DASH);
+        if (!kinds[i]) shape.setAttribute("stroke-linecap", d ? "butt" : "round");
       };
 
       const syncButton = (index: number): void => {
@@ -275,12 +332,11 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         for (const t of ["pointerover", "focusin"]) container.addEventListener(t, emphasize);
         for (const t of ["pointerleave", "focusout"]) container.addEventListener(t, clearEmphasis);
         populateButtons();
-        if (opts.position === "top") {
-          const stage = findChildByClass(figure, "axylo-stage");
-          figure.insertBefore(container, stage);
-        } else {
-          figure.append(container);
-        }
+        const pos = opts.position ?? "bottom", side = pos === "left" || pos === "right";
+        // Attributes only, no style=: the feel sheet lays out side legends and alignment from them.
+        container.setAttribute("data-align", opts.align ?? (side ? "start" : "center"));
+        if (side) figure.setAttribute("data-legend-side", pos);
+        figure.insertBefore(container, pos === "top" || pos === "left" ? findChildByClass(figure, "axylo-stage") : null);
       };
 
       if (host.figure) mountLegend(host.figure);
@@ -333,6 +389,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
           clearButtons();
           reset?.removeEventListener("click", showAll);
           clearSeriesVisibility(host.chart);
+          container?.parentElement?.removeAttribute("data-legend-side");
           container?.remove();
           container = svg = reset = null;
         },
@@ -569,7 +626,7 @@ export function annotations(
               y2: isX ? pBottom : v,
               stroke: col,
               "stroke-width": "1",
-              "stroke-dasharray": "4 3",
+              [DASH]: "4 3",
             }));
             addLabel(isX ? Math.min(pRight - 2, v + 4) : plot.left + 4, isX ? plot.top + 12 : Math.max(plot.top + 11, v - 4), col, item.label);
           } else if (item.kind === "band") {

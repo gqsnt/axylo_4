@@ -353,7 +353,7 @@ describe("animate() entrance", () => {
         expect(a.keyframes[0]).toMatchObject({
           transform: "rotate(-36deg) scale(0.88)",
           opacity: 0,
-          transformOrigin: "210px 150px",
+          transformOrigin: "320px 150px",
           transformBox: "view-box",
         });
         expect(a.keyframes[1]).toMatchObject({ transform: "rotate(0deg) scale(1)", opacity: 1 });

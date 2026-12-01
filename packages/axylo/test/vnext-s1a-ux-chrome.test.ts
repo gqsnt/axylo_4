@@ -15,6 +15,11 @@ import { crosshair } from "../src/features/crosshair";
 import { zoom, onZoomDomain } from "../src/features/zoom";
 import { brush, type BrushRange } from "../src/features/brush";
 import { legend, title, annotations } from "../src/features/chrome";
+import { radar } from "../src/charts/radar";
+import { slope } from "../src/charts/slope";
+import { donut } from "../src/charts/donut";
+import { AXYLO_FEEL_CHROME_CSS } from "../src/theme/feel-css";
+import { AXYLO_CSS } from "../src/theme/css";
 import { toSvgString } from "../src/export";
 
 class DomNode {
@@ -122,7 +127,7 @@ class DomNode {
   closest(tag: string): DomNode | null {
     let cur: DomNode | null = this;
     while (cur) {
-      if (cur.localName === tag) return cur;
+      if (tag.startsWith(".") ? cur.className.split(/\s+/).includes(tag.slice(1)) : cur.localName === tag) return cur;
       cur = cur.parentNode;
     }
     return null;
@@ -614,6 +619,174 @@ describe("S1-A composable chrome: legend, title, exportable annotations", () => 
 
     c.destroy();
     expect(figure.querySelectorAll(".axylo-legend").length).toBe(0);
+  });
+
+  it("legend defaults to a centered bottom row and supports top/left/right placement and alignment with no style=", async () => {
+    // Spec of Wave 1A: centered under the chart; side legends are a vertically centered column beside the stage.
+    const css = AXYLO_FEEL_CHROME_CSS;
+    expect(css).toMatch(/\.axylo-legend\{[^}]*justify-content:center[^}]*gap:4px 10px[^}]*padding:6px 4px 2px/);
+    expect(css).toContain("[data-align=start]{justify-content:flex-start}");
+    expect(css).toContain("[data-align=end]{justify-content:flex-end}");
+    expect(css).toContain("&[data-legend-side]{flex-direction:row;flex-wrap:wrap}");
+    expect(css).toContain("&[data-legend-side]>.axylo-title-bar{flex:0 0 100%;order:-1}");
+    expect(css).toContain("&[data-legend-side]>.axylo-stage{flex:1 1 0;min-width:0}");
+    expect(css).toMatch(/&\[data-legend-side\]>\.axylo-legend\{flex-direction:column;align-items:flex-start;justify-content:center;padding:4px 8px\}/);
+    expect(AXYLO_CSS.replace(/\s+/g, " ")).toContain(".axylo-axis, .axylo-tick, .axylo-value { font-variant-numeric: tabular-nums; }");
+
+    const series = [{ name: "A", values: [1, 2, 3] }, { name: "B", values: [3, 2, 1] }];
+    const cases = [
+      [undefined, undefined, "after", null, "center"],
+      ["bottom", "end", "after", null, "end"],
+      ["top", undefined, "before", null, "center"],
+      ["left", undefined, "before", "left", "start"],
+      ["right", "center", "after", "right", "center"],
+    ] as const;
+    for (const [position, align, where, side, dataAlign] of cases) {
+      const doc = new FakeDoc();
+      const el = doc.createElement("div");
+      const c = line(asEl(el), { data: { x: [0, 1, 2], series } }, { features: [legend({ position, align })] });
+      await c.ready;
+      const figure = el.querySelectorAll("figure")[0]!;
+      const kids = figure.children.map((k) => k.className);
+      const li = kids.indexOf("axylo-legend"), si = kids.indexOf("axylo-stage");
+      expect(li >= 0 && si >= 0).toBe(true);
+      expect(where === "before" ? li < si : li > si).toBe(true);
+      expect(figure.getAttribute("data-legend-side")).toBe(side);
+      const leg = figure.children[li]!;
+      expect(leg.getAttribute("data-align")).toBe(dataAlign);
+      for (const n of [leg, ...leg.querySelectorAll("*")]) {
+        expect(n.attrs.has("style")).toBe(false);
+        expect(Object.keys(n.style).length).toBe(0);
+      }
+      c.destroy();
+      expect(figure.getAttribute("data-legend-side")).toBeNull();
+    }
+  });
+
+  it("legend swatches are one fixed 18x10 svg drawn like the chart: line, dashed line, area, chip, dot", async () => {
+    const swatches = (el: DomNode): DomNode[] => {
+      const out = el.querySelectorAll(".axylo-legend")[0]!.querySelectorAll("svg");
+      for (const sw of out) {
+        expect([sw.getAttribute("width"), sw.getAttribute("height"), sw.getAttribute("viewBox"), sw.getAttribute("aria-hidden")]).toEqual(["18", "10", "0 0 18 10", "true"]);
+        expect(sw.children.length).toBe(1);
+      }
+      return out.map((sw) => sw.children[0]!);
+    };
+
+    // Line: a round-capped stroke; a dash drawn later is copied in place, without rebuilding the button.
+    let doc = new FakeDoc();
+    let el = doc.createElement("div");
+    const ln = line(asEl(el), { data: { x: [0, 1, 2], series: [{ name: "A", values: [1, 2, 3], color: "#111111" }, { name: "B", values: [3, 2, 1], color: "#222222" }] } }, { features: [legend()] });
+    await ln.ready;
+    let [s0, s1] = swatches(el);
+    expect(s0!.localName).toBe("line");
+    expect(Object.fromEntries(s0!.attrs)).toEqual({ x1: "1", y1: "5", x2: "17", y2: "5", stroke: "#111111", "stroke-width": "2", "stroke-linecap": "round" });
+    const btn = el.querySelectorAll(".axylo-legend-item")[1]!;
+    const mark = el.querySelectorAll("svg.axylo-svg")[0]!.querySelectorAll("path").find((p) => p.getAttribute("data-series") === "1")!;
+    mark.setAttribute("stroke-dasharray", "2 3");
+    ln.legend.toggle(0);
+    ln.legend.toggle(0);
+    expect(el.querySelectorAll(".axylo-legend-item")[1]).toBe(btn);
+    expect(btn.querySelectorAll("line")[0]).toBe(s1);
+    expect(s1!.getAttribute("stroke-dasharray")).toBe("2 3");
+    expect(s1!.getAttribute("stroke-linecap")).toBe("butt");
+    ln.destroy();
+
+    // Slope draws its own dashes ("", "6 3", "2 2"); the legend copies them.
+    doc = new FakeDoc();
+    el = doc.createElement("div");
+    const sl = slope(asEl(el), { columns: ["2020", "2024"], series: [{ name: "P", values: [1, 2] }, { name: "Q", values: [2, 1] }, { name: "R", values: [3, 3] }] }, { features: [legend()] });
+    await sl.ready;
+    const ss = swatches(el);
+    expect(ss.map((n) => n.localName)).toEqual(["line", "line", "line"]);
+    expect(ss.map((n) => n.getAttribute("stroke-dasharray"))).toEqual([null, "6 3", "2 2"]);
+    sl.destroy();
+
+    // Radar: a tinted, stroked rect whose dash is the radar's per-series dash (series 0 "none", series 1 "6 3").
+    doc = new FakeDoc();
+    el = doc.createElement("div");
+    const ra = radar(asEl(el), { axes: ["A", "B", "C"], series: [{ name: "X", values: [1, 2, 3], color: "#333333" }, { name: "Y", values: [3, 2, 1] }] }, { features: [legend()] });
+    await ra.ready;
+    [s0, s1] = swatches(el);
+    expect(s0!.localName).toBe("rect");
+    expect(Object.fromEntries(s0!.attrs)).toEqual({ x: "1", y: "1", width: "16", height: "8", rx: "2", fill: "#333333", "fill-opacity": "0.24", stroke: "#333333", "stroke-width": "1.5" });
+    expect(s1!.getAttribute("stroke-dasharray")).toBe("6 3");
+    ra.destroy();
+
+    // Area: the same tinted rect.
+    doc = new FakeDoc();
+    el = doc.createElement("div");
+    const ar = area(asEl(el), { data: { x: [0, 1, 2], series: [{ name: "A", values: [2, 6, 4] }] } }, { features: [legend()] });
+    await ar.ready;
+    expect(swatches(el)[0]!.getAttribute("fill-opacity")).toBe("0.24");
+    ar.destroy();
+
+    // Bar: a solid chip.
+    doc = new FakeDoc();
+    el = doc.createElement("div");
+    const ba = bar(asEl(el), { categories: ["A", "B"], series: [{ name: "S", values: [3, 6], color: "#444444" }] }, { features: [legend()] });
+    await ba.ready;
+    expect(Object.fromEntries(swatches(el)[0]!.attrs)).toEqual({ x: "3", y: "1", width: "12", height: "8", rx: "2", fill: "#444444" });
+    ba.destroy();
+
+    // Scatter and donut: a dot.
+    doc = new FakeDoc();
+    el = doc.createElement("div");
+    const sc = scatter(asEl(el), { series: [{ name: "Pts", x: [0, 5], y: [1, 4], color: "#555555" }] }, { features: [legend()] });
+    await sc.ready;
+    expect(swatches(el)[0]!.localName).toBe("circle");
+    expect(Object.fromEntries(swatches(el)[0]!.attrs)).toEqual({ cx: "9", cy: "5", r: "4", fill: "#555555" });
+    sc.destroy();
+    doc = new FakeDoc();
+    el = doc.createElement("div");
+    const dn = donut(asEl(el), { data: [{ label: "U", value: 2 }, { label: "V", value: 3 }] }, { features: [legend({ items: [{ name: "U" }, { name: "V", swatch: "chip" }] })] });
+    await dn.ready;
+    expect(swatches(el).map((n) => n.localName)).toEqual(["circle", "rect"]);
+    dn.destroy();
+
+    // Cartesian: each layer's own kind picks its swatch.
+    doc = new FakeDoc();
+    el = doc.createElement("div");
+    const ca = cartesian(asEl(el), { layers: [
+      { kind: "line", name: "L", x: [1, 2], y: [2, 4] },
+      { kind: "area", name: "A", x: [1, 2], y: [1, 3] },
+      { kind: "scatter", name: "S", x: [1, 2], y: [3, 1] },
+      { kind: "bar", name: "B", x: [1, 2], y: [1, 2] },
+    ] } as CartesianOptions, { features: [legend()] });
+    await ca.ready;
+    expect(swatches(el).map((n) => n.localName + (n.getAttribute("fill-opacity") ?? ""))).toEqual(["line", "rect0.24", "circle", "rect"]);
+    ca.destroy();
+
+    // An explicit item dash wins over the drawn one.
+    doc = new FakeDoc();
+    el = doc.createElement("div");
+    const lx = line(asEl(el), { data: { x: [0, 1], series: [{ name: "A", values: [1, 2] }] } }, { features: [legend({ items: [{ name: "A", dash: "6 2" }] })] });
+    await lx.ready;
+    expect(swatches(el)[0]!.getAttribute("stroke-dasharray")).toBe("6 2");
+    lx.destroy();
+  });
+
+  it("legend hover emphasis and the all-hidden reset button still work", async () => {
+    const doc = new FakeDoc();
+    const el = doc.createElement("div");
+    const c = line(asEl(el), { data: { x: [0, 1], series: [{ name: "A", values: [1, 2] }, { name: "B", values: [2, 1] }] } }, { features: [legend()] });
+    await c.ready;
+    const leg = el.querySelectorAll(".axylo-legend")[0]!;
+    const stage = el.querySelectorAll(".axylo-stage")[0]!;
+    const btns = leg.querySelectorAll("button");
+    leg.dispatch("pointerover", { target: btns[1]!.querySelectorAll("span")[0] ?? btns[1] });
+    expect(stage.getAttribute("data-axylo-emphasis")).toBe("1");
+    leg.dispatch("pointerleave");
+    expect(stage.getAttribute("data-axylo-emphasis")).toBeNull();
+    btns[0]!.dispatch("click");
+    btns[1]!.dispatch("click");
+    const reset = leg.querySelectorAll(".axylo-legend-reset")[0]!;
+    expect(reset).toBeDefined();
+    reset.dispatch("click");
+    expect(c.legend.visible()).toEqual([true, true]);
+    expect(btns.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "true"]);
+    expect(leg.querySelectorAll(".axylo-legend-reset").length).toBe(0);
+    c.destroy();
   });
 
   it("title inserts before .axylo-stage, wires aria-labelledby, updates via setTitle, and restores on destroy", async () => {

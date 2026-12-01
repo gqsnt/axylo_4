@@ -328,45 +328,49 @@ describe("donut draws each slice once", () => {
     { label: "B", value: 2 },
     { label: "C", value: 1 },
   ];
-  // Independent sector geometry from the fixture: side layout at 640×320 puts the legend in
-  // min(640·0.44, 180) = 180 px, so the centre is x = (640 − 180)/2 = 230, y = 160, and the radius is
-  // min(230, 160) − 4 = 156, inner = 156 · 0.58 (the default inner radius ratio).
+  // Independent sector geometry from the fixture. The default layout centres the circle at
+  // (width / 2, height / 2) with radius min(width, height) / 2 − 12; inner = radius · 0.58 (the default ratio).
   const sector = (cx: number, cy: number, R: number, r: number, from: number, to: number) => {
     const p = (rad: number, a: number) => `${cx + Math.sin(a) * rad},${cy - Math.cos(a) * rad}`;
     const large = +(to - from > Math.PI);
     return `M${p(R, from)}A${R},${R} 0 ${large} 1 ${p(R, to)}L${p(r, to)}A${r},${r} 0 ${large} 0 ${p(r, from)}Z`;
   };
-
-  it("wide layout: every slice path inserted exactly once, none removed, exact geometry", () => {
-    const s = prep(donutDriver, { data });
+  const T = 2 * Math.PI;
+  const render = (o: Parameters<typeof donutDriver.prepare>[0], width = 640, height = 320) => {
+    const s = prep(donutDriver, o);
     const { doc, svg } = root();
-    donutDriver.measureAndRender(s, env("en"), asSvg(svg), 31);
+    donutDriver.measureAndRender(s, env("en", width, height), asSvg(svg), 31);
+    return { doc, svg };
+  };
+  const byClass = (svg: Node, name: string) =>
+    svg.all().filter((n) => (n.getAttribute("class") ?? "").split(" ").includes(name));
+
+  it("wide layout: every slice path inserted exactly once, none removed, centred exact geometry", () => {
+    const { doc, svg } = render({ data });
     const slices = doc.log.inserted.filter(
       (n) => n.getAttribute("class")?.includes("axylo-slice") && n.tagName === "path",
     );
     expect(slices).toHaveLength(3);
     expect(doc.log.removed.filter((n) => n.tagName === "path")).toHaveLength(0);
-    const T = 2 * Math.PI;
-    const R = 156,
+    // 640×320: centre (320, 160), radius 160 − 12 = 148.
+    const R = 148,
       r = R * 0.58;
     expect(slices.map((n) => n.getAttribute("d"))).toEqual([
-      sector(210, 160, R, r, 0, T / 4),
-      sector(210, 160, R, r, T / 4, T / 4 + T / 2),
-      sector(210, 160, R, r, T * 0.75, T),
+      sector(320, 160, R, r, 0, T / 4),
+      sector(320, 160, R, r, T / 4, T / 4 + T / 2),
+      sector(320, 160, R, r, T * 0.75, T),
     ]);
-    // Markup order: slices first, then the side legend (swatch rect + text per row).
-    expect(svg.children.map((n) => n.tagName)).toEqual([
-      "path",
-      "path",
-      "path",
-      "rect",
-      "text",
-      "rect",
-      "text",
-      "rect",
-      "text",
-    ]);
-    expect(svg.children[3]!.getAttribute("x")).toBe(String(640 - 220 + 4));
+    // No side list under the default: no swatches, and every text is an inside slice label.
+    expect(svg.all().filter((n) => n.tagName === "rect")).toHaveLength(0);
+    expect(byClass(svg, "axylo-swatch")).toHaveLength(0);
+  });
+
+  it("tags every slice with data-series equal to its index, for legend() toggling", () => {
+    const { svg } = render({ data });
+    const slices = byClass(svg, "axylo-slice");
+    expect(slices.map((n) => n.getAttribute("data-series"))).toEqual(["0", "1", "2"]);
+    for (const n of slices)
+      expect(n.getAttribute("data-series")).toBe(n.getAttribute("data-index"));
   });
 
   it("wide layout without positive values keeps the centred placeholder", () => {
@@ -379,12 +383,127 @@ describe("donut draws each slice once", () => {
     expect(note.getAttribute("y")).toBe("160");
   });
 
-  it("narrow layout is unchanged: centred, labels inside", () => {
-    const s = prep(donutDriver, { data });
-    const { svg } = root();
-    donutDriver.measureAndRender(s, env("en", 400, 300), asSvg(svg), 31);
+  it("narrow layout: centred, labels inside", () => {
+    const { svg } = render({ data }, 400, 300);
     const first = svg.children[0]!.getAttribute("d")!;
-    expect(first.startsWith(`M${200 + Math.sin(0) * 146},${150 - Math.cos(0) * 146}`)).toBe(true);
+    // 400×300: centre (200, 150), radius 150 − 12 = 138.
+    expect(first.startsWith(`M${200 + Math.sin(0) * 138},${150 - Math.cos(0) * 138}`)).toBe(true);
+    expect(byClass(svg, "axylo-slice-label").map((n) => n.text)).toEqual(["A", "B", "C"]);
+  });
+
+  it('labels: "none" centres the circle and draws no slice text', () => {
+    const { svg } = render({ data, labels: "none" });
+    expect(byClass(svg, "axylo-slice")).toHaveLength(3);
+    expect(svg.all().filter((n) => n.tagName === "text")).toHaveLength(0);
+    expect(svg.children[0]!.getAttribute("d")).toBe(sector(320, 160, 148, 148 * 0.58, 0, T / 4));
+  });
+
+  it('labels: "side" centres the circle and list as a group and centres the rows vertically', () => {
+    const { svg } = render({ data, labels: "side" });
+    // List width min(640 · 0.4, 200) = 200, 16 px gutter; radius min((640 − 216) / 2, 160) − 12 = 148;
+    // group width 2 · 148 + 16 + 200 = 512, so it starts at 64: centre x = 212, list x = 212 + 148 + 16 = 376.
+    expect(svg.children[0]!.getAttribute("d")).toBe(sector(212, 160, 148, 148 * 0.58, 0, T / 4));
+    const swatches = byClass(svg, "axylo-swatch");
+    expect(swatches.map((n) => n.getAttribute("x"))).toEqual(["376", "376", "376"]);
+    // Three 18 px rows centred on y = 160: they span 133…187, row centres at 142, 160, 178.
+    const rows = byClass(svg, "axylo-slice-label");
+    expect(rows.map((n) => Number(n.getAttribute("y")))).toEqual([142, 160, 178]);
+    expect(swatches.map((n) => Number(n.getAttribute("y")) + 4)).toEqual([142, 160, 178]);
+    expect(rows[0]!.text).toBe("A: 1 (25%)");
+    expect(byClass(svg, "axylo-swatch").some((n) => Number(n.getAttribute("y")) < 100)).toBe(false);
+  });
+
+  it('labels: "callout" draws elbow leaders and name · share text that stay inside the viewport', () => {
+    const many = [
+      { label: "North", value: 40 },
+      { label: "East", value: 5 },
+      { label: "South", value: 3 },
+      { label: "West", value: 2 },
+      { label: "Centre with a long name", value: 2 },
+      { label: "Islands", value: 1 },
+    ];
+    for (const [width, height] of [
+      [640, 320],
+      [360, 240],
+    ] as const) {
+      const { svg } = render({ data: many, labels: "callout" }, width, height);
+      // Outer radius min(width · 0.28, height · 0.42), centred.
+      const R = Math.min(width * 0.28, height * 0.42);
+      expect(
+        svg.children[0]!.getAttribute("d")!.startsWith(`M${width / 2},${height / 2 - R}`),
+      ).toBe(true);
+      const leaders = byClass(svg, "axylo-leader"),
+        texts = byClass(svg, "axylo-slice-label");
+      expect(leaders).toHaveLength(many.length);
+      expect(texts).toHaveLength(many.length);
+      for (const l of leaders) {
+        const pts = l
+          .getAttribute("d")!
+          .slice(1)
+          .split("L")
+          .map((p) => p.split(",").map(Number));
+        expect(pts).toHaveLength(3);
+        const [p0, p1, p2] = pts as [number[], number[], number[]];
+        // Starts 3 px off the ring; the shelf is horizontal and 10 px long.
+        expect(Math.hypot(p0[0]! - width / 2, p0[1]! - height / 2)).toBeCloseTo(R + 3, 6);
+        expect(p2[1]).toBe(p1[1]);
+        expect(Math.abs(p2[0]! - p1[0]!)).toBe(10);
+        for (const [x, y] of pts) {
+          expect(x).toBeGreaterThanOrEqual(0);
+          expect(x).toBeLessThanOrEqual(width);
+          expect(y).toBeGreaterThanOrEqual(0);
+          expect(y).toBeLessThanOrEqual(height);
+        }
+      }
+      const sides = new Map<string, number[]>();
+      for (const t of texts) {
+        const x = Number(t.getAttribute("x")),
+          y = Number(t.getAttribute("y")),
+          w = t.text.length * 7;
+        const anchor = t.getAttribute("text-anchor")!;
+        expect(t.text).toMatch(/ · /);
+        if (anchor === "start") expect(x + w).toBeLessThanOrEqual(width);
+        else expect(x - w).toBeGreaterThanOrEqual(0);
+        expect(y - 6).toBeGreaterThanOrEqual(0);
+        expect(y + 6).toBeLessThanOrEqual(height);
+        sides.set(anchor, [...(sides.get(anchor) ?? []), y]);
+      }
+      // Rows on one side never sit closer than 15 px.
+      for (const ys of sides.values()) {
+        ys.sort((a, b) => a - b);
+        for (let k = 1; k < ys.length; k++)
+          expect(ys[k]! - ys[k - 1]!).toBeGreaterThanOrEqual(15 - 1e-9);
+      }
+    }
+    const texts = byClass(render({ data, labels: "callout" }).svg, "axylo-slice-label").map(
+      (t) => t.text,
+    );
+    expect(texts.sort()).toEqual(["A · 25%", "B · 50%", "C · 25%"]);
+  });
+
+  it("centerLabel draws a value and subtitle inside the donut hole, apart from slice labels", () => {
+    const { svg } = render({ data, centerLabel: { value: "1,234", subtitle: "Total" } });
+    const inner = 148 * 0.58;
+    const [value] = byClass(svg, "axylo-value"),
+      [sub] = byClass(svg, "axylo-tick");
+    expect(value!.text).toBe("1,234");
+    expect(value!.getAttribute("x")).toBe("320");
+    expect(value!.getAttribute("y")).toBe("154");
+    expect(value!.getAttribute("text-anchor")).toBe("middle");
+    expect(value!.getAttribute("class")).not.toContain("axylo-slice-label");
+    expect(sub!.text).toBe("Total");
+    expect(sub!.getAttribute("y")).toBe("172");
+    // The value box (about 0.6 em per character) fits inside the hole.
+    const size = Number(value!.getAttribute("font-size"));
+    expect(size).toBeGreaterThanOrEqual(12);
+    expect(Math.hypot((0.6 * size * 5) / 2, 6 + size / 2)).toBeLessThanOrEqual(inner);
+    const plain = render({ data, centerLabel: "42" }).svg;
+    expect(byClass(plain, "axylo-value")[0]!.getAttribute("y")).toBe("160");
+    expect(byClass(plain, "axylo-tick")).toHaveLength(0);
+    // A hole under 32 px radius (148 · 0.2 = 29.6) gets no centre text.
+    expect(
+      byClass(render({ data, centerLabel: "42", innerRadiusRatio: 0.2 }).svg, "axylo-value"),
+    ).toHaveLength(0);
   });
 });
 

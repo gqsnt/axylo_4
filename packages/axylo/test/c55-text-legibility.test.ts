@@ -176,8 +176,8 @@ describe("C5.5 donut and pie slice labels", () => {
     );
   });
 
-  it("the wide side legend gives each row an 8×8 swatch in its slice paint and theme-inherited text", () => {
-    const svg = render(donutDriver, prepared(donutDriver, { data: ECO2MIX }), 640, 300);
+  it("the opt-in side legend gives each row an 8×8 swatch in its slice paint and theme-inherited text", () => {
+    const svg = render(donutDriver, prepared(donutDriver, { data: ECO2MIX, labels: "side" }), 640, 300);
     const swatches = byClass(svg, "axylo-swatch"), rows = byClass(svg, "axylo-slice-label");
     expect(swatches).toHaveLength(ECO2MIX.length);
     expect(rows).toHaveLength(ECO2MIX.length);
