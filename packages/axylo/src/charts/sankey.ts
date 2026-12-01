@@ -15,6 +15,7 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
+import { fitTick } from "./cartesian-core.js";
 import { color, inRange, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
 import { BG_INK, beginSvg, clamp, dotFocus, edgeKeyOf, edgeResolveKey, finite, indexNodes, numberFormat, percentFormat, plotOf, readOf, rectFocus, wrapPrepared } from "./polar-core.js";
 
@@ -258,9 +259,9 @@ export function sankeyRender(s: SankeyState, { width, height }: RenderEnv, svg: 
     }
     col.push(mid);
     svgChild(svg, "text", {
-      x: right ? c + 4 : a - 4, y: mid, "dominant-baseline": "middle",
-      "text-anchor": right ? "start" : "end", class: "axylo-node-label",
-    }, s.labels[v]!);
+      x: right ? c + 4 : a - 4, y: mid, "dominant-baseline": "middle", "font-size": 12,
+      "text-anchor": right ? "start" : "end", class: "axylo-node-label axylo-text-halo",
+    }, fitTick(s.labels[v]!, Math.floor((right ? width - c - 8 : a - 8) * 0.9)));
   }
 }
 

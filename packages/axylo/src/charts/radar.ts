@@ -15,6 +15,7 @@ import type {
 import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { color, inRange, nameOf, navigateIndex, noHit, pageOf, report, resolveLabel, svgChild, type BasicOptions } from "./basic-core.js";
+import { fitTick } from "./cartesian-core.js";
 import { DASHES, GRID_INK, TURN, beginSvg, circleGeom, clamp, clampSeries, finite, numberFormat, polarFocus, polarPoint, polygonPoints, readOf, wrapPrepared, type Centre } from "./polar-core.js";
 
 export interface RadarAxis {
@@ -105,7 +106,10 @@ export function radarRender(s: RadarState, { width, height }: RenderEnv, svg: SV
   if (!(dirty & 3) && s.geometry) return;
   s.geometry = null;
   if (!beginSvg(svg, width, height)) return;
-  const c = { x: width / 2, y: height / 2 }, radius = Math.min(c.x, c.y) - 28;
+  // Reserve room for the longest axis label at 3 and 9 o'clock, capped so the web stays readable.
+  let longest = 0;
+  for (const name of s.names) longest = Math.max(longest, name.length);
+  const c = { x: width / 2, y: height / 2 }, radius = Math.min(c.y - 28, c.x - Math.min(Math.max(28, longest * 6.5 + 18), c.x * 0.4));
   if (!(radius > 0)) return;
   s.geometry = { ...c, radius };
   const n = s.names.length;
@@ -118,10 +122,11 @@ export function radarRender(s: RadarState, { width, height }: RenderEnv, svg: SV
   for (let a = 0; a < n; a++) {
     const ang = angleOf(s, a), [x, y] = polarPoint(c, radius, ang), [lx, ly] = polarPoint(c, radius + 14, ang);
     svgChild(svg, "line", { x1: c.x, y1: c.y, x2: x, y2: y, class: "axylo-axis", stroke: GRID_INK });
+    const mid = Math.abs(lx - c.x) < 1, room = mid ? width - 4 : lx > c.x ? width - lx - 4 : lx - 4;
     svgChild(svg, "text", {
-      x: lx, y: ly, "text-anchor": Math.abs(lx - c.x) < 1 ? "middle" : lx > c.x ? "start" : "end",
-      "dominant-baseline": "middle", class: "axylo-axis-label",
-    }, s.names[a]!);
+      x: lx, y: Math.min(height - 8, Math.max(8, ly)), "text-anchor": mid ? "middle" : lx > c.x ? "start" : "end",
+      "dominant-baseline": "middle", class: "axylo-axis-label axylo-text-halo",
+    }, fitTick(s.names[a]!, room));
   }
   s.options.series.forEach((series, k) => {
     const paint = series.color ?? color(k), opacity = series.fillOpacity ?? 0.2, dash = DASHES[k % DASHES.length]!;

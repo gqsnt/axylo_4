@@ -103,11 +103,44 @@ export const DASHES = ["none", "6 3", "2 3", "8 3 2 3", "1 2", "10 4", "4 2 1 2"
 
 export const GRID_INK = "var(--axylo-grid, var(--axylo-default-grid, #ddd))";
 export const BG_INK = "var(--axylo-background, var(--axylo-default-background, #fff))";
-export const INK = "var(--axylo-ink, #1f2937)";
-export const MUTED_INK = "var(--axylo-ink-muted, #555555)";
-export const SURFACE_INK = "var(--axylo-surface, #ffffff)";
+export const INK = "var(--axylo-text, currentColor)";
+export const MUTED_INK = "var(--axylo-muted, var(--axylo-default-muted, #555555))";
+export const SURFACE_INK = "var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background, #ffffff)))";
 
 export const finite = (v: unknown): v is number => Number.isFinite(v);
+
+/** A paint's literal colour: a hex, or the innermost hex fallback of nested `var()`s; null when unknowable. */
+export function hexOf(paint: string): string | null {
+  const m = /^(?:var\(\s*--[\w-]+\s*,\s*)*#([0-9a-f]{3}|[0-9a-f]{6})\s*\)*$/i.exec(paint.trim());
+  if (!m) return null;
+  const h = m[1]!;
+  return h.length === 3 ? h[0]! + h[0] + h[1] + h[1] + h[2] + h[2] : h;
+}
+const luminance = (hex: string): number => {
+  const rgb = parseInt(hex, 16);
+  const linear = (n: number): number => {
+    const v = (n & 255) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(rgb >> 16) + 0.7152 * linear(rgb >> 8) + 0.0722 * linear(rgb);
+};
+const contrast = (a: number, b: number): number => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+export const DARK_LABEL = "#111827";
+/**
+ * Text colour for a label drawn on all of `paints` (one fill as each scheme may resolve it): the dark or white
+ * ink that reaches WCAG 4.5:1 on every one, or null when a paint is unknowable or neither ink reaches it.
+ */
+export function inkOn(paints: readonly string[]): string | null {
+  let dark = true, white = true;
+  for (const p of paints) {
+    const hex = hexOf(p);
+    if (!hex) return null;
+    const l = luminance(hex);
+    dark &&= contrast(l, luminance("111827")) >= 4.5;
+    white &&= contrast(l, 1) >= 4.5;
+  }
+  return dark ? DARK_LABEL : white ? "#ffffff" : null;
+}
 
 export const circleGeom = (s: {
   readonly geometry: (Centre & { readonly radius?: number; readonly outer?: number }) | null;

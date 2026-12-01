@@ -85,9 +85,10 @@ export const DIRTY_PAINT = 7;
 export const COMPOUND_THRESHOLD = 200;
 
 export const PALETTE = { length: 6 } as const;
-export const ROOT_FILL = "var(--axylo-surface-muted, #f3f4f6)";
-export const SEPARATOR = "var(--axylo-surface, #ffffff)";
-const EMPTY_INK = "var(--axylo-ink-muted, #555555)";
+export const ROOT_FILL = "var(--axylo-surface-muted, var(--axylo-default-grid, #f3f4f6))";
+// The documented fallback chain (apps/docs/data/tokens.mjs); the stylesheet these drivers install defines the default.
+export const SEPARATOR = "var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background)))";
+const EMPTY_INK = "var(--axylo-muted, var(--axylo-default-muted, #555555))";
 const EMPTY_TEXT = "No data to show.";
 
 export function prepareHierarchy<O extends HierarchyOptions>(options: O, sink: DiagnosticSink, previous?: HierarchyState<O>): Prepared<HierarchyState<O>> {

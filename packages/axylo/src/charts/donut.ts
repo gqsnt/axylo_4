@@ -31,9 +31,11 @@ import {
 } from "./basic-core.js";
 import {
   TURN,
+  angleWithin,
   beginSvg,
   circleGeom,
   finite,
+  inkOn,
   numberFormat,
   percentFormat,
   polarFocus,
@@ -189,15 +191,55 @@ export function polarRender(s: PolarState<PolarOptions>, { width, height }: Rend
     });
   } else svgChild(svg, "text", { x, y, "text-anchor": "middle" }, "No positive values");
   if (side) {
-    for (let i = 0; i < legendCount; i++)
-      svgChild(svg, "text", { x: left + 4, y: 15 + i * 16, class: "axylo-slice-label" }, sliceText(s, sliceOf(s, i)));
-  } else if (s.geometry) {
+    for (let i = 0; i < legendCount; i++) {
+      const y = 15 + i * 16;
+      svgChild(svg, "rect", { x: left + 4, y: y - 9, width: 8, height: 8, rx: 2, fill: paintOf(s, i), class: "axylo-swatch" });
+      svgChild(svg, "text", { x: left + 16, y, class: "axylo-slice-label" }, sliceText(s, sliceOf(s, i)));
+    }
+  } else if (s.geometry && g.outer - g.inner >= 16) {
+    // Mid-ring leaves the most room for a horizontal label in a ring; a pie has more width further out.
+    const at = g.inner + (g.outer - g.inner) * (g.inner ? 0.5 : 0.65);
     sectors(s, (i, from, to) => {
-      if ((to - from) * g.outer < 38) return;
-      const [lx, ly] = polarPoint(g, g.inner + (g.outer - g.inner) * 0.68, (from + to) / 2);
-      svgChild(svg, "text", { x: lx, y: ly, "text-anchor": "middle", "dominant-baseline": "middle", fill: "white", class: "axylo-slice-label" }, sliceOf(s, i).label);
+      const [lx, ly] = polarPoint(g, at, (from + to) / 2);
+      const chord = 2 * at * Math.sin(Math.min(to - from, Math.PI) / 2);
+      const text = fitSlice(sliceOf(s, i).label, (w) => w <= chord && inRing(g, from, to, lx, ly, w));
+      if (!text) return;
+      // A default series paint resolves through the stylesheet to a per-scheme colour the driver cannot see, so
+      // only a slice's own colour (a hex, or a var() with a hex fallback) picks a fixed ink; the rest get the halo.
+      const custom = s.slices[i]?.color, ink = custom ? inkOn([custom]) : null;
+      svgChild(svg, "text", {
+        x: lx, y: ly, "text-anchor": "middle", "dominant-baseline": "middle", "font-size": 12,
+        fill: ink ?? "var(--axylo-text, currentColor)", class: ink ? "axylo-slice-label" : "axylo-slice-label axylo-text-halo",
+      }, text);
     });
   }
+}
+
+const paintOf = (s: PolarState<PolarOptions>, i: number): string => s.slices[i]?.color ?? color(i);
+// Slice labels are 12 px text: about 7 px per character, 4 px of padding each side, 7 px above and below centre.
+const labelWidth = (text: string): number => Array.from(text).length * 7 + 8;
+const HALF_HEIGHT = 7;
+
+/** Whether a label box centred on (x, y) stays inside the slice's ring sector, so it never spills onto the page. */
+function inRing(g: Geometry, from: number, to: number, x: number, y: number, w: number): boolean {
+  for (let dx = -1; dx <= 1; dx++)
+    for (let dy = -1; dy <= 1; dy++) {
+      const [r, a] = toPolar(g, x + (dx * w) / 2, y + dy * HALF_HEIGHT, 0);
+      if (r < g.inner + 1 || r > g.outer - 1 || !angleWithin(a, from, to)) return false;
+    }
+  return true;
+}
+
+/** The label, or its longest ellipsized prefix that fits and is at least 28 px wide; null leaves the slice bare. */
+function fitSlice(label: string, fits: (width: number) => boolean): string | null {
+  if (fits(labelWidth(label))) return label;
+  const chars = Array.from(label);
+  for (let k = chars.length - 1; k > 0; k--) {
+    const cut = chars.slice(0, k).join("").trimEnd() + "\u2026", w = labelWidth(cut);
+    if (w < 28) break;
+    if (fits(w)) return cut;
+  }
+  return null;
 }
 export function polarSummary(s: PolarState<PolarOptions>): string {
   const label = s.options.label ?? (s.kind === "pie" ? "Pie chart" : "Donut chart");

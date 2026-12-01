@@ -10,7 +10,7 @@
  * (`--axylo-axis`, `--axylo-grid`, `--axylo-muted`, `--axylo-focus`, `--axylo-background`, `--axylo-backdrop`,
  * `--axylo-text`, `--axylo-font-*`) are never set outside forced colors, so a page may set them anywhere,
  * including `:root`, and inheritance carries them in; every use reads `var(--axylo-x, var(--axylo-default-x))`.
- * The chart drivers' own public tokens (`--axylo-series-N`, `--axylo-surface*`, `--axylo-ink*`) carry literal
+ * The chart drivers' own public tokens (`--axylo-series-N`, `--axylo-surface-muted`) carry literal
  * fallbacks in the drivers and are likewise never set here outside forced colors.
  *
  * Never set `color-scheme` or `color` on `.axylo`: the page's values must reach the chart by inheritance.
@@ -62,13 +62,18 @@ export const AXYLO_CSS = `/* Axylo default stylesheet */
 ${following(LIGHT, DARK)}
   }
 
+  /* Text drawn over marks or the page: a stroke in the page colour, painted under the glyphs, keeps it legible. */
+  .axylo .axylo-text-halo { paint-order: stroke fill; stroke: var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background))); stroke-width: 3.5px; stroke-linejoin: round; }
+
   @media (forced-colors: active) {
     .axylo {
 ${forced}
     }
     .axylo .axylo-cell { fill: Canvas; stroke: CanvasText; }
     .axylo .axylo-cell-value { fill: CanvasText; }
-    .axylo .axylo-tile-label { fill: CanvasText; stroke: Canvas; forced-color-adjust: none; }
+    .axylo .axylo-text-halo { fill: CanvasText; stroke: Canvas; forced-color-adjust: none; }
+    /* Slice labels sit on a CanvasText slice here, so they take the halo whatever ink was picked. */
+    .axylo .axylo-slice-label { fill: CanvasText; stroke: Canvas; stroke-width: 3.5px; paint-order: stroke; forced-color-adjust: none; }
   }
 
   .axylo-visually-hidden {
@@ -97,10 +102,15 @@ ${forced}
      * The svg keeps native pointer input: tooltip, brush and pick listen on it directly. The legacy shell set
      * pointer-events: none here and re-enabled it inline per chart; vNext needs neither.
      */
-    .axylo-svg { display: block; position: absolute; left: 0; top: 0; overflow: hidden; }
+    /*
+     * SVG text otherwise falls back to black, unreadable on a dark page. Set on the svg and inherited, so every
+     * .axylo .axylo-svg text without a fill of its own gets the theme ink, while a fill attribute on the text or
+     * an ancestor (and the .axylo-axis rule) still wins; a rule on text itself would beat those attributes.
+     */
+    .axylo-svg { display: block; position: absolute; left: 0; top: 0; overflow: hidden; fill: var(--axylo-text, currentColor); }
     .axylo-axis { fill: var(--axylo-axis, var(--axylo-default-axis)); font-size: 12px; }
     .axylo-cartesian-table-button { position: absolute; right: 0; bottom: 0; z-index: 1; }
-    .axylo-note { font-size: max(12px, .875em); color: var(--axylo-text, currentColor); }
+    .axylo-note { font-size: max(12px, .875em); color: var(--axylo-text, currentColor); fill: var(--axylo-muted, var(--axylo-default-muted)); }
     /* The chart's focus stops (svg, table scroller, pager buttons) share one ring. */
     :is(.axylo-svg, .axylo-table-scroll, .axylo-pager button):focus-visible {
       outline: 2px solid var(--axylo-focus, var(--axylo-default-focus)); outline-offset: -2px;

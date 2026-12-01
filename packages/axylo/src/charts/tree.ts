@@ -101,11 +101,12 @@ function renderTree(state: TreeState, env: { readonly width: number; readonly he
         if (!defs) defs = svgAdd(svg, "defs", {}, undefined, svg.firstChild);
         const cid = `${clipPrefix}${i}`;
         svgAdd(svgAdd(defs, "clipPath", { id: cid }), "rect", { x, y, width: bw, height: bh });
-        // The halo supplies a contrasting surface even when CSS changes the tile paint.
+        // Text in the theme's ink on a halo of the page colour reads on any tile paint, in either scheme, like
+        // the icicle and sunburst labels; the clip keeps glyphs and halo inside the tile.
         svgAdd(svg, "text", {
-          x: x + 4, y: y + 12, fill: "#fff", stroke: "#0f172a", "stroke-width": 3,
+          x: x + 4, y: y + 12, fill: "var(--axylo-text, currentColor)", stroke: SEPARATOR, "stroke-width": 3,
           "stroke-linejoin": "round", "paint-order": "stroke", "font-size": 12,
-          "clip-path": `url(#${cid})`, class: "axylo-label axylo-tile-label",
+          "clip-path": `url(#${cid})`, class: "axylo-label axylo-tile-label axylo-text-halo",
         }, label);
       }
     }
@@ -164,7 +165,7 @@ function renderTree(state: TreeState, env: { readonly width: number; readonly he
       x: a[i]! + (orient === "horizontal" ? (leaf ? 7 : -7) : 0),
       y: b[i]! + (orient === "horizontal" ? 4 : leaf ? 16 : -8),
       "text-anchor": orient === "horizontal" ? (leaf ? "start" : "end") : "middle",
-      fill: "var(--axylo-text, currentColor)", "font-size": 12, class: "axylo-label",
+      fill: "var(--axylo-text, currentColor)", "font-size": 12, class: "axylo-label axylo-text-halo",
     }, m.labels[i]!);
   }
 }

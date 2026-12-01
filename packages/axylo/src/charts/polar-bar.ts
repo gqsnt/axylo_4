@@ -15,6 +15,7 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
+import { fitTick } from "./cartesian-core.js";
 import { color, inRange, nameOf, navigateIndex, noHit, pageOf, report, resolveLabel, svgChild, type BasicOptions } from "./basic-core.js";
 import { GRID_INK, TURN, angleWithin, beginSvg, circleGeom, clampSeries, finite, numberFormat, polarFocus, polarPoint, readOf, sectorPath, toPolar, wrapPrepared, type Centre } from "./polar-core.js";
 
@@ -145,7 +146,9 @@ export function polarBarRender(s: PolarBarState, { width, height }: RenderEnv, s
     const [x, y] = radial
       ? [c.x - 4, c.y - (R * 0.25 + ((cat * m + m / 2) * (R * 0.75)) / (n * m))]
       : polarPoint(c, R + 12, s.start + ((cat + 0.5) * TURN) / n);
-    svgChild(svg, "text", { x, y, "text-anchor": radial ? "end" : "middle", "dominant-baseline": "middle", class: "axylo-axis-label" }, s.options.categories[cat]!);
+    // Middle-anchored labels get twice the room to the nearest edge; radial labels end at the centre.
+    const room = radial ? x - 4 : 2 * Math.min(x, width - x) - 8;
+    svgChild(svg, "text", { x, y: Math.min(height - 8, Math.max(8, y)), "text-anchor": radial ? "end" : "middle", "dominant-baseline": "middle", class: "axylo-axis-label axylo-text-halo" }, fitTick(s.options.categories[cat]!, room));
   }
 }
 

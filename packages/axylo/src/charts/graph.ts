@@ -591,7 +591,9 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
   const preCull = s.shownNodes > 64, texts: SVGTextElement[] = [];
   const labelAt = (text: string, x: number, y: number, cls: string): void => {
     if (!text || (preCull && !tryPlace(x, y, x + Math.max(8, text.length * 6.8), y + 12))) return;
-    texts.push(svgChild(svg, "text", { x, y: y + 10, fill: INK, "font-size": 11, class: cls }, text) as SVGTextElement);
+    // Keep the anchor inside the viewBox; near the right edge the label grows leftwards instead.
+    const flip = x + text.length * 6.8 > env.width - 6, ax = Math.min(env.width - 6, Math.max(6, x));
+    texts.push(svgChild(svg, "text", { x: ax, y: Math.min(env.height - 6, Math.max(12, y + 10)), fill: INK, "font-size": 11, class: `${cls} axylo-text-halo`, "text-anchor": flip ? "end" : "start" }, text) as SVGTextElement);
   };
   for (let k = 0; k < order.length && (!preCull || accepted < maxLabels); k++) {
     const i = order[k]!;

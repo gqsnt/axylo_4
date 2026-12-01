@@ -14,6 +14,7 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
+import { fitTick } from "./cartesian-core.js";
 import { color, inRange, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
 import { BG_INK, TURN, angleWithin, beginSvg, circleGeom, dotFocus, edgeKeyOf, edgeResolveKey, finite, indexNodes, numberFormat, percentFormat, polarFocus, polarPoint, polarXY, readOf, sectorPath, toPolar, wrapPrepared, type Centre } from "./polar-core.js";
 
@@ -193,7 +194,10 @@ export function chordRender(s: ChordState, { width, height }: RenderEnv, svg: SV
   if (!(dirty & 3) && s.geometry) return;
   s.geometry = null;
   if (!beginSvg(svg, width, height) || !s.n) return;
-  const outer = Math.min(width, height) / 2 - 40;
+  // Side labels need horizontal room from the longest label, capped so the ring keeps most of the space.
+  let longest = 0;
+  for (const label of s.labels) longest = Math.max(longest, label.length);
+  const outer = Math.min(Math.min(width, height) / 2 - 40, width / 2 - Math.min(Math.max(40, longest * 6.5 + 16), width * 0.2));
   if (!(outer > 0)) return;
   const ratio = s.options.innerRadiusRatio, inner = outer * (finite(ratio) && ratio > 0 && ratio < 1 ? ratio : 0.9);
   const cx = width / 2, cy = height / 2, c = { x: cx, y: cy };
@@ -214,7 +218,8 @@ export function chordRender(s: ChordState, { width, height }: RenderEnv, svg: SV
         "data-index": i, fill: s.colors[i] ?? color(i), stroke: BG_INK,
       });
     const mid = (from + to) / 2, [x, y] = polarPoint(c, outer + 8, mid);
-    svgChild(svg, "text", { x, y, "dominant-baseline": "middle", "text-anchor": mid < Math.PI ? "start" : "end", class: "axylo-slice-label" }, s.labels[i]!);
+    const right = mid < Math.PI;
+    svgChild(svg, "text", { x, y: Math.min(height - 8, Math.max(8, y)), "dominant-baseline": "middle", "text-anchor": right ? "start" : "end", class: "axylo-slice-label axylo-text-halo" }, fitTick(s.labels[i]!, right ? width - x - 4 : x - 4));
   }
 }
 

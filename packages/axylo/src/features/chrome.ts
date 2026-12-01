@@ -550,7 +550,10 @@ export function annotations(
         const pBottom = plot.top + plot.height;
         const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
         const addLabel = (x: number, y: number, col: string, text?: string): void => {
-          if (text) g.append(svgEl(doc, "text", { class: "axylo-annotation-label", x: x, y: y, fill: col, "font-size": "11" }, text));
+          if (!text) return;
+          // Flip to an end anchor when the label would run past the plot's right edge.
+          const flip = x + text.length * 6.5 > pRight - 2;
+          g.append(svgEl(doc, "text", { class: "axylo-annotation-label axylo-text-halo", x: clamp(flip ? pRight - 4 : x, plot.left + 4, pRight - 4), y, fill: col, "font-size": "11", "text-anchor": flip ? "end" : "start" }, text));
         };
         for (const item of items) {
           const col = item.color ?? REF_COLOR;

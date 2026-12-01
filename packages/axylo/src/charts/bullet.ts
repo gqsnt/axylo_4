@@ -15,6 +15,7 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
+import { fitTick } from "./cartesian-core.js";
 import { color, inRange, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
 import { beginSvg, clamp, dotFocus, finite, numberFormat, plotOf, readOf, wrapPrepared } from "./polar-core.js";
 
@@ -134,8 +135,8 @@ export function bulletRender(s: BulletState, { width, height }: RenderEnv, svg: 
       });
     }
     svgChild(svg, "text", vert
-      ? { x: x + w / 2, y: height - 8, "text-anchor": "middle", class: "axylo-axis-label" }
-      : { x: 92, y: y + h / 2, "text-anchor": "end", "dominant-baseline": "middle", class: "axylo-axis-label" }, p.label);
+      ? { x: x + w / 2, y: height - 8, "text-anchor": "middle", "font-size": 12, class: "axylo-axis-label" }
+      : { x: 92, y: y + h / 2, "text-anchor": "end", "dominant-baseline": "middle", "font-size": 12, class: "axylo-axis-label" }, vert ? p.label : fitTick(p.label, 84));
     for (let t = 0; t <= 4; t++) {
       const val = (p.max * t) / 4, pos = along(val), ty = y + h - pos, tx = x + pos;
       svgChild(svg, "line", {

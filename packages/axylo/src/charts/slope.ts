@@ -158,7 +158,7 @@ export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
         label = nameOf(one.name, k);
       if (Number.isFinite(one.values[m - 1]) && Number.isFinite(endY) && availRight >= label.length * 6.5 && labelled.every((y) => Math.abs(y - endY) >= 14)) {
         labelled.push(endY);
-        svgChild(g, "text", { class: "axylo-label", x: right + 8, y: endY, "dominant-baseline": "central" }, label);
+        svgChild(g, "text", { class: "axylo-label axylo-text-halo", x: right + 8, y: endY, "dominant-baseline": "central" }, label);
       }
     });
   },

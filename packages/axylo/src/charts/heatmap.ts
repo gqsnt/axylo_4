@@ -265,7 +265,8 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
         col = i - row * s.cols,
         v = values[i]!,
         label = numberText(v);
-      if (label.length * 7 + 4 > w) continue;
+      // 12 px digits need about 7 px each across and 14 px down, or they spill into the neighbouring cells.
+      if (label.length * 7 + 4 > w || h < 14) continue;
       svgChild(
         group,
         "text",

@@ -233,12 +233,14 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       const d = order[p]!, one = s.dims[d]!, x = (screenX[p] = axisX(plot, m, p)), px = (xs[p] = dense ? tenth(x) : x);
       prefixX.push(`${px},`);
       svgChild(g, "line", { class: "axylo-axis", x1: x, y1: plot.top, x2: x, y2: bottom, stroke: "currentColor", "data-dimension": d });
-      svgChild(g, "text", { class: "axylo-label axylo-header", x, y: plot.top - 14, "text-anchor": "middle" }, one.label);
+      // Outer headers anchor inward so they are never half-clipped by the viewBox.
+      const edge = m > 1 && p === 0 ? "start" : m > 1 && p === m - 1 ? "end" : "middle";
+      svgChild(g, "text", { class: "axylo-label axylo-header", x: edge === "start" ? Math.max(2, x - 4) : edge === "end" ? Math.min(env.width - 2, x + 4) : x, y: plot.top - 14, "text-anchor": edge }, one.label);
       const lo = s.domains[2 * d]!, hi = s.domains[2 * d + 1]!;
       scaleY[p] = (one.invert ? plot.height : -plot.height) / (hi - lo);
       baseY[p] = one.invert ? plot.top : bottom;
       for (const v of [lo, midOf(lo, hi), hi])
-        svgChild(g, "text", { class: "axylo-tick", x: x + 4, y: axisY(s, plot, d, v), "dominant-baseline": "central" }, valueText(s, one, v));
+        svgChild(g, "text", { class: "axylo-tick axylo-text-halo", x: x + 4, y: axisY(s, plot, d, v), "dominant-baseline": "central" }, valueText(s, one, v));
       const b = s.options.brushes?.[d];
       if (b) {
         const y0 = axisY(s, plot, d, b[0]), y1 = axisY(s, plot, d, b[1]);

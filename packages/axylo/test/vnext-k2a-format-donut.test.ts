@@ -354,13 +354,16 @@ describe("donut draws each slice once", () => {
       sector(230, 160, R, r, T / 4, T / 4 + T / 2),
       sector(230, 160, R, r, T * 0.75, T),
     ]);
-    // Markup order: slices first, then the side legend.
+    // Markup order: slices first, then the side legend (swatch rect + text per row).
     expect(svg.children.map((n) => n.tagName)).toEqual([
       "path",
       "path",
       "path",
+      "rect",
       "text",
+      "rect",
       "text",
+      "rect",
       "text",
     ]);
     expect(svg.children[3]!.getAttribute("x")).toBe(String(640 - 180 + 4));

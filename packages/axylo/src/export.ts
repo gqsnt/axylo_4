@@ -24,7 +24,7 @@ export interface PngOptions {
   readonly background?: string;
 }
 
-const PAINT = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'fill-opacity', 'stroke-opacity', 'font-family', 'font-size', 'font-weight', 'text-anchor', 'dominant-baseline', 'visibility', 'clip-path', 'stop-color', 'stop-opacity'];
+const PAINT = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'paint-order', 'opacity', 'fill-opacity', 'stroke-opacity', 'font-family', 'font-size', 'font-weight', 'text-anchor', 'dominant-baseline', 'visibility', 'clip-path', 'stop-color', 'stop-opacity'];
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 function resolve(target: ExportTarget): MountInternals {

@@ -13,10 +13,10 @@
 | Gate | Command | Result |
 |---|---|---|
 | Typecheck (all 4 packages + `docs/api` + `tests/dist` + `apps/gallery`) | `npm run typecheck && npx tsc -p apps/gallery --noEmit` | **PASS (0 errors)** |
-| Unit & Property Suite (65 files) | `npm test` | **PASS (1,027 passed, 0 failed)** |
+| Unit & Property Suite (66 files) | `npm test` | **PASS (1,039 passed, 0 failed)** |
 | Packed Download Size & Drift Gate (all 4 packages + bare imports) | `node scripts/size.mjs --check` | **PASS (0 B drift)** |
 | Packed Dist & Satellite Tarball Verification (15 files) | `npm run test:dist` | **PASS (479/479)** |
-| Real Chrome 158 Dist Browser Suite (strict CSP, **Trusted Types**, `axe-core` AA, Shadow DOM, export, stage sizing) | `npm run test:dist:browser` | **PASS (8/8 files, 31/31)** |
+| Real Chrome 158 Dist Browser Suite (strict CSP, **Trusted Types**, **SVG Text Legibility**, `axe-core` AA, Shadow DOM, export, stage sizing) | `npm run test:dist:browser` | **PASS (9/9 files, 33/33)** |
 | Gallery Inventory & Strict-CSP Source Rules (30 full-bleed real-world recreations) | `npx vitest run --config apps/gallery/vitest.config.ts` | **PASS (111/111)** |
 | **Real Chrome 158 30 Full-Bleed Real-World Site Recreations Gate (30 sites × 5 modes)** | `node apps/gallery/test/gallery-gate.mjs` | **PASS (150/150 loads, 0 errors, 0 CSP, 0 `<style>`, 0 axe AA)** |
 
@@ -37,6 +37,11 @@
   - Sparse bars round their 2 outward value-end corners (`min(3.5, width/2, length/2)`) while keeping baselines, internal stack edges, and dense envelopes square.
   - Multi-slice pie/donut charts render crisp `1.5 px` background seams; lines use `stroke-linejoin: round`.
   - Axis ticks compact cleanly starting at `10,000` (`10k`, `12.5k`, etc.) while keeping exact values in tooltips and tables.
+- **Universal SVG Text Legibility, Contrast & Placement (`Campaign 5.5` — `theme/css.ts`, `polar-core.ts`, `hierarchy-core.ts`, `donut.ts`, `funnel.ts`, `tree.ts`, `heatmap.ts`, `chrome.ts`, `radar.ts`, `polar-bar.ts`, `chord.ts`, `sankey.ts`, `graph.ts`, `parallel.ts`, `bullet.ts`, `slope.ts`, `export.ts`):**
+  - Base inherited SVG text color `.axylo .axylo-svg { fill: var(--axylo-text, currentColor); }` + `.axylo-note` `fill` fix + replaced non-existent `--axylo-ink`/`--axylo-ink-muted`/`--axylo-surface` tokens so no SVG `<text>` ever renders invisible black `#000` on dark themes.
+  - Reusable `.axylo-text-halo` (`paint-order: stroke fill`, `3.5 px` background halo, forced-colors `Canvas`/`CanvasText` safe, preserved in `export.ts` via `paint-order` allowlist) applied across annotations, `radar`, `polar-bar`, `chord`, `sankey`, `graph`, `parallel`, `slope`, `tree`, and unparseable/variable slice fills.
+  - Eliminated hardcoded `fill="white"` on `donut`/`pie`: WCAG luminance ink (`>= 4.5:1`) for known hex fills, theme ink + halo for variable fills, 9-point ring/chord containment check (ellipsize or omit when too narrow — zero white-on-white overflow), plus 8×8 swatches on wide side legends.
+  - ViewBox edge clamping & `fitTick` across `chrome.ts` annotations, `funnel`, `radar`, `polar-bar`, `chord`, `sankey`, `graph`, `parallel`, and `bullet` — verified in real Chrome 158 light + dark by `tests/dist/svg-text.browser.test.ts`.
 - **Chrome `modern-web-guidance` (MWG 1.0.3) Hygiene & Accessibility:**
   - **T1-a:** Zero forced layout reads on `'render'` / pinned-tooltip paths in `tooltip`, `crosshair`, `zoom`, and `brush`.
   - **T1-b:** Idempotent `lostpointercapture` cleanup in `zoom` & `brush` (interrupted brushes never commit; interrupted pinches never leak pointers).
@@ -55,6 +60,6 @@
 | `axylo/features/tooltip` | **`4,084 B`** (`3.99 KiB`) | `<= 4,096 B` (`4.0 KiB`) | **PASS** |
 | `axylo/features/interactive` | **`4,961 B`** (`4.84 KiB`) | `<= 5,120 B` (`5.0 KiB`) | **PASS** |
 | `axylo/features/chrome` | **`4,113 B`** (`4.02 KiB`) | `<= 4,352 B` (`4.25 KiB`) | **PASS** |
-| `export * from 'axylo'` (everything) | **`89,281 B`** (`87.19 KiB`) | `<= 92,160 B` (`90.0 KiB`) | **PASS** |
+| `export * from 'axylo'` (everything) | **`90,373 B`** (`88.25 KiB`) | `<= 92,160 B` (`90.0 KiB`) | **PASS** |
 | `@axylo/geo` (`choropleth` + `axylo/shell`) | **`14,433 B`** (`14.09 KiB`) | `<= 14,848 B` (`14.5 KiB`) | **PASS** |
 | Bare imports (`axylo`, `@axylo/geo`, `@axylo/ssr`, `@axylo/web-components`) | **`0 B`** (all 4) | `0 B` | **PASS** |

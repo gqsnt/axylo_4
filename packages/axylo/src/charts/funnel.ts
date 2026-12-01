@@ -103,6 +103,16 @@ const pct = (s: FunnelState, v: number | null): string => (v === null ? "—" : 
 const text = (s: FunnelState, p: FunnelPoint): string =>
   `${p.name}: ${s.values.format(p.value)} (${pct(s, p.share)} of top${p.index ? `, ${pct(s, p.conversion)} from previous` : ""})`;
 
+/**
+ * The stage label cut with an ellipsis to the right gutter, so it never runs past the viewBox (the full text
+ * stays in the tooltip and table); null when not even 28 px fit. 12 px text is about 7 px per character.
+ */
+function gutterText(label: string, room: number): string | null {
+  const chars = Array.from(label), max = Math.floor(room / 7);
+  if (chars.length <= max) return label;
+  return max >= 4 ? chars.slice(0, max - 1).join("").trimEnd() + "\u2026" : null;
+}
+
 export function funnelRender(s: FunnelState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
   if (!(dirty & 3) && s.geometry) return;
   s.geometry = s.plot = null;
@@ -121,7 +131,8 @@ export function funnelRender(s: FunnelState, { width, height }: RenderEnv, svg: 
         class: "axylo-slice", "data-index": i, fill: s.stages[i]!.color ?? color(i), stroke: BG_INK,
       });
     }
-    svgChild(svg, "text", { x: W + 20, y: (a + b) / 2, "dominant-baseline": "middle", class: "axylo-slice-label" }, text(s, pointOf(s, i)));
+    const label = gutterText(text(s, pointOf(s, i)), width - W - 24);
+    if (label) svgChild(svg, "text", { x: W + 20, y: (a + b) / 2, "dominant-baseline": "middle", "font-size": 12, class: "axylo-slice-label" }, label);
   });
   s.geometry = geometry;
   if (drawn) s.plot = { left: 8, top: y0, width: W, height: H };
