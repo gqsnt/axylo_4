@@ -2,6 +2,7 @@
 // payment-method split from one deterministic daily ledger.
 import './style.css';
 import { area, bar, line } from 'axylo';
+import { animate } from 'axylo/features/animate';
 import { disposer, el, type PageContext, type ShowcaseDefinition } from '../../shell/kit.ts';
 
 const PERIODS = { Today: 24, '7D': 7, '30D': 30, '1Y': 12 } as const;
@@ -46,10 +47,10 @@ function home(ctx: PageContext): () => void {
     delta.className = Number(pct) >= 0 ? 'sc-03-pill sc-03-pill--up' : 'sc-03-pill sc-03-pill--down';
     compare.textContent = `${compact.format(pg)} previous period`;
     netValue.textContent = usd.format(nt);
-    charts.add(area(grossHost, { label: 'Gross volume vs previous period (USD)', data: { x: d.x, series: [{ name: 'This period', values: d.now }, { name: 'Previous period', values: d.prev }] } }));
+    charts.add(area(grossHost, { label: 'Gross volume vs previous period (USD)', data: { x: d.x, series: [{ name: 'This period', values: d.now }, { name: 'Previous period', values: d.prev }] } }, { features: [animate()] }));
     const shares = [0.58, 0.17, 0.11, 0.08, 0.06];
-    charts.add(bar(methodHost, { label: 'Gross volume by payment method (USD)', categories: ['Cards', 'Apple Pay', 'Google Pay', 'Link', 'ACH Direct Debit'], series: [{ name: 'Volume', values: shares.map(s => Math.round(g * s)) }] }));
-    charts.add(line(netHost, { label: 'Net volume after fees and refunds (USD)', data: { x: d.x, series: [{ name: 'Net volume', values: d.net }] } }));
+    charts.add(bar(methodHost, { label: 'Gross volume by payment method (USD)', categories: ['Cards', 'Apple Pay', 'Google Pay', 'Link', 'ACH Direct Debit'], series: [{ name: 'Volume', values: shares.map(s => Math.round(g * s)) }] }, { features: [animate()] }));
+    charts.add(line(netHost, { label: 'Net volume after fees and refunds (USD)', data: { x: d.x, series: [{ name: 'Net volume', values: d.net }] } }, { features: [animate()] }));
   };
   const nav = el('nav', 'sc-03-nav', ...['Home', 'Balances', 'Transactions', 'Customers', 'Product catalog', 'Billing', 'Reports', 'Connect'].map((t, i) => el('span', i === 0 ? 'sc-03-nav-item sc-03-nav-on' : 'sc-03-nav-item', t)));
   nav.setAttribute('aria-label', 'Dashboard');

@@ -4,6 +4,7 @@ import { bar } from 'axylo/charts/bar';
 import { compact } from 'axylo/charts/compact';
 import { donut } from 'axylo/charts/donut';
 import { line, type LineOptions } from 'axylo/charts/line';
+import { animate } from 'axylo/features/animate';
 import { crosshair } from 'axylo/features/crosshair';
 import { tooltip } from 'axylo/features/tooltip';
 import { createSyncGroup } from 'axylo/sync';
@@ -233,7 +234,7 @@ function render(ctx: PageContext) {
 
   let selected = activeMetric(ctx.filter);
   const primary = line(heroHost, performanceOptions(selected), {
-    features: [tooltip(), crosshair({ snap: true })],
+    features: [tooltip(), crosshair({ snap: true }), animate()],
   });
   clean.add(primary);
   const updateTabs = () => {
@@ -287,7 +288,7 @@ function render(ctx: PageContext) {
       xAxis: { ticks: () => [5, 11, 18] },
       yFormat: (value) => compactNumber.format(value),
     },
-    { features: [tooltip(), crosshair({ snap: true })] },
+    { features: [tooltip(), crosshair({ snap: true }), animate()] },
   );
   clean.add(audience);
   const sync = createSyncGroup({ domain: false, selection: false });
@@ -308,7 +309,7 @@ function render(ctx: PageContext) {
         yAxis: { format: percent },
         yDomain: [0, 100],
       },
-      { features: [tooltip()] },
+      { features: [tooltip(), animate()] },
     ),
   );
   clean.add(
@@ -324,14 +325,14 @@ function render(ctx: PageContext) {
         yAxis: { format: percent },
         yDomain: [0, 50],
       },
-      { features: [tooltip()] },
+      { features: [tooltip(), animate()] },
     ),
   );
   clean.add(
     donut(
       devicesHost,
       { label: "Share of watch time by device", data: devices, innerRadiusRatio: 0.72 },
-      { features: [tooltip()] },
+      { features: [tooltip(), animate()] },
     ),
   );
   return clean.run;

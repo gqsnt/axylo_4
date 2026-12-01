@@ -84,6 +84,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/dev/charts/waterfall.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/chunks/chunk-*.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/export.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/features/animate.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/brush.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/chrome.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/crosshair.js` | built from `packages/axylo/src` | MIT |
@@ -108,6 +109,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/dev/stats.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/sync.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/export.d.ts` | emitted from `packages/axylo/src/export.ts` | MIT |
+| `axylo` | `dist/features/animate.d.ts` | emitted from `packages/axylo/src/features/animate.ts` | MIT |
 | `axylo` | `dist/features/brush.d.ts` | emitted from `packages/axylo/src/features/brush.ts` | MIT |
 | `axylo` | `dist/features/chrome.d.ts` | emitted from `packages/axylo/src/features/chrome.ts` | MIT |
 | `axylo` | `dist/features/crosshair.d.ts` | emitted from `packages/axylo/src/features/crosshair.ts` | MIT |
@@ -159,6 +161,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/prod/charts/waterfall.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/chunks/chunk-*.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/export.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/features/animate.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/brush.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/chrome.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/crosshair.js` | built from `packages/axylo/src` | MIT |

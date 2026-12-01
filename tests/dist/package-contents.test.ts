@@ -61,7 +61,7 @@ const E2B = ["charts/tree", "charts/graph"];
 const E2C = ["charts/parallel"];
 const S1 = ["charts/compact", "features/regular-x", "features/crosshair", "features/brush", "features/chrome"];
 // UX polish: the tooltip + crosshair preset.
-const UX = ["features/interactive"];
+const UX = ["features/interactive", "features/animate"];
 const BARRELS = [
   "index",
   "cartesian",

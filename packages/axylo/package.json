@@ -264,6 +264,11 @@
       "development": "./dist/dev/features/crosshair.js",
       "default": "./dist/prod/features/crosshair.js"
     },
+    "./features/animate": {
+      "types": "./dist/features/animate.d.ts",
+      "development": "./dist/dev/features/animate.js",
+      "default": "./dist/prod/features/animate.js"
+    },
     "./features/interactive": {
       "types": "./dist/features/interactive.d.ts",
       "development": "./dist/dev/features/interactive.js",

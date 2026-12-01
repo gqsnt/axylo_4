@@ -60,6 +60,7 @@ export const SIZE_TARGETS = Object.freeze({
   "compact (export * from 'axylo/charts/compact')": 3.0,
   "features/tooltip (export * from 'axylo/features/tooltip')": 4.25,
   "features/crosshair (export * from 'axylo/features/crosshair')": 2.0,
+  "features/animate (export * from 'axylo/features/animate')": 2.0,
   "features/interactive (export * from 'axylo/features/interactive')": 5.25,
   "features/zoom (export * from 'axylo/features/zoom')": 2.5,
   "features/brush (export * from 'axylo/features/brush')": 3.0,
@@ -71,6 +72,7 @@ export const SIZE_TARGETS = Object.freeze({
   "bare import (import 'axylo')": 0,
   "bare import (import '@axylo/ssr')": 0,
   "bare import (import '@axylo/web-components')": 0,
+  "bare import (import 'axylo/features/animate')": 0,
 });
 
 /** Whether `totalBytes` is over a target given in KiB: integer bytes against targetKiB * 1024, never rounded KiB. */
@@ -95,7 +97,7 @@ async function main() {
   const css = axyloFile('axylo.css');
 
   const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph', 'parallel', 'compact'];
-  const FEATURES = ['tooltip', 'crosshair', 'interactive', 'zoom', 'brush', 'chrome', 'stream'];
+  const FEATURES = ['tooltip', 'crosshair', 'animate', 'interactive', 'zoom', 'brush', 'chrome', 'stream'];
   const row = (entry, contents, external = []) => ({ entry, targetKiB: SIZE_TARGETS[entry] ?? null, cssFile: false, build: () => consumer({ cwd: npm, contents, external }) });
   const peerExt = ['axylo', 'axylo/*'];
   const cases = [
@@ -119,6 +121,7 @@ async function main() {
     row("bare import (import 'axylo')", "import 'axylo';"),
     row("bare import (import '@axylo/ssr')", "import '@axylo/ssr';", peerExt),
     row("bare import (import '@axylo/web-components')", "import '@axylo/web-components';", peerExt),
+    row("bare import (import 'axylo/features/animate')", "import 'axylo/features/animate';"),
     { entry: 'script tag (axylo.iife.min.js + axylo.css)', targetKiB: null, build: async () => ({ bytes: axyloFile('axylo.iife.min.js') }), cssFile: true },
   ];
 
