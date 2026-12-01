@@ -35,51 +35,12 @@ import {
   waterfallDriver,
 } from 'axylo';
 import {
-  choroplethDriver,
-  geoBubbleDriver,
-  geoFlowDriver,
-  type GeoJSONFeatureCollection,
-} from '../../geo/src/index.js';
-import {
   renderCompactToString,
   renderTableHtml,
   renderToString,
   VirtualDocument,
 } from '../src/index.js';
 import { hydrate } from '../src/client.js';
-
-const MINI_GEO: GeoJSONFeatureCollection = {
-  type: 'FeatureCollection',
-  features: [
-    {
-      type: 'Feature',
-      id: 'CA',
-      properties: { name: 'California' },
-      geometry: {
-        type: 'Polygon',
-        coordinates: [[[-124, 32], [-114, 32], [-114, 42], [-124, 42], [-124, 32]]],
-      },
-    },
-    {
-      type: 'Feature',
-      id: 'TX',
-      properties: { name: 'Texas' },
-      geometry: {
-        type: 'Polygon',
-        coordinates: [[[-106, 26], [-94, 26], [-94, 36], [-106, 36], [-106, 26]]],
-      },
-    },
-    {
-      type: 'Feature',
-      id: 'NY',
-      properties: { name: 'New York' },
-      geometry: {
-        type: 'Polygon',
-        coordinates: [[[-79, 40], [-72, 40], [-72, 45], [-79, 45], [-79, 40]]],
-      },
-    },
-  ],
-};
 
 const MINI_HIERARCHY = {
   id: 'root',
@@ -111,7 +72,7 @@ interface DriverCase {
   readonly options: unknown;
 }
 
-const ALL_33_DRIVERS: readonly DriverCase[] = [
+const ALL_30_DRIVERS: readonly DriverCase[] = [
   {
     name: '1. line',
     driver: lineDriver,
@@ -414,42 +375,9 @@ const ALL_33_DRIVERS: readonly DriverCase[] = [
       ],
     },
   },
-  {
-    name: '31. choropleth (@axylo/geo)',
-    driver: choroplethDriver,
-    options: {
-      label: 'State Metrics',
-      topology: MINI_GEO,
-      values: { CA: 88, TX: 62, NY: 74 },
-    },
-  },
-  {
-    name: '32. geoBubble (@axylo/geo)',
-    driver: geoBubbleDriver,
-    options: {
-      label: 'Regional Hubs',
-      topology: MINI_GEO,
-      data: [
-        { id: 'CA', value: 120 },
-        { id: 'NY', value: 95 },
-      ],
-    },
-  },
-  {
-    name: '33. geoFlow (@axylo/geo)',
-    driver: geoFlowDriver,
-    options: {
-      label: 'Migration Corridors',
-      topology: MINI_GEO,
-      flows: [
-        { from: 'CA', to: 'NY', value: 100 },
-        { from: 'TX', to: 'NY', value: 55 },
-      ],
-    },
-  },
 ];
 
-describe('@axylo/ssr zero-DOM environment & all 33 drivers', () => {
+describe('@axylo/ssr zero-DOM environment & all 30 drivers', () => {
   it('runs in pure Node with zero DOM globals and zero DOM references in vdom.ts', () => {
     expect((globalThis as Record<string, unknown>).document).toBeUndefined();
     expect((globalThis as Record<string, unknown>).window).toBeUndefined();
@@ -458,11 +386,11 @@ describe('@axylo/ssr zero-DOM environment & all 33 drivers', () => {
     expect(vdomSrc).not.toMatch(/\b(window|document|HTMLElement|SVGElement|XMLSerializer)\b/);
   });
 
-  it('has exactly 33 drivers in the matrix', () => {
-    expect(ALL_33_DRIVERS.length).toBe(33);
+  it('has exactly 30 drivers in the matrix', () => {
+    expect(ALL_30_DRIVERS.length).toBe(30);
   });
 
-  for (const item of ALL_33_DRIVERS) {
+  for (const item of ALL_30_DRIVERS) {
     it(`renders ${item.name} cleanly with marks, accessible summary, and zero inline styles`, () => {
       const res = renderToString(item.driver, item.options, { width: 640, height: 360, idPrefix: 'test' });
       expect(res.summary.trim().length).toBeGreaterThan(0);

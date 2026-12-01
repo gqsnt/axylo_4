@@ -1,11 +1,11 @@
 # `@axylo/ssr`
 
-Zero-DOM, zero-dependency, strict-CSP server-side rendering and zero-flash atomic client hydration for [`axylo`](https://www.npmjs.com/package/axylo) and [`@axylo/geo`](https://www.npmjs.com/package/@axylo/geo).
+Zero-DOM, zero-dependency, strict-CSP server-side rendering and zero-flash atomic client hydration for [`axylo`](https://www.npmjs.com/package/axylo).
 
 ## Features
 
 - **Pure Node / Edge / Worker safe** — zero references to `window`, `document`, `HTMLElement`, `SVGElement`, or `XMLSerializer`, and zero third-party dependencies.
-- **Drives all 33 Axylo chart drivers** (30 core `axylo` drivers + 3 `@axylo/geo` drivers) plus `compact()` sparklines through their exact `prepare()` → `measureAndRender()` pipeline.
+- **Drives all 30 Axylo chart drivers** plus `compact()` sparklines through their exact `prepare()` → `measureAndRender()` pipeline.
 - **Strict-CSP compliant** — zero inline `style=""` attributes in serialized HTML/SVG output.
 - **Accessible by default** — emits the exact `<figure>` shell (`role="figure"`, `aria-label`, `aria-describedby`, visually-hidden summary, polite `aria-live` region), optional embedded accessible `<table>`, and standalone `renderTableHtml()`.
 - **Deterministic IDs** — pass `idPrefix` for byte-for-byte deterministic summary and SVG `<clipPath>` IDs across server renders.

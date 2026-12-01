@@ -206,7 +206,9 @@ export function mountChart<Options, State, Point, Delta>(
   const syncFocusRing = (): void => {
     const active = hoverIndex >= 0 ? hoverIndex : focusIndex;
     const fc = active >= 0 ? driver.focusCoords?.(state, active) : null;
-    const outline = hoverIndex >= 0 && tableDriver.hoverPath?.(state, active);
+    // A filled mark is outlined in its own shape for keyboard focus too: the point ring is for point marks, and a
+    // bar's focus coordinate (its top edge) would otherwise draw an orphaned circle whenever no hover followed.
+    const outline = active >= 0 && tableDriver.hoverPath?.(state, active);
     if (!outline && (!fc || !Number.isFinite(fc.x + fc.y))) {
       focusRingEl?.setAttribute('d', '');
       return;

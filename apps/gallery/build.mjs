@@ -20,7 +20,7 @@ const out = path.join(here, 'dist');
 const SHELL_CAP = 12 * 1024;
 const define = { __DEV__: 'false', __BENCH__: 'false' };
 
-/** Maps `axylo`, `axylo/<x>` and `@axylo/geo[/<x>]` to the workspace sources. */
+/** Maps `axylo`, `axylo/<x>` and the `@axylo/*` satellites to the workspace sources. */
 function sourcesPlugin() {
   const pkg = name => path.join(root, 'packages', name, 'src');
   const file = (base, sub) => {
@@ -31,7 +31,6 @@ function sourcesPlugin() {
     name: 'axylo-sources',
     setup(b) {
       b.onResolve({ filter: /^axylo(\/.*)?$/ }, a => ({ path: file(pkg('axylo'), a.path === 'axylo' ? 'index' : a.path.slice(6)) }));
-      b.onResolve({ filter: /^@axylo\/geo(\/.*)?$/ }, a => ({ path: file(pkg('geo'), a.path === '@axylo/geo' ? 'index' : a.path.slice(11)) }));
       b.onResolve({ filter: /^@axylo\/ssr(\/.*)?$/ }, a => ({ path: file(pkg('ssr'), a.path === '@axylo/ssr' ? 'index' : a.path.slice(11)) }));
       b.onResolve({ filter: /^@axylo\/web-components$/ }, () => ({ path: file(pkg('web-components'), 'index') }));
     },

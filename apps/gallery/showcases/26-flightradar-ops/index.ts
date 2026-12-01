@@ -1,136 +1,18 @@
 import "./style.css";
-import { bar, compact, gauge, line, stream } from "axylo";
+import { bar, compact, gauge, line, sankey, stream } from "axylo";
 import { interactive } from "axylo/features/interactive";
-import { geoFlow, type GeoJSONFeatureCollection } from "@axylo/geo";
 import { actionButton, disposer, el, fmt, type ShowcaseDefinition } from "../../shell/kit.ts";
 
-const land: GeoJSONFeatureCollection = {
-  type: "FeatureCollection",
-  features: [
-    {
-      type: "Feature",
-      id: "eu",
-      properties: { name: "Europe" },
-      geometry: {
-        type: "Polygon",
-        coordinates: [
-          [
-            [-10, 36],
-            [-9, 43],
-            [-2, 44],
-            [-5, 48],
-            [3, 51],
-            [9, 54],
-            [10, 58],
-            [5, 62],
-            [15, 69],
-            [27, 71],
-            [33, 66],
-            [30, 60],
-            [39, 56],
-            [39, 43],
-            [30, 42],
-            [28, 38],
-            [23, 36],
-            [19, 41],
-            [15, 38],
-            [10, 44],
-            [5, 43],
-            [-1, 39],
-            [-5, 36],
-            [-10, 36],
-          ],
-        ],
-      },
-    },
-    {
-      type: "Feature",
-      id: "uk",
-      properties: { name: "Britain and Ireland" },
-      geometry: {
-        type: "MultiPolygon",
-        coordinates: [
-          [
-            [
-              [-6, 50],
-              [-3, 51],
-              [-5, 55],
-              [-6, 58],
-              [-3, 59],
-              [0, 55],
-              [2, 52],
-              [-1, 50],
-              [-6, 50],
-            ],
-          ],
-          [
-            [
-              [-10, 52],
-              [-8, 55],
-              [-6, 55],
-              [-6, 52],
-              [-10, 51],
-              [-10, 52],
-            ],
-          ],
-        ],
-      },
-    },
-    {
-      type: "Feature",
-      id: "af",
-      properties: { name: "North Africa" },
-      geometry: {
-        type: "Polygon",
-        coordinates: [
-          [
-            [-15, 31],
-            [-10, 35],
-            [-5, 35],
-            [0, 36],
-            [10, 37],
-            [11, 33],
-            [20, 32],
-            [30, 31],
-            [34, 31],
-            [38, 27],
-            [-15, 27],
-            [-15, 31],
-          ],
-        ],
-      },
-    },
-    {
-      type: "Feature",
-      id: "is",
-      properties: { name: "Iceland" },
-      geometry: {
-        type: "Polygon",
-        coordinates: [
-          [
-            [-24, 65],
-            [-20, 66],
-            [-14, 66],
-            [-13, 64],
-            [-20, 63],
-            [-24, 65],
-          ],
-        ],
-      },
-    },
-  ],
-};
-
 const hubs = [
-  { code: "LHR", city: "London Heathrow", lon: -0.46, lat: 51.47, delay: 24 },
-  { code: "AMS", city: "Amsterdam Schiphol", lon: 4.77, lat: 52.31, delay: 17 },
-  { code: "CDG", city: "Paris Charles de Gaulle", lon: 2.55, lat: 49.01, delay: 21 },
-  { code: "FRA", city: "Frankfurt", lon: 8.57, lat: 50.03, delay: 32 },
-  { code: "MAD", city: "Madrid Barajas", lon: -3.57, lat: 40.47, delay: 11 },
-  { code: "FCO", city: "Rome Fiumicino", lon: 12.24, lat: 41.8, delay: 13 },
-  { code: "IST", city: "Istanbul", lon: 28.75, lat: 41.28, delay: 19 },
-  { code: "ARN", city: "Stockholm Arlanda", lon: 17.92, lat: 59.65, delay: 9 },
-  { code: "LIS", city: "Lisbon", lon: -9.13, lat: 38.77, delay: 16 },
+  { code: "LHR", city: "London Heathrow", delay: 24 },
+  { code: "AMS", city: "Amsterdam Schiphol", delay: 17 },
+  { code: "CDG", city: "Paris Charles de Gaulle", delay: 21 },
+  { code: "FRA", city: "Frankfurt", delay: 32 },
+  { code: "MAD", city: "Madrid Barajas", delay: 11 },
+  { code: "FCO", city: "Rome Fiumicino", delay: 13 },
+  { code: "IST", city: "Istanbul", delay: 19 },
+  { code: "ARN", city: "Stockholm Arlanda", delay: 9 },
+  { code: "LIS", city: "Lisbon", delay: 16 },
 ];
 const corridors = [
   [0, 6, 148],
@@ -146,22 +28,22 @@ const corridors = [
   [3, 8, 76],
   [5, 6, 89],
 ] as const;
-const flows = corridors.map(([start, end, value]) => {
-  const from = hubs[start]!;
-  const to = hubs[end]!;
-  return {
-    from: from.code,
-    to: to.code,
-    fromName: from.city,
-    toName: to.city,
-    fromLon: from.lon,
-    fromLat: from.lat,
-    toLon: to.lon,
-    toLat: to.lat,
-    value,
-    color: value >= 100 ? "#f59e0b" : "#58d8ee",
-  };
-});
+// Origin and destination are separate columns (a hub can be both), so the Sankey reads strictly left to right.
+const flows = corridors.map(([start, end, value]) => ({
+  source: `dep-${hubs[start]!.code}`,
+  target: `arr-${hubs[end]!.code}`,
+  value,
+  color: value >= 100 ? "#f59e0b" : "#58d8ee",
+}));
+const corridorNodes = (links: readonly (typeof flows)[number][]) => {
+  const ids = new Set(links.flatMap((link) => [link.source, link.target]));
+  return hubs.flatMap((hub) =>
+    (["dep", "arr"] as const)
+      .map((side) => `${side}-${hub.code}`)
+      .filter((id) => ids.has(id))
+      .map((id) => ({ id, label: `${hub.code} · ${hub.city}`, color: id.startsWith("dep") ? "#58d8ee" : "#8fb3c4" })),
+  );
+};
 const departuresAt = (hour: number) =>
   Math.round(
     58 +
@@ -280,7 +162,7 @@ const showcase: ShowcaseDefinition = {
                   "radar-map-key",
                   el("span", "radar-heavy", "━  100+ flights"),
                   el("span", "radar-light", "━  Under 100 flights"),
-                  el("span", "radar-source", "Schematic basemap • Sample traffic"),
+                  el("span", "radar-source", "Origin hub → destination hub • Sample traffic"),
                 ),
               ),
               el(
@@ -319,21 +201,14 @@ const showcase: ShowcaseDefinition = {
           ),
         );
 
-        const mapOptions = {
-          label: "European flight corridors",
-          topology: land,
-          flows,
-          projection: "mercator" as const,
-          baseFill: "#172d3d",
-          baseStroke: "#547283",
-          baseStrokeWidth: 0.9,
-          padding: 28,
-          widthRange: [1.5, 5.2] as const,
-          strokeOpacity: 0.9,
-          curvature: 0.24,
-          valueLabel: "Flights",
-        };
-        const map = geoFlow(mapHost, mapOptions);
+        const mapOptions = (links: readonly (typeof flows)[number][]) => ({
+          label: "Top European flight corridors, origin hub to destination hub (flights)",
+          nodes: corridorNodes(links),
+          links,
+          nodeWidth: 12,
+          nodePadding: 10,
+        });
+        const map = sankey(mapHost, mapOptions(flows));
         cleanup.add(map);
         const syncCorridors = () => {
           const filtered = flows.filter(
@@ -341,7 +216,7 @@ const showcase: ShowcaseDefinition = {
               selector.value === "all" ||
               (selector.value === "busy" ? item.value >= 100 : item.value < 100),
           );
-          map.update({ ...mapOptions, flows: filtered });
+          map.update(mapOptions(filtered));
           corridorCount.textContent = `${filtered.length} CORRIDORS`;
         };
         selector.addEventListener("change", syncCorridors);

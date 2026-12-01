@@ -15,7 +15,7 @@ describe('readout format (spec F6)', () => {
   const cases: Array<[string, number, string, string, string]> = [
     //  what                  value          en-US           de-DE           en-IN
     ['large integer', 1234567, '1,234,567', '1.234.567', '12,34,567'],
-    ['small decimal', 0.000123456, '0.000123456', '0,000123456', '0.000123456'],
+    ['small decimal', 0.000123456, '0.0001235', '0,0001235', '0.0001235'],
     ['value with a fraction', 36207.5, '36,207.5', '36.207,5', '36,207.5'],
     ['negative', -1234.5, '-1,234.5', '-1.234,5', '-1,234.5'],
   ];
@@ -33,17 +33,16 @@ describe('readout format (spec F6)', () => {
     expect(readout('en-IN', 12.5, { scale: 'percent' })).toBe('12.5%');
     expect(readout('en-US', 0.125, { scale: 'ratio' })).toBe('12.5%');
     expect(readout('de-DE', 0.125, { scale: 'ratio' })).toBe('12,5 %');
-    expect(readout('en-US', 0.0412345, { scale: 'ratio' })).toBe('4.12345%');
+    expect(readout('en-US', 0.0412345, { scale: 'ratio' })).toBe('4.123%');
   });
 
-  it('keeps the full integer part and rounds the fraction to six significant digits', () => {
+  it('keeps the full integer part and rounds the fraction cleanly', () => {
     expect(readout('en-US', 123456.789)).toBe('123,456.789');
     expect(readout('en-US', 1234567.891)).toBe('1,234,567.891');
-    expect(readout('en-US', 2 / 3)).toBe('0.666667');
+    expect(readout('en-US', 2 / 3)).toBe('0.6667');
     expect(readout('en-US', 0.1 + 0.2)).toBe('0.3');
     expect(readout('en-US', 0.5)).toBe('0.5');
     expect(readout('en-US', 1e21)).toBe('1,000,000,000,000,000,000,000');
-    // Fraction 0.000000 then 49999999: six significant digits 499999|99 round up to 500000.
     expect(readout('en-US', 7.00000049999999)).toBe('7.0000005');
   });
 

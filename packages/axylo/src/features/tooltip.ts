@@ -335,13 +335,16 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
           mark(-1);
         }
       };
-      const apply = (clientX: number, clientY: number): void => {
+      const apply = (clientX: number, clientY: number, focused = -1): void => {
         if (gone || !svg || pinned) return;
         const box = rect ?? bounds();
         const px = (clientX - box.left) / box.sx,
           py = (clientY - box.top) / box.sy;
         const lookup = host.lookup?.() as Readable | null | undefined;
-        const hit = lookup?.hit(px, py, mode);
+        const probe = lookup?.hit(px, py, mode);
+        // Keyboard focus names its datum: a probe at a bar's top edge can round to just outside it (or onto a
+        // neighbour), which would clear the readout, so the focused index wins over the geometric hit.
+        const hit = focused >= 0 && probe?.index !== focused ? { index: focused, distance: 0 } : probe;
         // Custom text wins, then the lookup's own reader, then the driver's keyboard reading (every chart has one);
         // an explicit null from the first available reader still suppresses the tip.
         const label =
@@ -414,7 +417,7 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         // A pin follows the keyboard: the readout moves with the focus instead of staying on the clicked datum.
         if (box) {
           pinned = false;
-          apply(c.x * box.sx + box.left, c.y * box.sy + box.top);
+          apply(c.x * box.sx + box.left, c.y * box.sy + box.top, (detail as { readonly index: number }).index);
           setStageState();
         }
       };

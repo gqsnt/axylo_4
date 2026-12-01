@@ -2,9 +2,7 @@
 // time) so screenshots stay deterministic; the streaming toggle pauses the feed without tearing the chart down.
 import './style.css';
 import { bar, funnel, line, stream, tooltip } from 'axylo';
-import { geoBubble } from '@axylo/geo';
 import { actionButton, disposer, el, fmt, panel, type PageContext, type ShowcaseDefinition } from '../../shell/kit.ts';
-import { CENTROIDS, REGIONS, TOPOLOGY, TOPOLOGY_OPTIONS } from '../../data/geo-topology.ts';
 
 const salesAt = (h: number): number => Math.round(1800 + 1400 * Math.sin((h - 6) / 3.8) + 420 * Math.sin(h / 1.3) + (h % 24 >= 19 ? 900 : 0));
 const hourLabel = (v: number): string => `${String(Math.round(v) % 24).padStart(2, '0')}:00`;
@@ -20,12 +18,17 @@ function live(ctx: PageContext): () => void {
   const sales = panel('Gross sales by hour', 'Today · USD', 'tall');
   const conv = panel('Checkout conversion', 'Sessions reaching each step today');
   const top = panel('Top products by units', 'Today');
-  const map = panel('Live orders', 'Orders in the last hour, by region', 'tall');
+  const map = panel('Sales by location', 'Today · USD, top cities', 'tall');
   const chart = line(sales.host, { label: 'Gross sales by hour (USD)', data: { x, series: [{ name: 'Gross sales', values: x.map(salesAt) }] }, xFormat: hourLabel, yFormat: (v: number) => fmt.money.format(v) }, { features: [tooltip(), stream({ keep: 24 })] });
   d.add(chart);
   d.add(funnel(conv.host, { label: 'Checkout conversion funnel', stages: [{ name: 'Sessions', value: 8420 }, { name: 'Added to cart', value: 1610 }, { name: 'Reached checkout', value: 742 }, { name: 'Sessions converted', value: 268 }] }, { features: [tooltip()] }));
   d.add(bar(top.host, { label: 'Top products by units sold', categories: ['Merino crew', 'Trail runner', 'Canvas tote', 'Wool beanie', 'Gift card'], series: [{ name: 'Units', values: [142, 118, 96, 71, 44] }] }, { features: [tooltip()] }));
-  d.add(geoBubble(map.host, { label: 'Live orders by region', topology: TOPOLOGY, topologyOptions: TOPOLOGY_OPTIONS, data: REGIONS.map((r, i) => ({ id: `orders-${r.id}`, name: r.name, lon: CENTROIDS[r.id][0], lat: CENTROIDS[r.id][1], value: 12 + ((i * 29) % 9) * 7 })) }, { features: [tooltip()] }));
+  // Shopify Analytics reports sales by location as a ranked bar list, largest first.
+  const cities = [
+    { name: 'New York, NY', value: 4820 }, { name: 'Los Angeles, CA', value: 3910 }, { name: 'Toronto, ON', value: 3150 }, { name: 'Chicago, IL', value: 2640 },
+    { name: 'London, UK', value: 2280 }, { name: 'Austin, TX', value: 1870 }, { name: 'Seattle, WA', value: 1520 }, { name: 'Sydney, AU', value: 1190 },
+  ];
+  d.add(bar(map.host, { label: 'Sales by city today (USD)', orientation: 'horizontal', categories: cities.map(c => c.name), series: [{ name: 'Gross sales', values: cities.map(c => c.value), color: '#008060' }], yAxis: { format: (v: number) => fmt.money.format(v) } }, { features: [tooltip()] }));
   let h = SEED;
   let streaming = true;
   const timer = setInterval(() => {

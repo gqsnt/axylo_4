@@ -112,11 +112,6 @@ export const VNEXT_ENTRIES = { ...TOP_ENTRIES, shell: 'packages/axylo/src/shell/
 
 const SATELLITES = [
   {
-    dir: 'packages/geo',
-    entries: Object.fromEntries(['index', 'topology', 'projections', 'choropleth', 'bubble', 'flow']
-      .map(n => [n, `packages/geo/src/${n}.ts`])),
-  },
-  {
     dir: 'packages/ssr',
     entries: Object.fromEntries(['index', 'client'].map(n => [n, `packages/ssr/src/${n}.ts`])),
   },
@@ -170,7 +165,7 @@ async function main() {
   fs.writeFileSync(path.join(dist, 'style.css'), minifiedCombined);
   execFileSync('npx', ['tsc', '-p', path.join(pkg, 'tsconfig.build.json')], { stdio: 'inherit', cwd: root });
   pruneDeclarations(dist);
-  // Build satellite workspace packages (@axylo/geo, @axylo/ssr, @axylo/web-components) with axylo externalized.
+  // Build satellite workspace packages (@axylo/ssr, @axylo/web-components) with axylo externalized.
   for (const sat of SATELLITES) {
     const satPkg = path.join(root, sat.dir);
     if (!fs.existsSync(satPkg)) continue;

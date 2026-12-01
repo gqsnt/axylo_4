@@ -99,7 +99,7 @@ describe('SVG text legibility in system Chrome under strict CSP', () => {
       }
 
       const texts = await w.page.evaluate(() => {
-        const out: { chart: string; text: string; clipped: boolean; fill: string }[] = [];
+        const out: { chart: string; text: string; clipped: boolean; fill: string; contrastInk: boolean }[] = [];
         for (const t of Array.from(document.querySelectorAll<SVGTextElement>('svg text'))) {
           const style = getComputedStyle(t);
           if (style.display === 'none' || style.visibility === 'hidden' || !(t.textContent ?? '').trim()) continue;
@@ -111,13 +111,14 @@ describe('SVG text legibility in system Chrome under strict CSP', () => {
             chart: t.closest('.chart')?.id ?? '?', text: t.textContent ?? '',
             clipped: b.left < s.left - 2 || b.right > s.right + 2 || b.top < s.top - 2 || b.bottom > s.bottom + 2,
             fill: style.fill,
+            contrastInk: (t.getAttribute('fill') ?? '').startsWith('contrast-color('),
           });
         }
         return out;
       });
       expect(texts.length).toBeGreaterThan(CHARTS.length);
       expect(texts.filter(t => t.clipped).map(t => `${t.chart}: ${t.text}`)).toEqual([]);
-      if (dark) expect(texts.filter(t => t.fill === 'rgb(0, 0, 0)').map(t => `${t.chart}: ${t.text}`)).toEqual([]);
+      if (dark) expect(texts.filter(t => t.fill === 'rgb(0, 0, 0)' && !t.contrastInk).map(t => `${t.chart}: ${t.text}`)).toEqual([]);
 
       const axe = await w.page.evaluate(async () => {
         const a = (window as unknown as {

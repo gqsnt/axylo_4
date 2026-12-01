@@ -1,6 +1,5 @@
 /**
  * Campaign 3 packed ecosystem browser suite (real Chrome under strict CSP + axe-core WCAG 2.2 AA):
- * 1. @axylo/geo (choropleth, geoBubble, geoFlow)
  * 2. UX/Chrome & keyed sync v2 (tooltip, crosshair, zoom, brush, legend, title, annotations, compact, sync)
  * 3. @axylo/ssr (pure-Node HTML) -> @axylo/ssr/client hydrate() atomic zero-flash swap
  * 4. @axylo/web-components (<axylo-chart> Light DOM + Shadow DOM Constructable Stylesheets)
@@ -65,65 +64,10 @@ beforeAll(async () => {
       import { brush } from 'axylo/features/brush';
       import { legend, title, annotations } from 'axylo/features/chrome';
       import { createSyncGroup } from 'axylo/sync';
-      import { choropleth } from '@axylo/geo/choropleth';
-      import { geoBubble } from '@axylo/geo/bubble';
-      import { geoFlow } from '@axylo/geo/flow';
       import { hydrate } from '@axylo/ssr/client';
       import { registerAxyloChart } from '@axylo/web-components';
 
       const el = (id: string) => document.getElementById(id)!;
-
-      // 1. @axylo/geo (choropleth, geoBubble, geoFlow)
-      const topology = {
-        type: 'Topology' as const,
-        arcs: [
-          [[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]],
-          [[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]],
-          [[0, 10], [10, 10], [10, 20], [0, 20], [0, 10]],
-        ],
-        objects: {
-          regions: {
-            type: 'GeometryCollection' as const,
-            geometries: [
-              { type: 'Polygon' as const, id: 'NW', properties: { name: 'Northwest' }, arcs: [[0]] },
-              { type: 'Polygon' as const, id: 'NE', properties: { name: 'Northeast' }, arcs: [[1]] },
-              { type: 'Polygon' as const, id: 'SW', properties: { name: 'Southwest' }, arcs: [[2]] },
-            ],
-          },
-        },
-      };
-      const geoChoropleth = choropleth(
-        el('geo-choropleth'),
-        { label: 'Regional Revenue', topology, topologyOptions: { object: 'regions' }, values: { NW: 40, NE: 85, SW: 62 } },
-        { features: [tooltip()] },
-      );
-      const geoBub = geoBubble(
-        el('geo-bubble'),
-        {
-          label: 'City Volume',
-          topology,
-          topologyOptions: { object: 'regions' },
-          data: [
-            { id: 'c1', name: 'Alpha City', lon: 5, lat: 5, value: 120 },
-            { id: 'c2', name: 'Beta City', lon: 15, lat: 5, value: 260 },
-            { id: 'c3', name: 'Gamma City', lon: 5, lat: 15, value: 180 },
-          ],
-        },
-        { features: [tooltip()] },
-      );
-      const geoFl = geoFlow(
-        el('geo-flow'),
-        {
-          label: 'Trade Flows',
-          topology,
-          topologyOptions: { object: 'regions' },
-          flows: [
-            { from: 'NW', to: 'NE', fromName: 'Alpha', toName: 'Beta', value: 90 },
-            { from: 'NE', to: 'SW', fromName: 'Beta', toName: 'Gamma', value: 45 },
-          ],
-        },
-        { features: [tooltip()] },
-      );
 
       // 2. Campaign 2 UX/chrome + keyed sync v2 + compact sparkline
       const xs = [1, 2, 3, 4, 5, 6];
@@ -223,9 +167,6 @@ beforeAll(async () => {
       };
 
       (window as unknown as Record<string, unknown>).__c3 = {
-        geoChoropleth,
-        geoBub,
-        geoFl,
         uxLine,
         uxArea,
         sync,
@@ -259,9 +200,6 @@ const pageHtml = () => `<!doctype html>
 <body>
   <main>
     <h1>Axylo Campaign 3 Ecosystem</h1>
-    <div class="chart" id="geo-choropleth"></div>
-    <div class="chart" id="geo-bubble"></div>
-    <div class="chart" id="geo-flow"></div>
     <div class="chart" id="ux-line"></div>
     <div class="chart" id="ux-area"></div>
     <div id="ux-compact"></div>
@@ -318,7 +256,7 @@ describe('Campaign 3 packed ecosystem in real Chrome under strict CSP + axe-core
     }
   });
 
-  it('verifies @axylo/geo, UX/chrome, keyed sync v2, @axylo/ssr hydration, and @axylo/web-components with 0 CSP and 0 axe violations', async () => {
+  it('verifies UX/chrome, keyed sync v2, @axylo/ssr hydration, and @axylo/web-components with 0 CSP and 0 axe violations', async () => {
     expect(ssrLineHtml).toContain('data-axylo-ssr="1"');
     expect(/\sstyle=/.test(ssrLineHtml)).toBe(false);
     expect(/\sstyle=/.test(ssrCompactHtml)).toBe(false);
@@ -332,8 +270,8 @@ describe('Campaign 3 packed ecosystem in real Chrome under strict CSP + axe-core
     const w = await open(server);
     await w.page.goto(`${server.origin}${at}`);
 
-    // Wait for all standard + geo + hydrated charts to render.
-    for (const id of ['geo-choropleth', 'geo-bubble', 'geo-flow', 'ux-line', 'ux-area', 'ssr-line-host']) {
+    // Wait for all standard + hydrated charts to render.
+    for (const id of ['ux-line', 'ux-area', 'ssr-line-host']) {
       const state = await drawn(w.page, `#${id}`);
       expect(state.figures, `#${id} figure`).toBe(1);
       expect(state.marks, `#${id} marks`).toBeGreaterThan(0);
@@ -346,21 +284,6 @@ describe('Campaign 3 packed ecosystem in real Chrome under strict CSP + axe-core
       const s = document.getElementById('wc-shadow');
       return !!l?.querySelector('svg path') && !!s?.shadowRoot?.querySelector('svg path');
     });
-
-    // 1. @axylo/geo keyboard readout + forced-colors check
-    await w.page.locator('#geo-choropleth [tabindex="0"]').first().focus();
-    await w.page.keyboard.press('Home');
-    await w.page.keyboard.press('ArrowRight');
-    const geoCheck = await w.page.evaluate(() => {
-      const c3 = (window as unknown as { __c3: { geoChoropleth: { readout(): { text?: string } | null } } }).__c3;
-      const el = document.querySelector('#geo-choropleth .axylo-geo-bin');
-      return {
-        readout: c3.geoChoropleth.readout()?.text ?? '',
-        fill: el ? getComputedStyle(el).fill : '',
-      };
-    });
-    expect(geoCheck.readout.length).toBeGreaterThan(3);
-    expect(geoCheck.fill).not.toBe('');
 
     // 2. Campaign 2 UX/chrome + keyed sync v2 + compact sparkline
     const uxCheck = await w.page.evaluate(() => {

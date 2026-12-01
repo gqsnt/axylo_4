@@ -101,12 +101,15 @@ function renderTree(state: TreeState, env: { readonly width: number; readonly he
         if (!defs) defs = svgAdd(svg, "defs", {}, undefined, svg.firstChild);
         const cid = `${clipPrefix}${i}`;
         svgAdd(svgAdd(defs, "clipPath", { id: cid }), "rect", { x, y, width: bw, height: bh });
-        // Text in the theme's ink on a halo of the page colour reads on any tile paint, in either scheme, like
-        // the icicle and sunburst labels; the clip keeps glyphs and halo inside the tile.
+        // A solid tile takes contour-free WCAG ink like donut slices; live CSS tokens resolve in CSS so a page
+        // palette change also changes the ink. Only a paint that cannot be resolved at all keeps the halo.
+        // Every tile paint is a live token, so CSS resolves the ink and a palette change also changes it. The
+        // JS contrast fallback (inkOn) does not fit the network bundle budget, so older browsers keep the halo.
+        const live = `contrast-color(${fillForSlot(slots[i]!)})`;
+        const ink = globalThis.CSS?.supports("color", live) && live;
         svgAdd(svg, "text", {
-          x: x + 4, y: y + 12, fill: "var(--axylo-text, currentColor)", stroke: SEPARATOR, "stroke-width": 3,
-          "stroke-linejoin": "round", "paint-order": "stroke", "font-size": 12,
-          "clip-path": `url(#${cid})`, class: "axylo-label axylo-tile-label axylo-text-halo",
+          x: x + 4, y: y + 12, fill: ink || "var(--axylo-text, currentColor)", "font-size": 12,
+          "clip-path": `url(#${cid})`, class: "axylo-label axylo-tile-label" + (ink ? "" : " axylo-text-halo"),
         }, label);
       }
     }

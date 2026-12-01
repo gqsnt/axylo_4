@@ -84,6 +84,26 @@ describe("tree / dendrogram / icicle", () => {
     const radialTree = prepared(treeDriver, { data, layout: "tree", orientation: "radial" } as TreeOptions);
     expect(byClass(render(treeDriver, radialTree), "axylo-edge")[0]!.getAttribute("d")).toMatch(/C/);
   });
+  it("icicle: tile labels take contour-free contrast-color() ink where CSS resolves it, the halo only where it cannot", () => {
+    const s = prepared(treeDriver, { data, layout: "icicle" } as TreeOptions);
+    const tile = (svg: FakeElement) => byClass(svg, "axylo-tile-label");
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "CSS");
+    try {
+      Object.defineProperty(globalThis, "CSS", { configurable: true, value: { supports: () => true } });
+      const live = tile(render(treeDriver, s));
+      expect(live.length).toBeGreaterThan(0);
+      for (const t of live) {
+        expect(t.getAttribute("class")).not.toMatch(/axylo-text-halo/);
+        expect(t.getAttribute("fill")).toMatch(/^contrast-color\(var\(--axylo-/);
+        expect(t.getAttribute("stroke")).toBeNull();
+      }
+      Object.defineProperty(globalThis, "CSS", { configurable: true, value: { supports: () => false } });
+      for (const t of tile(render(treeDriver, s))) expect(t.getAttribute("class")).toMatch(/axylo-text-halo/);
+    } finally {
+      if (saved) Object.defineProperty(globalThis, "CSS", saved);
+      else delete (globalThis as { CSS?: unknown }).CSS;
+    }
+  });
   it("icicle: uniform depth bands, breadth proportional to value, and tile-clipped labels", () => {
     const s = prepared(treeDriver, { data, layout: "icicle" } as TreeOptions);
     const svg = render(treeDriver, s);

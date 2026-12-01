@@ -3,6 +3,7 @@
 // follows the chart's own background token. Geometry comes from the fake 640 x 300 stage (line plot 48..628).
 import { describe, expect, it } from "vitest";
 import { line } from "../src/charts/line";
+import { bar } from "../src/charts/bar";
 import { donut } from "../src/charts/donut";
 import { interactive } from "../src/features/interactive";
 import { AXYLO_FEEL_READOUT_CSS } from "../src/theme/feel-css";
@@ -390,6 +391,69 @@ describe("C6 guides, legend fit, keyboard sync and tooltip surface", () => {
     expect(key("ArrowRight")).toBe("A, 10: 5");
     expect(key("ArrowDown")).toBe("B, 10: 6");
     expect(key("ArrowLeft")).toBe("B, 0: 8");
+    c.destroy();
+  });
+
+  it("(c) repeated ArrowLeft/ArrowRight on a bar chart always outlines the bar and keeps the readout", async () => {
+    const doc = new FakeDoc();
+    const e = doc.createElement("div");
+    const data = { x: [0, 10, 20, 30], series: [{ name: "S", values: [3, 7, 1, 9] }] };
+    const c = bar(asEl(e), { data, yDomain: [0, 10] }, { features: interactive() });
+    await c.ready;
+    const svg = svgOf(e);
+    // A fractional CSS zoom and offset: the keyboard probe at a bar's top edge round-trips through client pixels.
+    svg.getBoundingClientRect = () => ({ left: 0.37, top: 0.71, width: 704.3, height: 330.7 });
+    svg.focus();
+    const ring = (): DomNode[] =>
+      transient(svg).filter((n) => n.localName === "path" && (n.getAttribute("d") ?? "") !== "");
+    const step = (k: string, x: number, value: number): void => {
+      svg.dispatch("keydown", { key: k, preventDefault() {} });
+      expect(c.readout()?.text).toBe(`${x}: S: ${value}`);
+      const tip = tipOf(e)!;
+      expect(tip.hidden).toBe(false);
+      // A bar is outlined in its own rectangle; the point ring's arc command would be the orphaned circle.
+      const paths = ring();
+      expect(paths.length).toBeGreaterThan(0);
+      for (const p of paths) expect(p.getAttribute("d")).not.toMatch(/a/i);
+    };
+    step("ArrowRight", 0, 3);
+    step("ArrowRight", 10, 7);
+    step("ArrowRight", 20, 1);
+    step("ArrowRight", 30, 9);
+    step("ArrowLeft", 20, 1);
+    step("ArrowLeft", 10, 7);
+    step("ArrowLeft", 0, 3);
+    step("ArrowRight", 10, 7);
+    step("ArrowLeft", 0, 3);
+    step("ArrowRight", 10, 7);
+    step("ArrowLeft", 0, 3);
+    c.destroy();
+  });
+
+  it("(c) keyboard focus on a bar outlines the bar itself even when no hover readout follows", async () => {
+    const doc = new FakeDoc();
+    const e = doc.createElement("div");
+    const data = { x: [0, 10, 20, 30], series: [{ name: "S", values: [3, 7, 1, 9] }] };
+    const c = bar(asEl(e), { data, yDomain: [0, 10] });
+    await c.ready;
+    const svg = svgOf(e);
+    svg.focus();
+    for (const k of [
+      "ArrowRight",
+      "ArrowLeft",
+      "ArrowLeft",
+      "ArrowLeft",
+      "ArrowRight",
+      "ArrowLeft",
+    ]) {
+      svg.dispatch("keydown", { key: k, preventDefault() {} });
+      await new Promise((r) => setTimeout(r, 0));
+      const paths = transient(svg).filter(
+        (n) => n.localName === "path" && (n.getAttribute("d") ?? "") !== "",
+      );
+      expect(paths.length).toBeGreaterThan(0);
+      for (const p of paths) expect(p.getAttribute("d")).not.toMatch(/a/i);
+    }
     c.destroy();
   });
 

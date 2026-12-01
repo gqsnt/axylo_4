@@ -1,4 +1,4 @@
-// Our World in Data style research article: serif editorial page, Chart | Map | Table tabs and country pills that
+// Our World in Data style research article: serif editorial page, Chart | Bar | Table tabs and country pills that
 // drive the main line chart. Data are deterministic, synthetic curves (no randomness) so screenshots are stable.
 import './style.css';
 import { line } from 'axylo/charts/line';
@@ -7,8 +7,6 @@ import { slope } from 'axylo/charts/slope';
 import { tooltip } from 'axylo/features/tooltip';
 import { legend } from 'axylo/features/chrome';
 import { exportSvg, toCsv } from 'axylo/export';
-import { choropleth } from '@axylo/geo';
-import { TOPOLOGY, TOPOLOGY_OPTIONS } from '../../data/geo-topology.ts';
 import { csvButton, disposer, el, svgButton, type ShowcaseDefinition } from '../../shell/kit.ts';
 
 const COUNTRIES = [
@@ -21,7 +19,7 @@ const share = (base: number, rise: number) => Float64Array.from(YEARS, (_, i) =>
 const showcase: ShowcaseDefinition = {
   id: '11',
   title: 'Our World in Data — Interactive Research',
-  lede: 'Share of primary energy from renewables: an interactive research article with chart, map and table views.',
+  lede: 'Share of primary energy from renewables: an interactive research article with chart, ranked bar and table views.',
   pages: [{
     id: 'overview',
     title: 'Renewable energy',
@@ -34,22 +32,28 @@ const showcase: ShowcaseDefinition = {
       const lineOptions = () => ({ label: 'Share of primary energy from renewables, 1990–2023', data: { x: YEARS, series: seriesFor() }, xFormat: (v: number) => String(Math.round(v)), yFormat: (v: number) => `${v.toFixed(1)}%` });
 
       const lineHost = el('div', 'sc11-host sc11-host--main');
-      const mapHost = el('div', 'sc11-host sc11-host--main');
+      const rankHost = el('div', 'sc11-host sc11-host--main');
       const tableNote = el('p', 'sc11-note', 'The table view lists every value plotted in the chart.');
       const chartView = el('div', 'sc11-view', lineHost);
-      const mapView = el('div', 'sc11-view sc11-hidden', mapHost);
+      const rankView = el('div', 'sc11-view sc11-hidden', rankHost);
       const tableView = el('div', 'sc11-view sc11-hidden', tableNote);
       const mainChart = line(lineHost, lineOptions(), { features: [tooltip(), legend()] });
       d.add(mainChart);
-      const map = choropleth(mapHost, {
-        label: 'Renewable share by region, 2023', topology: TOPOLOGY, topologyOptions: TOPOLOGY_OPTIONS,
-        values: { NW: 62, NC: 38, NE: 21, SW: 47, SC: 29, SE: 14 }, colors: ['#d9ecf2', '#9ccbdc', '#5aa3c0', '#2b7a9e', '#0b4f75'], valueLabel: 'Renewable share (%)',
-      });
-      d.add(map);
+      // OWID's bar view: countries ranked by renewable share of electricity, largest first.
+      const ranking = [
+        { name: 'Norway', value: 98.4 }, { name: 'Brazil', value: 89.2 }, { name: 'Canada', value: 68.7 }, { name: 'Germany', value: 52.6 },
+        { name: 'United Kingdom', value: 47.3 }, { name: 'Spain', value: 50.1 }, { name: 'China', value: 31.6 }, { name: 'United States', value: 22.7 },
+        { name: 'India', value: 19.8 }, { name: 'Japan', value: 22.1 },
+      ].sort((a, b) => b.value - a.value);
+      const rankChart = bar(rankHost, {
+        label: 'Share of electricity from renewables, 2023', orientation: 'horizontal', categories: ranking.map(r => r.name),
+        series: [{ name: 'Renewable share of electricity', values: ranking.map(r => r.value), color: '#2b7a9e' }], yAxis: { format: (v: number) => `${v.toFixed(1)}%` },
+      }, { features: [tooltip()] });
+      d.add(rankChart);
 
       const tabs = el('div', 'sc11-tabs');
       tabs.setAttribute('role', 'tablist');
-      const views = { Chart: chartView, Map: mapView, Table: tableView } as const;
+      const views = { Chart: chartView, Bar: rankView, Table: tableView } as const;
       const tabButtons = (Object.keys(views) as (keyof typeof views)[]).map(name => {
         const b = el('button', 'sc11-tab', name);
         b.type = 'button';
@@ -93,7 +97,7 @@ const showcase: ShowcaseDefinition = {
           el('figure', 'sc11-figure',
             el('div', 'sc11-figure-head', el('h2', 'sc11-figure-title', 'Share of primary energy from renewable sources'), el('p', 'sc11-figure-sub', 'Measured as a percentage of primary energy, using the substitution method.')),
             el('div', 'sc11-controls', tabs, pills),
-            chartView, mapView, tableView,
+            chartView, rankView, tableView,
             el('footer', 'sc11-source', el('span', '', 'Data source: Energy Institute — Statistical Review of World Energy (synthetic sample)'), el('span', 'sc11-export', csvButton('owid-renewables', () => toCsv(mainChart), 'sc11-btn'), svgButton('owid-renewables', () => exportSvg(mainChart), 'sc11-btn'))),
           ),
           el('div', 'sc11-pair',

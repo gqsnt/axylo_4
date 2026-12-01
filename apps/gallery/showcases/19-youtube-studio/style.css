@@ -233,22 +233,24 @@
   height: 146px;
 }
 .sc-19 .device-key {
+  /* Auto-sized columns keep each percentage beside its label instead of pushed to a stretched column's edge. */
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 24px;
-  max-width: 380px;
+  grid-template-columns: repeat(2, auto);
+  justify-content: center;
+  column-gap: 32px;
+  row-gap: 10px;
   margin: 12px auto 0;
   list-style: none;
   padding: 0;
 }
 .sc-19 .device-key li {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   font-size: 13px;
 }
 .sc-19 .device-key strong {
-  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
 }
 .sc-19 .dot {
   width: 9px;

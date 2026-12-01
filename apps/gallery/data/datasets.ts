@@ -2,7 +2,13 @@
 // (one per series), never an object per point, so large variants stay cheap. Each generator documents the
 // hand-checkable sentinel it guarantees, so oracles in tests derive from the rule rather than from a run.
 import { gaussian, isoDay, rng, round } from './rng.ts';
-import { REGIONS, type RegionId } from './geo-topology.ts';
+
+/** Six named grid regions: the keys for the per-region generators below. */
+export const REGIONS = [
+  { id: 'NW', name: 'Northwest' }, { id: 'NC', name: 'North Central' }, { id: 'NE', name: 'Northeast' },
+  { id: 'SW', name: 'Southwest' }, { id: 'SC', name: 'South Central' }, { id: 'SE', name: 'Southeast' },
+] as const;
+export type RegionId = (typeof REGIONS)[number]['id'];
 
 /** `x` counts hours (or days) since the gallery epoch, so axes read as plain offsets with a formatter. */
 export interface TimeSeries { readonly x: Float64Array; readonly series: { readonly name: string; readonly values: Float64Array }[] }

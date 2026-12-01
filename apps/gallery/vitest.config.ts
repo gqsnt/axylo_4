@@ -12,8 +12,6 @@ export default defineConfig({
       { find: /^axylo$/, replacement: path.join(root, 'packages/axylo/src/index.ts') },
       { find: /^axylo\/shell$/, replacement: path.join(root, 'packages/axylo/src/shell/index.ts') },
       { find: /^axylo\/(.+)$/, replacement: path.join(root, 'packages/axylo/src/$1.ts') },
-      { find: /^@axylo\/geo$/, replacement: path.join(root, 'packages/geo/src/index.ts') },
-      { find: /^@axylo\/geo\/(.+)$/, replacement: path.join(root, 'packages/geo/src/$1.ts') },
       { find: /^@axylo\/ssr$/, replacement: path.join(root, 'packages/ssr/src/index.ts') },
       { find: /^@axylo\/ssr\/(.+)$/, replacement: path.join(root, 'packages/ssr/src/$1.ts') },
       { find: /^@axylo\/web-components$/, replacement: path.join(root, 'packages/web-components/src/index.ts') },

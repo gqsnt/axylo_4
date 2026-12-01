@@ -27,7 +27,6 @@ const windows = process.platform === 'win32';
 
 export const PACKAGES = {
   axylo: 'packages/axylo',
-  '@axylo/geo': 'packages/geo',
   '@axylo/ssr': 'packages/ssr',
   '@axylo/web-components': 'packages/web-components',
 };

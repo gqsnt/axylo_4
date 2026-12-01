@@ -5,7 +5,6 @@
   "description": "A bundler application that installed the packed axylo tarball (scripts/pack.mjs runs `npm install --offline` here).",
   "dependencies": {
     "axylo": "file:../../.packed/axylo-0.0.0.tgz",
-    "@axylo/geo": "file:../../.packed/axylo-geo-0.0.0.tgz",
     "@axylo/ssr": "file:../../.packed/axylo-ssr-0.0.0.tgz",
     "@axylo/web-components": "file:../../.packed/axylo-web-components-0.0.0.tgz"
   }

@@ -1,7 +1,6 @@
 import { build } from "esbuild";
 import { expect, it } from "vitest";
 import { FakeDocument, FakeElement } from "../../packages/axylo/test/hierarchy/fake-dom.js";
-import type * as Geo from "../../packages/geo/src/index.js";
 import { fixture, fixtureGuard } from "./paths.js";
 
 const cwd = fixture("npm");
@@ -94,7 +93,7 @@ async function hover(
 }
 
 for (const condition of ["production", "development"] as const) {
-  for (const specifier of ["axylo", "@axylo/geo", "@axylo/ssr", "@axylo/web-components"]) {
+  for (const specifier of ["axylo", "@axylo/ssr", "@axylo/web-components"]) {
     it(`a packed ${condition} bare import of ${specifier} is 0 B`, async () => {
       const { outputFiles } = await consumer(`import ${JSON.stringify(specifier)};`, condition);
       expect(outputFiles[0]!.contents).toHaveLength(0);
@@ -136,61 +135,5 @@ for (const condition of ["production", "development"] as const) {
       await hover((element) => entries.rootLine(element, options, { features: [] }), 338, 123),
     ).toBeUndefined();
     expect(await hover((element) => entries.leanLine(element, options), 338, 123)).toBeUndefined();
-  });
-
-  it(`packed ${condition} geo exposes interactive charts at the root and lean charts on the subpaths`, async () => {
-    const entries = await packedExports<{
-      choropleth: typeof Geo.choropleth;
-      geoBubble: typeof Geo.geoBubble;
-      geoFlow: typeof Geo.geoFlow;
-      leanChoropleth: typeof Geo.choropleth;
-      leanGeoBubble: typeof Geo.geoBubble;
-      leanGeoFlow: typeof Geo.geoFlow;
-    }>(
-      `
-      export { choropleth, geoBubble, geoFlow } from '@axylo/geo';
-      export { choropleth as leanChoropleth } from '@axylo/geo/choropleth';
-      export { geoBubble as leanGeoBubble } from '@axylo/geo/bubble';
-      export { geoFlow as leanGeoFlow } from '@axylo/geo/flow';
-    `,
-      condition,
-    );
-    expect(entries.choropleth).not.toBe(entries.leanChoropleth);
-    expect(entries.geoBubble).not.toBe(entries.leanGeoBubble);
-    expect(entries.geoFlow).not.toBe(entries.leanGeoFlow);
-
-    const options: Geo.ChoroplethOptions = {
-      topology: {
-        type: "FeatureCollection",
-        features: [
-          {
-            type: "Feature",
-            id: "zone",
-            properties: { name: "Zone" },
-            geometry: {
-              type: "Polygon",
-              coordinates: [
-                [
-                  [0, 0],
-                  [2, 0],
-                  [2, 2],
-                  [0, 2],
-                  [0, 0],
-                ],
-              ],
-            },
-          },
-        ],
-      },
-      values: { zone: 7 },
-      projection: "identity",
-    };
-    // Symmetric padding puts the centre of the square at the centre of the chart.
-    expect(await hover((element) => entries.choropleth(element, options), 320, 150)).toBe(
-      "Zone (zone): 7.",
-    );
-    expect(
-      await hover((element) => entries.leanChoropleth(element, options), 320, 150),
-    ).toBeUndefined();
   });
 }

@@ -1,6 +1,5 @@
 import "./style.css";
 import { bar, bubble, chord, sankey } from "axylo";
-import { choropleth, type GeoJSONFeatureCollection } from "@axylo/geo";
 import { toCsv } from "axylo/export";
 import {
   csvButton,
@@ -22,198 +21,6 @@ const trade = [
   [1090, 269, 865, 240, 0, 120],
   [43, 16, 49, 9, 223, 0],
 ];
-const outlines: readonly (readonly (readonly [number, number])[])[] = [
-  [
-    [-168, 66],
-    [-149, 61],
-    [-133, 53],
-    [-124, 48],
-    [-117, 32],
-    [-106, 23],
-    [-99, 20],
-    [-97, 28],
-    [-83, 30],
-    [-80, 25],
-    [-74, 43],
-    [-66, 47],
-    [-59, 52],
-    [-68, 61],
-    [-84, 66],
-    [-94, 74],
-    [-125, 72],
-    [-151, 71],
-    [-168, 66],
-  ],
-  [
-    [-98, 19],
-    [-86, 19],
-    [-82, 10],
-    [-76, 8],
-    [-70, 12],
-    [-59, 7],
-    [-50, 2],
-    [-35, -6],
-    [-42, -23],
-    [-53, -35],
-    [-65, -55],
-    [-74, -49],
-    [-71, -31],
-    [-76, -17],
-    [-81, -5],
-    [-78, 3],
-    [-84, 8],
-    [-91, 16],
-    [-98, 19],
-  ],
-  [
-    [-10, 36],
-    [-9, 43],
-    [-4, 48],
-    [-8, 55],
-    [-5, 59],
-    [1, 54],
-    [10, 56],
-    [8, 62],
-    [17, 69],
-    [29, 71],
-    [41, 66],
-    [46, 58],
-    [40, 48],
-    [31, 44],
-    [29, 39],
-    [22, 36],
-    [14, 39],
-    [5, 43],
-    [-3, 37],
-    [-10, 36],
-  ],
-  [
-    [-17, 15],
-    [-11, 31],
-    [-5, 36],
-    [11, 37],
-    [21, 33],
-    [33, 31],
-    [37, 22],
-    [51, 11],
-    [43, -1],
-    [40, -14],
-    [31, -29],
-    [20, -35],
-    [12, -28],
-    [11, -17],
-    [7, -5],
-    [-4, 5],
-    [-13, 8],
-    [-17, 15],
-  ],
-  [
-    [30, 41],
-    [39, 47],
-    [46, 59],
-    [43, 67],
-    [66, 72],
-    [92, 75],
-    [122, 73],
-    [146, 70],
-    [172, 66],
-    [162, 58],
-    [146, 54],
-    [143, 44],
-    [134, 32],
-    [122, 25],
-    [116, 9],
-    [105, 1],
-    [98, 11],
-    [91, 22],
-    [85, 19],
-    [78, 8],
-    [73, 14],
-    [69, 24],
-    [60, 26],
-    [52, 16],
-    [44, 12],
-    [39, 20],
-    [35, 31],
-    [30, 41],
-  ],
-  [
-    [112, -24],
-    [116, -15],
-    [127, -14],
-    [136, -12],
-    [141, -17],
-    [146, -16],
-    [154, -26],
-    [151, -36],
-    [145, -40],
-    [137, -35],
-    [128, -32],
-    [116, -35],
-    [112, -24],
-  ],
-];
-const world: GeoJSONFeatureCollection = {
-  type: "FeatureCollection",
-  features: regions.map((name, i) => ({
-    type: "Feature",
-    id: name,
-    properties: { name },
-    geometry: {
-      type: "MultiPolygon",
-      coordinates: [
-        [outlines[i]!],
-        ...(i === 0
-          ? [
-              [
-                [
-                  [-73, 77],
-                  [-53, 83],
-                  [-22, 80],
-                  [-22, 72],
-                  [-43, 60],
-                  [-61, 67],
-                  [-73, 77],
-                ],
-              ],
-            ]
-          : []),
-        ...(i === 4
-          ? [
-              [
-                [
-                  [130, 31],
-                  [136, 35],
-                  [142, 44],
-                  [146, 43],
-                  [141, 35],
-                  [132, 31],
-                  [130, 31],
-                ],
-              ],
-            ]
-          : []),
-        ...(i === 5
-          ? [
-              [
-                [
-                  [166, -46],
-                  [173, -42],
-                  [176, -37],
-                  [179, -38],
-                  [175, -45],
-                  [170, -47],
-                  [166, -46],
-                ],
-              ],
-            ]
-          : []),
-      ],
-    },
-  })),
-};
-const breaks = [5, 15, 25, 35];
-const shades = ["#d7eaf6", "#9dcae6", "#5a9ec9", "#1d71a9", "#00365c"];
 const money = (value: number) => `$${fmt.num.format(value)}T`;
 const billions = (value: number) => `$${fmt.int.format(value)}B`;
 
@@ -257,13 +64,6 @@ const showcase: ShowcaseDefinition = {
         }
         const totals = el("dl", "wb-totals");
         const balanceActions = el("div", "wb-actions");
-        const mapKey = el(
-          "ol",
-          "wb-map-key",
-          ...["Under $5T", "$5–15T", "$15–25T", "$25–35T", "$35T and above"].map((label, i) =>
-            el("li", `wb-bin-${i}`, label),
-          ),
-        );
         const story = (
           title: string,
           description: string,
@@ -320,10 +120,9 @@ const showcase: ShowcaseDefinition = {
               "wb-atlas",
               story(
                 "Regional GDP",
-                "Total economic output in current US dollars. Boundaries are schematic.",
+                "Total economic output in current US dollars, ranked by region.",
                 mapHost,
               ),
-              mapKey,
             ),
             story(
               "Global merchandise flows",
@@ -359,20 +158,19 @@ const showcase: ShowcaseDefinition = {
           return {
             totalGdp: output.reduce((a, b) => a + b, 0),
             totalFlows: exports.reduce((a, b) => a + b, 0),
-            map: {
-              label: "Regional gross domestic product",
-              topology: world,
-              projection: "equalEarth" as const,
-              values: Object.fromEntries(regions.map((name, i) => [name, output[i]!])),
-              breaks,
-              bins: shades.length,
-              colors: shades,
-              stroke: "#ffffff",
-              strokeWidth: 1.2,
-              padding: 14,
-              valueLabel: "GDP",
-              formatValue: money,
-            },
+            // Ranked largest first, as the World Bank's bar view of a regional indicator.
+            map: (() => {
+              const order = regions.map((_, i) => i).sort((x, y) => output[y]! - output[x]!);
+              return {
+                label: "Regional gross domestic product, trillions of US dollars",
+                orientation: "horizontal" as const,
+                yAxis: { format: money },
+                data: {
+                  categories: order.map((i) => regions[i]!),
+                  series: [{ name: "GDP", values: order.map((i) => output[i]!), color: "#0071bc" }],
+                },
+              };
+            })(),
             flow: {
               label: "Interregional merchandise trade",
               nodePadding: 16,
@@ -435,7 +233,7 @@ const showcase: ShowcaseDefinition = {
           };
         };
         const initial = options(year.value);
-        const map = choropleth(mapHost, initial.map);
+        const map = bar(mapHost, initial.map);
         const flow = sankey(flowHost, initial.flow);
         const bilateral = chord(chordHost, initial.bilateral);
         const balance = bar(balanceHost, initial.balance);
