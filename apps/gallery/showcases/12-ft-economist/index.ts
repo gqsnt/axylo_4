@@ -12,6 +12,14 @@ const MONTHS = Float64Array.from({ length: 60 }, (_, i) => 2020 + i / 12);
 const inflation = Float64Array.from(MONTHS, (_, i) => Math.round((1.5 + 9.6 * Math.exp(-(((i - 33) / 9) ** 2)) + (i > 40 ? 0.9 : 0)) * 10) / 10);
 const wages = Float64Array.from(MONTHS, (_, i) => Math.round((2.8 + 4.8 / (1 + Math.exp(-(i - 34) / 4))) * 10) / 10);
 const pct = (v: number) => `${v.toFixed(1)}%`;
+// Monthly samples are encoded as year + month/12; round to the month index so float noise never reaches the text.
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monthFmt = (v: number) => {
+  const m = Math.round(v * 12);
+  const year = Math.floor(m / 12);
+  const month = m - year * 12;
+  return month === 0 ? String(year) : `${MONTH_NAMES[month]} ${year}`;
+};
 
 const showcase: ShowcaseDefinition = {
   id: '12',
@@ -30,7 +38,7 @@ const showcase: ShowcaseDefinition = {
       d.add(line(lineHost, {
         label: 'UK annual wage growth vs CPI inflation, 2020–2024',
         data: { x: MONTHS, series: [{ name: 'CPI inflation', values: inflation, color: '#990f3d' }, { name: 'Regular pay growth', values: wages, color: '#0d7680' }] },
-        xFormat: v => String(Math.floor(v)), yFormat: pct,
+        xFormat: monthFmt, yFormat: pct,
       }, { features: [tooltip(), legend(), annotations({ items: [
         { kind: 'band', axis: 'x', from: 2021.6, to: 2023.4, label: 'Real wages falling' },
         { kind: 'point', x: 2022.75, y: 11.1, label: 'Inflation peaks at 11.1%' },

@@ -660,7 +660,7 @@ export function alignedColumn(
   const rank = Math.floor(index / c),
     i = s.order ? s.order[rank]! : rank;
   return {
-    header: s.categories?.[i] ?? xValueText(s.x[i]!, numberText),
+    header: s.categories?.[i] ?? s.formatX(s.x[i]!),
     rows: s.ys.map((col, k) => ({
       index: rank * c + k,
       seriesIndex: k,

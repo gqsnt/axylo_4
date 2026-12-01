@@ -63,7 +63,7 @@ ${following(LIGHT, DARK)}
   }
 
   /* Text drawn over marks or the page: a stroke in the page colour, painted under the glyphs, keeps it legible. */
-  .axylo .axylo-text-halo { paint-order: stroke fill; stroke: var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background))); stroke-width: 3.5px; stroke-linejoin: round; }
+  .axylo .axylo-text-halo { paint-order: stroke fill; stroke: var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background))); stroke-width: 2.5px; stroke-opacity: .72; stroke-linejoin: round; }
 
   @media (forced-colors: active) {
     .axylo {

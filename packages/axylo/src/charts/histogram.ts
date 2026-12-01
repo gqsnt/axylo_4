@@ -1,4 +1,4 @@
-import { formatPercentExact } from "../format/fast.js";
+import { formatExact, formatPercent1, formatReadout } from "../format/fast.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -23,7 +23,7 @@ import {
   axes,
   inPlot,
   inRange,
-  numberText,
+  safeFormat,
   plotFor,
   plotGeometry,
   type AxisOptions,
@@ -47,6 +47,7 @@ interface HistogramState {
   readonly options: HistogramOptions;
   readonly sink: DiagnosticSink;
   readonly edges: Float64Array;
+  readonly edgeText: NumberText;
   readonly counts: Float64Array;
   readonly total: number;
   readonly xDomain: Domain;
@@ -57,12 +58,13 @@ const MAX_BINS = 100_000;
 
 // Keep the stored boundaries exact for picking and CSV. Only round their display, and
 // retain full precision when two adjacent boundaries would otherwise read the same.
-function edgeText(s: HistogramState, i: number): string {
-  const edge = s.edges[i]!;
-  const rounded = edge.toPrecision(12);
-  return rounded === s.edges[i - 1]?.toPrecision(12) || rounded === s.edges[i + 1]?.toPrecision(12)
-    ? numberText(edge)
-    : numberText(Number(rounded));
+function edgeText(edges: Float64Array, i: number): string {
+  const edge = edges[i]!;
+  const rounded = formatReadout(edge);
+  return (i > 0 && rounded === formatReadout(edges[i - 1]!)) ||
+    (i + 1 < edges.length && rounded === formatReadout(edges[i + 1]!))
+    ? formatExact(edge)
+    : rounded;
 }
 
 const binX = (s: HistogramState, plot: Plot, i: number): number =>
@@ -207,6 +209,7 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
       scratch[used++] = max;
       edges = scratch.subarray(0, used);
     }
+    const format = options.xAxis?.format;
     const counts = new Float64Array(Math.max(0, edges.length - 1));
     let highest = 0;
     for (let i = 0; i < values.length; i++) {
@@ -220,6 +223,10 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
       dirty: 31,
       state: {
         options,
+        edgeText: safeFormat(
+          format && ((i) => format(edges[i]!)),
+          sink, "xAxis.format", (i) => edgeText(edges, i),
+        ),
         sink,
         edges,
         counts,
@@ -254,14 +261,14 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
     if (d) svgChild(group, "path", { class: "axylo-bin", d, fill: s.options.color ?? color(0) });
   },
   summary: (s) =>
-    `${s.options.label ?? "Histogram"}: ${s.total} finite samples in ${s.counts.length} bins${s.total ? ` from ${edgeText(s, 0)} to ${edgeText(s, s.counts.length)}` : ""}.`,
+    `${s.options.label ?? "Histogram"}: ${s.total} finite samples in ${s.counts.length} bins${s.total ? ` from ${s.edgeText(0)} to ${s.edgeText(s.counts.length)}` : ""}.`,
   readPoint(s, index) {
     if (!inRange(index, s.counts.length)) return null;
     const point = binOf(s, index);
     return {
       index,
       point,
-      text: `${edgeText(s, index)} to ${edgeText(s, index + 1)} (${index + 1 === s.counts.length ? "inclusive" : "exclusive"} end): ${point.count}, ${formatPercentExact(point.share)}`,
+      text: `${s.edgeText(index)} to ${s.edgeText(index + 1)} (${index + 1 === s.counts.length ? "inclusive" : "exclusive"} end): ${point.count}, ${formatPercent1(point.share)}`,
     };
   },
   navigate: (s, current, key) => navigateIndex(s.counts.length, current, key),
@@ -269,10 +276,10 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
     pageOf(["Bin Start", "Bin End", "Count", "Share"], s.counts.length, page, size, (i) => {
       const { start, end, count, share } = binOf(s, i);
       return [
-        raw ? raw(start) : edgeText(s, i),
-        raw ? raw(end) : edgeText(s, i + 1),
+        raw ? raw(start) : s.edgeText(i),
+        raw ? raw(end) : s.edgeText(i + 1),
         String(count),
-        raw ? raw(share) : formatPercentExact(share),
+        raw ? raw(share) : formatPercent1(share),
       ];
     }),
   createLookup(s) {

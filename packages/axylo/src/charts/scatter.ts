@@ -60,6 +60,7 @@ interface Series extends ScatterSeries {
 }
 interface ScatterState {
   readonly options: ScatterOptions;
+  readonly formatX: NumberText;
   readonly sink: DiagnosticSink;
   readonly series: readonly Series[];
   readonly count: number;
@@ -191,7 +192,7 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
     return {
       index,
       point,
-      text: `${point.seriesName}: ${numberText(point.x)}, ${numberText(point.y)}${coincidentSuffix(s, point.x, point.y, index)}`,
+      text: `${point.seriesName}: ${s.formatX(point.x)}, ${numberText(point.y)}${coincidentSuffix(s, point.x, point.y, index)}`,
     };
   },
   navigate: (s, index, key) => navigateIndex(s.count, index, key),

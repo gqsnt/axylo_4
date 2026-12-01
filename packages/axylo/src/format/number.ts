@@ -16,6 +16,8 @@ export interface TickContext {
 }
 /** Writes one tick label. A plain `(value) => string` is a valid labeler. */
 export type TickLabeler = (value: number, context: TickContext) => string;
+import { SIGNIFICANT_FRACTION_DIGITS, decimalDigits, fractionDigitsOf, toDecimal, type Decimal } from './fraction';
+export { readoutFractionDigits } from './fraction';
 import { isPlainEnglish, numberFormat } from './intl';
 
 export type ValueScale = 'percent' | 'ratio' | null;
@@ -41,23 +43,12 @@ export interface NumberTickSpec {
   readonly onError?: ((error: unknown) => void) | null;
 }
 
-const SIGNIFICANT_FRACTION_DIGITS = 6;
 /** Intl's limit for fraction digits (ES2023). Smaller values need scientific notation. */
 const MAX_INTL_FRACTION_DIGITS = 100;
 /** Ticks of a set this far below the step need more fraction digits than an axis can show: scientific. */
 const MAX_TICK_FRACTION_DIGITS = 9;
 
 // ───────────────────────────── exact decimals ─────────────────────────────
-
-/** A finite non-zero double as the shortest decimal that reads back as it: d.ddd × 10^e. */
-type Decimal = readonly [mantissa: string, exponent: number];
-
-function toDecimal(v: number): Decimal {
-  // toExponential() without an argument gives the shortest round-trip digits.
-  const text = v.toExponential();
-  const e = text.indexOf('e');
-  return e < 0 ? [text, 0] : [text.slice(0, e), Number(text.slice(e + 1))];
-}
 
 const decimalString = (d: Decimal, shift = 0): string => `${d[0]}e${d[1] + shift}`;
 const formatExact = (nf: Intl.NumberFormat, value: string): string => (nf.format as unknown as (v: string) => string)(value);
@@ -70,11 +61,6 @@ function groupEnglishInteger(integer: string): string {
   let grouped = integer.slice(0, first);
   for (let i = first; i < integer.length; i += 3) grouped += ',' + integer.slice(i, i + 3);
   return grouped;
-}
-
-function decimalDigits(mantissa: string): string {
-  const start = mantissa[0] === '-' ? 1 : 0;
-  return mantissa.length > start + 1 ? mantissa[start] + mantissa.slice(start + 2) : mantissa.slice(start);
 }
 
 /** Standard decimal and percent notation for en and en-US. Null represents a normalized zero. */
@@ -121,23 +107,6 @@ function englishReadout(value: number): string | undefined {
 }
 
 // ───────────────────────────── readouts ─────────────────────────────
-
-/**
- * Fraction digits a readout shows for a shown value: enough for six significant digits of the fraction,
- * not counting its leading zeros (123456.75 → 2, 0.000123456 → 9, 0.30000000000000004 → 6).
- */
-export function readoutFractionDigits(abs: number): number {
-  if (!abs || !Number.isFinite(abs)) return 0;
-  const [mantissa, exponent] = toDecimal(abs);
-  return fractionDigitsOf(decimalDigits(mantissa), exponent + 1);
-}
-
-function fractionDigitsOf(digits: string, point: number): number {
-  for (let i = Math.max(0, point); i < digits.length; i++) {
-    if (digits.charCodeAt(i) !== 48) return i - point + SIGNIFICANT_FRACTION_DIGITS;
-  }
-  return 0;
-}
 
 /** The default readout of spec F6, without the unit. */
 export function defaultReadoutNumber(v: number, locale: string, scale: ValueScale = null): string {

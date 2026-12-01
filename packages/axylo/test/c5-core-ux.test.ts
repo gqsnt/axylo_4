@@ -142,7 +142,7 @@ describe("C5 feel sheet", () => {
       ".axylo-tip-glide{transition:transform 100ms cubic-bezier(.16,1,.3,1)}",
       ".axylo-tip-head{font-weight:600}",
       ".axylo-tip-row{display:grid",
-      ".axylo-hover:not([d*=a]){",
+      ".axylo-hover{fill:var(--axylo-hover-fill,#ffffff3d);",
       '[data-axylo-emphasis="1"] [data-series="1"]',
     ])
       expect(AXYLO_FEEL_READOUT_CSS).toContain(needle);

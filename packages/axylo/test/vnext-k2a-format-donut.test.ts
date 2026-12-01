@@ -350,9 +350,9 @@ describe("donut draws each slice once", () => {
     const R = 156,
       r = R * 0.58;
     expect(slices.map((n) => n.getAttribute("d"))).toEqual([
-      sector(230, 160, R, r, 0, T / 4),
-      sector(230, 160, R, r, T / 4, T / 4 + T / 2),
-      sector(230, 160, R, r, T * 0.75, T),
+      sector(210, 160, R, r, 0, T / 4),
+      sector(210, 160, R, r, T / 4, T / 4 + T / 2),
+      sector(210, 160, R, r, T * 0.75, T),
     ]);
     // Markup order: slices first, then the side legend (swatch rect + text per row).
     expect(svg.children.map((n) => n.tagName)).toEqual([
@@ -366,7 +366,7 @@ describe("donut draws each slice once", () => {
       "rect",
       "text",
     ]);
-    expect(svg.children[3]!.getAttribute("x")).toBe(String(640 - 180 + 4));
+    expect(svg.children[3]!.getAttribute("x")).toBe(String(640 - 220 + 4));
   });
 
   it("wide layout without positive values keeps the centred placeholder", () => {

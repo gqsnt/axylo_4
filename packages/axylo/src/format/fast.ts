@@ -1,3 +1,5 @@
+import { readoutFractionDigits } from "./fraction.js";
+
 export interface NumberFormatter {
   format(value: number): string;
 }
@@ -94,6 +96,15 @@ export function formatFixed(value: number, maxFrac: number, locale?: string): st
     );
   if (!(maxFrac >= 0 && maxFrac <= 100)) throw new RangeError("maximumFractionDigits out of range");
   return plain(value, 0, Math.floor(maxFrac));
+}
+
+/** Full integer part and six significant fractional digits (F6), including leading fractional zeros. */
+export function formatReadout(value: number, locale?: string): string {
+  if (Number.isInteger(value)) return formatExact(value || 0, locale);
+  const places = readoutFractionDigits(Math.abs(value));
+  if (places > 100)
+    return cachedNumberFormat(locale, "readout-scientific", { notation: "scientific", maximumSignificantDigits: 6 }).format(value);
+  return formatFixed(value, places, locale);
 }
 
 export const fastNumberFormatter = (locale?: string): NumberFormatter => ({

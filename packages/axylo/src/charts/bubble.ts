@@ -63,6 +63,7 @@ interface Series extends BubbleSeries {
 }
 interface BubbleState {
   readonly options: BubbleOptions;
+  readonly formatX: NumberText;
   readonly sink: DiagnosticSink;
   readonly series: readonly Series[];
   readonly count: number;
@@ -263,7 +264,7 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
     return {
       index,
       point,
-      text: `${point.seriesName}: ${label ? `${label}, ` : ""}${numberText(point.x)}, ${numberText(point.y)}, size ${numberText(point.size)}${coincidentSuffix(s, point.x, point.y, index)}`,
+      text: `${point.seriesName}: ${label ? `${label}, ` : ""}${s.formatX(point.x)}, ${numberText(point.y)}, size ${numberText(point.size)}${coincidentSuffix(s, point.x, point.y, index)}`,
     };
   },
   navigate: (s, index, key) => navigateIndex(s.count, index, key),

@@ -9,7 +9,7 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
 import { color, nameOf, navigateIndex, pageOf, report } from "./basic-core.js";
-import { numberText, validDomains, zeroDomain, type CartesianOptions } from "./basic-cartesian.js";
+import { numberText, xReadout, validDomains, zeroDomain, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, project, resolveNumericX, xOrder, xValueText, type Domain, type Plot } from "./cartesian-core.js";
 
 export interface AlignedSeries {
@@ -36,6 +36,7 @@ interface Band {
 export interface AlignedState {
   readonly x: ArrayLike<number>;
   readonly categories?: readonly string[];
+  readonly formatX: NumberText;
   readonly ys: readonly ArrayLike<number>[];
   readonly order: Uint32Array | null;
   readonly bands: readonly Band[];
@@ -192,6 +193,7 @@ export function align(
   return {
     x,
     categories,
+    formatX: xReadout(options, sink, defaultXText),
     order,
     ys,
     bands,
@@ -218,7 +220,7 @@ export function stackText(s: AlignedState, i: number, text: NumberText = numberT
   return total + (s.incomplete![i] ? " (incomplete)" : "");
 }
 
-const xText = (s: AlignedState, i: number): string => s.categories?.[i] ?? xValueText(s.x[i]!, numberText);
+const defaultXText = (v: number): string => xValueText(v, numberText);
 
 export function alignedReading(
   s: AlignedState,
@@ -245,7 +247,7 @@ export function alignedReading(
           incomplete: !!s.incomplete![i],
         }
       : point,
-    text: `${xText(s, i)}: ${values.join(", ")}${total ? `; ${total}` : ""}`,
+    text: `${s.categories?.[i] ?? s.formatX(s.x[i]!)}: ${values.join(", ")}${total ? `; ${total}` : ""}`,
   };
 }
 
@@ -276,7 +278,7 @@ export function alignedTable(
     (rank) => {
       const i = sourceIndex(s, rank);
       return [
-        format ? (s.categories?.[i] ?? format(s.x[i]!)) : xText(s, i),
+        s.categories?.[i] ?? (format ?? s.formatX)(s.x[i]!),
         ...s.ys.map((y) => (format ?? numberText)(y[i]!)),
         ...(s.positive ? [stackText(s, i, format)] : []),
       ];

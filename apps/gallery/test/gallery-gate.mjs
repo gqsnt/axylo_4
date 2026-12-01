@@ -79,6 +79,8 @@ const inlineStyleProbe = () => {
 
 // 13-digit Unix milliseconds rendered through a grouping formatter, e.g. 1,764,828,000,000 (2023–2027 range).
 const EPOCH_TEXT = /\b1[67]\d{2},\d{3},\d{3},\d{3}\b/;
+// An unrounded float such as 2,007.8333333333333: data or formatter leaked binary noise into the tooltip.
+const FLOAT_NOISE_TEXT = /\d\.\d{6,}/;
 
 /** Runs in the page while the pointer rests on a mark. Pure DOM reads; no layout writes. */
 const hoverProbe = plot => {
@@ -150,6 +152,7 @@ async function checkHover(page, where, i, svg) {
   if (h.error) { fail(where, `chart ${i}: hover probe failed: ${h.error}`); return; }
   for (const t of h.tooltips) {
     if (EPOCH_TEXT.test(t.text)) fail(where, `chart ${i}: tooltip shows a raw epoch timestamp: "${t.text}"`);
+    if (FLOAT_NOISE_TEXT.test(t.text)) fail(where, `chart ${i}: tooltip shows an unrounded float with 6+ fractional digits: "${t.text.slice(0, 80)}"`);
     if (t.contrast < 4.5) fail(where, `chart ${i}: tooltip text contrast ${t.contrast.toFixed(2)}:1 < 4.5:1 ("${t.text.slice(0, 60)}")`);
   }
   for (const o of h.overflow) fail(where, `chart ${i}: SVG text overflows its <svg> ${o}`);

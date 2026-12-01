@@ -13,12 +13,12 @@
 | Gate | Command | Result |
 |---|---|---|
 | Typecheck (all 4 packages + `docs/api` + `tests/dist` + `apps/gallery`) | `npm run typecheck && npx tsc -p apps/gallery --noEmit` | **PASS (0 errors)** |
-| Unit & Property Suite (67 files) | `npm test` | **PASS (1,046 passed, 0 failed)** |
+| Unit & Property Suite (68 files) | `npm test` | **PASS (1,052 passed, 0 failed)** |
 | Packed Download Size & Drift Gate (all 4 packages + bare imports) | `node scripts/size.mjs --check` | **PASS (0 B drift)** |
 | Packed Dist & Satellite Tarball Verification (15 files) | `npm run test:dist` | **PASS (479/479)** |
 | Real Chrome 158 Dist Browser Suite (strict CSP, **Trusted Types**, **SVG Text Legibility**, `axe-core` AA, Shadow DOM, export, stage sizing) | `npm run test:dist:browser` | **PASS (9/9 files, 33/33)** |
 | Gallery Inventory & Strict-CSP Source Rules (30 full-bleed real-world recreations) | `npx vitest run --config apps/gallery/vitest.config.ts` | **PASS (111/111)** |
-| **Real Chrome 158 30 Full-Bleed Real-World Site Recreations Gate (30 sites × 5 modes + active-hover UX assertions)** | `node apps/gallery/test/gallery-gate.mjs` | **PASS (150/150 loads, 0 errors, 0 CSP, 0 `<style>`, 0 axe AA, 0 active-hover contrast/clipping/crosshair/epoch defects)** |
+| **Real Chrome 158 30 Full-Bleed Real-World Site Recreations Gate (30 sites × 5 modes + active-hover UX assertions)** | `node apps/gallery/test/gallery-gate.mjs` | **PASS (150/150 loads, 0 errors, 0 CSP, 0 `<style>`, 0 axe AA, 0 active-hover contrast/clipping/crosshair/epoch/repeating-float defects)** |
 
 ---
 

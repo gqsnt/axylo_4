@@ -26,7 +26,7 @@ function bars(sym: Symbol, range: Range) {
     volume[i] = Math.round((0.6 + rnd()) * (sym === 'BTC' ? 32000 : 4.2e7));
     p = c;
   }
-  const ma = (w: number) => Float64Array.from(close, (_, i) => { let s = 0, k = 0; for (let j = Math.max(0, i - w + 1); j <= i; j++) { s += close[j]!; k++; } return s / k; });
+  const ma = (w: number) => Float64Array.from(close, (_, i) => { let s = 0, k = 0; for (let j = Math.max(0, i - w + 1); j <= i; j++) { s += close[j]!; k++; } return Math.round((s / k) * 100) / 100; });
   return { x, open, high, low, close, volume, ma9: ma(9), ma21: ma(21) };
 }
 

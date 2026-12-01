@@ -126,20 +126,13 @@ const luminance = (hex: string): number => {
 };
 const contrast = (a: number, b: number): number => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 export const DARK_LABEL = "#111827";
-/**
- * Text colour for a label drawn on all of `paints` (one fill as each scheme may resolve it): the dark or white
- * ink that reaches WCAG 4.5:1 on every one, or null when a paint is unknowable or neither ink reaches it.
- */
-export function inkOn(paints: readonly string[]): string | null {
-  let dark = true, white = true;
-  for (const p of paints) {
-    const hex = hexOf(p);
-    if (!hex) return null;
-    const l = luminance(hex);
-    dark &&= contrast(l, luminance("111827")) >= 4.5;
-    white &&= contrast(l, 1) >= 4.5;
-  }
-  return dark ? DARK_LABEL : white ? "#ffffff" : null;
+/** Between the dark-ink and white-ink contrast ranges, pure black still reaches 4.5:1. */
+export function inkOn(paint: string): string | null {
+  const hex = hexOf(paint);
+  if (!hex) return null;
+  const l = luminance(hex);
+  if (contrast(l, luminance("111827")) >= 4.5) return DARK_LABEL;
+  return contrast(l, 1) >= 4.5 ? "#ffffff" : "#000000";
 }
 
 export const circleGeom = (s: {

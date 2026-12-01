@@ -16,7 +16,14 @@ const funds = Float64Array.from(T, t => Math.round(Math.max(0.08, t < 2001.5 ? 6
 const RECESSIONS = [[2001.17, 2001.83], [2007.92, 2009.42], [2020.08, 2020.33]] as const;
 const MAX: readonly [number, number] = [2000, 2000 + (N - 1) / 12];
 const pct = (v: number) => `${v.toFixed(1)}%`;
-const yearFmt = (v: number) => String(Math.floor(v));
+// Monthly samples are encoded as year + month/12; round to the month index so float noise never reaches the text.
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monthFmt = (v: number) => {
+  const m = Math.round(v * 12);
+  const year = Math.floor(m / 12);
+  const month = m - year * 12;
+  return month === 0 ? String(year) : `${MONTH_NAMES[month]} ${year}`;
+};
 
 const showcase: ShowcaseDefinition = {
   id: '14',
@@ -33,8 +40,8 @@ const showcase: ShowcaseDefinition = {
       const cpiHost = el('div', 'sc14-host sc14-host--tall');
       const fundsHost = el('div', 'sc14-host');
       const compHost = el('div', 'sc14-host');
-      const cpiOptions = (xDomain: readonly [number, number]) => ({ label: 'Consumer Price Index for All Urban Consumers, percent change from year ago', data: { x: T, series: [{ name: 'CPIAUCSL YoY', values: cpi, color: '#1f4e79' }] }, xDomain, xFormat: yearFmt, yFormat: pct });
-      const fundsOptions = (xDomain: readonly [number, number]) => ({ label: 'Federal Funds Effective Rate (FEDFUNDS)', data: { x: T, series: [{ name: 'FEDFUNDS', values: funds, color: '#4a7fb0' }] }, xDomain, xAxis: { format: yearFmt }, yAxis: { format: (v: number) => `${v.toFixed(2)}%` } });
+      const cpiOptions = (xDomain: readonly [number, number]) => ({ label: 'Consumer Price Index for All Urban Consumers, percent change from year ago', data: { x: T, series: [{ name: 'CPIAUCSL YoY', values: cpi, color: '#1f4e79' }] }, xDomain, xFormat: monthFmt, yFormat: pct });
+      const fundsOptions = (xDomain: readonly [number, number]) => ({ label: 'Federal Funds Effective Rate (FEDFUNDS)', data: { x: T, series: [{ name: 'FEDFUNDS', values: funds, color: '#4a7fb0' }] }, xDomain, xFormat: monthFmt, xAxis: { format: monthFmt }, yAxis: { format: (v: number) => `${v.toFixed(2)}%` } });
       const cpiChart = line(cpiHost, cpiOptions(MAX), { features: [tooltip(), annotations({ items: [...band, { kind: 'line', axis: 'y', value: 2, label: '2% target' }] })] });
       const fundsChart = area(fundsHost, fundsOptions(MAX), { features: [tooltip(), annotations({ items: band })] });
       d.add(cpiChart); d.add(fundsChart);

@@ -1,4 +1,4 @@
-import { cachedNumberFormat, formatExact } from "../format/fast.js";
+import { cachedNumberFormat, formatReadout } from "../format/fast.js";
 import { mount } from "../shell/index.js";
 import type {
   AnyFeature,
@@ -195,6 +195,7 @@ interface CartesianState {
   readonly hd: boolean;
   readonly nt: string;
   lc: string;
+  formatX?: NumberText;
   plot: Plot | null;
   nr: boolean;
 }
@@ -1048,9 +1049,14 @@ function measureAndRender(
 }
 
 const exact = (v: number | undefined, locale: string): string =>
-  finite(v) ? formatExact(v!, locale) : "No data";
+  finite(v) ? formatReadout(v!, locale) : "No data";
 const valueText = (s: CartesianState, axis: Axis, v: number | undefined): string =>
   finite(v) && axis.o?.unit ? `${exact(v, s.lc)} ${axis.o.unit}` : exact(v, s.lc);
+
+function readX(s: CartesianState, x: number): string {
+  s.formatX ??= safeFormat(s.o.xAxis?.format, s.sk, "xAxis.format", (v) => exact(v, s.lc));
+  return s.formatX(x);
+}
 
 function layerAt(layers: readonly Layer[], index: number, table: boolean): Layer | undefined {
   if (!Number.isInteger(index) || index < 0) return undefined;
@@ -1096,7 +1102,7 @@ function readPoint(state: CartesianState, index: number): KeyboardReading<Cartes
   return {
     index,
     point,
-    text: `${l.nm}, ${l.s} axis, ${point.label ?? exact(x, state.lc)}: ${stats}${plotted ? "" : " (not plotted)"}. Point ${rank + 1} of ${l.b - l.a}.`,
+    text: `${l.nm}, ${l.s} axis, ${point.label ?? readX(state, x)}: ${stats}${plotted ? "" : " (not plotted)"}. Point ${rank + 1} of ${l.b - l.a}.`,
   };
 }
 
@@ -1121,7 +1127,7 @@ function tableRow(state: CartesianState, index: number, raw?: NumberText): reado
   } else {
     const i = rankAt(l, at),
       x = l.x[i]!;
-    col0 = raw ? raw(x) : exact(x, state.lc);
+    col0 = raw ? raw(x) : readX(state, x);
     if (l.y) val = fmt(l.y[i]);
     if (l.lo) lo = fmt(l.lo[i]);
     if (l.hi) hi = fmt(l.hi[i]);

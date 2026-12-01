@@ -1,4 +1,4 @@
-import { formatExact, formatSig6 } from "../format/fast.js";
+import { formatReadout, formatSig6 } from "../format/fast.js";
 import type {
   ChartGeometry,
   DiagnosticSink,
@@ -95,6 +95,10 @@ export function safeFormat(
       return fallback(v);
     }
   };
+}
+
+export function xReadout(options: CartesianOptions, sink: DiagnosticSink, fallback = numberText) {
+  return safeFormat(options.xAxis?.format, sink, "xAxis.format", fallback);
 }
 
 export function sortFiniteX(x: ArrayLike<number>): Uint32Array | null {
@@ -196,7 +200,7 @@ export function reuseLayer(svg: SVGSVGElement, current: Element | null, cls: str
 }
 
 export const numberText = (value: number): string =>
-  Number.isFinite(value) ? formatExact(value) : "No data";
+  Number.isFinite(value) ? formatReadout(value) : "No data";
 
 export const opaquePaint = (paint: string): boolean =>
   /^#(?:[\da-f]{3}f?|[\da-f]{6}(?:ff)?)$/i.test(paint.trim());
@@ -550,6 +554,7 @@ export function prepareCloud<O extends CartesianOptions & { readonly series: rea
   return {
     options,
     sink,
+    formatX: xReadout(options, sink),
     series,
     count: total,
     seriesAt,

@@ -319,7 +319,7 @@ describe("C4-2 stylesheet split", () => {
     ])
       expect(AXYLO_FEEL_READOUT_CSS).toContain(needle);
     expect(AXYLO_FEEL_READOUT_CSS).toMatch(
-      /\.axylo-hover\s*\{\s*fill:\s*none;[^}]*stroke-width:\s*2/,
+      /\.axylo-hover\s*\{\s*fill:\s*var\(--axylo-hover-fill[^}]*stroke-width:\s*1\.5/,
     );
     for (const needle of [".axylo-legend", ".axylo-title", ".axylo-subtitle"])
       expect(AXYLO_FEEL_CHROME_CSS).toContain(needle);

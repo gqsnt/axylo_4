@@ -186,7 +186,7 @@ export function polarRender(s: PolarState<PolarOptions>, { width, height }: Rend
       if (to > from)
         svgChild(svg, "path", {
           d: sectorPath(g, g.inner, g.outer, from, to), class: "axylo-slice axylo-arc",
-          "data-index": i, fill: s.slices[i]?.color ?? color(i), "fill-rule": "evenodd", ...seam,
+          "data-index": i, fill: paintOf(s, i), "fill-rule": "evenodd", ...seam,
         });
     });
   } else svgChild(svg, "text", { x, y, "text-anchor": "middle" }, "No positive values");
@@ -205,9 +205,11 @@ export function polarRender(s: PolarState<PolarOptions>, { width, height }: Rend
       const chord = 2 * at * Math.sin(Math.min(to - from, Math.PI) / 2);
       const text = fitSlice(sliceOf(s, i).label, (w) => w <= chord && inRing(g, from, to, lx, ly, w));
       if (!text) return;
-      // A default series paint resolves through the stylesheet to a per-scheme colour the driver cannot see, so
-      // only a slice's own colour (a hex, or a var() with a hex fallback) picks a fixed ink; the rest get the halo.
-      const custom = s.slices[i]?.color, ink = custom ? inkOn([custom]) : null;
+      const paint = paintOf(s, i), fallback = inkOn(paint);
+      // Resolve live series tokens in CSS so changing the page palette also changes the ink.
+      const ink = (!fallback || paint.includes("var(")) && globalThis.CSS?.supports("color", `contrast-color(${paint})`)
+        ? `contrast-color(${paint})`
+        : fallback;
       svgChild(svg, "text", {
         x: lx, y: ly, "text-anchor": "middle", "dominant-baseline": "middle", "font-size": 12,
         fill: ink ?? "var(--axylo-text, currentColor)", class: ink ? "axylo-slice-label" : "axylo-slice-label axylo-text-halo",

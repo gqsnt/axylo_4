@@ -23,6 +23,7 @@ import {
   resolveOrderedX,
   round,
   sortFiniteX,
+  xReadout,
   validDomains,
   type CartesianOptions,
 } from "./basic-cartesian.js";
@@ -50,6 +51,7 @@ export interface CandlestickPoint {
 }
 interface CandlestickState {
   readonly options: CandlestickOptions;
+  readonly formatX: NumberText;
   readonly sink: DiagnosticSink;
   /** Source rows in x order (null when already sorted); drawable flags which are valid candles. */
   readonly order: Uint32Array | null;
@@ -171,6 +173,7 @@ export const candlestickDriver: TableDriver<
       dirty: 31,
       state: {
         options,
+        formatX: xReadout(options, sink),
         sink,
         order: sortFiniteX(x),
         drawable,
@@ -349,7 +352,7 @@ export const candlestickDriver: TableDriver<
     return {
       index,
       point: p,
-      text: `${numberText(p.x)}: open ${numberText(p.open)}, high ${numberText(p.high)}, low ${numberText(p.low)}, close ${numberText(p.close)}${p.volume === null ? "" : `, volume ${numberText(p.volume)}`}`,
+      text: `${s.formatX(p.x)}: open ${numberText(p.open)}, high ${numberText(p.high)}, low ${numberText(p.low)}, close ${numberText(p.close)}${p.volume === null ? "" : `, volume ${numberText(p.volume)}`}`,
     };
   },
   navigate: (s, index, key) => navigateIndex(s.options.x.length, index, key),

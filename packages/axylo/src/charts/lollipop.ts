@@ -9,7 +9,7 @@ import type {
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
 import { color, nameOf, navigateIndex, pageOf, report, svgChild } from "./basic-core.js";
-import { clampIndex, validDomains, type CartesianOptions } from "./basic-cartesian.js";
+import { clampIndex, xReadout, validDomains, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, project, resolveNumericX, xOrder, type Domain } from "./cartesian-core.js";
 import {
   boxLookup,
@@ -51,6 +51,7 @@ export interface LollipopPoint {
 }
 interface LollipopState extends ExtensionState {
   readonly options: LollipopOptions;
+  readonly formatX: NumberText;
   readonly categories: readonly string[] | undefined;
   readonly x: ArrayLike<number>;
   readonly series: readonly LollipopSeries[];
@@ -123,6 +124,7 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
       dirty: 31,
       state: {
         options,
+        formatX: xReadout(options, sink),
         sink,
         categories,
         x,
@@ -187,7 +189,7 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
     return {
       index,
       point,
-      text: `${s.series.length > 1 ? `${point.series}, ` : ""}${point.category ?? numberText(point.x)}: ${numberText(point.value ?? NaN)}`,
+      text: `${s.series.length > 1 ? `${point.series}, ` : ""}${point.category ?? s.formatX(point.x)}: ${numberText(point.value ?? NaN)}`,
     };
   },
   navigate(s, index, key) {
