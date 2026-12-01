@@ -15,7 +15,7 @@ export const AXYLO_FEEL_CHROME_CSS = `@layer axylo {
   .axylo {
     .axylo-title { font-weight: 600; }
     .axylo-subtitle { opacity: .75; }
-    .axylo-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; padding: 6px 4px 2px; }
+    .axylo-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 4px; padding: 4px 4px 2px; }
     .axylo-legend[data-align="start"] { justify-content: flex-start; }
     .axylo-legend[data-align="end"] { justify-content: flex-end; }
     &[data-legend-side] { flex-direction: row; flex-wrap: wrap; }
@@ -24,7 +24,7 @@ export const AXYLO_FEEL_CHROME_CSS = `@layer axylo {
     &[data-legend-side] > .axylo-legend { flex-direction: column; align-items: flex-start; justify-content: center; padding: 4px 8px; }
     &[data-legend-side] > .axylo-legend[data-align="center"] { align-items: center; }
     &[data-legend-side] > .axylo-legend[data-align="end"] { align-items: flex-end; }
-    .axylo-legend button { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; font: inherit; color: inherit; appearance: none; background: transparent; border: 1px solid transparent; border-radius: 999px; padding: 3px 10px; cursor: pointer; transition: opacity 140ms, background-color 140ms; }
+    .axylo-legend button { display: inline-flex; align-items: center; gap: 5px; min-height: 24px; font: inherit; color: inherit; appearance: none; background: transparent; border: 1px solid transparent; border-radius: 999px; padding: 2px 7px; cursor: pointer; transition: opacity 140ms, background-color 140ms; }
     .axylo-legend button:hover { background-color: rgb(127 127 127 / .14); }
     .axylo-legend button:focus-visible { outline: 2px solid var(--axylo-focus, var(--axylo-default-focus)); outline-offset: 1px; }
     .axylo-legend [aria-pressed="false"] { opacity: .45; text-decoration: line-through; }

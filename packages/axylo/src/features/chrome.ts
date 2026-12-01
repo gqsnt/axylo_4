@@ -94,12 +94,13 @@ const swatchOf = (kind = ""): number => {
   return n < 0 ? 3 : n;
 };
 
-// Shapes inside the 18x10 viewBox as "tag name=value ..."; an empty value takes the series colour.
+// Compact per-kind widths (line 18, area 16, dot 10, chip 12) and shapes as "tag name=value ..."; empty value takes the colour.
+const SWATCH_W = [18, 16, 10, 12];
 const SHAPES = [
   "line x1=1 y1=5 x2=17 y2=5 stroke= stroke-width=2",
-  "rect x=1 y=1 width=16 height=8 rx=2 fill= fill-opacity=0.24 stroke= stroke-width=1.5",
-  "circle cx=9 cy=5 r=4 fill=",
-  "rect x=3 y=1 width=12 height=8 rx=2 fill=",
+  "rect x=1 y=1 width=14 height=8 rx=2 fill= fill-opacity=0.24 stroke= stroke-width=1.5",
+  "circle cx=5 cy=5 r=4 fill=",
+  "rect x=0 y=1 width=12 height=8 rx=2 fill=",
 ];
 
 function paint(el: Element, spec: string, color: string): void {
@@ -236,9 +237,10 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
           btn.className = "axylo-legend-item";
           btn.setAttribute("aria-pressed", String(state[i]!));
           // The swatch colour is an SVG attribute: an inline background would need style=, which CSP forbids.
-          // One fixed box for every shape, so a dash or shape read after mount never rewraps the legend.
-          const swatch = svgEl(doc, "svg", { class: "axylo-legend-swatch", "aria-hidden": "true", width: 18, height: 10, viewBox: "0 0 18 10" });
+          // Fixed per-kind box, so a dash read after mount never rewraps the legend.
           const k = (kinds[i] = swatchOf(item.swatch ?? (kind === "cartesian" ? (host.options() as { layers?: { kind?: string }[] }).layers?.[i]?.kind : kind)));
+          const w = SWATCH_W[k]!;
+          const swatch = svgEl(doc, "svg", { class: "axylo-legend-swatch", "aria-hidden": "true", width: w, height: 10, viewBox: `0 0 ${w} 10` });
           const [tag, ...spec] = SHAPES[k]!.split(" ");
           const shape = (shapes[i] = doc.createElementNS(SVG_NS, tag!));
           paint(shape, spec.join(" ") + (k === 2 && kind === "bubble" ? " fill-opacity=0.72" : ""), item.color);

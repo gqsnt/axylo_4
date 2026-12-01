@@ -670,7 +670,7 @@ describe("S1-A composable chrome: legend, title, exportable annotations", () => 
   it("legend defaults to a centered bottom row and supports top/left/right placement and alignment with no style=", async () => {
     // Spec of Wave 1A: centered under the chart; side legends are a vertically centered column beside the stage.
     const css = AXYLO_FEEL_CHROME_CSS.replace(/\s+/g, " ");
-    expect(css).toMatch(/\.axylo-legend \{[^}]*justify-content: center;[^}]*gap: 4px 10px;[^}]*padding: 6px 4px 2px;/);
+    expect(css).toMatch(/\.axylo-legend \{[^}]*justify-content: center;[^}]*gap: 2px 4px;[^}]*padding: 4px 4px 2px;/);
     expect(css).toContain('[data-align="start"] { justify-content: flex-start; }');
     expect(css).toContain('[data-align="end"] { justify-content: flex-end; }');
     expect(css).toContain("&[data-legend-side] { flex-direction: row; flex-wrap: wrap; }");
@@ -713,7 +713,9 @@ describe("S1-A composable chrome: legend, title, exportable annotations", () => 
     const swatches = (el: DomNode): DomNode[] => {
       const out = el.querySelectorAll(".axylo-legend")[0]!.querySelectorAll("svg");
       for (const sw of out) {
-        expect([sw.getAttribute("width"), sw.getAttribute("height"), sw.getAttribute("viewBox"), sw.getAttribute("aria-hidden")]).toEqual(["18", "10", "0 0 18 10", "true"]);
+        const w = sw.getAttribute("width");
+        expect(["10", "12", "16", "18"]).toContain(w);
+        expect([sw.getAttribute("height"), sw.getAttribute("viewBox"), sw.getAttribute("aria-hidden")]).toEqual(["10", `0 0 ${w} 10`, "true"]);
         expect(sw.children.length).toBe(1);
       }
       return out.map((sw) => sw.children[0]!);
@@ -755,7 +757,7 @@ describe("S1-A composable chrome: legend, title, exportable annotations", () => 
     await ra.ready;
     [s0, s1] = swatches(el);
     expect(s0!.localName).toBe("rect");
-    expect(Object.fromEntries(s0!.attrs)).toEqual({ x: "1", y: "1", width: "16", height: "8", rx: "2", fill: "#333333", "fill-opacity": "0.24", stroke: "#333333", "stroke-width": "1.5" });
+    expect(Object.fromEntries(s0!.attrs)).toEqual({ x: "1", y: "1", width: "14", height: "8", rx: "2", fill: "#333333", "fill-opacity": "0.24", stroke: "#333333", "stroke-width": "1.5" });
     expect(s1!.getAttribute("stroke-dasharray")).toBe("6 3");
     ra.destroy();
 
@@ -772,7 +774,7 @@ describe("S1-A composable chrome: legend, title, exportable annotations", () => 
     el = doc.createElement("div");
     const ba = bar(asEl(el), { categories: ["A", "B"], series: [{ name: "S", values: [3, 6], color: "#444444" }] }, { features: [legend()] });
     await ba.ready;
-    expect(Object.fromEntries(swatches(el)[0]!.attrs)).toEqual({ x: "3", y: "1", width: "12", height: "8", rx: "2", fill: "#444444" });
+    expect(Object.fromEntries(swatches(el)[0]!.attrs)).toEqual({ x: "0", y: "1", width: "12", height: "8", rx: "2", fill: "#444444" });
     ba.destroy();
 
     // Scatter and donut: a dot.
@@ -781,7 +783,7 @@ describe("S1-A composable chrome: legend, title, exportable annotations", () => 
     const sc = scatter(asEl(el), { series: [{ name: "Pts", x: [0, 5], y: [1, 4], color: "#555555" }] }, { features: [legend()] });
     await sc.ready;
     expect(swatches(el)[0]!.localName).toBe("circle");
-    expect(Object.fromEntries(swatches(el)[0]!.attrs)).toEqual({ cx: "9", cy: "5", r: "4", fill: "#555555" });
+    expect(Object.fromEntries(swatches(el)[0]!.attrs)).toEqual({ cx: "5", cy: "5", r: "4", fill: "#555555" });
     sc.destroy();
     doc = new FakeDoc();
     el = doc.createElement("div");

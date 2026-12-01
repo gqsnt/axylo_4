@@ -151,7 +151,7 @@ describe("C5 feel sheet", () => {
       /prefers-reduced-motion: reduce\)\{[^}]*\.axylo-tooltip[^}]*transition:none!important/,
     );
     expect(AXYLO_FEEL_CHROME_CSS).toMatch(
-      /\.axylo-legend button \{[^}]*appearance: none;[^}]*border-radius: 999px;[^}]*padding: 3px 10px;[^}]*transition: opacity 140ms, background-color 140ms/,
+      /\.axylo-legend button \{[^}]*appearance: none;[^}]*border-radius: 999px;[^}]*padding: 2px 7px;[^}]*transition: opacity 140ms, background-color 140ms/,
     );
     expect(AXYLO_FEEL_CHROME_CSS).toMatch(
       /\[aria-pressed="false"\] \{ opacity: \.45; text-decoration: line-through; \}/,
