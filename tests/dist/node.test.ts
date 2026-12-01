@@ -17,7 +17,6 @@ interface Probe {
 }
 
 const EXPECTED_EXPORTS = [
-  'animate',
   'area', 'areaDriver',
   'bar', 'barDriver',
   'bubble', 'bubbleDriver',

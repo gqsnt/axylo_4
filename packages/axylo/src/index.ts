@@ -45,8 +45,6 @@ export * from './network.js';
 export * from './parallel.js';
 export { compact, type CompactHandle, type CompactOptions } from './charts/compact.js';
 export type { AnyChart } from './shell/index.js';
-export { animate } from './features/animate.js';
-export type { AnimateHost, AnimateOptions } from './features/animate.js';
 export { tooltip } from './features/tooltip.js';
 export type { TooltipOptions } from './features/tooltip.js';
 export { zoom } from './features/zoom.js';

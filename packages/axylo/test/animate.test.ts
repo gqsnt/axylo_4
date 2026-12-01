@@ -7,6 +7,20 @@ import { line } from "../src/charts/line";
 import { donut } from "../src/charts/donut";
 import { scatter } from "../src/charts/scatter";
 
+import { polarBar } from "../src/charts/polar-bar";
+import { pie } from "../src/charts/pie";
+import { radar } from "../src/charts/radar";
+import { gauge } from "../src/charts/gauge";
+import { sunburst } from "../src/charts/sunburst";
+import { treemap } from "../src/charts/treemap";
+import { tree } from "../src/charts/tree";
+import { funnel } from "../src/charts/funnel";
+import { sankey } from "../src/charts/sankey";
+import { chord } from "../src/charts/chord";
+import { bullet } from "../src/charts/bullet";
+import { dumbbell } from "../src/charts/dumbbell";
+import { lollipop } from "../src/charts/lollipop";
+
 class FakeAnimation {
   cancelled = false;
   constructor(
@@ -73,7 +87,12 @@ class DomNode {
     this.children.push(n);
     return n;
   }
+  get firstChild(): DomNode | null {
+    return this.children[0] ?? null;
+  }
   insertBefore(n: DomNode, ref: DomNode | null): DomNode {
+    if (n === ref) return n;
+    n.remove();
     n.parentNode = this;
     const i = ref ? this.children.indexOf(ref) : -1;
     if (i < 0) this.children.push(n);
@@ -233,6 +252,17 @@ async function run(mount: Mount, f = animate(), setup: (d: FakeDoc) => void = ()
 const classOf = (a: FakeAnimation): string => a.target.getAttribute("class") ?? "";
 const all = (n: DomNode): DomNode[] => n.children.flatMap((c) => [c, ...all(c)]);
 
+const marks = (doc: FakeDoc, role: string) =>
+  doc.animations.filter((a) =>
+    classOf(a)
+      .split(" ")
+      .includes("axylo-" + role),
+  );
+const ascending = (animations: FakeAnimation[]) => {
+  expect(animations.length).toBeGreaterThan(1);
+  for (let i = 1; i < animations.length; i++)
+    expect(animations[i]!.options.delay).toBeGreaterThan(animations[i - 1]!.options.delay!);
+};
 describe("animate() entrance", () => {
   it("bar: every series grows from the baseline with a stagger", async () => {
     const { doc, chart } = await run(mountBar);
@@ -305,19 +335,41 @@ describe("animate() entrance", () => {
     chart.destroy();
   });
 
-  it("donut: slices scale in radially from their centre", async () => {
-    const { doc, chart } = await run(mountDonut);
-    const slices = doc.animations.filter((a) => /\baxylo-(slice|arc)\b/.test(classOf(a)));
-    expect(slices.length).toBeGreaterThanOrEqual(3);
-    expect(slices[0]!.keyframes[0]).toMatchObject({
-      transform: "scale(0.9)",
-      opacity: 0,
-      transformOrigin: "center",
-      transformBox: "fill-box",
-    });
-    expect(slices[0]!.keyframes[1]).toMatchObject({ transform: "scale(1)", opacity: 1 });
-    chart.destroy();
-  });
+  it.each([donut, pie])(
+    "slices sweep clockwise around the side-legend layout pivot before labels appear",
+    async (mount) => {
+      const { doc, chart } = await run((el, f) =>
+        mount(
+          el,
+          {
+            data: ["a", "b", "c"].map((label) => ({ label, value: 1 })),
+          },
+          { size: { width: 640, height: 300 }, features: [f] },
+        ),
+      );
+      const slices = marks(doc, "slice");
+      expect(slices.map((a) => a.target.getAttribute("data-index"))).toEqual(["0", "1", "2"]);
+      for (const a of slices) {
+        expect(a.keyframes[0]).toMatchObject({
+          transform: "rotate(-36deg) scale(0.88)",
+          opacity: 0,
+          transformOrigin: "210px 150px",
+          transformBox: "view-box",
+        });
+        expect(a.keyframes[1]).toMatchObject({ transform: "rotate(0deg) scale(1)", opacity: 1 });
+      }
+      ascending(slices);
+      const labels = marks(doc, "slice-label");
+      expect(labels).toHaveLength(3);
+      expect(labels[0]!.options.delay).toBeGreaterThan(slices[2]!.options.delay!);
+      expect(labels[0]!.keyframes).toEqual([
+        { opacity: 0 },
+        { opacity: 0, offset: 0.55 },
+        { opacity: 1 },
+      ]);
+      chart.destroy();
+    },
+  );
 
   it("scatter: points fade and settle", async () => {
     const { doc, chart } = await run(mountScatter);
@@ -397,4 +449,286 @@ describe("animate() entrance", () => {
       chart.destroy();
     }
   });
+});
+
+describe("specialized entrances on rendered marks", () => {
+  const hierarchy = {
+    data: {
+      label: "R",
+      children: [
+        { label: "A", children: [{ label: "leaf", value: 2 }] },
+        { label: "B", value: 4 },
+      ],
+    },
+  };
+
+  it("radar moves each series and its vertices together, including incomplete series", async () => {
+    const { doc, chart } = await run((el, f) =>
+      radar(
+        el,
+        { axes: ["A", "B", "C"], series: [{ values: [1, 3, 2] }, { values: [2, NaN, 3] }] },
+        { features: [f] },
+      ),
+    );
+    const areas = marks(doc, "area");
+    expect(areas.map((a) => a.target.localName)).toEqual(["polygon", "path"]);
+    ascending(areas);
+    for (const a of [...areas, ...marks(doc, "point")]) {
+      expect(a.keyframes[0]).toMatchObject({
+        transform: "scale(0.1)",
+        opacity: 0,
+        transformBox: "view-box",
+        transformOrigin: "center",
+      });
+      if (a.target.localName === "circle")
+        expect(a.options.delay).toBe(
+          areas[Math.floor(Number(a.target.getAttribute("data-index")) / 3)]!.options.delay,
+        );
+    }
+    chart.destroy();
+  });
+
+  it("polar bars grow in category order about the polar center", async () => {
+    const { doc, chart } = await run((el, f) =>
+      polarBar(
+        el,
+        { categories: ["A", "B", "C"], values: [2, 1, 3], mode: "rose", startAngle: 1 },
+        { features: [f] },
+      ),
+    );
+    const arcs = marks(doc, "arc");
+    ascending(arcs);
+    expect(arcs.map((a) => a.target.getAttribute("data-index"))).toEqual(["0", "1", "2"]);
+    expect(arcs[0]!.keyframes[0]).toMatchObject({
+      transform: "scale(0.15)",
+      transformBox: "view-box",
+      transformOrigin: "center",
+    });
+    chart.destroy();
+  });
+
+  it.each([
+    [-5, 0],
+    [5, -Math.PI],
+    [20, -2 * Math.PI],
+  ])("gauge sweeps from the configured start for value %s", async (value, angle) => {
+    const { doc, chart } = await run((el, f) =>
+      gauge(
+        el,
+        { value, min: 0, max: 10, startAngle: 1, endAngle: 1 + 2 * Math.PI, target: 8 },
+        { features: [f] },
+      ),
+    );
+    const needle = marks(doc, "needle")[0]!;
+    expect(needle.keyframes[0]).toMatchObject({
+      transform: `rotate(${angle}rad)`,
+      transformBox: "view-box",
+      transformOrigin: "center",
+    });
+    expect(needle.keyframes[1]!.transform).toBe("rotate(0rad)");
+    expect(marks(doc, "track")[0]!.keyframes).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+    if (value > 0)
+      expect(marks(doc, "arc")[0]!.keyframes.map((f) => f.strokeDashoffset)).toEqual(["300", "0"]);
+    chart.destroy();
+  });
+
+  it.each(["vertical", "horizontal"] as const)(
+    "lollipop keeps signed stems on the %s zero baseline before tip pops",
+    async (orientation) => {
+      const { doc, chart } = await run((el, f) =>
+        lollipop(el, { categories: ["A", "B"], values: [-2, 2], orientation }, { features: [f] }),
+      );
+      const stem = marks(doc, "stem")[0]!,
+        dots = marks(doc, "point");
+      const horizontal = orientation === "horizontal";
+      const [a, b] = dots.map((d) => Number(d.target.getAttribute(horizontal ? "cx" : "cy")));
+      const offset = Math.abs(a! - b!) / 2;
+      const frame = stem.keyframes[0]!;
+      expect(frame).toMatchObject({
+        transform: horizontal ? "scaleX(0)" : "scaleY(0)",
+        transformBox: "fill-box",
+      });
+      const origin = String(frame.transformOrigin).split(" ");
+      expect(parseFloat(origin[horizontal ? 0 : 1]!)).toBeCloseTo(offset, 1);
+      expect(dots[0]!.options.delay).toBeGreaterThan(stem.options.delay!);
+      expect(dots[0]!.keyframes.map((f) => f.transform)).toEqual([
+        "scale(0)",
+        "scale(1.12)",
+        "scale(1)",
+      ]);
+      chart.destroy();
+    },
+  );
+
+  it.each(["horizontal", "vertical"] as const)(
+    "dumbbell draws each %s connector from its own start, including reversed spans",
+    async (orientation) => {
+      const { doc, chart } = await run((el, f) =>
+        dumbbell(
+          el,
+          { categories: ["A", "B"], start: [3, 7], end: [6, 2], orientation },
+          { features: [f] },
+        ),
+      );
+      const span = marks(doc, "stem")[0]!,
+        dots = marks(doc, "point");
+      const xy = (i: number) =>
+        [dots[i]!.target.getAttribute("cx"), dots[i]!.target.getAttribute("cy")].join(",");
+      const path = (end0: number, end1: number) =>
+        `path("M${xy(0)}L${xy(end0)}M${xy(1)}L${xy(end1)}")`;
+      expect(span.keyframes.map((f) => f.d)).toEqual([path(0, 1), path(2, 1), path(2, 3)]);
+      ascending(dots.slice(0, 2));
+      ascending(dots.slice(2));
+      expect(dots[2]!.options.delay).toBeGreaterThan(dots[0]!.options.delay!);
+      expect(dots.every((a) => a.keyframes[1]!.transform === "scale(1.12)")).toBe(true);
+      chart.destroy();
+    },
+  );
+
+  it.each([undefined, "vertical"] as const)(
+    "bullet layers the ranges, measure and target per row (%s)",
+    async (orientation) => {
+      const items = ["A", "B"].map((label) => ({ label, ranges: [4, 8], value: 5, target: 7 }));
+      const { doc, chart } = await run((el, f) =>
+        bullet(el, { items, orientation }, { features: [f] }),
+      );
+      const ranges = marks(doc, "range"),
+        bars = marks(doc, "bar"),
+        targets = marks(doc, "target");
+      ascending(bars);
+      for (let i = 0; i < 2; i++) {
+        const range = ranges[i * 2]!,
+          bar = bars[i]!,
+          target = targets[i]!;
+        expect(range.keyframes).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+        ascending([range, bar, target]);
+        expect(bar.keyframes[0]).toMatchObject({
+          transform: orientation ? "scaleY(0)" : "scaleX(0)",
+          transformOrigin: orientation ? "center bottom" : "left center",
+        });
+        expect(target.keyframes[0]!.transform).toBe(orientation ? "scaleX(0)" : "scaleY(0)");
+      }
+      chart.destroy();
+    },
+  );
+
+  it("funnel stages cascade top to bottom around their own boxes", async () => {
+    const { doc, chart } = await run((el, f) =>
+      funnel(el, { categories: ["A", "B", "C"], values: [10, 5, 2] }, { features: [f] }),
+    );
+    const stages = marks(doc, "slice");
+    ascending(stages);
+    expect(stages.every((a) => a.target.localName === "polygon")).toBe(true);
+    expect(stages[0]!.keyframes[0]).toMatchObject({
+      transform: "translateY(-10px) scaleX(0.86)",
+      transformBox: "fill-box",
+      opacity: 0,
+    });
+    chart.destroy();
+  });
+
+  it("Sankey follows columns even when links are supplied downstream first", async () => {
+    const { doc, chart } = await run((el, f) =>
+      sankey(
+        el,
+        {
+          links: [
+            { source: "B", target: "C", value: 2 },
+            { source: "A", target: "B", value: 2 },
+          ],
+        },
+        { features: [f] },
+      ),
+    );
+    const nodes = marks(doc, "node").sort(
+      (a, b) => Number(a.target.getAttribute("x")) - Number(b.target.getAttribute("x")),
+    );
+    const [down, up] = marks(doc, "ribbon");
+    ascending([nodes[0]!, up!, nodes[1]!, down!, nodes[2]!]);
+    expect(up!.keyframes[0]).toMatchObject({
+      transform: "scaleX(0)",
+      transformOrigin: "left center",
+      transformBox: "fill-box",
+    });
+    chart.destroy();
+  });
+
+  it("chord schedules group arcs before the ribbons painted beneath them", async () => {
+    const { doc, chart } = await run((el, f) =>
+      chord(
+        el,
+        {
+          labels: ["A", "B", "C"],
+          matrix: [
+            [0, 2, 1],
+            [3, 0, 2],
+            [1, 1, 0],
+          ],
+        },
+        { features: [f] },
+      ),
+    );
+    const arcs = marks(doc, "arc"),
+      ribbons = marks(doc, "ribbon");
+    ascending([...arcs, ...ribbons]);
+    expect(arcs[0]!.keyframes[0]!.transform).toContain("rotate(");
+    expect(ribbons[0]!.keyframes[0]).toMatchObject({
+      transform: "scale(0.85)",
+      transformBox: "view-box",
+      transformOrigin: "center",
+    });
+    chart.destroy();
+  });
+
+  it("treemap blooms from each rectangle's own center", async () => {
+    const { doc, chart } = await run((el, f) => treemap(el, hierarchy, { features: [f] }));
+    const tiles = marks(doc, "tile");
+    ascending(tiles);
+    expect(tiles[0]!.keyframes[0]).toMatchObject({
+      transform: "scale(0.82)",
+      transformBox: "fill-box",
+      transformOrigin: "center",
+      opacity: 0,
+    });
+    chart.destroy();
+  });
+
+  it.each(["sunburst", "tree", "dendrogram", "icicle"] as const)(
+    "%s schedules the later shallow sibling before the first branch's leaf",
+    async (layout) => {
+      const { doc, chart } = await run((el, f) =>
+        layout === "sunburst"
+          ? sunburst(el, hierarchy, { features: [f] })
+          : tree(el, { ...hierarchy, layout }, { features: [f] }),
+      );
+      const nodes = marks(
+        doc,
+        layout === "sunburst" ? "arc" : layout === "icicle" ? "tile" : "node",
+      );
+      expect(nodes).toHaveLength(4);
+      // Preorder IDs are root, branch, leaf, sibling. The right branch belongs to the inner level.
+      ascending([nodes[0]!, nodes[1]!, nodes[3]!, nodes[2]!]);
+      const start = nodes[0]!.keyframes[0]!;
+      if (layout === "icicle")
+        expect(start).toMatchObject({
+          transform: "scaleY(0)",
+          transformOrigin: "center top",
+          transformBox: "fill-box",
+        });
+      else if (layout === "sunburst")
+        expect(start).toMatchObject({
+          transform: "rotate(-12deg) scale(0.15)",
+          transformBox: "view-box",
+          transformOrigin: "center",
+        });
+      else {
+        expect(nodes[0]!.keyframes[1]!.transform).toBe("scale(1.12)");
+        expect(marks(doc, "edge")[0]!.keyframes.map((f) => f.strokeDashoffset)).toEqual([
+          "300",
+          "0",
+        ]);
+      }
+      chart.destroy();
+    },
+  );
 });
