@@ -101,7 +101,6 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
         rect = null;
       };
       const offResize = host.chart.on?.("resize", invalidateRect);
-      const offRender = host.chart.on?.("render", invalidateRect);
       const offView = host.chart.on?.("view", (d) => {
         if (d === null) current = initial ?? null;
         else if (Array.isArray(d) && d.length === 2 && Number.isFinite(d[0]) && Number.isFinite(d[1]) && d[1] > d[0]) current = [d[0], d[1]];
@@ -187,8 +186,8 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
 
       const endPointer = (e: PointerEvent): void => {
         const id = e.pointerId ?? 0;
-        pointers.delete(id);
-        if (e.pointerId !== undefined) try { svg?.releasePointerCapture?.(e.pointerId); } catch {}
+        if (!pointers.delete(id) && drag?.id !== id) return;
+        if (e.pointerId !== undefined && e.type !== "lostpointercapture") try { svg?.releasePointerCapture?.(e.pointerId); } catch {}
         if (pointers.size < 2) pinch = null;
         if (drag?.id === id) drag = null;
       };
@@ -217,6 +216,8 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
         ["pointermove", move as EventListener],
         ["pointerup", endPointer as EventListener],
         ["pointercancel", endPointer as EventListener],
+        // Capture can be lost without pointerup (element removed, devtools, OS gesture); endPointer is idempotent.
+        ["lostpointercapture", endPointer as EventListener],
         ["keydown", keydown as EventListener],
       ];
 
@@ -248,7 +249,6 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
           gone = true;
           domainListeners?.delete(capability);
           offResize?.();
-          offRender?.();
           offView?.();
           if (view) {
             view.removeEventListener("scroll", invalidateRect, { capture: true });

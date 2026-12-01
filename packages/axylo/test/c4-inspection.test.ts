@@ -668,3 +668,96 @@ describe("C4-2 multi-series readout", () => {
     );
   });
 });
+
+describe("C5-1A layout hygiene and document-level Escape", () => {
+  const reads = (root: DomNode): number => {
+    let n = 0;
+    walk(root, (node) => (n += node.rectReads + node.offsetReads));
+    return n;
+  };
+
+  it("streaming renders while hovering read no geometry: only resize and scroll expire the cached rect", async () => {
+    const doc = new FakeDoc();
+    const e = doc.createElement("div");
+    const c = line(asEl(e), { data: two, yDomain: [0, 10] }, { features: interactive() });
+    await c.ready;
+    let renders = 0;
+    const on = (c as unknown as { on: (ev: string, fn: () => void) => () => void }).on;
+    const off = on("render", () => renders++);
+    const svg = svgOf(e);
+    svg.dispatch("pointermove", { clientX: 338, clientY: 140 });
+    doc.flushRaf();
+    expect(tipOf(e)?.hidden).toBe(false);
+    const before = reads(e);
+    expect(before).toBeGreaterThan(0);
+    // The hovered column keeps its values, so the readout text (and with it the tip size) stays the same.
+    for (let k = 1; k <= 5; k++) {
+      c.update({
+        data: {
+          x: [0, 10, 20],
+          series: two.series.map((s) => ({
+            ...s,
+            values: s.values.map((v, i) => (i === 1 ? v : v + k / 10)),
+          })),
+        },
+        yDomain: [0, 10],
+      });
+      doc.flushRaf();
+      // The pointer keeps moving over the same box between frames.
+      svg.dispatch("pointermove", { clientX: 340 + k, clientY: 140 });
+      doc.flushRaf();
+    }
+    expect(renders).toBeGreaterThan(0);
+    expect(reads(e)).toBe(before);
+    // A window scroll is a layout change: the next move reads the rect again.
+    doc.dispatchWindow("scroll");
+    svg.dispatch("pointermove", { clientX: 345, clientY: 140 });
+    doc.flushRaf();
+    expect(reads(e)).toBeGreaterThan(before);
+    off();
+    c.destroy();
+  });
+
+  it("Escape on the document dismisses a hover-only tip until the datum changes, and the listener lives only while open", async () => {
+    const doc = new FakeDoc();
+    const keyListeners = new Set<(e: unknown) => void>();
+    Object.assign(doc, {
+      addEventListener: (type: string, fn: (e: unknown) => void) => {
+        if (type === "keydown") keyListeners.add(fn);
+      },
+      removeEventListener: (type: string, fn: (e: unknown) => void) => {
+        if (type === "keydown") keyListeners.delete(fn);
+      },
+    });
+    const press = (): void => {
+      for (const fn of [...keyListeners]) fn({ key: "Escape", preventDefault() {} });
+    };
+    const e = doc.createElement("div");
+    const c = line(asEl(e), { data: one, yDomain: [0, 10] }, { features: interactive() });
+    await c.ready;
+    const svg = svgOf(e);
+    expect(keyListeners.size).toBe(0);
+    svg.dispatch("pointermove", { clientX: 50, clientY: 60 });
+    doc.flushRaf();
+    expect(tipOf(e)?.hidden).toBe(false);
+    expect(keyListeners.size).toBe(1);
+    // The svg never had focus: the keydown reaches only the document.
+    press();
+    expect(tipOf(e)?.hidden).toBe(true);
+    expect(keyListeners.size).toBe(0);
+    svg.dispatch("pointermove", { clientX: 52, clientY: 60 });
+    doc.flushRaf();
+    expect(tipOf(e)?.hidden).toBe(true);
+    svg.dispatch("pointermove", { clientX: 626, clientY: 290 });
+    doc.flushRaf();
+    expect(tipOf(e)?.hidden).toBe(false);
+    expect(keyListeners.size).toBe(1);
+    svg.dispatch("pointerleave", { relatedTarget: null });
+    expect(keyListeners.size).toBe(0);
+    svg.dispatch("pointermove", { clientX: 50, clientY: 60 });
+    doc.flushRaf();
+    expect(keyListeners.size).toBe(1);
+    c.destroy();
+    expect(keyListeners.size).toBe(0);
+  });
+});

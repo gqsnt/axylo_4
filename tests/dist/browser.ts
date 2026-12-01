@@ -69,8 +69,11 @@ export async function startServer(): Promise<Server> {
  * or styles. `script-src 'self'` is all the script-tag files and a bundled module need; `style-src 'self'`
  * admits a linked axylo.css and the page's own stylesheet. Reports go to a URL of the page's own.
  */
-export const cspPolicy = (page: string): string =>
-  `default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; report-uri /csp-report/${page}`;
+export const cspPolicy = (page: string, opts: { trustedTypes?: boolean } = {}): string =>
+  `default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; ` +
+  // Trusted Types (MWG T2-A): any string reaching an HTML/script sink without a policy becomes a violation.
+  (opts.trustedTypes ? `require-trusted-types-for 'script'; ` : '') +
+  `report-uri /csp-report/${page}`;
 
 let browser: Browser | undefined;
 export async function launch(): Promise<Browser> {

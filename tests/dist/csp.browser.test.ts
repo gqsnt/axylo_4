@@ -194,6 +194,55 @@ describe.each(Object.entries(LOADERS))('%s', (_label, loader) => {
   });
 });
 
+describe.each(Object.entries(LOADERS))('Trusted Types enforced, %s', (_label, loader) => {
+  it('charts, tooltips, legends and tables cause no Trusted Types or CSP violation', async ctx => {
+    const id = `page-${++counter}`;
+    const at = `/csp/${id}.html`;
+    PAGES.push(id);
+    const policy = cspPolicy(id, { trustedTypes: true });
+    server.pages.set(at, { html: html(loader(false), false), headers: { 'content-security-policy': policy } });
+    const w = await open(server);
+    try {
+      const response = await w.page.goto(`${server.origin}${at}`);
+      expect(response?.headers()['content-security-policy']).toBe(policy);
+      if (!(await w.page.evaluate(() => 'trustedTypes' in window))) ctx.skip();
+      for (const chartId of CHARTS) {
+        const state = await drawn(w.page, `#${chartId}`);
+        expect(state.marks, `#${chartId} marks`).toBeGreaterThan(0);
+        expect(state.errorState, `#${chartId} error state`).toBe(false);
+        // Hover across the plot so the tooltip renders its (markup-bearing) series/label text.
+        const box = await w.page.locator(`#${chartId} svg`).first().boundingBox();
+        if (box) for (const f of [0.3, 0.5, 0.7]) await w.page.mouse.move(box.x + box.width * f, box.y + box.height / 2);
+      }
+      const shown = await w.page.evaluate(() => {
+        const charts = (window as unknown as { __charts: { openTable(): void; closeTable(): void }[] }).__charts;
+        const texts: string[] = [];
+        for (let i = 0; i < 5; i++) {
+          charts[i]!.openTable();
+          texts.push(document.querySelectorAll('table')[0]?.textContent ?? '');
+          charts[i]!.closeTable();
+        }
+        return { texts, tooltips: document.querySelectorAll('.axylo-tooltip').length, legends: document.querySelectorAll('.axylo-legend').length };
+      });
+      expect(shown.tooltips, 'tooltip rendered under Trusted Types').toBeGreaterThan(0);
+      for (const t of shown.texts) expect(t).toMatch(/<img src=x onerror=|<script>/);
+      await w.page.waitForTimeout(250);
+      const seen = await w.page.evaluate(() => {
+        const g = window as unknown as Record<string, unknown>;
+        return { violations: g.__violations as unknown[], created: g.__created as string[], xss: g.__xss ?? null };
+      });
+      const errors = [...w.errors, ...w.console.filter(m => m.type === 'error').map(m => m.text)];
+      expect(seen.violations, 'securitypolicyviolation events (incl. require-trusted-types-for)').toEqual([]);
+      expect(server.reports.get(id) ?? [], 'reports sent to this page report URI').toEqual([]);
+      expect(errors, 'console errors and page errors').toEqual([]);
+      expect(seen.created).toEqual([]);
+      expect(seen.xss).toBeNull();
+    } finally {
+      await w.context.close();
+    }
+  });
+});
+
 describe('the instruments themselves', () => {
   it('catch text inserted as HTML: the observer records the element, and each report names its directive and page', async () => {
     const id = 'negative-control';
@@ -223,7 +272,7 @@ describe('the instruments themselves', () => {
 
   it('no page has received a report since its test ended', async () => {
     await new Promise(r => setTimeout(r, 500));
-    expect(PAGES.length).toBe(8);
+    expect(PAGES.length).toBe(12);
     expect(Object.fromEntries(PAGES.map(p => [p, server.reports.get(p) ?? []]))).toEqual(Object.fromEntries(PAGES.map(p => [p, []])));
     expect([...server.reports.keys()].filter(k => !PAGES.includes(k) && k !== 'negative-control')).toEqual([]);
   });

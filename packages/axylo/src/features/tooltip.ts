@@ -129,6 +129,7 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         if (inner) inner.hover(index, hoverDetail(inner, index, label, px, py));
         else host.emit?.("hover", label ? { index, px, py, label } : null);
       };
+      // Only layout changes (resize, scroll) expire the rect; a resize already reads layout, so a pin re-places.
       const invalidateRect = (): void => {
         rect = null;
         tipWidth = 0;
@@ -144,12 +145,14 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
           setStageState();
           clearHover();
         }
-        invalidateRect();
+        // A render or streamed append repaints inside the same box: re-reading geometry here would force a
+        // layout in the write phase, and the cached rect, tip size and place all stay valid.
       };
 
       const clearHover = (): void => {
         if (tip && !tip.hidden) {
           tip.hidden = true;
+          svg!.ownerDocument.removeEventListener?.("keydown", key);
           mark(-1);
         }
       };
@@ -190,6 +193,8 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         }
         current = hit.index;
         tip.hidden = false;
+        // Escape anywhere dismisses an open tip (WCAG 1.4.13), so the document listener lives only while it shows.
+        svg.ownerDocument.addEventListener?.("keydown", key);
         if (tip.textContent !== label) {
           tip.textContent = label;
           tipWidth = 0;
@@ -206,14 +211,15 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
       };
       const key = (e: KeyboardEvent): void => {
         if (e.key !== "Escape" || !tip || tip.hidden) return;
-        const wasPinned = pinned;
-        pinned = false;
-        setStageState();
         dismissed = current;
         pointer.cancel();
         clearHover();
         // Unpinning hands the keyboard back to the chart, so arrow keys continue from the reading focus.
-        if (wasPinned) svg?.focus?.();
+        if (pinned) {
+          pinned = false;
+          setStageState();
+          svg!.focus?.();
+        }
       };
       // Click pins the active datum; a second click releases it and the readout follows the pointer again.
       const click = (): void => {

@@ -308,8 +308,8 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
       };
 
       const offResize = host.chart.on?.("resize", invalidateBox);
+      // Box stays cached across renders: only layout movement (resize/scroll) can shift it.
       const offRender = host.chart.on?.("render", () => {
-        invalidateBox();
         if (current && !drag && mode === "select") paintRange(current);
       });
 
@@ -322,6 +322,8 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
           svg.addEventListener("pointermove", move);
           svg.addEventListener("pointerup", up);
           svg.addEventListener("pointercancel", cancel);
+          // Lost capture before pointerup cancels the preview; endDrag is a no-op once drag is null.
+          svg.addEventListener("lostpointercapture", cancel);
           svg.addEventListener("keydown", keydown);
           const v = svg.ownerDocument.defaultView;
           if (v && typeof v.addEventListener === "function") {
@@ -364,6 +366,7 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
           svg?.removeEventListener("pointermove", move);
           svg?.removeEventListener("pointerup", up);
           svg?.removeEventListener("pointercancel", cancel);
+          svg?.removeEventListener("lostpointercapture", cancel);
           svg?.removeEventListener("keydown", keydown);
           rectEl?.remove();
           rectEl = svg = boxCache = null;

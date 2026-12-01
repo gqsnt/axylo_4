@@ -7,26 +7,7 @@
  * the build can evaluate it alone: dist/axylo.css is `AXYLO_CSS + feelCss()`. Same `axylo` layer as the base
  * sheet, so any unlayered page rule still wins.
  */
-export const AXYLO_FEEL_READOUT_CSS = `@layer axylo {
-.axylo{
-.axylo-tooltip, .axylo-readout {contain: layout style;position:absolute;inset:0 auto auto 0;z-index:3;box-sizing:border-box;max-width:min(320px,100%);max-height:100%;padding:4px 8px;border:1px solid var(--axylo-axis,var(--axylo-default-axis));border-radius:4px;background:var(--axylo-readout-bg,var(--axylo-background,var(--axylo-backdrop,var(--axylo-default-background))));color:var(--axylo-readout-fg,var(--axylo-text,currentColor));font-size:max(14px,.875em);line-height:1.4;font-variant-numeric:tabular-nums;overflow:auto;overflow-wrap:anywhere}
-.axylo-tip-strip>.axylo-tooltip{width:100%;max-width:none;border-radius:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.axylo-pinned>.axylo-tooltip{box-shadow:inset 0 0 0 1px var(--axylo-axis,var(--axylo-default-axis));}
-.axylo-hover{fill:none;stroke:var(--axylo-hover-stroke,var(--axylo-text,currentColor));stroke-width:2;}
-.axylo-active{fill:var(--axylo-active,var(--axylo-focus,var(--axylo-default-focus)));}
-.axylo-hover-dot,.axylo-active{stroke:var(--axylo-background,var(--axylo-backdrop,var(--axylo-default-background)));}
-.axylo-dim{opacity:var(--axylo-dim,.35);}
-}
-@media (forced-colors: active){
-.axylo{--axylo-active:Highlight!important;--axylo-dim:1!important;--axylo-readout-bg:Canvas!important;--axylo-readout-fg:CanvasText!important;}
-.axylo .axylo-hover{stroke:Highlight!important;}
-.axylo :is(.axylo-hover,.axylo-hover-dot){forced-color-adjust:none;}
-}
-@media (prefers-reduced-motion: reduce){
-.axylo :is(.axylo-tooltip,.axylo-readout,.axylo-hover,.axylo-hover-dot,.axylo-active,.axylo-dim){transition:none!important;animation:none!important;}
-}
-}
-`;
+export const AXYLO_FEEL_READOUT_CSS = `@layer axylo {.axylo{.axylo-tooltip, .axylo-readout {contain: layout style;position:absolute;inset:0 auto auto 0;z-index:3;box-sizing:border-box;max-width:min(320px,100%);max-height:100%;padding:4px 8px;border:1px solid var(--axylo-axis,var(--axylo-default-axis));border-radius:4px;background:var(--axylo-readout-bg,var(--axylo-background,var(--axylo-backdrop,var(--axylo-default-background))));color:var(--axylo-readout-fg,var(--axylo-text,currentColor));font-size:max(14px,.875em);line-height:1.4;font-variant-numeric:tabular-nums;overflow:auto;overflow-wrap:anywhere}.axylo-tip-strip>.axylo-tooltip{width:100%;max-width:none;border-radius:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.axylo-pinned>.axylo-tooltip{box-shadow:inset 0 0 0 1px var(--axylo-axis,var(--axylo-default-axis))}.axylo-hover{fill:none;stroke:var(--axylo-hover-stroke,var(--axylo-text,currentColor));stroke-width:2}.axylo-active{fill:var(--axylo-active,var(--axylo-focus,var(--axylo-default-focus)))}.axylo-hover-dot,.axylo-active{stroke:var(--axylo-background,var(--axylo-backdrop,var(--axylo-default-background)))}.axylo-dim{opacity:var(--axylo-dim,.35)}}@media (forced-colors: active){.axylo{--axylo-active:Highlight!important;--axylo-dim:1!important;--axylo-readout-bg:Canvas!important;--axylo-readout-fg:CanvasText!important}.axylo .axylo-hover{stroke:Highlight!important}.axylo :is(.axylo-hover,.axylo-hover-dot){forced-color-adjust:none}}@media (prefers-reduced-motion: reduce){.axylo :is(.axylo-tooltip,.axylo-readout,.axylo-hover,.axylo-hover-dot,.axylo-active,.axylo-dim){transition:none!important;animation:none!important}}}`;
 
 export const AXYLO_FEEL_CHROME_CSS = `@layer axylo {
   .axylo {

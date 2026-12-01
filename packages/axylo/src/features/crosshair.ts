@@ -145,7 +145,8 @@ export function crosshair(
       };
 
       const offResize = host.chart.on?.("resize", invalidateRect);
-      const offRender = host.chart.on?.("render", invalidateRect);
+      // Only resize and scroll expire the rect: a render repaints inside the same box, and re-reading it there
+      // would force a layout in the write phase.
       const offHover = host.chart.on?.("hover", (detail) => {
         if (gone) return;
         const d = detail as
@@ -191,7 +192,6 @@ export function crosshair(
         gone = true;
         pointer.cancel();
         offResize?.();
-        offRender?.();
         offHover?.();
         if (view) {
           view.removeEventListener("scroll", invalidateRect, { capture: true });
