@@ -1,5 +1,5 @@
 // Inventory and source-rule gate for the gallery. Expected values come from the owner's brief (30 full-bleed real-world
-// site recreations, ids 01–30, six domain groups, each with its own optional style.css) and from the CSP rules, never
+// site recreations in six domain groups plus the 31st, the chart lab, alone in its own group; ids 01–31, each with its own optional style.css) and from the CSP rules, never
 // from a run of the gallery.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,16 +26,17 @@ const FOLDERS = [
   '16-apple-health', '17-meteo-france', '18-spotify-stats', '19-youtube-studio', '20-oura-recovery',
   '21-shopify-store', '22-airbnb-pricing', '23-zillow-housing', '24-linear-insights', '25-mixpanel-retention',
   '26-flightradar-ops', '27-worldbank-trade', '28-f1-telemetry', '29-city-budget-ssr', '30-steamdb-charts',
+  '31-chart-lab',
 ];
 
 describe('catalog', () => {
-  it('lists exactly the 30 recreations, 01–30 in order, with the brief\'s folder names', () => {
-    expect(CATALOG.map(s => s.id)).toEqual(Array.from({ length: 30 }, (_, i) => String(i + 1).padStart(2, '0')));
+  it('lists exactly the 31 showcases, 01–31 in order, with the brief\'s folder names', () => {
+    expect(CATALOG.map(s => s.id)).toEqual(Array.from({ length: 31 }, (_, i) => String(i + 1).padStart(2, '0')));
     expect(CATALOG.map(s => s.folder)).toEqual(FOLDERS);
   });
-  it('groups them into the six domains, five each, in group order', () => {
-    expect(GROUPS.map(g => g.label)).toEqual(['Energy & Finance', 'DevTools & Observability', 'Editorial & Research', 'Consumer & Health', 'Commerce & SaaS', 'Public Data & Telemetry']);
-    for (const g of GROUPS) expect(CATALOG.filter(s => s.group === g.id).length, g.id).toBe(5);
+  it('groups the recreations into the six domains, five each, then the chart lab alone, in group order', () => {
+    expect(GROUPS.map(g => g.label)).toEqual(['Energy & Finance', 'DevTools & Observability', 'Editorial & Research', 'Consumer & Health', 'Commerce & SaaS', 'Public Data & Telemetry', 'Chart Lab']);
+    for (const g of GROUPS) expect(CATALOG.filter(s => s.group === g.id).length, g.id).toBe(g.id === 'lab' ? 1 : 5);
     const order = CATALOG.map(s => GROUPS.findIndex(g => g.id === s.group));
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
@@ -55,8 +56,19 @@ describe('catalog', () => {
   });
 });
 
+describe('chart lab (31)', () => {
+  it('names and calls every chart family', () => {
+    const lab = CATALOG.find(s => s.id === '31')!;
+    expect([...lab.charts].sort()).toEqual([...CHART_KINDS].sort());
+    const src = read(path.join(here, 'showcases', lab.folder, 'index.ts'));
+    expect(CHART_KINDS.filter(k => !new RegExp(`\\b${k}\\(`).test(src))).toEqual([]);
+    expect(src).toMatch(/\btooltip\(/);
+    expect(src).toMatch(/\banimate\(/);
+  });
+});
+
 describe('built showcases match their catalog rows', () => {
-  it('has exactly the 30 catalog folders and nothing else', () => { expect(built).toEqual(FOLDERS); });
+  it('has exactly the 31 catalog folders and nothing else', () => { expect(built).toEqual(FOLDERS); });
   for (const entry of CATALOG) {
     it(`showcase ${entry.folder}: id, title, page count, unique page ids, a render function per page`, async () => {
       const mod = (await import(`../showcases/${entry.folder}/index.ts`)) as { default: ShowcaseDefinition };

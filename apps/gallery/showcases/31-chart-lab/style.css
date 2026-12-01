@@ -1,0 +1,296 @@
+/* 31-chart-lab: a neutral workbench. Colours use light-dark() so the shell's theme switch (color-scheme on <html>)
+   flips the lab and the charts together; every text pair stays at or above 4.5:1 in both schemes. */
+.lab31 {
+  --lab-bg: light-dark(#f6f7f9, #0f1218);
+  --lab-surface: light-dark(#ffffff, #171b23);
+  --lab-border: light-dark(#d5d9e0, #2c323d);
+  --lab-text: light-dark(#151922, #e9ecf1);
+  --lab-muted: light-dark(#4a5263, #a9b1bf);
+  --lab-accent: light-dark(#3730a3, #a5b4fc);
+  --lab-accent-ink: light-dark(#ffffff, #10132a);
+  --lab-code-bg: light-dark(#eef0f4, #11151c);
+  --lab-current: light-dark(#e0e7ff, #262c4a);
+  --axylo-background: var(--lab-surface);
+  --axylo-text: var(--lab-text);
+  --axylo-muted: var(--lab-muted);
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 40px);
+  background: var(--lab-bg);
+  color: var(--lab-text);
+  font:
+    14px/1.45 system-ui,
+    sans-serif;
+}
+.lab31 :is(h2, h3, p, ul, pre) {
+  margin: 0;
+}
+
+.lab31-top {
+  /* Sits just under the shell's 40px sticky bar, so Prev / Next / Replay stay in reach while scrolling. */
+  position: sticky;
+  top: 40px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  padding: 10px 16px;
+  background: var(--lab-surface);
+  border-bottom: 1px solid var(--lab-border);
+}
+.lab31-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.lab31-logo {
+  font-weight: 750;
+  letter-spacing: 0.02em;
+  color: var(--lab-accent);
+}
+.lab31-brand-sub {
+  font-weight: 600;
+}
+.lab31-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.lab31-sep {
+  width: 1px;
+  height: 22px;
+  background: var(--lab-border);
+}
+.lab31-counter {
+  min-width: 4.5em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--lab-muted);
+}
+.lab31-btn,
+.lab31-toggle,
+.lab31-select,
+.lab31-nav-btn {
+  font: inherit;
+  color: var(--lab-text);
+  background: var(--lab-surface);
+  border: 1px solid var(--lab-border);
+  border-radius: 6px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.lab31-btn:hover,
+.lab31-toggle:hover,
+.lab31-nav-btn:hover {
+  border-color: var(--lab-accent);
+}
+.lab31 :is(button, select):focus-visible {
+  outline: 2px solid var(--lab-accent);
+  outline-offset: 2px;
+}
+.lab31-btn--primary {
+  background: var(--lab-accent);
+  border-color: var(--lab-accent);
+  color: var(--lab-accent-ink);
+  font-weight: 600;
+}
+.lab31-toggle::before {
+  content: "○ ";
+}
+.lab31-toggle[aria-pressed="true"] {
+  background: var(--lab-current);
+  border-color: var(--lab-accent);
+}
+.lab31-toggle[aria-pressed="true"]::before {
+  content: "● ";
+  color: var(--lab-accent);
+}
+.lab31-select:disabled {
+  cursor: not-allowed;
+  color: var(--lab-muted);
+}
+.lab31-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.lab31-field-label {
+  color: var(--lab-muted);
+}
+.lab31-menu {
+  display: none;
+}
+
+.lab31-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.lab31-side {
+  flex: 0 0 220px;
+  padding: 12px 10px 24px;
+  border-right: 1px solid var(--lab-border);
+  background: var(--lab-surface);
+}
+/* Only where the toolbar fits on one line is its height known, so only there does the list stick beside the charts. */
+@media (min-width: 1280px) {
+  .lab31-side {
+    position: sticky;
+    top: 98px;
+    align-self: flex-start;
+    max-height: calc(100dvh - 106px);
+    overflow-y: auto;
+  }
+}
+.lab31-nav-group + .lab31-nav-group {
+  margin-top: 12px;
+}
+.lab31-nav-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--lab-muted);
+  padding: 0 6px 4px;
+}
+.lab31-nav-list {
+  list-style: none;
+  padding: 0;
+}
+.lab31-nav-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border-color: transparent;
+  background: transparent;
+  padding: 4px 8px;
+}
+.lab31-nav-btn[aria-current="true"] {
+  background: var(--lab-current);
+  border-color: var(--lab-accent);
+  font-weight: 600;
+}
+
+.lab31-main {
+  flex: 1;
+  min-width: 0;
+  padding: 16px;
+}
+.lab31-main-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-bottom: 12px;
+}
+.lab31-title {
+  font-size: 20px;
+  font-weight: 700;
+}
+.lab31-hint {
+  color: var(--lab-muted);
+  font-size: 13px;
+}
+.lab31-stage {
+  display: grid;
+  gap: 14px;
+}
+.lab31-stage--1 {
+  grid-template-columns: minmax(0, 1fr);
+}
+.lab31-stage--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.lab31-stage--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.lab31-stage--grid {
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+}
+.lab31-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--lab-surface);
+  border: 1px solid var(--lab-border);
+  border-radius: 10px;
+  padding: 12px;
+}
+.lab31-card-head {
+  margin-bottom: 6px;
+}
+.lab31-card-title {
+  font-size: 15px;
+  font-weight: 650;
+}
+.lab31-card-note {
+  color: var(--lab-muted);
+  font-size: 13px;
+}
+.lab31-host {
+  height: 320px;
+  min-width: 0;
+}
+.lab31-stage--grid .lab31-host {
+  height: 240px;
+}
+.lab31-pre {
+  margin-top: 8px;
+  padding: 8px 10px;
+  background: var(--lab-code-bg);
+  border-radius: 6px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.lab31-code {
+  font:
+    12px/1.4 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  color: var(--lab-text);
+}
+
+@media (max-width: 1100px) {
+  .lab31-stage--3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 768px) {
+  .lab31-menu {
+    display: inline-block;
+  }
+  .lab31-body {
+    flex-direction: column;
+  }
+  .lab31-side {
+    display: none;
+    max-height: 60dvh;
+    overflow-y: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--lab-border);
+  }
+  .lab31-side--open {
+    display: block;
+  }
+  .lab31-stage--2,
+  .lab31-stage--3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lab31-host {
+    height: 280px;
+  }
+  .lab31-sep {
+    display: none;
+  }
+}
+@media (forced-colors: active) {
+  .lab31-nav-btn[aria-current="true"],
+  .lab31-toggle[aria-pressed="true"] {
+    border: 2px solid CanvasText;
+  }
+}

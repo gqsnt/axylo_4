@@ -1,4 +1,4 @@
-// The catalog of the 30 full-bleed real-world site recreations, grouped by domain. Each showcase's code and its own
+// The catalog of the 30 full-bleed real-world site recreations, grouped by domain, plus the 31st: the chart lab. Each showcase's code and its own
 // style.css live in showcases/<folder>/; index.ts is found by the glob import below. The inventory test checks every
 // built showcase against its row.
 import type { ShowcaseDefinition } from './shell/kit.ts';
@@ -15,7 +15,7 @@ export type ChartKind = (typeof CHART_KINDS)[number];
 
 export const FEATURES = [
   'tooltip', 'crosshair', 'zoom', 'brush', 'legend', 'annotations', 'sync', 'stream', 'export', 'crossfilter',
-  'ssr', 'web-components', 'table', 'theme', 'format', 'compact', 'deep-link',
+  'ssr', 'web-components', 'table', 'theme', 'format', 'compact', 'deep-link', 'animate',
 ] as const;
 export type Feature = (typeof FEATURES)[number];
 
@@ -26,6 +26,7 @@ export const GROUPS = [
   { id: 'consumer', label: 'Consumer & Health' },
   { id: 'commerce', label: 'Commerce & SaaS' },
   { id: 'public', label: 'Public Data & Telemetry' },
+  { id: 'lab', label: 'Chart Lab' },
 ] as const;
 export type Group = (typeof GROUPS)[number]['id'];
 
@@ -135,7 +136,12 @@ export const CATALOG: readonly ShowcaseEntry[] = [
     dx: '// 29-city-budget-ssr/index.ts: own layout + style.css\nsunburst(host, { label, data });\nwaterfall(host, { label, data });' },
   { id: '30', folder: '30-steamdb-charts', site: 'SteamDB', title: 'SteamDB — Concurrent Players & Sentiment', group: 'public', pages: 1,
     charts: ['area', 'bar', 'line', 'histogram'], features: ['tooltip', 'zoom', 'brush', 'stream'],
-    dx: '// 30-steamdb-charts/index.ts: own layout + style.css\narea(host, { label, data });\nbar(host, { label, data });' },
+    dx: '// 30-steamdb-charts/index.ts: own layout + style.css\narea(host, { label, data });\nbar(host, { label, data });' },  { id: '31', folder: '31-chart-lab', site: 'Axylo Chart Lab', title: 'Axylo Chart Lab — Every Chart Family & Live Animation', group: 'lab', pages: 1,
+    charts: ['line', 'area', 'cartesian', 'candlestick', 'slope', 'bar', 'histogram', 'waterfall', 'lollipop', 'dumbbell', 'calendar', 'heatmap',
+      'scatter', 'bubble', 'donut', 'pie', 'radar', 'polarBar', 'gauge', 'bullet', 'funnel', 'treemap', 'sunburst', 'tree', 'dendrogram', 'icicle',
+      'sankey', 'chord', 'graph', 'parallel'],
+    features: ['tooltip', 'animate'],
+    dx: '// 31-chart-lab/index.ts: every family, curated variants\nline(host, { label, data }, { features: [tooltip(), animate({ duration: 420, stagger: true })] });' },
 ];
 
 export const catalogEntry = (id: string): ShowcaseEntry | undefined => CATALOG.find(s => s.id === id);

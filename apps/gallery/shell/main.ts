@@ -20,7 +20,7 @@ const groupLabel = (g: ShowcaseEntry['group']): string => GROUPS.find(x => x.id 
 const current = (): ShowcaseEntry | undefined => (route.showcase && route.showcase !== 'home' ? catalogEntry(route.showcase) : undefined);
 
 // --- launcher bar ---------------------------------------------------------------------------------------------------
-const homeLink = el('a', 'g-home', 'Axylo · 30 Real-World Recreations');
+const homeLink = el('a', 'g-home', 'Axylo · 30 Real-World Recreations + Chart Lab');
 homeLink.href = '#/';
 const prev = el('a', 'g-arrow', '‹'); prev.setAttribute('aria-label', 'Previous recreation');
 const next = el('a', 'g-arrow', '›'); next.setAttribute('aria-label', 'Next recreation');
@@ -30,7 +30,7 @@ jumpBtn.setAttribute('aria-expanded', 'false');
 jumpBtn.setAttribute('aria-controls', 'g-jump');
 const search = el('input', 'g-jump-search');
 search.type = 'search';
-search.placeholder = 'Search 30 sites…';
+search.placeholder = 'Search 31 showcases…';
 search.setAttribute('aria-label', 'Search recreations');
 const jumpList = el('ul', 'g-jump-list');
 const jump = el('div', 'g-jump', search, jumpList);
@@ -114,9 +114,9 @@ function home(): void {
       return el('li', 'g-tile-item', a);
     }))));
   main.className = 'g-main g-main--home';
-  main.replaceChildren(el('header', 'g-hero', el('h1', 'g-h1', 'Axylo · 30 Real-World Recreations'),
+  main.replaceChildren(el('header', 'g-hero', el('h1', 'g-h1', 'Axylo · 30 Real-World Recreations + Chart Lab'),
     el('p', 'g-lede', 'Full-bleed pages inspired by real products. Each one owns its layout, palette and type; Axylo draws the charts.')), ...sections);
-  document.title = 'Axylo · 30 Real-World Recreations';
+  document.title = 'Axylo · 30 Real-World Recreations + Chart Lab';
 }
 
 function notice(entry: ShowcaseEntry, text: string): void {
