@@ -11,7 +11,9 @@ import {
   formatSig6,
 } from "../src/format/fast";
 import { createTimeAxis } from "../src/features/time";
-import { donutDriver } from "../src/charts/donut";
+import { donut, donutDriver } from "../src/charts/donut";
+import { pie } from "../src/charts/pie";
+import { legend } from "../src/features/chrome";
 import type { ChartDriver, Diagnostic, RenderEnv } from "../src/shell/contracts";
 
 // Reference formatters are built once, before any spy, straight from the specification's Intl options.
@@ -223,6 +225,18 @@ class Node {
     readonly tagName: string,
     readonly log: { inserted: Node[]; removed: Node[] },
   ) {}
+  get parentNode() {
+    return this.parent;
+  }
+  get className() {
+    return this.getAttribute("class") ?? "";
+  }
+  set className(value: string) {
+    this.setAttribute("class", value);
+  }
+  querySelector(selector: string): Node | null {
+    return this.children.find((child) => selector === `:scope > .${child.className}`) ?? null;
+  }
   setAttribute(k: string, v: string) {
     this.attrs.set(k, String(v));
   }
@@ -294,6 +308,7 @@ class Node {
 }
 class Doc {
   log = { inserted: [] as Node[], removed: [] as Node[] };
+  documentElement = this.createElement("html");
   createElementNS(_: string, tag: string) {
     return new Node(this, tag, this.log);
   }
@@ -389,6 +404,55 @@ describe("donut draws each slice once", () => {
     // 400×300: centre (200, 150), radius 150 − 12 = 138.
     expect(first.startsWith(`M${200 + Math.sin(0) * 138},${150 - Math.cos(0) * 138}`)).toBe(true);
     expect(byClass(svg, "axylo-slice-label").map((n) => n.text)).toEqual(["A", "B", "C"]);
+  });
+
+  it.each(["donut", "pie"] as const)(
+    "%s auto labels defer to the mounted legend and inside labels override it",
+    async (kind) => {
+      for (const [mode, showLegend, expected] of [
+        [undefined, true, []],
+        ["auto", true, []],
+        ["auto", false, ["A", "B", "C"]],
+        ["inside", true, ["A", "B", "C"]],
+      ] as const) {
+        const el = new Doc().createElement("div");
+        const target = el as unknown as HTMLElement;
+        const options = { data, labels: mode };
+        const extras = {
+          size: { width: 640, height: 320 },
+          features: showLegend ? [legend()] : [],
+        };
+        const chart =
+          kind === "donut" ? donut(target, options, extras) : pie(target, options, extras);
+        try {
+          await chart.ready;
+          expect(byClass(el, "axylo-legend")).toHaveLength(showLegend ? 1 : 0);
+          expect(byClass(el, "axylo-slice-label").map((label) => label.text)).toEqual(expected);
+          expect(byClass(el, "axylo-slice")).toHaveLength(3);
+        } finally {
+          chart.destroy();
+        }
+      }
+    },
+  );
+
+  it("the legend names and toggles the grouped Other slice in auto mode", async () => {
+    const el = new Doc().createElement("div");
+    const chart = donut(
+      el as unknown as HTMLElement,
+      { data: Array.from({ length: 9 }, (_, i) => ({ label: `Slice ${i + 1}`, value: 9 - i })) },
+      { size: { width: 640, height: 320 }, features: [legend()] },
+    );
+    try {
+      await chart.ready;
+      const slice = byClass(el, "axylo-slice").find((el) => el.getAttribute("data-series") === "9");
+      expect(byClass(el, "axylo-legend-label").at(-1)?.text).toBe("Other (2)");
+      expect(slice).toBeDefined();
+      chart.legend.toggle(9);
+      expect(slice!.getAttribute("display")).toBe("none");
+    } finally {
+      chart.destroy();
+    }
   });
 
   it('labels: "none" centres the circle and draws no slice text', () => {

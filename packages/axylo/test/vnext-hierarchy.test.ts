@@ -12,6 +12,7 @@ import type { HierarchyState } from "../src/charts/hierarchy-core";
 import type { ChartDriver, ShellHost } from "../src/shell/contracts";
 import { mount } from "../src/shell/index";
 import { lookupOf } from "../src/shell/runtime";
+import { layoutSunburst } from "../src/hierarchy/sunburst/layout";
 
 class El {
   children: El[] = [];
@@ -149,7 +150,8 @@ describe("vNext hierarchy drivers", () => {
       expect(root.attrs.get("height")).toBe("800");
       expect(root.attrs.get("viewBox")).toBe("0 0 800 800");
       expect(root.children.some((c) => c.attrs.get("fill")?.includes("--axylo-series-"))).toBe(true);
-      expect(root.children.every((c) => c.attrs.get("stroke") !== undefined)).toBe(true);
+      // Every mark carries a separator stroke; on-mark text labels are not marks.
+      expect(root.children.filter((c) => c.localName !== "text").every((c) => c.attrs.get("stroke") !== undefined)).toBe(true);
 
       const empty = prep({ data: { label: "r", children: [{ label: "a", value: 0 }] } }, d);
       const emptySvg = svg();
@@ -210,6 +212,188 @@ describe("vNext hierarchy drivers", () => {
       expect(d.readPoint(s, 2)!.text).toContain("Not shown: invalid value");
     });
   }
+});
+
+// On-mark labels (Phase 1.5A). Widths are the brief's estimates: 6.5 px/glyph for treemap leaves, 6.2 px/glyph
+// for branch headers and sunburst text; an 11 px line is treated as an 11 px tall box.
+const texts = (e: El): El[] => e.children.filter((c) => c.localName === "text" && c.attrs.get("class")?.includes("-label"));
+const glyphs = (t: El): number => Array.from(t.textContent ?? "").length;
+const num = (e: El, k: string): number => Number(e.attrs.get(k));
+// WCAG 2.x relative luminance and contrast, restated here as the oracle for the fallback ink.
+const lum = (hex: string): number => [0, 2, 4].reduce((a, k, j) => {
+  const v = parseInt(hex.slice(k, k + 2), 16) / 255;
+  return a + [0.2126, 0.7152, 0.0722][j]! * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+}, 0);
+const ratioOf = (a: number, b: number): number => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+const expectedInk = (paint: string): string => {
+  const hex = /#([0-9a-f]{6})\)*$/i.exec(paint);
+  if (!hex) return "var(--axylo-text, currentColor)";
+  const l = lum(hex[1]!);
+  return ratioOf(l, 1) >= 4.5 ? "#ffffff" : ratioOf(l, lum("111827")) >= 4.5 ? "#111827" : "#000000";
+};
+// Unique first glyph per node so a truncated label still names its node.
+const tag = (i: number): string => String.fromCharCode(0x4e00 + i);
+const labelled = { label: `${tag(0)}root`, children: [
+  { label: `${tag(1)} Technology group`, children: [{ label: `${tag(2)} Software and services`, value: 30 }, { label: `${tag(3)} Hardware`, value: 18 }, { label: `${tag(4)}x`, value: 0.01 }] },
+  { label: `${tag(5)} Energy`, children: [{ label: `${tag(6)} Oil`, value: 14 }, { label: `${tag(7)} Renewables portfolio`, value: 10 }] },
+  { label: `${tag(8)} Health`, value: 20 },
+  { label: `${tag(9)}y`, value: 0.02 },
+] };
+const nodeOf = (s: HierarchyState, t: El): number => s.model.labels.findIndex((l) => l[0] === (t.textContent ?? "")[0]);
+
+describe("hierarchy on-mark labels", () => {
+  it("treemap: fitted leaf and header labels inside their tiles, WCAG ink, none on tiny tiles", () => {
+    const s = prep({ data: labelled });
+    const root = svg();
+    treemapDriver.measureAndRender(s, { ...env, width: 640, height: 420 }, as(root), 31);
+    const rects = new Map(root.children.filter((c) => c.localName === "rect").map((r) => [num(r, "data-index"), r]));
+    const labels = texts(root);
+    const seen = new Set(labels.map((t) => nodeOf(s, t)));
+    // Branches 1 and 5 have header strips at this size; leaves 2, 3, 6, 7, 8 are large; 4 and 9 are slivers.
+    for (const i of [1, 2, 3, 5, 6, 7, 8]) expect(seen.has(i)).toBe(true);
+    expect(seen.has(4)).toBe(false);
+    expect(seen.has(9)).toBe(false);
+    expect(seen.has(0)).toBe(false);
+    for (const t of labels) {
+      const i = nodeOf(s, t), r = rects.get(i)!;
+      const x = num(r, "x"), y = num(r, "y"), w = num(r, "width"), h = num(r, "height");
+      const branch = s.model.childStart[i + 1]! > s.model.childStart[i]!;
+      expect(t.attrs.get("pointer-events")).toBe("none");
+      expect(t.attrs.get("class")).toContain("axylo-tile-label");
+      expect(t.attrs.has("style")).toBe(false);
+      expect(t.attrs.get("dominant-baseline")).toBe("central");
+      expect(t.attrs.get("fill")).toBe(expectedInk(r.attrs.get("fill")!));
+      const n = glyphs(t);
+      expect(n).toBeGreaterThanOrEqual(2);
+      if (n < Array.from(s.model.labels[i]!).length) expect(t.textContent!.endsWith("…")).toBe(true);
+      else expect(t.textContent).toBe(s.model.labels[i]);
+      if (branch) {
+        expect(t.attrs.get("text-anchor")).toBe("start");
+        expect(num(t, "x")).toBeCloseTo(x + 4, 9);
+        expect(num(t, "y")).toBeCloseTo(y + 8.5, 9);
+        expect(n * 6.2).toBeLessThanOrEqual(w - 8);
+      } else {
+        expect(t.attrs.get("text-anchor")).toBe("middle");
+        expect(num(t, "x")).toBeCloseTo(x + w / 2, 9);
+        expect(num(t, "y")).toBeCloseTo(y + h / 2, 9);
+        expect(n * 6.5).toBeLessThanOrEqual(w - 8);
+        expect(h).toBeGreaterThanOrEqual(18);
+      }
+    }
+  });
+  it("treemap: any tree keeps every label inside its tile", () => {
+    fc.assert(fc.property(
+      fc.array(fc.array(fc.double({ min: 0.001, max: 100, noNaN: true }), { minLength: 0, maxLength: 6 }), { minLength: 1, maxLength: 8 }),
+      fc.integer({ min: 40, max: 900 }), fc.integer({ min: 40, max: 700 }),
+      (groups, width, height) => {
+        let k = 1;
+        const data = { label: `${tag(0)}r`, children: groups.map((vs) => vs.length
+          ? { label: `${tag(k++)} group label`, children: vs.map((value) => ({ label: `${tag(k++)} leaf label`, value })) }
+          : { label: `${tag(k++)} lone leaf`, value: 5 }) };
+        const s = prep({ data });
+        const root = svg();
+        treemapDriver.measureAndRender(s, { ...env, width, height }, as(root), 31);
+        const rects = new Map(root.children.filter((c) => c.localName === "rect").map((r) => [num(r, "data-index"), r]));
+        for (const t of texts(root)) {
+          const r = rects.get(nodeOf(s, t))!;
+          const x = num(r, "x"), y = num(r, "y"), w = num(r, "width"), h = num(r, "height");
+          const half = t.attrs.get("text-anchor") === "start" ? 0 : (glyphs(t) * 6.5) / 2;
+          const left = t.attrs.get("text-anchor") === "start" ? num(t, "x") : num(t, "x") - half;
+          const right = t.attrs.get("text-anchor") === "start" ? num(t, "x") + glyphs(t) * 6.2 : num(t, "x") + half;
+          expect(left).toBeGreaterThanOrEqual(x);
+          expect(right).toBeLessThanOrEqual(x + w);
+          expect(num(t, "y") - 5.5).toBeGreaterThanOrEqual(y);
+          expect(num(t, "y") + 5.5).toBeLessThanOrEqual(y + h);
+        }
+      },
+    ), { numRuns: 60 });
+  });
+  for (const d of drivers) {
+    it(`${d.kind}: labels "none" and dense views above COMPOUND_THRESHOLD draw no labels`, () => {
+      const off = svg();
+      d.measureAndRender(prep({ data: labelled, labels: "none" }, d), { ...env, width: 640, height: 640 }, as(off), 31);
+      expect(off.children.some((c) => c.localName === "text")).toBe(false);
+      const on = svg();
+      d.measureAndRender(prep({ data: labelled }, d), { ...env, width: 640, height: 640 }, as(on), 31);
+      expect(texts(on).length).toBeGreaterThan(0);
+      const dense = { label: "r", children: Array.from({ length: 30 }, (_, i) => ({ label: `group ${i}`, children: Array.from({ length: 7 }, (_, j) => ({ label: `leaf ${j}`, value: 1 + j })) })) };
+      const big = svg();
+      d.measureAndRender(prep({ data: dense }, d), { ...env, width: 1200, height: 1200 }, as(big), 31);
+      expect(big.children.some((c) => c.localName === "text")).toBe(false);
+    });
+  }
+
+  // The 11 px box of a label, rotated about its anchor, must keep all four corners inside its sector.
+  const insideSector = (t: El, cx: number, cy: number, r0: number, r1: number, a0: number, a1: number): boolean => {
+    const deg = Number(/rotate\(([-\d.e]+)/.exec(t.attrs.get("transform") ?? "rotate(0")![1]);
+    const th = (deg * Math.PI) / 180, hw = (glyphs(t) * 6.2) / 2, eps = 0.02;
+    const px = num(t, "x"), py = num(t, "y");
+    for (const [sx, sy] of [[-1, -1], [-1, 1], [1, -1], [1, 1]] as const) {
+      const qx = px + sx * hw * Math.cos(th) - sy * 5.5 * Math.sin(th) - cx;
+      const qy = py + sx * hw * Math.sin(th) + sy * 5.5 * Math.cos(th) - cy;
+      const r = Math.hypot(qx, qy);
+      if (r < r0 - eps || r > r1 + eps) return false;
+      if (a1 - a0 < 2 * Math.PI - 1e-9) {
+        const a = (Math.atan2(qx, -qy) + 2 * Math.PI) % (2 * Math.PI);
+        if (a < a0 - 1e-3 || a > a1 + 1e-3) return false;
+      }
+    }
+    return true;
+  };
+  it("sunburst: upright fitted labels inside their sectors, root label centered, none on tiny wedges", () => {
+    const s = prep({ data: labelled }, sunburstDriver);
+    const root = svg(), W = 640, H = 640;
+    sunburstDriver.measureAndRender(s, { ...env, width: W, height: H }, as(root), 31);
+    const g = layoutSunburst(s.model, 0, W / 2, H / 2, W / 2);
+    const labels = texts(root);
+    const seen = new Set(labels.map((t) => nodeOf(s, t)));
+    for (const i of [0, 1, 2, 3, 5, 8]) expect(seen.has(i)).toBe(true);
+    expect(seen.has(4)).toBe(false);
+    expect(seen.has(9)).toBe(false);
+    for (const t of labels) {
+      const i = nodeOf(s, t);
+      expect(t.attrs.get("class")).toContain("axylo-arc-label");
+      expect(t.attrs.get("pointer-events")).toBe("none");
+      expect(t.attrs.has("style")).toBe(false);
+      expect(glyphs(t)).toBeGreaterThanOrEqual(2);
+      if (i === 0) {
+        expect(num(t, "x")).toBe(W / 2);
+        expect(num(t, "y")).toBe(H / 2);
+        expect(t.attrs.get("fill")).toBe("var(--axylo-text, currentColor)");
+        expect(glyphs(t) * 6.2).toBeLessThanOrEqual(g.r1[0]! * 1.7);
+      } else {
+        const deg = Number(/rotate\(([-\d.e]+)/.exec(t.attrs.get("transform")!)![1]);
+        expect(deg).toBeGreaterThan(-90);
+        expect(deg).toBeLessThanOrEqual(90);
+        const arc = root.children.find((c) => c.localName === "path" && num(c, "data-index") === i)!;
+        expect(t.attrs.get("fill")).toBe(expectedInk(arc.attrs.get("fill")!));
+      }
+      expect(insideSector(t, W / 2, H / 2, g.r0[i]!, g.r1[i]!, g.a0[i]!, g.a1[i]!)).toBe(true);
+    }
+  });
+  it("sunburst: for any tree and size every label stays upright and inside its sector", () => {
+    fc.assert(fc.property(
+      fc.array(fc.array(fc.double({ min: 0.001, max: 100, noNaN: true }), { minLength: 0, maxLength: 6 }), { minLength: 1, maxLength: 8 }),
+      fc.integer({ min: 40, max: 900 }), fc.integer({ min: 40, max: 900 }),
+      (groups, width, height) => {
+        let k = 1;
+        const data = { label: `${tag(0)} the root`, children: groups.map((vs) => vs.length
+          ? { label: `${tag(k++)} group label`, children: vs.map((value) => ({ label: `${tag(k++)} leaf label`, value })) }
+          : { label: `${tag(k++)} lone leaf`, value: 5 }) };
+        const s = prep({ data }, sunburstDriver);
+        const root = svg();
+        sunburstDriver.measureAndRender(s, { ...env, width, height }, as(root), 31);
+        const g = layoutSunburst(s.model, 0, width / 2, height / 2, Math.min(width, height) / 2);
+        for (const t of texts(root)) {
+          const i = nodeOf(s, t);
+          const deg = Number(/rotate\(([-\d.e]+)/.exec(t.attrs.get("transform") ?? "rotate(0")![1]);
+          expect(deg).toBeGreaterThan(-90);
+          expect(deg).toBeLessThanOrEqual(90);
+          expect(insideSector(t, width / 2, height / 2, g.r0[i]!, g.r1[i]!, g.a0[i]!, g.a1[i]!)).toBe(true);
+        }
+      },
+    ), { numRuns: 80 });
+  });
 });
 
 const repo = path.resolve(__dirname, "..", "..", "..");

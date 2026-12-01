@@ -30,6 +30,7 @@ import {
 } from "../charts/tree.js";
 import { graph as leanGraph } from "../charts/graph.js";
 import { parallel as leanParallel } from "../charts/parallel.js";
+import { legend } from "../features/chrome.js";
 import { interactive } from "../features/interactive.js";
 
 type ChartCall<Chart extends (...args: never[]) => unknown> = (
@@ -41,6 +42,14 @@ function withDefaultFeatures<Extras extends { readonly features?: unknown }>(
 ) {
   // A supplied list owns the interaction, including an empty list.
   return extras?.features !== undefined ? extras : { ...extras, features: interactive() };
+}
+
+function withLegendDefaults<Extras extends { readonly features?: unknown }>(
+  extras: Extras | undefined,
+) {
+  return extras?.features !== undefined
+    ? extras
+    : { ...extras, features: [...interactive(), legend()] };
 }
 
 // Keep the original overloads, including feature IDs and capabilities for fixed tuples.
@@ -70,11 +79,11 @@ export const scatter = ((element, options, extras) =>
   typeof leanScatter
 > as typeof leanScatter;
 export const donut = ((element, options, extras) =>
-  leanDonut(element, options, withDefaultFeatures(extras))) satisfies ChartCall<
+  leanDonut(element, options, withLegendDefaults(extras))) satisfies ChartCall<
   typeof leanDonut
 > as typeof leanDonut;
 export const pie = ((element, options, extras) =>
-  leanPie(element, options, withDefaultFeatures(extras))) satisfies ChartCall<
+  leanPie(element, options, withLegendDefaults(extras))) satisfies ChartCall<
   typeof leanPie
 > as typeof leanPie;
 export const treemap = ((element, options, extras) =>
@@ -122,7 +131,7 @@ export const bubble = ((element, options, extras) =>
   typeof leanBubble
 > as typeof leanBubble;
 export const radar = ((element, options, extras) =>
-  leanRadar(element, options, withDefaultFeatures(extras))) satisfies ChartCall<
+  leanRadar(element, options, withLegendDefaults(extras))) satisfies ChartCall<
   typeof leanRadar
 > as typeof leanRadar;
 export const polarBar = ((element, options, extras) =>
@@ -142,11 +151,11 @@ export const bullet = ((element, options, extras) =>
   typeof leanBullet
 > as typeof leanBullet;
 export const funnel = ((element, options, extras) =>
-  leanFunnel(element, options, withDefaultFeatures(extras))) satisfies ChartCall<
+  leanFunnel(element, options, withLegendDefaults(extras))) satisfies ChartCall<
   typeof leanFunnel
 > as typeof leanFunnel;
 export const pyramid = ((element, options, extras) =>
-  leanPyramid(element, options, withDefaultFeatures(extras))) satisfies ChartCall<
+  leanPyramid(element, options, withLegendDefaults(extras))) satisfies ChartCall<
   typeof leanPyramid
 > as typeof leanPyramid;
 export const sankey = ((element, options, extras) =>

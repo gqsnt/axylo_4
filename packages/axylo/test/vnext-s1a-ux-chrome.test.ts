@@ -18,6 +18,14 @@ import { legend, title, annotations } from "../src/features/chrome";
 import { radar } from "../src/charts/radar";
 import { slope } from "../src/charts/slope";
 import { donut } from "../src/charts/donut";
+import { funnel } from "../src/charts/funnel";
+import {
+  donut as rootDonut,
+  funnel as rootFunnel,
+  pie as rootPie,
+  pyramid as rootPyramid,
+  radar as rootRadar,
+} from "../src/index";
 import { AXYLO_FEEL_CHROME_CSS } from "../src/theme/feel-css";
 import { AXYLO_CSS } from "../src/theme/css";
 import { toSvgString } from "../src/export";
@@ -131,6 +139,12 @@ class DomNode {
       cur = cur.parentNode;
     }
     return null;
+  }
+  querySelector(sel: string): DomNode | null {
+    if (sel.startsWith(":scope > .")) {
+      return this.children.find((c) => sel === `:scope > .${c.className}`) ?? null;
+    }
+    return this.querySelectorAll(sel)[0] ?? null;
   }
   querySelectorAll(sel: string): DomNode[] {
     const out: DomNode[] = [];
@@ -573,6 +587,38 @@ describe("S1-A brush: select mode, zoom mode, Escape clear, capture, capability 
 });
 
 describe("S1-A composable chrome: legend, title, exportable annotations", () => {
+  it("infers funnel stage names and paints in draw order, and toggles the matching polygon across renders", async () => {
+    const doc = new FakeDoc();
+    const el = doc.createElement("div");
+    const stages = [
+      { name: "Signed", value: 30, color: "#804000" },
+      { name: "Visited", value: 100, color: "#006080" },
+      { name: "Applied", value: 60 },
+    ];
+    const c = funnel(asEl(el), { stages, sort: "descending" }, { features: [legend()] });
+    try {
+      await c.ready;
+      const buttons = el.querySelectorAll(".axylo-legend-item");
+      expect(buttons.map((b) => b.querySelectorAll(".axylo-legend-label")[0]!.textContent)).toEqual(
+        ["Visited", "Applied", "Signed"],
+      );
+      const swatchPaints = buttons.map((b) => b.querySelectorAll("rect")[0]!.getAttribute("fill"));
+      expect(swatchPaints[0]).toBe("#006080");
+      expect(swatchPaints[2]).toBe("#804000");
+      const polygons = () => el.querySelectorAll("polygon");
+      expect(polygons().map((p) => p.getAttribute("fill"))).toEqual(swatchPaints);
+      expect(stages.map((s) => s.name)).toEqual(["Signed", "Visited", "Applied"]);
+      buttons[0]!.dispatch("click");
+      expect(polygons().map((p) => p.getAttribute("display"))).toEqual(["none", null, null]);
+      c.resize(480, 260);
+      expect(polygons().map((p) => p.getAttribute("display"))).toEqual(["none", null, null]);
+      buttons[0]!.dispatch("click");
+      expect(polygons()[0]!.getAttribute("display")).toBeNull();
+    } finally {
+      c.destroy();
+    }
+  });
+
   it("legend renders accessible toggle buttons, hides/shows SVG series, fires onToggle, and cleans up", async () => {
     const doc = new FakeDoc();
     const el = doc.createElement("div");
@@ -742,6 +788,11 @@ describe("S1-A composable chrome: legend, title, exportable annotations", () => 
     const dn = donut(asEl(el), { data: [{ label: "U", value: 2 }, { label: "V", value: 3 }] }, { features: [legend({ items: [{ name: "U" }, { name: "V", swatch: "chip" }] })] });
     await dn.ready;
     expect(swatches(el).map((n) => n.localName)).toEqual(["circle", "rect"]);
+    const slices = el.querySelectorAll(".axylo-slice");
+    dn.legend.toggle(1);
+    expect(slices.map((slice) => slice.getAttribute("display"))).toEqual([null, "none"]);
+    dn.legend.toggle(1);
+    expect(slices[1]!.getAttribute("display")).toBeNull();
     dn.destroy();
 
     // Cartesian: each layer's own kind picks its swatch.
@@ -872,6 +923,82 @@ describe("S1-A composable chrome: legend, title, exportable annotations", () => 
 
     c.destroy();
     expect(svg.querySelectorAll(".axylo-annotations").length).toBe(0);
+  });
+});
+
+describe("root chart legend defaults", () => {
+  const data = [
+    { label: "A", value: 10 },
+    { label: "B", value: 4 },
+  ];
+  const stages = [
+    { name: "A", value: 10 },
+    { name: "B", value: 4 },
+  ];
+  it.each([
+    ["pie", (el: HTMLElement) => rootPie(el, { data })],
+    ["donut", (el: HTMLElement) => rootDonut(el, { data })],
+    ["funnel", (el: HTMLElement) => rootFunnel(el, { stages })],
+    [
+      "pyramid",
+      (el: HTMLElement) =>
+        rootPyramid(el, { categories: ["A", "B"], values: Float64Array.of(10, 4) }),
+    ],
+    [
+      "radar",
+      (el: HTMLElement) =>
+        rootRadar(el, {
+          axes: ["X", "Y", "Z"],
+          series: [
+            { name: "A", values: [1, 2, 3] },
+            { name: "B", values: [3, 2, 1] },
+          ],
+        }),
+    ],
+  ] as const)("%s mounts interactive features and a centred bottom legend", async (kind, mount) => {
+    const el = new FakeDoc().createElement("div");
+    const chart = mount(asEl(el));
+    try {
+      await chart.ready;
+      const figure = el.querySelectorAll("figure")[0]!;
+      const leg = figure.querySelectorAll(".axylo-legend")[0]!;
+      const stage = figure.querySelectorAll(".axylo-stage")[0]!;
+      expect(figure.children.indexOf(leg)).toBeGreaterThan(figure.children.indexOf(stage));
+      expect(leg.getAttribute("data-align")).toBe("center");
+      expect(leg.querySelectorAll(".axylo-legend-label").map((n) => n.textContent)).toEqual([
+        "A",
+        "B",
+      ]);
+      const svg = stage.querySelectorAll("svg.axylo-svg")[0]!;
+      expect(svg.listeners.get("pointermove")?.size).toBe(2);
+      if (kind === "pie" || kind === "donut") {
+        expect(stage.querySelectorAll(".axylo-slice-label")).toHaveLength(0);
+      }
+    } finally {
+      chart.destroy();
+    }
+  });
+
+  it("an explicit feature list replaces every root legend default", async () => {
+    for (const features of [[], [title({ title: "Overview" })]] as const) {
+      const el = new FakeDoc().createElement("div");
+      const chart = rootDonut(asEl(el), { data }, { features });
+      try {
+        await chart.ready;
+        expect(el.querySelectorAll(".axylo-legend")).toHaveLength(0);
+        expect(el.querySelectorAll(".axylo-slice-label").map((n) => n.textContent)).toEqual([
+          "A",
+          "B",
+        ]);
+        expect(el.querySelectorAll(".axylo-title").map((n) => n.textContent)).toEqual(
+          features.length ? ["Overview"] : [],
+        );
+        const svg = el.querySelectorAll("svg.axylo-svg")[0]!;
+        expect(svg.listeners.has("pointermove")).toBe(false);
+      } finally {
+        chart.destroy();
+      }
+    }
   });
 });
 

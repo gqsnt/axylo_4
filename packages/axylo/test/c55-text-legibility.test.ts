@@ -7,10 +7,9 @@ import { SERIES_PAINT } from "../src/charts/basic-core";
 import { donutDriver, type DonutOptions } from "../src/charts/donut";
 import { pieDriver } from "../src/charts/pie";
 import { funnelDriver, type FunnelOptions } from "../src/charts/funnel";
-import { INK, MUTED_INK, SURFACE_INK, angleWithin, toPolar } from "../src/charts/polar-core";
+import { INK, MUTED_INK, SURFACE_INK, angleWithin, inkOn, toPolar } from "../src/charts/polar-core";
 import { ROOT_FILL, SEPARATOR } from "../src/charts/hierarchy-core";
 import { AXYLO_CSS } from "../src/theme/css";
-import { DARK, LIGHT } from "../src/theme/palette";
 import { FakeDocument, type FakeElement } from "./hierarchy/fake-dom";
 
 const sink = () => {
@@ -44,11 +43,6 @@ const ratio = (a: string, b: string) => {
   const x = luminanceOf(a), y = luminanceOf(b);
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 };
-/** Every literal colour a default series paint can resolve to: its hex fallback and both scheme palettes. */
-const defaultPaints = (i: number): string[] => {
-  const slot = i % SERIES_PAINT.length;
-  return [/#[0-9a-f]{6}/i.exec(SERIES_PAINT[slot]!)![0], LIGHT.series[slot]!, DARK.series[slot]!];
-};
 
 // RTE éCO2mix-style French generation mix (shares in %), long labels on a thin ring.
 const ECO2MIX: DonutOptions["data"] = [
@@ -63,11 +57,11 @@ const ECO2MIX: DonutOptions["data"] = [
 ];
 
 /**
- * Spec geometry for the no-side-legend layout (width < 550): centre at the middle, outer = min(cx, cy) - 4,
+ * Spec geometry for the centred layout: centre at the middle, outer = min(cx, cy) - 12,
  * inner = outer * ratio. A 12 px label is estimated at 7 px per character plus 8 px, 14 px tall.
  */
 function assertLabelsInsideRing(svg: FakeElement, width: number, height: number, innerRatio: number): number {
-  const cx = width / 2, cy = height / 2, outer = Math.min(cx, cy) - 4, inner = outer * innerRatio;
+  const cx = width / 2, cy = height / 2, outer = Math.min(cx, cy) - 12, inner = outer * innerRatio;
   const slices = byClass(svg, "axylo-slice");
   const labels = byClass(svg, "axylo-slice-label");
   for (const t of labels) {
@@ -81,13 +75,12 @@ function assertLabelsInsideRing(svg: FakeElement, width: number, height: number,
       expect(r).toBeGreaterThanOrEqual(inner);
       expect(r).toBeLessThanOrEqual(outer);
     }
-    expect(t.getAttribute("fill")).not.toBe("white");
     expect(slices.length).toBeGreaterThan(0);
   }
   return labels.length;
 }
 
-/** The ink of each inside label reaches 4.5:1 on every paint its slice can resolve to, or it carries the halo. */
+/** In Node the label uses the literal fallback paint to achieve 4.5:1, or carries the halo. */
 function assertInkContrast(svg: FakeElement, data: DonutOptions["data"], width: number, height: number): void {
   const cx = width / 2, cy = height / 2;
   const slices = byClass(svg, "axylo-slice");
@@ -109,27 +102,35 @@ function assertInkContrast(svg: FakeElement, data: DonutOptions["data"], width: 
       continue;
     }
     expect(["#000000", "#111827", "#ffffff"]).toContain(fill);
-    const paints = own ? [own] : defaultPaints(index);
-    expect(paints.some((p) => ratio(fill, p) >= 4.5)).toBe(true);
+    const paint = own ?? /#[0-9a-f]{6}/i.exec(SERIES_PAINT[index % SERIES_PAINT.length]!)![0];
+    expect(ratio(fill, paint)).toBeGreaterThanOrEqual(4.5);
     expect(slices.some((s) => s.getAttribute("data-index") === String(index))).toBe(true);
   }
 }
 
 describe("C5.5 donut and pie slice labels", () => {
-  it("a thin éCO2mix ring never spills a label outside its slice and never paints white text", () => {
+  it.each([
+    ["#087e8b", "#ffffff"],
+    ["#767676", "#ffffff"],
+    ["#7c7c7c", "#000000"],
+    ["#fde68a", "#111827"],
+  ])("ink on %s is %s and meets WCAG 4.5:1", (paint, ink) => {
+    expect(inkOn(paint)).toBe(ink);
+    expect(ratio(ink, paint)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("a thin éCO2mix ring keeps legible labels inside their slices", () => {
     const options: DonutOptions = { data: ECO2MIX, innerRadiusRatio: 0.86 };
     const svg = render(donutDriver, prepared(donutDriver, options), 500, 300);
     assertLabelsInsideRing(svg, 500, 300, 0.86);
     assertInkContrast(svg, ECO2MIX, 500, 300);
-    // Ring thickness is 146 - 125.56 ≈ 20 px. A label is kept only when its whole box fits inside its slice;
-    // otherwise it is omitted (the tooltip and table keep the full name), never drawn across the ring edge.
+    // At 138 × 0.14 ≈ 19 px thick, the ring only has room for labels whose whole box fits.
     for (const t of byClass(svg, "axylo-slice-label")) expect(t.textContent.length).toBeGreaterThan(0);
-    expect(svg.all((e) => e.tagName === "text" && e.getAttribute("fill") === "white")).toHaveLength(0);
   });
 
   it("a ring under 16 px thick draws no inside labels at all", () => {
     const svg = render(donutDriver, prepared(donutDriver, { data: ECO2MIX, innerRadiusRatio: 0.92 }), 500, 300);
-    // outer 146, inner 134.32: 11.7 px thick.
+    // 138 × 0.08 ≈ 11 px thick.
     expect(byClass(svg, "axylo-slice-label")).toHaveLength(0);
   });
 

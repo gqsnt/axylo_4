@@ -55,7 +55,7 @@ export interface PolarSliceInput {
 export interface PolarOptions extends BasicOptions {
   readonly data: readonly PolarSliceInput[];
   readonly locale?: string;
-  /** Where slice names go. `"auto"` (default) and `"inside"` centre the circle and label slices that fit. */
+  /** `"auto"` (default) labels slices that fit when there is no mounted legend. `"inside"` always tries to label them. */
   readonly labels?: "auto" | "inside" | "callout" | "side" | "none";
 }
 export interface DonutOptions extends PolarOptions {
@@ -173,7 +173,13 @@ export function polarRender(s: PolarState<PolarOptions>, { width, height }: Rend
   if (!(dirty & 3) && s.geometry) return;
   s.geometry = null;
   if (!beginSvg(svg, width, height)) return;
-  const n = sliceCount(s), mode = s.options.labels ?? "auto", x = width / 2, y = height / 2;
+  const n = sliceCount(s),
+    x = width / 2,
+    y = height / 2;
+  let mode = s.options.labels ?? "auto";
+  // The shell mounts the legend beside the stage before the first render.
+  if (mode === "auto" && svg.parentNode?.parentNode?.querySelector?.(":scope > .axylo-legend"))
+    mode = "none";
   // A side list or callouts need room; without it the chart falls back to the centred inside layout.
   const side = mode == "side" && width >= 320 && n * 18 <= height, callout = mode == "callout" && width >= 320;
   const list = Math.min(width * 0.4, 200);

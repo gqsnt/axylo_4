@@ -29,12 +29,15 @@ import {
 import { navigate as navigateTree, type HierarchyKey } from "../hierarchy/nav.js";
 import { formatExact, formatPercent1 } from "../format/fast.js";
 import { SERIES_PAINT, clearSvg, inRange, pageOf, plotOf } from "./basic-core.js";
+import { inkOn } from "./polar-core.js";
 
 export interface HierarchyOptions {
   readonly data: unknown;
   readonly label?: string;
   readonly strict?: boolean;
   readonly locale?: string;
+  /** On-mark names; "auto" (default) draws those that fit. Dense views above COMPOUND_THRESHOLD never draw them. */
+  readonly labels?: "auto" | "none";
 }
 export interface HierarchyPoint {
   readonly index: number;
@@ -232,6 +235,31 @@ export function prepareSvg(svg: SVGSVGElement, width: number, height: number): v
 
 /** Renders the AX192 empty-state message with zero hittable marks when the active root has no positive value. */
 export const isEmptyView = (m: HierarchyModel, root: number): boolean => !m.count || !isPositive(m, root);
+
+/**
+ * Label ink per color slot. Where CSS can resolve `contrast-color()` the ink follows the live palette token, so
+ * a theme, scheme or forced-colors change re-inks without a redraw; otherwise WCAG 4.5:1 against the paint's
+ * literal fallback hex (inkOn; for this palette the same pick as trying white first). Slot 0 sits on the root surface and takes the theme ink.
+ */
+export const labelInks = (): string[] =>
+  Array.from({ length: PALETTE.length + 1 }, (_, s) => {
+    const paint = fillForSlot(s), live = `contrast-color(${paint})`;
+    return !s ? "var(--axylo-text, currentColor)" : globalThis.CSS?.supports("color", live) ? live : inkOn(paint)!;
+  });
+
+/** The label cut to `room` pixels at `perChar` px per glyph with an ellipsis; "" when fewer than 2 glyphs fit. */
+export function fitLabel(text: string, room: number, perChar: number): string {
+  const n = Math.floor(room / perChar), c = Array.from(text);
+  return n < 2 || !c.length ? "" : c.length <= n ? text : c.slice(0, n - 1).join("").trimEnd() + "…";
+}
+
+/** A non-interactive mark label; the slice-label class lends it the forced-colors halo from the stylesheet. */
+export function addLabel(svg: SVGSVGElement, cls: string, text: string, x: number, y: number, ink: string, attrs: Record<string, string | number> = {}): void {
+  if (text) svgAdd(svg, "text", {
+    x, y, "text-anchor": "middle", "dominant-baseline": "central", "font-size": 11, fill: ink, "pointer-events": "none",
+    class: `axylo-${cls}-label axylo-slice-label`, ...attrs,
+  }, text);
+}
 
 export function emitBatchedPaths(svg: SVGSVGElement, paths: readonly string[], cls: string): void {
   for (let s = 0; s < paths.length; s++)

@@ -117,13 +117,13 @@ const luminance = (hex: string): number => {
 };
 const contrast = (a: number, b: number): number => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 export const DARK_LABEL = "#111827";
-/** Between the dark-ink and white-ink contrast ranges, pure black still reaches 4.5:1. */
+/** Prefer white wherever it reaches 4.5:1. Pure black covers the gap before dark ink reaches 4.5:1. */
 export function inkOn(paint: string): string | null {
   const hex = hexOf(paint);
   if (!hex) return null;
   const l = luminance(hex);
-  if (contrast(l, luminance("111827")) >= 4.5) return DARK_LABEL;
-  return contrast(l, 1) >= 4.5 ? "#ffffff" : "#000000";
+  if (contrast(l, 1) >= 4.5) return "#ffffff";
+  return contrast(l, luminance("111827")) >= 4.5 ? DARK_LABEL : "#000000";
 }
 
 export const circleGeom = (s: {

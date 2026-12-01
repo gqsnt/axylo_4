@@ -4,7 +4,7 @@ import { mount } from "../shell/index.js";
 import type { TableDriver } from "../shell/runtime.js";
 import { boxPath } from "./basic-core.js";
 import {
-  COMPOUND_THRESHOLD, PALETTE, SEPARATOR, emitBatchedPaths, fillForSlot,
+  COMPOUND_THRESHOLD, PALETTE, SEPARATOR, addLabel, emitBatchedPaths, fillForSlot, fitLabel, labelInks,
   hierarchyFocusCoords, hierarchyGeometry, hierarchyKeyOf, hierarchyLookup, hierarchyNavigate,
   hierarchyPoint, hierarchyResolveKey, hierarchySummary, hierarchyTable,
   prepareHierarchy, renderHierarchy, svgAdd,
@@ -24,6 +24,9 @@ export const treemapDriver: TableDriver<TreemapOptions, TreemapState, TreemapPoi
   measureAndRender: (state, env, svg, dirtyMask) => renderHierarchy(state, env, svg, dirtyMask, (s, e, out, m, root, end, drawn, slots) => {
     const g = layoutTreemap(m, root, { x: 0, y: 0, width: e.width, height: e.height }, { header: 16, padding: 2 });
     const paths = end - root > COMPOUND_THRESHOLD ? new Array<string>(PALETTE.length + 1).fill("") : null;
+    // Dense compound views stay label-free. Children start below a branch header strip and siblings never overlap,
+    // so a label can follow its own tile.
+    const inks = !paths && s.options.labels !== "none" && labelInks();
     for (let i = root; i < end; i++) {
       const x = g.x[i]!, y = g.y[i]!, w = g.w[i]!, h = g.h[i]!;
       if (!(w > 0 && h > 0)) continue;
@@ -35,6 +38,11 @@ export const treemapDriver: TableDriver<TreemapOptions, TreemapState, TreemapPoi
         paths[slot] += boxPath(x, y, w, h);
       } else {
         svgAdd(out, "rect", { x, y, width: w, height: h, fill: fillForSlot(slot), stroke: SEPARATOR, "stroke-width": 1, "data-index": i, class: "axylo-tile" });
+        // A branch names itself in its 16 px header strip; without the strip its children cover it.
+        const branch = m.childStart[i + 1]! > m.childStart[i]!;
+        if (inks && i > root && (branch ? g.header[i]! >= 16 && w >= 38 && h >= 16 : w >= 34 && h >= 18))
+          addLabel(out, "tile", fitLabel(m.labels[i]!, w - 8, branch ? 6.2 : 6.5), branch ? x + 4 : x + w / 2, branch ? y + 8.5 : y + h / 2, inks[slot]!,
+            branch ? { "text-anchor": "start", "font-weight": 600 } : {});
       }
     }
     if (paths) emitBatchedPaths(out, paths, "axylo-tile");

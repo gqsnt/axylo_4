@@ -1,7 +1,9 @@
 // axylo/features/chrome: composable legend, title bar, and exportable annotations (0 B when unused).
 import type { ChartGeometry, FeaturePlugin, ShellEvent } from "../shell/contracts.js";
-import { internalsOf, svgOf } from "../shell/runtime.js";
+import { internalsOf, svgOf, type MountInternals } from "../shell/runtime.js";
 import { color as defaultSeriesColor } from "../charts/basic-core.js";
+import type { PolarOptions, PolarState } from "../charts/donut.js";
+import type { FunnelState } from "../charts/funnel.js";
 import { adoptFeelCss, AXYLO_FEEL_CHROME_CSS, feelRoot } from "../theme/feel-css.js";
 import { clearSeriesVisibility, setSeriesVisible } from "../inspection/visibility.js";
 
@@ -55,7 +57,7 @@ export interface LegendItem {
 }
 
 export interface LegendOptions {
-  /** Explicit series entries; when omitted, inferred from chart options (`data.series`, `series`, `layers`, or `data`). */
+  /** Explicit series entries; when omitted, inferred from the chart's series, layers, slices, or stages. */
   readonly items?: readonly LegendItem[];
   /** Accessible group label (default "Legend"). */
   readonly label?: string;
@@ -107,24 +109,36 @@ function paint(el: Element, spec: string, color: string): void {
   }
 }
 
-function inferLegendItems(raw: unknown): readonly Item[] {
+function inferLegendItems(raw: unknown, inner: MountInternals | null): readonly Item[] {
   const o = raw as {
     readonly data?: readonly RawSeriesEntry[] | { readonly series?: readonly RawSeriesEntry[] };
     readonly series?: readonly RawSeriesEntry[];
     readonly layers?: readonly RawSeriesEntry[];
+    readonly stages?: readonly RawSeriesEntry[];
   } | null;
   if (!o) return [];
   const dataObj = o.data && !Array.isArray(o.data) ? (o.data as { readonly series?: readonly RawSeriesEntry[] }) : null;
+  // Funnel marks use prepared stage indices, including when the input is sorted or supplied as columns.
+  const stages =
+    inner?.kind === "funnel" ? (inner.state() as FunnelState | null)?.stages : undefined;
   const src: readonly RawSeriesEntry[] | undefined =
     dataObj?.series ??
     o.series ??
     o.layers ??
+    stages ??
+    o.stages ??
     (Array.isArray(o.data) ? (o.data as readonly RawSeriesEntry[]) : undefined);
   if (!src) return [];
-  return src.map((entry, i) => ({
+  const items = src.map((entry, i) => ({
     name: entry.name || entry.label || `Series ${i + 1}`,
     color: entry.color ?? defaultSeriesColor(i),
   }));
+  if (inner?.kind === "pie" || inner?.kind === "donut") {
+    // The aggregate slice has its own mark and index after the original data.
+    const other = (inner.state() as PolarState<PolarOptions> | null)?.other;
+    if (other) items.push({ name: other.label, color: defaultSeriesColor(other.index) });
+  }
+  return items;
 }
 
 function collectByDataSeries(root: Element): Map<number, Element[]> {
@@ -154,10 +168,11 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
   return {
     id: "legend",
     setup(host) {
+      const inner = internalsOf(host.chart),
+        kind = inner?.kind;
       let items: readonly Item[] = opts.items
         ? opts.items.map((item, i) => ({ ...item, color: item.color ?? defaultSeriesColor(i) }))
-        : inferLegendItems(host.options());
-      const kind = internalsOf(host.chart)?.kind;
+        : inferLegendItems(host.options(), inner);
       // The drawn shape inside each fixed 18x10 swatch and its index, kept so a dash read later is patched in place.
       const shapes: Element[] = [];
       const kinds: number[] = [];
@@ -244,7 +259,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
 
       const refreshItems = (): void => {
         if (opts.items) return;
-        const next = inferLegendItems(host.options());
+        const next = inferLegendItems(host.options(), inner);
         if (next.length === items.length && next.every((n, i) => n.name === items[i]!.name && n.color === items[i]!.color)) return;
         const prevVis = new Map<string, boolean>();
         for (let i = 0; i < items.length; i++) prevVis.set(items[i]!.name, state[i]!);
