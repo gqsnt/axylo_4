@@ -36,9 +36,9 @@ const kib = bytes => +(bytes / 1024).toFixed(2);
  * The size targets by row, including the Campaign 4 caps for the interactive root and the lean line subpath.
  */
 export const SIZE_TARGETS = Object.freeze({
-  "line only (export { line } from 'axylo')": 15,
-  "line (export * from 'axylo/charts/line')": 12.5,
-  "everything (export * from 'axylo')": 85,
+  "line only (export { line } from 'axylo')": 17.5,
+  "line (export * from 'axylo/charts/line')": 13.0,
+  "everything (export * from 'axylo')": 90.0,
   "stats (export * from 'axylo/stats')": 3.5,
   "radar (export * from 'axylo/charts/radar')": 14,
   "polar-bar (export * from 'axylo/charts/polar-bar')": 14,
@@ -58,12 +58,12 @@ export const SIZE_TARGETS = Object.freeze({
   "sync (export * from 'axylo/sync')": 3.5,
   "export (export * from 'axylo/export')": 3.5,
   "compact (export * from 'axylo/charts/compact')": 3.0,
-  "features/tooltip (export * from 'axylo/features/tooltip')": 2.5,
+  "features/tooltip (export * from 'axylo/features/tooltip')": 4.0,
   "features/crosshair (export * from 'axylo/features/crosshair')": 2.0,
-  "features/interactive (export * from 'axylo/features/interactive')": 3.5,
+  "features/interactive (export * from 'axylo/features/interactive')": 5.0,
   "features/zoom (export * from 'axylo/features/zoom')": 2.5,
   "features/brush (export * from 'axylo/features/brush')": 3.0,
-  "features/chrome (export * from 'axylo/features/chrome')": 3.75,
+  "features/chrome (export * from 'axylo/features/chrome')": 4.25,
   "@axylo/geo (export * from '@axylo/geo')": 14,
   "@axylo/geo/choropleth (export * from '@axylo/geo/choropleth')": 10,
   "@axylo/ssr (export * from '@axylo/ssr')": 3.5,

@@ -43,7 +43,19 @@ export type TableDriver<O, S, P, D = never> = Omit<ChartDriver<O, S, P, D>, 'tab
   /** Paint of a point mark, including points whose radius also encodes a value. */
   hoverColor?(state: S, index: number): string | undefined;
   table(state: S, page: number, pageSize: number, format?: NumberText): TablePage;
+  /** The x column of `index` for a multi-series scrub: guide position and one dot per listed series. */
+  hoverColumn?(state: S, index: number, series: readonly number[]): ColumnMarks | null;
 };
+/** One series' value in a scrubbed column; `index` is that datum's reading index. */
+export interface ColumnRow { readonly index: number; readonly seriesIndex: number; readonly color: string; readonly name: string; readonly value: string }
+/** Every series at one x or category, as a lookup's optional `describe(index)` returns it. */
+export interface ColumnReading { readonly header: string; readonly rows: readonly ColumnRow[] }
+export interface ColumnMarks {
+  readonly x: number;
+  readonly top: number;
+  readonly height: number;
+  readonly dots: readonly { readonly x: number; readonly y: number; readonly color: string }[];
+}
 
 export interface MountInternals {
   readonly kind: string;
@@ -208,6 +220,7 @@ export function mountChart<Options, State, Point, Delta>(
     const box = width !== undefined && height !== undefined;
     const color = hoverIndex >= 0 && tableDriver.hoverColor?.(state, active);
     const dot = hoverIndex >= 0 && !outline && !box && (color || r <= 6);
+    // Keyboard focus (hoverIndex < 0) always keeps the crisp 2px ring; pointer hover gets the softer marks.
     focusRingEl.setAttribute('class', hoverIndex < 0 ? '' : dot ? 'axylo-hover-dot' : 'axylo-hover');
     focusRingEl.setAttribute('fill', dot ? `var(--axylo-active, ${color || FOCUS_PAINT})` : 'none');
     focusRingEl.setAttribute('d', outline || (box

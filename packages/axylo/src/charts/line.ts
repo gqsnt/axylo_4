@@ -16,7 +16,7 @@ import type {
   TablePage,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
-import type { TableDriver } from "../shell/runtime.js";
+import type { ColumnReading, TableDriver } from "../shell/runtime.js";
 import {
   createAlignedLookup,
   encodeLinePath,
@@ -389,6 +389,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     const series = renderCartesianFrame(svg, spec);
     renderSeriesPaths(series, paths, state.colors);
     series.setAttribute("stroke-linecap", "round");
+    series.setAttribute("stroke-linejoin", "round");
   },
   summary(state) {
     const { n, xDomain, yDomain } = state;
@@ -423,7 +424,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
   },
   createLookup(state) {
     if (!state.plot) return { hit: noHit };
-    return createAlignedLookup(
+    const lookup = createAlignedLookup(
       state.x,
       state.ys,
       state.order,
@@ -432,6 +433,45 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       state.yDomain,
       state.plot,
     );
+    // Private structural extension: the tooltip reads the whole x column from the hit's rank.
+    return {
+      hit: lookup.hit,
+      describe(index: number): ColumnReading | null {
+        const { n } = state;
+        if (!n || index < 0 || index >= n * state.ys.length) return null;
+        const k = index % n,
+          i = at(state, k),
+          [x, y] = formats(state);
+        return {
+          header: x(xAt(state.x, i)),
+          rows: state.ys.map((col, s) => ({
+            index: s * n + k,
+            seriesIndex: s,
+            color: state.colors[s]!,
+            name: state.names[s]!,
+            value: y(col[i]!),
+          })),
+        };
+      },
+    };
+  },
+  hoverColumn(state, index, series) {
+    const { plot, n } = state;
+    if (!plot || !n || index < 0) return null;
+    const i = at(state, index % n),
+      x = project(xAt(state.x, i), state.xDomain, plot.left, plot.width);
+    if (!(x >= plot.left && x <= plot.left + plot.width)) return null;
+    const dots = [];
+    for (const s of series) {
+      const v = state.ys[s]?.[i];
+      if (v !== undefined && v - v === 0)
+        dots.push({
+          x,
+          y: project(v, state.yDomain, plot.top + plot.height, -plot.height),
+          color: state.colors[s]!,
+        });
+    }
+    return { x, top: plot.top, height: plot.height, dots };
   },
   geometry: (s) => (s.plot ? { plot: s.plot, xDomain: s.xDomain, yDomain: s.yDomain } : null),
   viewFast(state, domain, svg) {

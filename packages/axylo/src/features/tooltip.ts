@@ -6,7 +6,13 @@ import type {
   LookupMode,
   ShellEvent,
 } from "../shell/contracts.js";
-import { hoverDetail, internalsOf } from "../shell/runtime.js";
+import {
+  hoverDetail,
+  internalsOf,
+  type ColumnReading,
+  type ColumnRow,
+  type TableDriver,
+} from "../shell/runtime.js";
 import { adoptFeelCss, AXYLO_FEEL_READOUT_CSS, feelRoot } from "../theme/feel-css.js";
 import { hasHiddenSeries, isSeriesVisible } from "../inspection/visibility.js";
 import { pointerFrame } from "./pointer-frame.js";
@@ -47,7 +53,20 @@ export interface PointerHost {
   readonly emit?: (event: "view" | "hover", detail: unknown) => void;
 }
 
-type Readable = LookupIndex & { readonly read?: (index: number) => string | null };
+type Readable = LookupIndex & {
+  readonly read?: (index: number) => string | null;
+  /** Private structural extension: every series at the hit's x column or category. */
+  readonly describe?: (index: number) => ColumnReading | null;
+};
+const SVG_NS = "http://www.w3.org/2000/svg";
+/** Rows shown before the readout folds the rest into a "+N more" footer. */
+const MAX_ROWS = 8;
+/** Same-side moves up to this many pixels glide; anything larger (or a flip) jumps. */
+const GLIDE = 24;
+const set = (el: Element, attrs: Record<string, string | number>): Element => {
+  for (const k in attrs) el.setAttribute(k, "" + attrs[k]);
+  return el;
+};
 type Rect = {
   readonly left: number;
   readonly top: number;
@@ -75,7 +94,16 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         tipWidth = 0,
         tipHeight = 0,
         anchorX = 0,
-        anchorY = 0;
+        anchorY = 0,
+        // Where the tip was last placed, and whether the next placement must jump rather than glide.
+        lastX = 0,
+        lastY = 0,
+        jump = true,
+        // The structured readout's signature, so an unchanged column rewrites nothing.
+        shown = "";
+      let head: HTMLDivElement | null = null;
+      const rowEls: HTMLDivElement[] = [];
+      let more: HTMLDivElement | null = null;
       adoptFeelCss(feelRoot(host.element), AXYLO_FEEL_READOUT_CSS);
       const setStageState = (showStrip = strip): void => {
         if (!stage) return;
@@ -96,8 +124,19 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         }
         const beside = (p: number, size: number, span: number): number =>
           Math.max(0, Math.min(span - size, p + 12 + size <= span ? p + 12 : p - 12 - size));
+        const x = strip ? 0 : beside(anchorX, tipWidth, width),
+          y = beside(anchorY, tipHeight, height);
+        // A short same-side move glides; first show, flips, resizes, pins, streams and big jumps are instant.
+        // A flip moves the tip by 24px plus its size, so the distance rule alone keeps flips instant.
+        const glide =
+          !jump && !pinned && Math.abs(x - lastX) <= GLIDE && Math.abs(y - lastY) <= GLIDE;
+        jump = false;
+        lastX = x;
+        lastY = y;
+        const cls = glide ? "axylo-tooltip axylo-tip-glide" : "axylo-tooltip";
+        if (tip.className !== cls) tip.className = cls;
         // Property assignment through CSSOM works with style-src 'self'. The tooltip exists only after input.
-        tip.style.transform = `translate(${strip ? 0 : beside(anchorX, tipWidth, width)}px,${beside(anchorY, tipHeight, height)}px)`;
+        tip.style.transform = `translate(${x}px,${y}px)`;
       };
       const bounds = (): Rect => {
         const box = svg!.getBoundingClientRect();
@@ -125,14 +164,90 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         opts.mode && opts.mode !== "auto" ? opts.mode : (host.defaultLookupMode ?? "nearest");
       const radius = opts.radius ?? (mode === "x" ? Infinity : 40);
       // A shell mount paints the hover mark and emits the unified payload itself; bare hosts get the event only.
-      const mark = (index: number, label?: string, px?: number, py?: number): void => {
-        if (inner) inner.hover(index, hoverDetail(inner, index, label, px, py));
-        else host.emit?.("hover", label ? { index, px, py, label } : null);
+      const mark = (
+        index: number,
+        label?: string,
+        px?: number,
+        py?: number,
+        column?: readonly number[],
+      ): void => {
+        if (inner) {
+          const detail = hoverDetail(inner, index, label, px, py);
+          inner.hover(index, detail);
+          // CSS dims the other series from one stage attribute, so emphasis costs no SVG repaint; a column
+          // scrub reads every series at once and dims none, and a cleared hover has no detail.
+          stage?.setAttribute(
+            "data-axylo-emphasis",
+            column
+              ? ""
+              : "" + ((detail?.point as { seriesIndex?: number } | undefined)?.seriesIndex ?? ""),
+          );
+          scrubbed = index < 0 ? undefined : column;
+          syncScrub(index);
+        } else host.emit?.("hover", label ? { index, px, py, label } : null);
+      };
+      // The scrub guide plus a halo and dot per visible series, on the transient overlay and reused by
+      // position. It lives in this feature, so a chart mounted without a tooltip carries none of it.
+      let scrub: SVGGElement | null = null,
+        scrubbed: readonly number[] | undefined;
+      const syncScrub = (index: number): void => {
+        const marks =
+          scrubbed && inner
+            ? (inner.driver as TableDriver<unknown, unknown, unknown>).hoverColumn?.(
+                inner.state(),
+                index,
+                scrubbed,
+              )
+            : null;
+        if (!marks || !host.overlay) {
+          scrub?.setAttribute("display", "none");
+          return;
+        }
+        const doc = svg!.ownerDocument;
+        const make = (tag: string, cls: string): Element =>
+          set(doc.createElementNS(SVG_NS, tag), { class: cls, "data-axylo-transient": 1 });
+        if (!scrub) {
+          scrub = make("g", "axylo-scrub") as SVGGElement;
+          scrub.append(
+            set(make("line", "axylo-scrub-guide"), {
+              stroke: "var(--axylo-axis,var(--axylo-default-axis,#5f6470))",
+              "stroke-opacity": 0.5,
+              "stroke-width": 1,
+            }),
+          );
+        }
+        const overlay = host.overlay();
+        if (scrub.parentNode !== overlay) overlay.append(scrub);
+        scrub.setAttribute("display", "inline");
+        set(scrub.children[0]!, {
+          x1: marks.x,
+          x2: marks.x,
+          y1: marks.top,
+          y2: marks.top + marks.height,
+        });
+        marks.dots.forEach((d, i) => {
+          // Halo then dot: a 3px ring of the series colour at 22% behind a solid dot.
+          for (let k = 0; k < 2; k++) {
+            let c = scrub!.children[1 + 2 * i + k];
+            if (!c) {
+              c = make("circle", k ? "axylo-scrub-dot" : "axylo-halo");
+              set(
+                c,
+                k ? { r: 4 } : { r: 6.5, fill: "none", "stroke-width": 3, "stroke-opacity": 0.22 },
+              );
+              scrub!.append(c);
+            }
+            set(c, { cx: d.x, cy: d.y, [k ? "fill" : "stroke"]: d.color });
+          }
+        });
+        // Re-read the children each pass: some DOM adapters replace the collection on removal.
+        while (scrub.children.length > 1 + 2 * marks.dots.length) scrub.lastElementChild!.remove();
       };
       // Only layout changes (resize, scroll) expire the rect; a resize already reads layout, so a pin re-places.
       const invalidateRect = (): void => {
         rect = null;
         tipWidth = 0;
+        jump = true;
         if (pinned) {
           bounds();
           place();
@@ -146,12 +261,75 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
           clearHover();
         }
         // A render or streamed append repaints inside the same box: re-reading geometry here would force a
-        // layout in the write phase, and the cached rect, tip size and place all stay valid.
+        // layout in the write phase, and the cached rect, tip size and place all stay valid. Moves that follow
+        // a repaint jump, so a streaming chart never animates its readout. The scrub dots follow new data.
+        jump = true;
+        if (tip && !tip.hidden) syncScrub(current);
+      };
+
+      // The visible series of the hit's column, when the lookup can describe one and two or more remain;
+      // `hit` is the hit itself when visible, else null so the first visible row stands in for it.
+      const visibleRows = (
+        lookup: Readable | null | undefined,
+        at: number,
+      ): { header: string; rows: readonly ColumnRow[]; hit: number | null } | null => {
+        const col = lookup?.describe?.(at);
+        if (!col) return null;
+        const hidden = hasHiddenSeries(host.chart);
+        const rows = hidden
+          ? col.rows.filter((r) => isSeriesVisible(host.chart, r.seriesIndex))
+          : col.rows;
+        if (rows.length < 2) return null;
+        return { header: col.header, rows, hit: rows.some((r) => r.index === at) ? at : null };
+      };
+      const div = (cls: string): HTMLDivElement => {
+        const el = svg!.ownerDocument.createElement("div");
+        el.className = cls;
+        return el;
+      };
+      // Reused nodes and textContent only: no innerHTML and no style attribute, so strict CSP and Trusted
+      // Types pages render the same readout.
+      const render = (header: string, rows: readonly ColumnRow[]): void => {
+        const extra = rows.length - MAX_ROWS;
+        const list = rows.slice(0, MAX_ROWS);
+        let sig = header + extra;
+        for (const r of list) sig += "\n" + r.color + "\t" + r.name + "\t" + r.value;
+        if (sig === shown) return;
+        shown = sig;
+        tipWidth = 0;
+        (head ??= div("axylo-tip-head")).textContent = header;
+        const doc = svg!.ownerDocument;
+        const nodes: Element[] = [head];
+        list.forEach((r, k) => {
+          let row = rowEls[k];
+          if (!row) {
+            row = rowEls[k] = div("axylo-tip-row");
+            const sw = set(doc.createElementNS(SVG_NS, "svg"), {
+              class: "axylo-tip-swatch",
+              width: 8,
+              height: 8,
+            });
+            sw.append(set(doc.createElementNS(SVG_NS, "circle"), { cx: 4, cy: 4, r: 4 }));
+            row.append(sw, doc.createElement("span"), doc.createElement("span"));
+          }
+          const [sw, name, value] = row.children as unknown as [Element, Element, Element];
+          sw.children[0]!.setAttribute("fill", r.color);
+          name.textContent = r.name;
+          value.textContent = r.value;
+          nodes.push(row);
+        });
+        if (extra > 0) {
+          (more ??= div("axylo-tip-more")).textContent = `+${extra} more`;
+          nodes.push(more);
+        }
+        // One call swaps a plain-text readout or the previous rows for the reused nodes.
+        tip!.replaceChildren(...nodes);
       };
 
       const clearHover = (): void => {
         if (tip && !tip.hidden) {
           tip.hidden = true;
+          jump = true;
           svg!.ownerDocument.removeEventListener?.("keydown", key);
           mark(-1);
         }
@@ -173,7 +351,18 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
                 ? lookup.read(hit.index)
                 : inner?.readPoint(hit.index)?.text
             : null;
-        if (!label || !hit || hit.index === dismissed) {
+        // Default x inspection of an aligned chart reads the whole column; custom text stays a plain override.
+        const column =
+          !opts.text && mode === "x" && hit && hit.distance <= radius
+            ? visibleRows(lookup, hit.index)
+            : null;
+        const index = column ? (column.hit ?? column.rows[0]!.index) : (hit?.index ?? -1);
+        const text = column
+          ? lookup?.read
+            ? lookup.read(index)
+            : inner?.readPoint(index)?.text
+          : label;
+        if (!text || !hit || index === dismissed) {
           clearHover();
           return;
         }
@@ -187,20 +376,28 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
           stage?.append(tip);
         }
         // Leave a stable route through the gap between the pointer and the readout.
-        if (tip.hidden || current !== hit.index || Math.hypot(px - anchorX, py - anchorY) > 18) {
+        if (tip.hidden || current !== index || Math.hypot(px - anchorX, py - anchorY) > 18) {
           anchorX = px;
           anchorY = py;
         }
-        current = hit.index;
+        current = index;
         tip.hidden = false;
         // Escape anywhere dismisses an open tip (WCAG 1.4.13), so the document listener lives only while it shows.
         svg.ownerDocument.addEventListener?.("keydown", key);
-        if (tip.textContent !== label) {
-          tip.textContent = label;
+        if (column) render(column.header, column.rows);
+        else if (shown || tip.textContent !== text) {
+          shown = "";
+          tip.textContent = text;
           tipWidth = 0;
         }
         place();
-        mark(hit.index, label, px, py);
+        mark(
+          index,
+          text,
+          px,
+          py,
+          column?.rows.map((r) => r.seriesIndex),
+        );
       };
 
       const pointer = pointerFrame(apply, () => svg?.ownerDocument.defaultView);

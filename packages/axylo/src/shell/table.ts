@@ -10,6 +10,8 @@ export interface OpenTable {
   // Named focus stops; they persist across refreshes, so focus never has to be restored.
   readonly stops: Readonly<Record<string, HTMLElement>>;
   readonly status: HTMLElement;
+  // A polite live region that speaks only deliberate page turns ("Page 2 of 8").
+  readonly pageAnnouncer: HTMLElement;
 }
 
 export const clampPage = (page: number, total: number, size: number): number =>
@@ -50,12 +52,16 @@ export function openTable(
       return b;
     };
     const status = el('span');
-    const state: OpenTable = { root, page: 0, stops, status };
+    const pageAnnouncer = el('span');
+    pageAnnouncer.className = 'axylo-sr axylo-visually-hidden';
+    pageAnnouncer.setAttribute('aria-live', 'polite');
+    const state: OpenTable = { root, page: 0, stops, status, pageAnnouncer };
     nav.append(
       button('Previous', 'previous', () => go(state.page - 1)),
       status,
       button('Next', 'next', () => go(state.page + 1)),
       button('Close', 'close', close),
+      pageAnnouncer,
     );
     root.append(scroll, nav);
     open = state;
@@ -70,12 +76,20 @@ export function openTable(
   for (const column of page.columns) { const th = el('th', column); th.setAttribute('scope', 'col'); headRow.append(th); }
   head.append(headRow);
   const body = el('tbody');
-  for (const row of page.rows) { const tr = el('tr'); for (const cell of row) tr.append(el('td', cell)); body.append(tr); }
+  // The first column names the row, so it is a row header (WCAG 1.3.1) rather than a plain cell.
+  for (const row of page.rows) {
+    const tr = el('tr');
+    row.forEach((text, c) => { const cell = el(c ? 'td' : 'th', text); if (!c) cell.setAttribute('scope', 'row'); tr.append(cell); });
+    body.append(tr);
+  }
   table.append(head, body);
   scroll.replaceChildren(table);
   const pages = Math.max(1, Math.ceil(page.total / page.pageSize));
+  const turned = previous && open.page !== page.page;
   open.page = page.page;
   open.status.textContent = `${page.page + 1} / ${pages}`;
+  // Only a deliberate page turn is announced; opening the table or streaming rows into the same page stays quiet.
+  if (turned) open.pageAnnouncer.textContent = `Page ${page.page + 1} of ${pages}`;
   const previousButton = stops.previous as HTMLButtonElement, nextButton = stops.next as HTMLButtonElement;
   const active = doc.activeElement;
   previousButton.disabled = page.page <= 0;

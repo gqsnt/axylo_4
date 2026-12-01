@@ -310,7 +310,7 @@ describe('Campaign 3 packed ecosystem in real Chrome under strict CSP + axe-core
       expect(layout.background).not.toBe('rgba(0, 0, 0, 0)');
       expect(await tip.textContent()).toContain('Shadow');
       expect(await dot.evaluate(node => getComputedStyle(node).fill)).toBe('rgb(8, 126, 139)');
-      expect(await dot.evaluate(node => getComputedStyle(node).stroke)).toBe(layout.background);
+      expect(await dot.evaluate(node => getComputedStyle(node).stroke)).toBe('rgb(255, 255, 255)');
       expect(server.reports.get('shadow-tooltip') ?? []).toEqual([]);
       expect(problems(w)).toEqual([]);
     } finally {

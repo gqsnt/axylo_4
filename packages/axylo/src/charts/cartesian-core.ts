@@ -1,5 +1,7 @@
 // Lean cartesian engine for vNext charts: pure column scans, linear ticks, envelope decimation and an
 // in-place SVG frame. Node-safe; the DOM is only touched through the svg root passed to the frame renderer.
+import type { AlignedState } from "./aligned-core.js";
+import type { ColumnReading } from "../shell/runtime.js";
 import { formatSig6 } from "../format/fast.js";
 import { isRegularX, type RegularX } from "../features/regular-x.js";
 import type {
@@ -493,6 +495,8 @@ export function renderSeriesPaths(
     set(p, "fill", "none");
     set(p, "stroke", colors[i]!);
     set(p, "stroke-width", "2");
+    // Round joins keep sharp turns from mitering into spikes.
+    set(p, "stroke-linejoin", "round");
   }
   trim(group, paths.length);
 }
@@ -635,4 +639,26 @@ export function lowerBound(
     else hi = mid;
   }
   return lo;
+}
+
+/** Every series at the hit's rank; area and bar readings are rank-major (rank * series + series). */
+export function alignedColumn(
+  s: AlignedState,
+  index: number,
+  numberText: (v: number) => string,
+): ColumnReading | null {
+  const c = s.ys.length;
+  if (!c || !(index >= 0) || index >= s.x.length * c) return null;
+  const rank = Math.floor(index / c),
+    i = s.order ? s.order[rank]! : rank;
+  return {
+    header: s.categories?.[i] ?? numberText(s.x[i]!),
+    rows: s.ys.map((col, k) => ({
+      index: rank * c + k,
+      seriesIndex: k,
+      color: s.colors[k]!,
+      name: s.names[k]!,
+      value: numberText(col[i]!),
+    })),
+  };
 }

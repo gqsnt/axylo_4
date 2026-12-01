@@ -108,10 +108,20 @@ describe('tick format', () => {
   const tick = (locale: string, v: number, step: number, maxAbs: number, scale: 'percent' | 'ratio' | null = null) =>
     norm(defaultTickNumber(v, { step, maxAbs }, locale, scale));
 
+  it('switches axis ticks to compact notation from 10,000 and stays exact below it', () => {
+    expect(tick('en-US', 9000, 1000, 9999)).toBe('9,000');
+    expect(tick('en-US', 10000, 10000, 10000)).toBe('10K');
+    expect(tick('en-US', 50000, 10000, 100000)).toBe('50K');
+    expect(tick('en-US', 1500000, 500000, 2000000)).toBe('1.5M');
+    expect(tick('en-US', 3e9, 1e9, 5e9)).toBe('3B');
+    // Neighbouring ticks never collapse to the same compact label.
+    expect([10000, 12500, 15000].map(v => tick('en-US', v, 2500, 15000))).toEqual(['10K', '12.5K', '15K']);
+  });
+
   it('groups digits and uses the fraction digits of the step, the same for every tick', () => {
-    expect(tick('en-US', 50000, 10000, 100000)).toBe('50,000');
-    expect(tick('de-DE', 50000, 10000, 100000)).toBe('50.000');
-    expect(tick('en-IN', 500000, 100000, 900000)).toBe('5,00,000');
+    expect(tick('en-US', 5000, 1000, 9000)).toBe('5,000');
+    expect(tick('de-DE', 5000, 1000, 9000)).toBe('5.000');
+    expect(tick('en-IN', 5000, 1000, 9000)).toBe('5,000');
     expect([0, 0.5, 1].map(v => tick('en-US', v, 0.5, 1))).toEqual(['0.0', '0.5', '1.0']);
     expect(tick('de-DE', 0.25, 0.05, 1)).toBe('0,25');
   });

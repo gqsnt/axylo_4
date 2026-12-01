@@ -161,7 +161,7 @@ it("draws exact positive, negative and zero bar rectangles and skips the missing
   });
   // Each category owns 100 pixels, of which the rectangle occupies the central 82.
   expect(paths(barDriver, state, { ...env, width: 560 })).toEqual([
-    "M57,12h82v50h-82ZM157,62h82v50h-82ZM357,62h82v0h-82ZM457,37h82v25h-82Z",
+    "M57,62V15.5Q57,12 60.5,12H135.5Q139,12 139,15.5V62ZM157,62V108.5Q157,112 160.5,112H235.5Q239,112 239,108.5V62ZM357,62h82v0h-82ZM457,62V40.5Q457,37 460.5,37H535.5Q539,37 539,40.5V62Z",
   ]);
   const lookup = barDriver.createLookup!(state);
   expect(lookup.hit(98, 37)).toEqual({ index: 0, distance: 0 });
@@ -201,8 +201,8 @@ it("keeps the grouped horizontal offsets in both the drawing and the hit index",
     series: [{ values }, { values: [NaN, 2, -2, NaN, NaN] }],
   });
   expect(paths(barDriver, state, { ...env, height: 540 })).toEqual([
-    "M98,21h50v41h-50ZM48,121h50v41h-50ZM98,321h0v41h0ZM98,421h25v41h-25Z",
-    "M98,162h25v41h-25ZM73,262h25v41h-25Z",
+    "M98,21H144.5Q148,21 148,24.5V58.5Q148,62 144.5,62H98ZM98,121H51.5Q48,121 48,124.5V158.5Q48,162 51.5,162H98ZM98,321h0v41h0ZM98,421H119.5Q123,421 123,424.5V458.5Q123,462 119.5,462H98Z",
+    "M98,162H119.5Q123,162 123,165.5V199.5Q123,203 119.5,203H98ZM98,262H76.5Q73,262 73,265.5V299.5Q73,303 76.5,303H98Z",
   ]);
   const lookup = barDriver.createLookup!(state);
   expect(lookup.hit(123, 41.5)).toEqual({ index: 0, distance: 0 });
@@ -291,9 +291,9 @@ it("preserves diverging stack bounds, rendered geometry and incomplete readouts"
     "M48,44L98,12L98,44L48,84ZM148,140L148,116Z",
   ]);
   expect(paths(barDriver, bar, { ...env, width: 460, height: 168 })).toEqual([
-    "M57,84h82v24h-82ZM257,100h82v8h-82Z",
-    "M57,108h82v16h-82ZM157,44h82v64h-82ZM257,108h82v8h-82Z",
-    "M57,44h82v40h-82ZM157,12h82v32h-82ZM257,116h82v24h-82Z",
+    "M57,84h82v24h-82ZM257,108V103.5Q257,100 260.5,100H335.5Q339,100 339,103.5V108Z",
+    "M57,108V120.5Q57,124 60.5,124H135.5Q139,124 139,120.5V108ZM157,44h82v64h-82ZM257,108h82v8h-82Z",
+    "M57,84V47.5Q57,44 60.5,44H135.5Q139,44 139,47.5V84ZM157,44V15.5Q157,12 160.5,12H235.5Q239,12 239,15.5V44ZM257,116V136.5Q257,140 260.5,140H335.5Q339,140 339,136.5V116Z",
   ]);
   const expectedRows = [
     ["0", "3", "-2", "5", "Positive 8, negative -2"],

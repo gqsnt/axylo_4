@@ -242,15 +242,19 @@ export function createNumberReadout(spec: NumberReadoutSpec): (v: number) => str
 
 // ───────────────────────────── ticks ─────────────────────────────
 
+// Axis ticks switch to compact notation from 10,000; readouts, tooltips and tables keep exact values.
+const COMPACT_TICK_EXP = 4;
+const COMPACT_TICK_FROM = 10 ** COMPACT_TICK_EXP;
+
 /**
  * The default tick label: locale grouping, as many fraction digits as the step needs (the same for every
- * tick of a set, so they line up); compact notation when the largest tick is at least a million; scientific
+ * tick of a set, so they line up); compact notation (10K, 1.5M) when the largest tick is at least ten thousand, since tick labels must stay short; scientific
  * notation when the largest tick is at least 10^15 or the step needs more than nine fraction digits. In
  * every notation each tick gets enough significant digits for the step, so neighbours never read the same.
  */
 export function defaultTickNumber(value: number, context: TickContext, locale: string, scale: ValueScale = null): string {
   const v = value === 0 ? 0 : value;
-  if (!scale && Number.isSafeInteger(v) && context.step >= 1 && Number.isFinite(context.step) && context.maxAbs > 0 && context.maxAbs < 1e6) {
+  if (!scale && Number.isSafeInteger(v) && context.step >= 1 && Number.isFinite(context.step) && context.maxAbs > 0 && context.maxAbs < COMPACT_TICK_FROM) {
     return defaultReadoutNumber(v, locale);
   }
   const shift = scale === 'ratio' ? 2 : 0;
@@ -260,7 +264,7 @@ export function defaultTickNumber(value: number, context: TickContext, locale: s
   const stepExp = context.step > 0 && Number.isFinite(context.step) ? exp(context.step) : valueExp - (SIGNIFICANT_FRACTION_DIGITS - 1);
   const maxExp = context.maxAbs > 0 && Number.isFinite(context.maxAbs) ? exp(context.maxAbs) : valueExp;
   const fractionDigits = Math.max(0, -stepExp);
-  const fixed = maxExp < 6 && fractionDigits <= MAX_TICK_FRACTION_DIGITS;
+  const fixed = maxExp < COMPACT_TICK_EXP && fractionDigits <= MAX_TICK_FRACTION_DIGITS;
   if (isPlainEnglish(locale)) {
     if (fixed && Number.isFinite(v)) return englishDecimal(decimal, scale, fractionDigits, fractionDigits);
     if (!decimal) return scale ? '0%' : '0';
@@ -269,7 +273,11 @@ export function defaultTickNumber(value: number, context: TickContext, locale: s
   if (fixed) options.minimumFractionDigits = options.maximumFractionDigits = fractionDigits;
   else if (decimal) {
     options.notation = maxExp >= 15 || fractionDigits > MAX_TICK_FRACTION_DIGITS ? 'scientific' : 'compact';
-    options.maximumSignificantDigits = Math.min(Math.max(valueExp - stepExp + 1, 1), 21);
+    // A step like 2,500 needs its last digit (the hundreds), or 12,500 would round to the 13K of a neighbour's band.
+    const stepText = context.step > 0 && Number.isFinite(context.step) ? toDecimal(context.step)[0] : '';
+    const dot = stepText.indexOf('.');
+    const stepLow = stepExp - (dot < 0 ? 0 : stepText.length - dot - 1);
+    options.maximumSignificantDigits = Math.min(Math.max(valueExp - stepLow + 1, 1), 21);
   } else options.maximumFractionDigits = 0;
   return formatExact(numberFormat(locale, options, true), decimal ? decimalString(decimal, scale === 'percent' ? -2 : 0) : '0');
 }

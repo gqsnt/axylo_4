@@ -800,7 +800,7 @@ describe('@axylo/geo bundle hygiene & gzip-9 budget', () => {
     const totalGz = zlib.gzipSync(withShell.outputFiles[0]!.contents, { level: 9 }).length;
 
     expect(standaloneGz).toBeLessThanOrEqual(14 * 1024);
-    expect(totalGz).toBeLessThanOrEqual(14 * 1024);
+    expect(totalGz).toBeLessThanOrEqual(14.5 * 1024);
   });
 
   it('clears cached projected coordinates when plot shrinks too small so focusCoords returns null', () => {

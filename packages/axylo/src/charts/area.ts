@@ -21,10 +21,11 @@ import {
   alignedTable,
   type AlignedPoint,
   type AlignedSeries,
+  sourceIndex,
   type AlignedState,
 } from "./aligned-core.js";
 import { encodeBandPath } from "./band-path.js";
-import { createAlignedLookup, project } from "./cartesian-core.js";
+import { alignedColumn, createAlignedLookup, project } from "./cartesian-core.js";
 
 export interface AreaOptions extends CartesianOptions {
   readonly data: { readonly x: ArrayLike<number>; readonly series: readonly AlignedSeries[] };
@@ -35,6 +36,14 @@ export type AreaPoint = AlignedPoint;
 interface AreaState extends AlignedState {
   readonly options: AreaOptions;
 }
+
+let gradients = 0;
+// Opacity from the value extreme (offset 0) to the baseline (offset 1).
+const STOPS = [
+  [0, 0.24],
+  [0.55, 0.12],
+  [1, 0.03],
+] as const;
 
 export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
   cssTheme: true,
@@ -78,6 +87,12 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
       "y",
     );
     const ratio = env.dpr ?? (svg.ownerDocument.defaultView?.devicePixelRatio || 1);
+    // Sparse unstacked areas fade toward the baseline under a crisp top line; stacked, dense and forced-colors
+    // areas keep solid fills, where a fade would blur the boundaries between bands or vanish.
+    const n = x.length;
+    const fade = !options.stacked && !env.theme.forcedColors && n > 0 && n <= plot.width;
+    const valueY = (v: number): number => project(v, yDomain, plot.top + plot.height, -plot.height);
+    const defs = fade ? svgChild(plotGroup, "defs", {}) : null;
     bands.forEach(({ start, end }, i) => {
       const d = encodeBandPath(
         x,
@@ -91,7 +106,8 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
         state.positive ? state.ys[i] : undefined,
       );
       const color = colors[i]!;
-      if (d)
+      if (!d) return;
+      if (!defs) {
         svgChild(plotGroup, "path", {
           d,
           class: "axylo-area",
@@ -101,6 +117,51 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
           stroke: color,
           "stroke-width": 1,
         });
+        return;
+      }
+      let top = "",
+        lo = Infinity,
+        hi = -Infinity,
+        move = true;
+      for (let rank = 0; rank < n; rank++) {
+        const k = sourceIndex(state, rank),
+          v = end[k]!;
+        if (v - v !== 0) {
+          move = true;
+          continue;
+        }
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+        top += `${move ? "M" : "L"}${project(x[k]!, xDomain, plot.left, plot.width)},${valueY(v)}`;
+        move = false;
+      }
+      // The strongest tint sits at the extreme farthest from zero, so negative areas mirror downward.
+      const base = valueY(Math.min(yDomain[1], Math.max(yDomain[0], 0)));
+      const peak = valueY(Math.abs(lo) > Math.abs(hi) ? lo : hi);
+      const id = `axylo-area-fade-${++gradients}`;
+      const grad = svgChild(defs, "linearGradient", {
+        id,
+        class: "axylo-area-fade",
+        gradientUnits: "userSpaceOnUse",
+        x1: 0,
+        x2: 0,
+        y1: peak,
+        y2: base === peak ? peak + 1 : base,
+      });
+      for (const [offset, opacity] of STOPS)
+        svgChild(grad, "stop", { offset, "stop-color": color, "stop-opacity": opacity });
+      // One element per series carries data-series, so the fade and its top line dim together.
+      const g = svgChild(plotGroup, "g", { "data-series": i });
+      svgChild(g, "path", { d, class: "axylo-area", fill: `url(#${id})`, stroke: "none" });
+      svgChild(g, "path", {
+        d: top,
+        class: "axylo-area-line",
+        fill: "none",
+        stroke: color,
+        "stroke-width": 2,
+        "stroke-linejoin": "round",
+        "stroke-linecap": "round",
+      });
     });
   },
   summary: (s) =>
@@ -121,6 +182,7 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
       plot,
     );
     return {
+      describe: (index: number) => alignedColumn(state, index, numberText),
       hit(px, py, mode) {
         if (
           px < plot.left ||
@@ -148,6 +210,24 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
   geometry: (s) => alignedGeometry(s),
   focusCoords: (s, index) => alignedFocusCoords(s, index),
   hoverColor: (s, i) => s.colors[i % s.colors.length],
+  hoverColumn(s, index, series) {
+    const { plot } = s,
+      c = s.ys.length;
+    if (!plot || !c || !(index >= 0) || index >= s.x.length * c) return null;
+    const i = sourceIndex(s, Math.floor(index / c)),
+      x = project(s.x[i]!, s.xDomain, plot.left, plot.width);
+    const dots = [];
+    for (const k of series) {
+      const v = s.bands[k]?.end[i];
+      if (v !== undefined && v - v === 0)
+        dots.push({
+          x,
+          y: project(v, s.yDomain, plot.top + plot.height, -plot.height),
+          color: s.colors[k]!,
+        });
+    }
+    return { x, top: plot.top, height: plot.height, dots };
+  },
   keyOf: alignedKeyOf,
   resolveKey: alignedResolveKey,
 };

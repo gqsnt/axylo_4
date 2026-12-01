@@ -33,6 +33,8 @@ export function createSkeleton(doc: Document, label: string, summaryText: string
     svg.setAttribute('tabindex', '0');
     svg.setAttribute('role', 'application');
     svg.setAttribute('aria-roledescription', 'chart');
+    // An application role must carry a name, or axe reports an unnamed landmark.
+    svg.setAttribute('aria-label', label || 'Interactive chart');
   } else {
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', label);

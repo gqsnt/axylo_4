@@ -173,11 +173,18 @@ export function polarRender(s: PolarState<PolarOptions>, { width, height }: Rend
   const g = { x: side ? left / 2 : x, y, outer: radius, inner: radius * s.ratio };
   if (outer > 0 && s.shown.length) {
     s.geometry = g;
+    let drawn = 0;
+    sectors(s, (_, from, to) => { if (to > from) drawn++; });
+    // Seams in the background colour separate neighbours; a lone full slice has no neighbour, so it stays seamless.
+    // Forced colours replace both paint attributes through the stylesheet, so the seam follows Canvas there.
+    const seam = drawn > 1
+      ? { stroke: "var(--axylo-background, var(--axylo-default-background, #ffffff))", "stroke-width": 1.5, "stroke-linejoin": "round" }
+      : null;
     sectors(s, (i, from, to) => {
       if (to > from)
         svgChild(svg, "path", {
           d: sectorPath(g, g.inner, g.outer, from, to), class: "axylo-slice axylo-arc",
-          "data-index": i, fill: s.slices[i]?.color ?? color(i), "fill-rule": "evenodd",
+          "data-index": i, fill: s.slices[i]?.color ?? color(i), "fill-rule": "evenodd", ...seam,
         });
     });
   } else svgChild(svg, "text", { x, y, "text-anchor": "middle" }, "No positive values");

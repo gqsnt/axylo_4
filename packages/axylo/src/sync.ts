@@ -114,6 +114,19 @@ export function createSyncGroup(options: SyncOptions = {}): SyncGroup {
     }
   };
 
+  // A peer driven by another chart repaints its reading but stays silent, so a screen reader hears the source only.
+  const quietly = (peerInner: MountInternals, run: () => void): void => {
+    const live = peerInner.element.querySelector?.('[aria-live]') ?? null;
+    const was = live?.getAttribute('aria-live') ?? null;
+    if (live) live.setAttribute('aria-live', 'off');
+    try {
+      run();
+    } finally {
+      // Restored after the mutation is queued, so the peer's own later readings are announced again.
+      if (live && was !== null) setTimeout(() => live.setAttribute('aria-live', was), 0);
+    }
+  };
+
   const propagateReading = (chart: object, srcInner: MountInternals | null, detail: unknown, isHover: boolean): void => {
     const apply = (peerInner: MountInternals, idx: number): void => {
       // Peers get the same datum-snapped payload a local hover emits, so their crosshairs follow the datum.
@@ -122,7 +135,7 @@ export function createSyncGroup(options: SyncOptions = {}): SyncGroup {
         if (idx >= 0) adoptFeelCss(feelRoot(peerInner.element), AXYLO_FEEL_READOUT_CSS);
         peerInner.hover(idx, hoverDetail(peerInner, idx));
       }
-      else peerInner.point(idx);
+      else quietly(peerInner, () => peerInner.point(idx));
     };
     const index = indexOf(detail);
     if (index < 0) {

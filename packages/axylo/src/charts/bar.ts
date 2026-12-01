@@ -9,7 +9,7 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { TableDriver } from "../shell/runtime.js";
-import { svgChild, report, noHit } from "./basic-core.js";
+import { svgChild, report, noHit, round } from "./basic-core.js";
 import {
   axes,
   boxPath,
@@ -34,7 +34,7 @@ import {
   type AlignedSeries,
   type AlignedState,
 } from "./aligned-core.js";
-import { lowerBound, project, type Domain } from "./cartesian-core.js";
+import { alignedColumn, lowerBound, project, type Domain } from "./cartesian-core.js";
 
 type Positions =
   | { readonly categories: readonly string[]; readonly x?: never }
@@ -156,12 +156,35 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
       project(s.x[i]!, categoryDomain, catStart, along) -
       band / 2 +
       (s.positive ? 0 : series * width);
-    const rect = (lo: number, hi: number, start: number, end: number): string => {
+    // `cap` rounds the two corners at the value end (a sparse bar's outer end); the baseline stays square.
+    const rect = (lo: number, hi: number, start: number, end: number, cap = false): string => {
       const a = valuePixel(start),
         b = valuePixel(end);
+      const r = cap ? Math.min(3.5, (hi - lo) / 2, Math.abs(b - a) / 2) : 0;
+      if (!(r > 0))
+        return horizontal
+          ? boxPath(Math.min(a, b), lo, Math.abs(b - a), hi - lo)
+          : boxPath(lo, Math.min(a, b), hi - lo, Math.abs(b - a));
+      const back = b < a ? r : -r,
+        [A, B, L, H, I, R] = [a, b, lo, hi, b + back, r].map(round) as [
+          number,
+          number,
+          number,
+          number,
+          number,
+          number,
+        ];
       return horizontal
-        ? boxPath(Math.min(a, b), lo, Math.abs(b - a), hi - lo)
-        : boxPath(lo, Math.min(a, b), hi - lo, Math.abs(b - a));
+        ? `M${A},${L}H${I}Q${B},${L} ${B},${round(lo + R)}V${round(hi - R)}Q${B},${H} ${I},${H}H${A}Z`
+        : `M${L},${A}V${I}Q${L},${B} ${round(lo + R)},${B}H${round(hi - R)}Q${H},${B} ${H},${I}V${A}Z`;
+    };
+    // A stacked segment is outward only when it ends its sign's stack; interior stack edges stay square.
+    const outward = (series: number, i: number): boolean => {
+      if (s.dense) return false;
+      if (!s.positive) return true;
+      const v = s.ys[series]![i]!,
+        end = s.bands[series]!.end[i]!;
+      return v !== 0 && end === (v > 0 ? s.positive[i]! : s.negative![i]!);
     };
     s.outline = (index) => {
       const count = s.bands.length;
@@ -172,7 +195,9 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
       const left = barLeft(i, series),
         lo = Math.max(left, catStart),
         hi = Math.min(left + width, catStart + along);
-      return hi > lo && Number.isFinite(end[i]) ? rect(lo, hi, start?.[i] ?? 0, end[i]!) : null;
+      return hi > lo && Number.isFinite(end[i])
+        ? rect(lo, hi, start?.[i] ?? 0, end[i]!, outward(series, i))
+        : null;
     };
     const center = (rank: number): number =>
       project(s.x[sourceIndex(s, rank)]!, categoryDomain, catStart, along);
@@ -226,7 +251,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         if (right <= catStart || left >= catStart + along) continue;
         const base = start ? start[i]! : 0;
         if (!low) {
-          d += rect(left, right, base, value);
+          d += rect(left, right, base, value, outward(series, i));
           continue;
         }
         const first = Math.max(0, Math.floor((left - catStart) * ratio));
@@ -264,7 +289,11 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
   },
   navigate: alignedNavigate,
   table: alignedTable,
-  createLookup: (s) => ({ hit: s.hit ?? noHit }),
+  // Private structural extension: the tooltip reads every series in the hovered category.
+  createLookup: (s) => ({
+    hit: s.hit ?? noHit,
+    describe: (index: number) => alignedColumn(s, index, numberText),
+  }),
   geometry: (s) =>
     s.options.orientation === "horizontal"
       ? alignedGeometry(s, s.yDomain, s.categoryDomain)

@@ -18,6 +18,7 @@ export interface ChromeHost {
   options(): unknown;
   readonly svg?: SVGSVGElement;
   readonly figure?: HTMLElement;
+  readonly stage?: HTMLElement;
   readonly overlay?: () => SVGGElement;
   readonly geometry?: () => ChartGeometry | null;
 }
@@ -132,7 +133,22 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
       let svg: SVGSVGElement | null = host.svg ?? null;
       let gone = false;
       adoptFeelCss(feelRoot(host.element), AXYLO_FEEL_CHROME_CSS);
-      const showAll = (): void => { for (let i = 0; i < state.length; i++) setVisible(i, true); };
+      // One SVG walk for the whole reset instead of one per series; onToggle still fires for each changed series.
+      let batching = false;
+      const showAll = (): void => {
+        batching = true;
+        for (let i = 0; i < state.length; i++) setVisible(i, true);
+        batching = false;
+        syncSvg();
+      };
+      // Legend hover/focus marks the stage; the feel sheet dims the other series from that one attribute.
+      const emphasize = (e?: Event): void => {
+        // The svg's parent is the stage, so no lookup is needed.
+        const stage = host.stage ?? svg?.parentElement;
+        const i = e ? buttons.indexOf((e.target as Element).closest(".axylo-legend-item") as HTMLButtonElement) : -1;
+        if (stage) i < 0 ? stage.removeAttribute("data-axylo-emphasis") : stage.setAttribute("data-axylo-emphasis", String(i));
+      };
+      const clearEmphasis = (): void => emphasize();
       const syncReset = (): void => {
         if (!container) return;
         const none = state.length > 0 && !state.includes(true);
@@ -237,7 +253,9 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         setSeriesVisible(host.chart, index, next);
         syncButton(index);
         syncReset();
-        syncSvg();
+        if (!batching) syncSvg();
+        // A series that just went away must not stay emphasised.
+        if (!next) clearEmphasis();
         if (changed) opts.onToggle?.(index, next);
       };
 
@@ -253,6 +271,9 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         container.className = "axylo-legend";
         container.setAttribute("role", "group");
         container.setAttribute("aria-label", opts.label ?? "Legend");
+        // Delegated, so entering, leaving or focusing any item (pointerenter/focus) needs no per-button listener.
+        for (const t of ["pointerover", "focusin"]) container.addEventListener(t, emphasize);
+        for (const t of ["pointerleave", "focusout"]) container.addEventListener(t, clearEmphasis);
         populateButtons();
         if (opts.position === "top") {
           const stage = findChildByClass(figure, "axylo-stage");
@@ -305,6 +326,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
       return {
         capability,
         cleanup() {
+          clearEmphasis();
           gone = true;
           offRender?.();
           offFocus?.();
@@ -478,9 +500,9 @@ function projectY(geom: ChartGeometry, value: number): number {
   return NaN;
 }
 
-/** Removes every child element, last first. */
+/** Empties an Axylo-owned container in one DOM operation. */
 function clearChildren(el: Element): void {
-  while (el.lastElementChild) el.lastElementChild.remove();
+  el.replaceChildren();
 }
 
 // Numbers are written as String(n) here, so callers pass them as they are.

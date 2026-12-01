@@ -271,7 +271,9 @@ describe('shell runtime', () => {
     expect(focus.length).toBeGreaterThanOrEqual(3);
     chart.openTable();
     expect(el.find('table')).toHaveLength(1);
-    expect(el.find('td').map((t) => t.textContent)).toEqual(['0', '5', '1', '6', '2', '7']);
+    // The first column is a row header (th scope=row); the rest are data cells.
+    expect(el.find('th').filter((th) => th.getAttribute('scope') === 'row').map((t) => t.textContent)).toEqual(['0', '1', '2']);
+    expect(el.find('td').map((t) => t.textContent)).toEqual(['5', '6', '7']);
     chart.closeTable();
     expect(el.find('table')).toHaveLength(0);
     expect(doc.activeElement).toBe(svg);
@@ -290,7 +292,8 @@ describe('shell runtime', () => {
     // 250 rows at 100 per page: page 99 clamps to the last page, which holds rows 200..249.
     expect(el.find('tr')).toHaveLength(1 + 50);
     expect(el.find('caption')).toHaveLength(1);
-    expect(el.find('th').every((th) => th.getAttribute('scope') === 'col')).toBe(true);
+    expect(el.find('th').every((th) => th.getAttribute('scope') === 'col' || th.getAttribute('scope') === 'row')).toBe(true);
+    expect(el.find('th').filter((th) => th.getAttribute('scope') === 'row')).toHaveLength(50);
     const region = el.find('div').find((d) => d.className === 'axylo-table-scroll')!;
     expect(region.getAttribute('role')).toBe('region');
     expect((region as unknown as { tabIndex: number }).tabIndex).toBe(0);
@@ -562,7 +565,7 @@ describe('shell focus, streaming and lookup repairs', () => {
     expect(calls.render).toBe(render);
     expect(calls.lookup).toBe(0);
     expect(tables).toBe(1);
-    expect(el.find('td').filter((_, i) => i % 2 === 1).map((t) => t.textContent)).toEqual(['1', '2', '3', '4', '5', '6']);
+    expect(el.find('td').map((t) => t.textContent)).toEqual(['1', '2', '3', '4', '5', '6']);
     expect(el.find('div').find((d) => d.className === 'axylo-table-scroll')).toBe(region);
     chart.destroy();
   });

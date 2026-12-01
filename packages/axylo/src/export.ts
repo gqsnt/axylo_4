@@ -24,7 +24,7 @@ export interface PngOptions {
   readonly background?: string;
 }
 
-const PAINT = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'fill-opacity', 'stroke-opacity', 'font-family', 'font-size', 'font-weight', 'text-anchor', 'dominant-baseline', 'visibility', 'clip-path'];
+const PAINT = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'fill-opacity', 'stroke-opacity', 'font-family', 'font-size', 'font-weight', 'text-anchor', 'dominant-baseline', 'visibility', 'clip-path', 'stop-color', 'stop-opacity'];
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 function resolve(target: ExportTarget): MountInternals {
@@ -59,8 +59,25 @@ export function toCsv(target: ExportTarget): string {
 export function toSvgString(target: ExportTarget): string {
   const { svg } = resolve(target);
   const doc = svg.ownerDocument;
-  const view = doc.defaultView;
-  const page = (doc.URL ?? '').split('#')[0];
+  const view = doc.defaultView as (Window & typeof globalThis) | null;
+  const page = (doc.URL ?? '').split('#')[0] ?? '';
+  // Hover emphasis is a transient look: lift it while paint is read so dimmed series export at full strength.
+  // Legend visibility is a display attribute, not emphasis, so hidden series stay hidden in the file.
+  const emphasised: [Element, string][] = [];
+  for (let e: Element | null = svg; e; e = e.parentElement) {
+    const v = e.getAttribute('data-axylo-emphasis');
+    if (v != null) emphasised.push([e, v]);
+  }
+  for (const e of Array.from(svg.querySelectorAll('[data-axylo-emphasis]'))) emphasised.push([e, e.getAttribute('data-axylo-emphasis')!]);
+  for (const [e] of emphasised) e.removeAttribute('data-axylo-emphasis');
+  try {
+    return bake(svg, view, page);
+  } finally {
+    for (const [e, v] of emphasised) e.setAttribute('data-axylo-emphasis', v);
+  }
+}
+
+function bake(svg: SVGSVGElement, view: (Window & typeof globalThis) | null, page: string): string {
   const copy = svg.cloneNode(true) as SVGSVGElement;
   const from = [svg, ...Array.from(svg.querySelectorAll('*'))];
   const to = [copy, ...Array.from(copy.querySelectorAll('*'))];

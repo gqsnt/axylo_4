@@ -298,7 +298,12 @@ describe("UX hover polish", () => {
     // Both series meet at the category centre, x = 338. The short bar reaches y = 220.
     svg.dispatch("pointermove", { clientX: 345, clientY: 240 });
     const tip = el.querySelectorAll(".axylo-tooltip")[0]!;
-    expect(tip.textContent).toBe("A: Short: 2, Tall: 10");
+    expect(tip.querySelectorAll(".axylo-tip-head")[0]?.textContent).toBe("A");
+    const rows = tip.querySelectorAll(".axylo-tip-row");
+    expect(rows.map((r) => [r.children[1]?.textContent, r.children[2]?.textContent])).toEqual([
+      ["Tall", "10"],
+      ["Short", "2"],
+    ]);
     expect(readings.at(-1)).toMatchObject({ index: 1, point: { seriesIndex: 1, y: 2 } });
     expect(ring(svg)?.getAttribute("d")).toBe(short.getAttribute("d"));
     expect(ring(svg)?.getAttribute("class")).toBe("axylo-hover");

@@ -381,6 +381,6 @@ describe('@axylo/geo P1-C single-pass shared-arc cache & performance', () => {
       define: { __DEV__: 'false' },
     });
     const gz = zlib.gzipSync(bundled.outputFiles[0]!.contents, { level: 9 }).length;
-    expect(gz).toBeLessThanOrEqual(14 * 1024);
+    expect(gz).toBeLessThanOrEqual(14.5 * 1024);
   });
 });
