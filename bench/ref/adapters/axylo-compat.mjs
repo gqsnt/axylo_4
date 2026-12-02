@@ -82,7 +82,7 @@ export function wrapHandle(chart, host, fix, config, windowOptions) {
     hoverState: () => hovered,
     renderCount: () => renders,
     hoverWitness: () => {
-      const tip = host.querySelector("[role=tooltip]");
+      const tip = host.querySelector(".axylo-tooltip, [role=tooltip]");
       const visible = !!tip && !tip.hidden && tip.getAttribute("aria-hidden") !== "true" && (tip.textContent?.trim().length ?? 0) > 0;
       const rows = tip ? tip.querySelectorAll(".axylo-tip-row").length : 0;
       const shown = (el) => !!el && !el.hidden && el.getAttribute("display") !== "none";
@@ -97,7 +97,7 @@ export function wrapHandle(chart, host, fix, config, windowOptions) {
       grid: !!host.querySelector(".axylo-grid"),
       legend: !!host.querySelector(".axylo-legend"),
       legendItems: host.querySelectorAll(".axylo-legend button").length,
-      tooltip: !!host.querySelector("[role=tooltip]"),
+      tooltip: !!host.querySelector(".axylo-tooltip, [role=tooltip]"),
       animation: "revision default",
       decimation: "revision driver",
     }),
