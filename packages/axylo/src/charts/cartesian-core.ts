@@ -279,7 +279,6 @@ export function encodeLinePath(
     : order
       ? (k: number) => x[order[k]!]!
       : (k: number) => x[k]!;
-  const readY = order ? (k: number) => y[order[k]!]! : (k: number) => y[k]!;
   const lo = lowerBound(n, x0, readX),
     hi = lowerBound(n, x1, readX, true, lo);
   if (!hi || lo === n) return "";
@@ -290,21 +289,33 @@ export function encodeLinePath(
   const kx = plot.width / (x1 - x0),
     ky = plot.height / (y1 - y0);
   const scale = dpr > 1 && Number.isFinite(dpr) ? dpr : 1;
-  let d = "",
-    pen = "M";
+  let d = "";
+  const sparse = end - start <= 2 * plot.width * scale;
+  if (sparse && noGaps && !order) {
+    // Subtract the domain origin first. Folding it into the offset loses precision for epoch values.
+    const first = reg ? origin + start * step : x[start]!;
+    d = "M" + coordinate(left + (first - x0) * kx) + "," + coordinate(bottom - (y[start]! - y0) * ky);
+    if (reg) {
+      for (let k = start + 1; k < end; k++)
+        d += "L" + coordinate(left + (origin + k * step - x0) * kx) + "," + coordinate(bottom - (y[k]! - y0) * ky);
+    } else {
+      for (let k = start + 1; k < end; k++)
+        d += "L" + coordinate(left + (x[k]! - x0) * kx) + "," + coordinate(bottom - (y[k]! - y0) * ky);
+    }
+    return d;
+  }
+  const readY = (k: number) => y[order ? order[k]! : k]!;
+  let pen = "M";
   function put(xv: number, v: number) {
     d += pen + coordinate(left + (xv - x0) * kx) + "," + coordinate(bottom - (v - y0) * ky);
     pen = "L";
   }
-  if (end - start <= 2 * plot.width * scale) {
-    if (noGaps && !order) {
-      for (let k = start; k < end; k++) put(readX(k), y[k]!);
-    } else
-      for (let k = start; k < end; k++) {
-        const v = readY(k);
-        if (Number.isFinite(v)) put(readX(k), v);
-        else pen = "M";
-      }
+  if (sparse) {
+    for (let k = start; k < end; k++) {
+      const v = readY(k);
+      if (Number.isFinite(v)) put(readX(k), v);
+      else pen = "M";
+    }
     return d;
   }
 
@@ -421,16 +432,21 @@ export interface FrameSpec {
 
 let clipCounter = 0;
 function child(parent: Element, tag: string, index: number, cls?: string): Element {
-  let el = parent.children[index];
-  if (!el || el.localName !== tag) {
-    el = parent.ownerDocument.createElementNS(SVG, tag);
-    if (cls) el.setAttribute("class", cls);
-    parent.insertBefore(el, parent.children[index] ?? null);
+  const el = parent.children[index];
+  if (!el || el.localName !== tag || (tag === "g" && el.getAttribute("class") === "axylo-overlay")) {
+    const node = parent.ownerDocument.createElementNS(SVG, tag);
+    if (cls) node.setAttribute("class", cls);
+    parent.insertBefore(node, el ?? null);
+    return node;
   }
   return el;
 }
-function trim(parent: Element, keep: number): void {
-  while (parent.children.length > keep) parent.lastElementChild!.remove();
+function trim(parent: Element, keep: number, preserveOverlay = false): void {
+  while (parent.children.length > keep) {
+    const el = parent.children[keep]!;
+    if (preserveOverlay && el.getAttribute("class") === "axylo-overlay") keep++;
+    else el.remove();
+  }
 }
 const set = (el: Element, name: string, value: string | null): void => {
   if (el.getAttribute(name) === value) return;
@@ -485,7 +501,7 @@ function writeAxis(
   return grid;
 }
 
-type TickMap = Map<number | "-0", string>;
+type TickMap = Map<number | "-0", { text: string; used: boolean }>;
 type TickLabels = [FrameAxis["format"], TickMap];
 let xLabels: WeakMap<Element, TickLabels> | undefined;
 
@@ -494,18 +510,23 @@ export function renderXTicks(
   group: Element,
   spec: Pick<FrameSpec, "plot" | "x" | "xDomain">,
 ): void {
-  const format = spec.x.format;
+  const { format } = spec.x;
   const groups = (xLabels ??= new WeakMap());
   const last = groups.get(group);
-  const previous = last?.[0] === format ? last[1] : undefined;
-  const labels: TickMap = new Map();
-  writeAxis(group, spec.x, spec.xDomain, spec.plot, true, undefined, (value) => {
-    const key = Object.is(value, -0) ? "-0" : value;
-    const label = labels.get(key) ?? previous?.get(key) ?? format(value);
-    labels.set(key, label);
-    return label;
+  const labels: TickMap = last?.[0] === format ? last[1] : new Map();
+  writeAxis(group, spec.x, spec.xDomain, spec.plot, true, undefined, (v) => {
+    const key = Object.is(v, -0) ? "-0" : v;
+    let label = labels.get(key);
+    if (!label) labels.set(key, (label = { text: format(v), used: false }));
+    label.used = true;
+    return label.text;
   });
-  groups.set(group, [format, labels]);
+  // Keep the cache limited to values formatted during this paint, including labels culled for overlap.
+  for (const [key, label] of labels) {
+    if (label.used) label.used = false;
+    else labels.delete(key);
+  }
+  if (last?.[1] !== labels) groups.set(group, [format, labels]);
 }
 
 export function renderSeriesPaths(
@@ -557,7 +578,7 @@ export function renderCartesianFrame(svg: SVGSVGElement, spec: FrameSpec): Eleme
   set(gp, "stroke", "var(--axylo-grid, var(--axylo-default-grid, #8884))");
   set(gp, "fill", "none");
   renderXTicks(xg, spec);
-  trim(svg, 5);
+  trim(svg, 5, true);
   return sg;
 }
 

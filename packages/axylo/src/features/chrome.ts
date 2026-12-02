@@ -112,12 +112,14 @@ interface Item {
 
 // Swatch index (0 line, 1 area, 2 dot, 3 chip) from a swatch name or a chart / cartesian layer kind: names only,
 // so the legend reads no layout and the frozen contracts need no swatch hint.
-const swatchOf = (kind = ""): number => {
-  const n = "line slope parallel|area radar band|dot scatter bubble lollipop dumbbell pie donut sunburst tree graph"
-    .split("|")
-    .findIndex((group) => group.split(" ").includes(kind));
-  return n < 0 ? 3 : n;
-};
+const swatchOf = (kind = ""): number =>
+  /^(line|slope|parallel)$/.test(kind)
+    ? 0
+    : /^(area|radar|band)$/.test(kind)
+      ? 1
+      : /^(dot|scatter|bubble|lollipop|dumbbell|pie|donut|sunburst|tree|graph)$/.test(kind)
+        ? 2
+        : 3;
 
 const css = (el: HTMLElement) => adoptFeelCss(feelRoot(el), AXYLO_FEEL_CHROME_CSS);
 
@@ -183,13 +185,16 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
       let items = readItems();
       const pos = opts.position ?? "bottom",
         side = pos === "left" || pos === "right",
-        minItems = opts.minItems ?? 1;
+        minItems = opts.minItems ?? 1,
+        retainedLine = inner?.kind === "line" && inner.driver.preservesOverlay;
       let active = 0,
         container: HTMLDivElement | null = null,
         reset: HTMLButtonElement | null = null,
         svg = host.svg ?? inner?.svg,
         gone = false,
-        synced = false;
+        synced = false,
+        series: HTMLCollection | undefined,
+        marks: [Element, string | null][] | undefined;
       css(host.element);
 
       const seek = (index: number, back: boolean): number => {
@@ -240,6 +245,9 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         }
       };
       const itemFor = (btn: Element | null | undefined) => btn && items.find((item) => item.button === btn);
+      const toggle = (item: Item | null | undefined): void => {
+        if (item) setVisible(item, !item.visible);
+      };
       const click = (e: Event): void => {
         const btn = (e.target as Element).closest("button");
         if (btn && btn === reset) {
@@ -250,10 +258,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
               opts.onToggle?.(item.index, true);
             }
           sync();
-        } else {
-          const item = itemFor(btn);
-          if (item) setVisible(item, !item.visible);
-        }
+        } else toggle(itemFor(btn));
       };
       const emphasize = (e?: Event): void => {
         const stage = host.stage ?? svg?.parentElement,
@@ -312,7 +317,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         activate(Math.min(active, items.length - 1), focused);
         syncReset();
       };
-      const refreshItems = (): void => {
+      const refreshItems = (): boolean => {
         const next = readItems();
         if (
           next.length === items.length &&
@@ -321,7 +326,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
             return n.index === o.index && n.name === o.name && n.color === o.color && n.kind === o.kind && n.dash === o.dash;
           })
         )
-          return;
+          return false;
         const hidden = new Set<string>(),
           focused = container?.ownerDocument.activeElement === buttonAt(active);
         for (const item of items) if (!item.visible) hidden.add(item.name);
@@ -332,6 +337,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         if (items.length >= minItems) for (const item of items) if (hidden.has(item.name)) apply(item, false);
         syncFocus();
         populateButtons(focused);
+        return true;
       };
 
       const at = (index: number) => items.find((item) => item.index === index);
@@ -381,6 +387,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
       const sync = (): void => {
         syncReset();
         syncSvg();
+        marks = undefined;
         syncFocus();
       };
 
@@ -389,10 +396,8 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         container.setAttribute("role", "group");
         container.setAttribute("aria-label", opts.label ?? "Legend");
         container.setAttribute("data-align", opts.align ?? (side ? "start" : "center"));
-        container.addEventListener("pointerover", emphasize);
-        container.addEventListener("focusin", emphasize);
-        container.addEventListener("pointerleave", clearEmphasis);
-        container.addEventListener("focusout", clearEmphasis);
+        for (const event of ["pointerover", "focusin"]) container.addEventListener(event, emphasize);
+        for (const event of ["pointerleave", "focusout"]) container.addEventListener(event, clearEmphasis);
         container.addEventListener("keydown", keydown);
         container.addEventListener("click", click);
         populateButtons();
@@ -402,8 +407,22 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
 
       if (host.figure) mountLegend(host.figure);
       const render = (): void => {
-        refreshItems();
+        const changed = refreshItems(),
+          children = retainedLine ? svg?.children[4]?.children : undefined;
+        // Chunk groups may replace descendants without replacing the group itself.
+        if (
+          !changed &&
+          children &&
+          children === series &&
+          marks?.length === children.length &&
+          !hasHiddenSeries(host.chart) &&
+          marks.every(([node, dash], i) => node === children[i] && node.getAttribute(DASH) === dash)
+        )
+          return;
         syncSvg();
+        series = children;
+        marks = children && Array.from(children, (node) => [node, node.getAttribute(DASH)]);
+        if (marks?.some(([node]) => node.localName !== "path")) marks = undefined;
         synced = !!(svg && container);
       };
       const offRender = host.chart.on?.("render", render);
@@ -420,10 +439,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
       return {
         capability: {
           visible: () => items.map((item) => item.visible),
-          toggle(index) {
-            const item = at(index);
-            if (item) setVisible(item, !item.visible);
-          },
+          toggle: (index) => toggle(at(index)),
           setVisible: (index, visible) => setVisible(at(index), visible),
         },
         cleanup() {
@@ -461,34 +477,29 @@ export function title(opts: TitleOptions): FeaturePlugin<ChromeHost, TitleCapabi
   return {
     id: "title",
     setup(host) {
-      let currentTitle = opts.title,
-        currentSubtitle = opts.subtitle,
-        bar: HTMLDivElement | null = null,
-        heading: HTMLDivElement | null = null,
-        subEl: HTMLDivElement | null = null,
+      const doc = host.element.ownerDocument,
+        bar = htmlEl(doc, "div", "axylo-title-bar"),
+        heading = htmlEl(doc, "div", "axylo-title", opts.title);
+      let subEl: HTMLDivElement | undefined,
         fig: HTMLElement | null = null,
         prev: string | null = null,
         gone = false;
       css(host.element);
 
-      const syncSubtitle = (): void => {
-        if (!bar) return;
-        if (currentSubtitle && !subEl) bar.append((subEl = htmlEl(bar.ownerDocument, "div", "axylo-subtitle")));
+      const setSubtitle = (text?: string): void => {
+        if (text && !subEl) bar.append((subEl = htmlEl(doc, "div", "axylo-subtitle")));
         if (subEl) {
-          subEl.hidden = !currentSubtitle;
-          subEl.textContent = currentSubtitle ?? "";
+          subEl.hidden = !text;
+          subEl.textContent = text ?? "";
         }
       };
+      bar.append(heading);
+      setSubtitle(opts.subtitle);
 
       const mountTitle = (figure: HTMLElement): void => {
-        const doc = figure.ownerDocument,
-          id = `axylo-t-${++titleCounter}`;
+        const id = `axylo-t-${++titleCounter}`;
         fig = figure;
-        bar = htmlEl(doc, "div", "axylo-title-bar");
-        heading = htmlEl(doc, "div", "axylo-title", currentTitle);
         heading.id = id;
-        bar.append(heading);
-        syncSubtitle();
         figure.insertBefore(bar, findChildByClass(figure, "axylo-stage"));
         prev = figure.getAttribute("aria-labelledby");
         figure.setAttribute("aria-labelledby", prev ? `${id} ${prev}` : id);
@@ -497,7 +508,7 @@ export function title(opts: TitleOptions): FeaturePlugin<ChromeHost, TitleCapabi
       if (host.figure) mountTitle(host.figure);
       host.chart.ready.then(
         () => {
-          if (!bar && !gone) mountTitle(resolveFigure(host, host.svg ?? svgOf(host.chart)));
+          if (!fig && !gone) mountTitle(resolveFigure(host, host.svg ?? svgOf(host.chart)));
         },
         () => {},
       );
@@ -505,19 +516,15 @@ export function title(opts: TitleOptions): FeaturePlugin<ChromeHost, TitleCapabi
       return {
         capability: {
           setTitle(nextTitle, nextSubtitle) {
-            currentTitle = nextTitle;
-            if (heading) heading.textContent = nextTitle;
-            if (nextSubtitle !== undefined) {
-              currentSubtitle = nextSubtitle;
-              syncSubtitle();
-            }
+            heading.textContent = nextTitle;
+            if (nextSubtitle !== undefined) setSubtitle(nextSubtitle);
           },
         },
         cleanup() {
           gone = true;
           if (fig) prev == null ? fig.removeAttribute("aria-labelledby") : fig.setAttribute("aria-labelledby", prev);
-          bar?.remove();
-          bar = heading = subEl = fig = null;
+          bar.remove();
+          fig = null;
         },
       };
     },

@@ -89,6 +89,7 @@ function slot(cells: Float64Array, start: number, key: number): number {
 
 export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoint> = {
   cssTheme: true,
+  preservesOverlay: true,
   kind: "scatter",
   defaultLookupMode: "nearest",
   prepare: (options, sink) =>

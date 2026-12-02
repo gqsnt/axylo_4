@@ -266,6 +266,7 @@ function circles(s: BubbleState, plot: Plot, group: Element): void {
 
 export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> = {
   cssTheme: true,
+  preservesOverlay: true,
   kind: "bubble",
   defaultLookupMode: "nearest",
   prepare(options, sink) {

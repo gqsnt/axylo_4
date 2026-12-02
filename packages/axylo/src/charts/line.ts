@@ -173,42 +173,36 @@ function prepare(
     prev.n === n &&
     prev.ys.length === series.length &&
     series.every((s, i) => s.values === prev.ys[i]);
-  // Never reuse block offsets across views, even when both views borrow the same buffer.
-  let indices = sameData ? prev.indices : undefined;
-  if (
-    prev?.indices === null &&
-    (x as Float64Array).buffer &&
-    (x as Float64Array).buffer === (prev.x as Float64Array).buffer
-  )
-    indices = null;
-  const ys = sameData ? prev.ys : series.map((s) => s.values);
-  let order = prev?.order ?? null;
-  let extent;
-  if (!sameData) {
-    for (let s = 0; s < ys.length; s++)
-      if (ys[s]!.length !== n) {
+  const ys = sameData
+    ? prev.ys
+    : series.map(({ values }, i) => {
+      if (values.length !== n) {
         report(
           sink,
           {
             code: "AX100",
             severity: "error",
-            field: `series[${s}].values`,
-            count: ys[s]!.length,
+            field: `series[${i}].values`,
+            count: values.length,
           },
-          __DEV__ ? `x has ${n} values but series[${s}] has ${ys[s]!.length}.` : "",
+          __DEV__ ? `x has ${n} values but series[${i}] has ${values.length}.` : "",
         );
         failed = true;
       }
-    if (failed) return { ok: false };
-    const sorted = xOrder(x, sink);
-    if (sorted === false) return { ok: false };
-    order = sorted;
-    // At most 264 KiB across all eager series. Smaller columns keep their lazy redraw index.
-    if (!order && indices !== null && n >= 65536 && n * ys.length <= 2 ** 21) indices = [];
-    extent = scanSeries(ys, n, indices);
-  } else extent = prev;
+      return values;
+    });
   if (failed) return { ok: false };
-  const { dataYMin: ymin, dataYMax: ymax, gaps } = extent;
+  const order = sameData ? prev.order : xOrder(x, sink);
+  if (order === false) return { ok: false };
+  // Never reuse block offsets across views, even when both views borrow the same buffer.
+  let indices = sameData ? prev.indices : undefined;
+  if (!sameData && prev?.indices === null) {
+    const buffer = (x as Float64Array).buffer;
+    if (buffer && buffer === (prev.x as Float64Array).buffer) indices = null;
+  }
+  // At most 264 KiB across all eager series. Smaller columns keep their lazy redraw index.
+  if (!sameData && !order && indices !== null && n >= 65536 && n * ys.length <= 2 ** 21) indices = [];
+  const { dataYMin: ymin, dataYMax: ymax, gaps } = sameData ? prev : scanSeries(ys, n, indices);
   if (gaps) {
     reportGaps(sink, gaps);
     if (options.strict) return { ok: false };
@@ -409,6 +403,7 @@ function mountedFrame(state: LineState, svg: Element) {
 
 export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStreamDelta> = {
   cssTheme: true,
+  preservesOverlay: true,
   kind: "line",
   defaultLookupMode: "x",
   prepare,
@@ -419,9 +414,10 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     state.dpr = env.dpr ?? 1;
     if (!(dirty & 3) && state.plot) return;
     const w = env.width,
-      h = env.height;
-    const plot: Plot = { left: 48, top: 12, width: w - 60, height: h - 40 };
-    if (!(plot.width > 1 && plot.height > 1) || !Number.isFinite(plot.width + plot.height)) {
+      h = env.height,
+      width = w - 60,
+      height = h - 40;
+    if (!(width > 1 && height > 1) || !Number.isFinite(width + height)) {
       state.plot = state.spec = null;
       clearSvg(svg);
       return;
@@ -435,7 +431,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     const sameY =
       frame &&
       frame.plot.left + frame.plot.width === w - 12 &&
-      frame.plot.height === plot.height &&
+      frame.plot.height === height &&
       sameDomain(frame.yDomain, yDomain) &&
       frame.y.format === formatY &&
       frame.y.label === options.yAxis?.label;
@@ -444,7 +440,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       paintView(state, frame);
       return;
     }
-    state.plot = plot;
+    const plot = (state.plot = { left: 48, top: 12, width, height });
     const y = fitYAxis(plot, w, {
       ticks: linearTicks(...yDomain, Math.max(2, Math.floor(plot.height / 40))),
       format: formatY,

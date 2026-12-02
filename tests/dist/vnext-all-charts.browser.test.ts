@@ -286,7 +286,7 @@ describe(`vNext all ${ALL_CHARTS.length} charts in system Chrome under strict CS
 
     // Parallel pointer brush under the strict CSP: drag on axis A from value 4 (a quarter down a 1..5 axis) past the
     // bottom (clamped to 1) keeps rows X (1) and Z (3); summary, table, readout and CSV all show exactly those rows.
-    await w.page.locator('#parallel svg').scrollIntoViewIfNeeded();
+    await w.page.locator('#parallel svg.axylo-svg').scrollIntoViewIfNeeded();
     const axisBox = async (n: number) =>
       w.page.evaluate((idx) => {
         const line = document.querySelectorAll('#parallel line.axylo-axis')[idx]!;

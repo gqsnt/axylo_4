@@ -52,6 +52,9 @@ export const rawNumber: NumberText = (v) => (Number.isFinite(v) ? String(v) : ''
 export type TableDriver<O, S, P, D = never> = Omit<ChartDriver<O, S, P, D>, 'table'> & {
   /** The driver paints with CSS custom properties and does not read theme tokens. */
   readonly cssTheme?: true;
+  /** Retained frames leave the shell overlay above their marks. */
+  readonly preservesOverlay?: true;
+  readonly measureAndRender: ChartDriver<O, S, P, D>['measureAndRender'] & { readonly preservesOverlay?: true };
   /** Visibility key for marks whose reading doesn't carry a seriesIndex. */
   seriesIndex?(state: S, index: number): number;
   /** Shape outline for marks whose geometry is not represented by their keyboard focus coordinates. */
@@ -221,7 +224,10 @@ export function mountChart<Options, State, Point, Delta>(
   const features = mountOptions.features ?? [];
   const log: Diagnostic[] = [];
   const listeners = new Map<ShellEvent, Set<(detail: unknown) => void>>();
-  const emit = (event: ShellEvent, detail: unknown): void => { for (const l of [...(listeners.get(event) ?? [])]) l(detail); };
+  const emit = (event: ShellEvent, detail: unknown): void => {
+    const set = listeners.get(event);
+    if (set?.size) for (const listener of [...set]) listener(detail);
+  };
   const sink: DiagnosticSink = {
     report(d) { log.push(d); mountOptions.sink?.report(d); emit('diagnostic', d); },
   };
@@ -245,6 +251,7 @@ export function mountChart<Options, State, Point, Delta>(
   const services = servicesFor(doc);
   const suppliedTheme = mountOptions.theme;
   const tableDriver = driver as TableDriver<Options, State, Point, Delta>;
+  const preservesOverlay = tableDriver.preservesOverlay || tableDriver.measureAndRender.preservesOverlay;
   const cssOnly = tableDriver.cssTheme && !suppliedTheme;
   const theme = cssOnly ? null : services.theme(suppliedTheme ?? doc.documentElement);
   let tokens: ThemeTokens;
@@ -361,13 +368,14 @@ export function mountChart<Options, State, Point, Delta>(
       if (!painted || mask !== DIRTY_TABLE) {
         // Hit-testing depends on layout as well as state, so any geometry-bearing render stales the index.
         if (mask & ~DIRTY_FOCUS) lookup = null;
-        if (overlayEl && overlayEl.parentNode === svg) overlayEl.remove();
+        const keepOverlay = painted && preservesOverlay;
+        if (!keepOverlay && overlayEl && overlayEl.parentNode === svg) overlayEl.remove();
         driver.measureAndRender(state, {
           width, height, theme: tokens, locale: doc.documentElement.lang || 'en', dpr: doc.defaultView?.devicePixelRatio || 1,
         }, svg, mask);
         if (destroyed) return;
         syncFocusRing();
-        if (overlayEl && overlayEl.parentNode !== svg) svg.append(overlayEl);
+        if (overlayEl && (keepOverlay ? overlayEl !== svg.lastElementChild : overlayEl.parentNode !== svg)) svg.append(overlayEl);
         // SSR stays live until the replacement figure has rendered.
         if (!painted) {
           if (connectedAtMount && !element.isConnected) { chart.destroy(); return; }

@@ -109,6 +109,8 @@ export function preparePolar<O extends PolarOptions>(
   ratio: number,
   kind: "donut" | "pie",
 ): PolarState<O> | null {
+  // Pie opts in through the shared renderer. Register on use so bare imports remain tree-shakeable.
+  (polarRender as typeof polarRender & { preservesOverlay?: true }).preservesOverlay = true;
   if (!finite(ratio) || ratio < 0 || ratio >= 1) {
     report(sink, { code: "AX150", severity: "warning", field: "innerRadiusRatio" }, __DEV__ ? "The inner radius ratio must be at least zero and below one. The default ratio is used." : "");
     if (options.strict) return null;
@@ -364,6 +366,7 @@ export function polarRender(
   previous?.forEach((node, key) => {
     if (!nodes.has(key)) node.remove();
   });
+  // The cache owns only polar marks. Insert new marks before the shell's trailing overlay.
   let slot = 0;
   for (const node of nodes.values()) {
     const before = svg.children[slot++];
@@ -568,6 +571,7 @@ export const polarResolveKey = (s: PolarState<PolarOptions>, key: SyncKey): numb
 
 export const donutDriver: TableDriver<DonutOptions, PolarState<DonutOptions>, DonutSlice> = {
   cssTheme: true,
+  preservesOverlay: true,
   kind: "donut",
   defaultLookupMode: "nearest",
   prepare: (options, sink) => wrapPrepared(preparePolar(options, sink, options.innerRadiusRatio ?? 0.58, "donut")),

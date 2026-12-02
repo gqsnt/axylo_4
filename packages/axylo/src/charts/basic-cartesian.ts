@@ -257,6 +257,7 @@ export function renderRetainedFrame(svg: SVGSVGElement, spec: FrameSpec): Elemen
     class: "axylo-series",
     "clip-path": `url(#${clip.getAttribute("id")})`,
   });
+  // The retained frame owns five slots, so a shell overlay already in the SVG stays above them.
   frame.finish();
   renderXTicks(x, spec);
 

@@ -61,6 +61,7 @@ interface BarState extends AlignedState {
 
 export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
   cssTheme: true,
+  preservesOverlay: true,
   kind: "bar",
   defaultLookupMode: "x",
   prepare(options, sink) {

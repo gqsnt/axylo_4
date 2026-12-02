@@ -55,6 +55,7 @@ const STOPS = [
 
 export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
   cssTheme: true,
+  preservesOverlay: true,
   kind: "area",
   defaultLookupMode: "x",
   prepare(options, sink) {
