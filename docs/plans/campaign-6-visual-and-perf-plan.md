@@ -1,18 +1,18 @@
-# Axylo Campaign 6 — Unified Visual Craft & Performance Plan (Prism v7.2 Ready)
+# Axylo Campaign 6 — Council-Vetted Visual Craft & Ambitious Performance Plan (Prism v7.2 Ready)
 
-**Status:** Plan only — **not yet implemented** (ready for Prism v7.2 execution)  
-**Baseline Revision:** `ee0bf81` (`main`)  
-**Core Sequencing Principle:** **Visual craft & correctness come FIRST (Phase 1)** so the final DOM/SVG geometry, labels, swatches, gauge, and funnel are locked and visually approved before **pure performance, memory, and bundle optimization (Phase 2)** profiles and tunes the exact final output — eliminating rework and guaranteeing zero drift.
+**Status:** Phase 1 visual craft implemented on `feat/c6-phase1-visual-craft` (deep-review fixes + mobile gallery shell fix landing now) · **Wave 3.0 (pre-perf harness witnesses & baseline cohort lock) executes next** · **Phase 2 production performance waves (`Waves 3–6`) held for Prism v7.2**  
+**Sequencing Principle:** **Visual craft & correctness FIRST (Phase 1)** so final DOM/SVG geometry, centered chart-true swatches, studio Gauge, tapered Funnel, clean Pie/Donut, labeled Treemap/Sunburst, and root Default legends are locked before **Phase 2 (Ambitious Performance, Retained Rendering, Retina GPU & Structural Bundle Optimization)** tunes the exact final production output to **undisputed #1** across every supported Raw and Polished workload (within verified browser physical floors).
 
-**Evidence & Reference Sources:**
-- Reference Benchmark v2: [ref-v2-benchmark-report.md](file:///home/canarit/projects/axylo/docs/progress/ref-v2-benchmark-report.md)
-- Historical Progression (`76084f5 → c96af8a`): [axylo-progression-report.md](file:///home/canarit/projects/axylo/docs/progress/axylo-progression-report.md)
-- Side-by-Side Visual Comparison (288 real Chrome 158 captures): [visual-comparison.html](file:///home/canarit/projects/axylo/bench/ref/results/visual-comparison.html)
-- Four Independent Cross-Provider Prism Audits (Anthropic `opus-5.5-high`, OpenAI `sol-6.2-high`, Google `neon-4-medium`):
-  - Perf Forensics: `/home/canarit/projects/prism/runs/c6_perf_forensics/opus-5.5-high__c6-plan__20261201T191349Z/report.md`
-  - Perf Architecture: `/home/canarit/projects/prism/runs/c6_perf_architect/sol-6.2-high__c6-plan__20261201T191356Z/report.md`
-  - Visual Audit (Anthropic): `/home/canarit/projects/prism/runs/c7_visual_craft_plan/opus-5.5-high__c7-plan__20261201T193725Z/report.md`
-  - Visual Audit (Google): `/home/canarit/projects/prism/runs/c7_visual_craft_google/neon-4-medium__c7-plan__20261201T193835Z/report.md`
+**Council & Evidence Receipts:**
+- **3-Provider Prism Plan Council (`c6-phase2-perf-council`, `--profile arch`, `passed_seal_requirement: true`, 3/3 grounded):**
+  - `alpha` (`anthropic` / `opus-5.5-high`): `/home/canarit/projects/prism/runs/plans/c6-phase2-perf-council/proposals/proposal_alpha.md`
+  - `beta` (`openai` / `sol-6.2-xhigh`): `/home/canarit/projects/prism/runs/plans/c6-phase2-perf-council/proposals/proposal_beta.md`
+  - `gamma` (`google` / `hydrogen-4-high`): `/home/canarit/projects/prism/runs/plans/c6-phase2-perf-council/proposals/proposal_gamma.md`
+- **Cross-Provider Audits Injected into Council (SHA-256 sealed, untruncated):**
+  - Phase 1 Deep Code Review (`sol-6.2-xhigh`): `/home/canarit/projects/prism/runs/c6_p1_deep_review/sol-6.2-xhigh__c6-review__20261201T234422Z/report.md`
+  - Phase 2 Recalibration (`astra-6.2-high`): `/home/canarit/projects/prism/runs/c6_p2_recalibration/astra-6.2-high__c6-review__20261201T234428Z/report.md`
+  - Ambitious Phase 2 Architecture (`sol-6.2-xhigh`): `/home/canarit/projects/prism/runs/c6_p2_ambitious_arch/sol-6.2-xhigh__c6-review__20261201T234617Z/report.md`
+- **Benchmarks & Visuals:** [ref-v2-benchmark-report.md](file:///home/canarit/projects/axylo/docs/progress/ref-v2-benchmark-report.md) · [axylo-progression-report.md](file:///home/canarit/projects/axylo/docs/progress/axylo-progression-report.md) · [visual-comparison.html](file:///home/canarit/projects/axylo/bench/ref/results/visual-comparison.html)
 
 ---
 
@@ -20,224 +20,228 @@
 
 ```mermaid
 flowchart TD
-  W0["Wave 0 · Director: Fresh scripts/size.mjs Snapshot + Cap Decision"]
-
-  subgraph P1 ["PHASE 1 · Visual Craft, Labels, Legends, Gauge & Funnel (Correctness First)"]
+  subgraph P1 ["Phase 1 Closure (Executing Now on feat/c6-phase1-visual-craft)"]
     direction LR
-    V1A["Wave 1A · Centered Legend & Chart-True Swatches<br/>(chrome, feel-css, css)"]
-    V1B["Wave 1B · Funnel Taper & Leader Labels<br/>(charts/funnel)"]
-    V1C["Wave 1C · Pie & Donut Centering + data-series<br/>(charts/donut, pie)"]
-    V2A["Wave 2A · Studio Gauge + polar-core Trim<br/>(charts/gauge, polar-core)"]
-    V2B["Wave 2B · Line Dash + Calendar/Bullet/Slope Polish<br/>(line, cartesian-core, calendar, bullet, slope)"]
-    VGATE["Phase 1 Gate · Gallery QA + Chart Lab #/31 + Visual Comparison Approval"]
-    V1A & V1B & V1C --> V2A & V2B --> VGATE
+    R1["R1–R5 · Product Deep-Review Fixes<br/>(dash, visibility masks, donut Other/recovery,<br/>fallback ink, roving focus, dynamic 1↔2, compact geom)"]
+    R6["R6 · Gallery Shell Mobile Fix<br/>(apps/gallery/shell/style.css: #/19 & #/30 target-size)"]
   end
 
-  P0B["Wave 3.0 · Lock Post-Phase-1 Perf Baselines & 97460a5 Attribution"]
+  RG["RG · Full Phase 1 Revision-Pinned Gate → C6_P1_SHA"]
 
-  subgraph P2 ["PHASE 2 · Pure Performance, Memory & Bundle Optimization"]
+  subgraph PRE ["Wave 3.0 · Pre-Perf Protocol, Witnesses & Baseline Lock (Executing Before Prism 7.2)"]
     direction LR
-    P3A["Wave 3A · Single-Pass Mount & Legend Handshake<br/>(shell/runtime, services, dom, chrome)"]
-    P3B["Wave 3B · Zero-Thrash Hover Fast-Path<br/>(tooltip, crosshair, pointer-frame, interactive)"]
-    P3C["Wave 3C · Loop Split encodeLinePath & scanExtent<br/>(cartesian-core hot loops)"]
-    P4A["Wave 4A · Rolling Stream Frame Retention<br/>(charts/line, cartesian-core)"]
-    P4B["Wave 4B · Scatter Post-3A & Zero-Object Bubble<br/>(charts/scatter, bubble, basic-cartesian)"]
-    P4C["Wave 4C · Radar Post-3A Check<br/>(charts/radar — no-op if ≤ 2.95 ms)"]
-    P5A["Wave 5A · Retina 2x Off-Main Raster A/B<br/>(line, cartesian-core renderSeriesPaths)"]
-    P5B["Wave 5B · Leak Slope & Bundle Hygiene<br/>(shell, features, size claw-back)"]
-    P3A & P3B & P3C --> P4A & P4B & P4C
-    P4A --> P5A
-    P3A & P3B --> P5B
+    H1["3.0-Prep · Harness Witnesses & Bubble Parity<br/>(actual renderCount, hover/stream/zoom/resize witnesses,<br/>Default leak/memory, Polished bubble legend)"]
+    L0["3.0-Lock · Clean Matched Chrome 158 Cohort<br/>(7-run/2-warmup/3-trace, 3 tiers × 6 peers,<br/>desktop + retina + focused throttled/sw, clean pack)"]
+    L1["3.0-Attr · Trace Attribution & Null-Control Floor Freeze"]
+    H1 --> L0 --> L1
   end
 
-  CERT["Phase 3 · Final Certification (7-run / 3-trace Ref Bench + Progression + Gallery + Size + CSP/WAAPI)"]
+  subgraph W3 ["Wave 3 · First Paint, Line Commits & Point Clouds (Prism v7.2 — 3 Disjoint Workers)"]
+    direction LR
+    P3A["3A · Single-Pass Default & Polished Mount<br/>(shell/{runtime,services,dom}, chrome, feel-css) + 3A-c"]
+    P3B["3B · Split Line Loops, Block Extrema & Retained Stream<br/>(charts/{line,cartesian-core}, stream) + 3B-c"]
+    P3C["3C · Scatter Hoist & Bubble Scalar Emission<br/>(charts/{scatter,bubble,basic-cartesian})"]
+  end
 
-  W0 --> V1A & V1B & V1C
-  VGATE --> P0B --> P3A & P3B & P3C
-  P4B & P4C & P5A & P5B --> CERT
+  W3G["W3-Gate · Cross-Provider Review & 0-Double-Render Trace"]
+
+  subgraph W4 ["Wave 4 · Hover, Retained Resize & Niche (Prism v7.2 — 3 Disjoint Workers → 4D)"]
+    direction LR
+    P4A["4A · Unified Hover, Attribute-Free CSP Tip & Sibling Overlay A/B<br/>(tooltip, crosshair, pointer-frame, interactive, feel-css)"]
+    P4B["4B · Retained Area, Bar & Donut Geometry (2x+ Resize)<br/>(basic-cartesian, area, bar, donut)"]
+    P4C["4C · Niche Dashboard Stretch w/ Stop Rule<br/>(hierarchy-core, treemap, sunburst, radar, funnel, gauge)"]
+  end
+
+  P4D["4D · Central Overlay Handoff (runtime, cartesian-core, basic-cartesian)"]
+
+  subgraph W5 ["Wave 5 · Retina 2x GPU Raster & Lifecycle/Heap (Prism v7.2 — 2 Disjoint Workers)"]
+    direction LR
+    P5A["5A · Retina 2x Off-Main Raster (-40% to -60%) & Dense will-change Audit<br/>(cartesian-core, line, export)"]
+    P5B["5B · 3-Snapshot Heap-Dominator Leak (<300/<400 B/c) & Dashboard Heap<br/>(shell/{runtime,services}, features/*)"]
+  end
+
+  W6["Wave 6 · Structural Bundle Claw-Back (-4 to -8 KiB: everything ≤ 90 KiB, root line ≤ 19 KiB, lean line < 12 KiB) + 6-caps"]
+  CERT["Phase 3 · Final Certification (7/2/3 Ref Bench + Cross-Profile + Progression + CSP/WCAG/Doc Auditors + Reviewer)"]
+
+  R1 & R6 --> RG --> H1
+  L1 --> P3A & P3B & P3C --> W3G
+  W3G --> P4A & P4B & P4C
+  P3B & P4A & P4B --> P4D
+  P4D & P4C --> P5A & P5B --> W6 --> CERT
 ```
 
-**Estimated Total Wall-Clock in Prism v7.2:** **~3.5 to 4.5 hours** (`~1–1.5 h` Phase 1 Visual Craft + `~2.5–3 h` Phase 2 Perf & Final Certification).
+**Global Execution Rules (Council-Agreed):**
+- Every write lane runs in an isolated worktree with strict file allowlists and whole-file handoffs across waves (no concurrent edits to `runtime.ts`, `chrome.ts`, `cartesian-core.ts`, `basic-cartesian.ts`, `donut.ts`, or `feel-css.ts`).
+- Every write lane `X` gets an independent cross-provider `reviewer:deep` (`verify_of: X`, read-only).
+- `scripts/size.mjs`, `scripts/build.mjs` CSS-literal checks, cap tests in `tests/dist/*`, and all benchmark runs are **Director-owned** using workspace-local `TMPDIR` (never `/tmp`).
+- **Existing `[data-axylo-dense] { will-change: transform }` ruling:** `hierarchy/draw.ts:117-119` and `bubble.ts:236-238` already ship conditional `[data-axylo-dense]` on a marks `<g>`. Phase 2 MUST NOT extend `will-change` / `translateZ(0)` to any other chart SVG, and Wave 5A must explicitly measure Retina GPU PSS with and without `[data-axylo-dense]`.
+- **Stylesheet literal constraint:** `scripts/build.mjs:49-51` hard-matches the two `AXYLO_FEEL_*_CSS` literals in `feel-css.ts`. Preserve that 2-literal layout unless the Director explicitly updates `build.mjs`.
 
 ---
 
-## 2. Wave 0 — Size Budget Snapshot & Policy (Before Any Edits)
+## 2. Phase 1 Summary & Closure (`Wave R → C6_P1_SHA`)
 
-Run a fresh `node scripts/size.mjs` on `ee0bf81` (`bench/size-latest.json` is stale from `cbc316b`). Tightest caps to account for across Phases 1 & 2:
-- `features/animate`: `2,046 / 2,048 B` (**2 B headroom** → **0 B change required**; Gauge stays centered at `viewBox center` so `animate.ts` needs zero edits).
-- `axylo/polar`: `14,334 / 14,336 B` (**2 B headroom** → Wave 2A reclaims `~300–450 B` in `polar-core.ts` or bumps cap to `14.5 KiB`).
-- `features/chrome`: `4,169 / 4,352 B` (**183 B headroom** → Wave 1A targets `+120–160 B`).
-- `everything`: `91,235 / 92,160 B` (**925 B headroom** → Phase 1 adds `~700–1,000 B`, Phase 2 Wave 5B claws back bytes via bundle hygiene; or owner approves `everything` `90 → 91.5 KiB` cap if needed).
+Implemented on `feat/c6-phase1-visual-craft`:
+- **Centered Legends & Compact Per-Kind Chart-True Swatches (`18×10` line, `16×10` area/radar, `10×10` dot, `12×10` chip):** Single-row 8-item fit on 640 px charts, live `stroke-dasharray` mirroring, `position: top|bottom|left|right`, `align`, `tabular-nums` on `.axylo-figure`.
+- **Root `"axylo"` Default Legends:** Centered bottom legends out of the box on `pie`, `donut`, `funnel`, `pyramid`, `radar`, and multi-series `line`, `area`, `themeRiver`, `bar`, `scatter`, `bubble`, `slope`, `lollipop`, `cartesian`.
+- **Studio-Grade Gauge:** Rounded arcs, batched radial major & minor ticks (2 `<path>` nodes), collision-free scale numbers, tapered `<polygon>` needle + concentric pivot hub, bold tabular KPI readout + subtitle — **0 B change to `features/animate.ts` (`2,046 / 2,048 B`)**.
+- **Tapered Funnel & Leaders:** Tapered bottom stage default, `1.5 px` hairline breaks, horizontally centered group, color-matched leaders + anchor dots, concise on-canvas labels.
+- **Pie & Donut Centering:** Retired cramped `y=15` upper-right side list; clean solid slices when `legend()` is mounted, white-first WCAG 4.5:1 `inkOn`, `data-series` toggling, optional `callout` leaders & Donut `centerLabel`.
+- **Treemap & Sunburst Labels:** Fitted group header strips + leaf labels on Treemap, upright arc/spoke sector labels + root label on Sunburst.
+- **Cross-Family Polish:** `LineSeries.dash`, horizontally centered `calendar`, bounded dynamic `bullet` gutter + vertical `fitTick`, `slope` `fitTick` right labels.
 
----
-
-## 3. Phase 1 — Visual Craft, Labels, Legends, Gauge & Funnel (Correctness First)
-
-### Wave 1 (3 Disjoint Parallel Workers)
-
-#### Wave 1A — Unified Centered Legend & Chart-True Swatches
-- **Owned files:** `packages/axylo/src/features/chrome.ts`, `packages/axylo/src/theme/feel-css.ts`, `packages/axylo/src/theme/css.ts`, `packages/axylo/test/vnext-s1a-ux-chrome.test.ts`.
-- **Changes:**
-  1. **Center by default:** Add `justify-content: center; gap: 4px 10px; padding: 6px 4px 2px;` to `.axylo-legend` in `feel-css.ts`. Extend `LegendOptions` with `position?: "top" | "bottom" | "left" | "right"` (default `"bottom"`) and `align?: "center" | "start" | "end"` (default `"center"` for top/bottom, `"start"` for left/right) via CSS-only `data-align` / `data-legend-side` attributes (zero inline `style=`, strict CSP / Trusted Types safe).
-  2. **Fixed `18×10` `<svg aria-hidden="true">` chart-true swatches** (fixed box guarantees legend wrapping/height never shifts after mount → safe for Phase 2 single-pass mount!):
-     - **`line`** (`line`, `slope`, `parallel`, `cartesian` line layer): `<line x1="1" y1="5" x2="17" y2="5" stroke="{c}" stroke-width="2" stroke-dasharray="{dash}"/>` — faithfully renders solid (`─────`), dashed (`-----`), dotted (`·····`), and dash-dot (`-·-·-`).
-     - **`area`** (`area`, `radar`, `cartesian` area/band layer): `<rect x="1" y="1" width="16" height="8" rx="2" fill="{c}" fill-opacity="0.24" stroke="{c}" stroke-width="1.5" stroke-dasharray="{dash}"/>` — matches Chart.js Radar's tinted-fill stroked box *plus* Axylo's actual `DASHES[k]` stroke pattern.
-     - **`chip`** (`bar`, `histogram`, `treemap`, `heatmap`, `funnel`, `waterfall`, `bullet`, `candlestick`, `polarBar`, `calendar`, `sankey`, `chord`, `gauge`): centered `12×8` rounded `<rect rx="2">`.
-     - **`dot`** (`scatter`, `bubble`, `lollipop`, `dumbbell`, `pie`, `donut`, `sunburst`, `tree`, `graph`): centered `<circle cx="9" cy="5" r="4">` (translucent for `bubble`, hollow if mark `fill="none"`).
-  3. **Zero-cost inference:** Read `internalsOf(host.chart)?.kind` once + `getAttribute("stroke-dasharray")` / `fill-opacity` from rendered `[data-series]` marks (0 layout reads, 0 frozen contract changes), updating swatch attributes in place. Add `@media (prefers-contrast:more),(forced-colors:active)` dash rules (Spec A5).
-  4. **Typography:** Add `font-variant-numeric: tabular-nums;` to `.axylo .axylo-axis, .axylo .axylo-value, .axylo .axylo-tick` in `theme/css.ts`.
-
-#### Wave 1B — Funnel Taper & Color-Matched Leader-Line Labels
-- **Owned files:** `packages/axylo/src/charts/funnel.ts`, `packages/axylo/test/vnext-e1b-polar-funnel.test.ts` (funnel tests only).
-- **Changes:**
-  1. **Smooth tapered tip:** When `options.neckWidth === undefined` in `funnel` mode, taper the final stage to `wBottom = v > 0 ? Math.min(top, Math.max(W * 0.08, top * 0.55)) : 0` (explicit `neckWidth` overrides and `pyramid` mode stay intact). Crisp `1.5 px` `BG_INK` hairline stage breaks.
-  2. **Concise on-canvas labels:** Default `"Name · Value (Share%)"` (gracefully falling back to `"Name · Value"` → `gutterText(Name, room)`), plus `labelMode?: "side" | "inside" | "none"` (default `"side"`). Keep full `"of top, ... from previous"` text inside `funnelRead()`, `funnelSummary()`, and `funnelTable()` so accessibility & existing unit tests remain 100% intact.
-  3. **Centered layout + color-matched leader lines:** Size label column dynamically from longest concise label, cap funnel aspect (`W = min(width - labelCol - 28, height * 1.45)`), center the **combined** `(funnel + 16 px gap + labelCol)` group horizontally, and draw `<line class="axylo-funnel-leader">` + `r = 2` anchor dot from each sloped right edge midpoint `(cx + (ht+hb)/2 + 2, ym)` to `(labelX - 4, ym)`.
-
-#### Wave 1C — Pie & Donut Centering, Legend Interop & Callouts
-- **Owned files:** `packages/axylo/src/charts/donut.ts`, `packages/axylo/src/charts/pie.ts`, `packages/axylo/test/vnext-k2a-format-donut.test.ts`, `packages/axylo/test/c55-text-legibility.test.ts`.
-- **Changes:**
-  1. **Retire cramped top-right SVG side-list default:** Always center the circle at `(width / 2, height / 2)` by default (eliminating `donut.ts:173`'s `y = 15` upper-right cramp).
-  2. **Tag slices with `data-series="${i}"`:** Enables `features/chrome.ts` centered bottom `legend()` to click-to-toggle and hover-dim Pie & Donut slices seamlessly.
-  3. **Labels & Donut Center KPI:** Keep WCAG 4.5:1 auto-contrast inside-slice labels (`inkOn` + `axylo-text-halo`); add optional `labels?: "auto" | "inside" | "callout" | "none"` (radial two-segment elbow callouts with collision relaxation) and optional `DonutOptions.centerLabel?: string | { value: string; subtitle?: string }` when `innerR ≥ 34`.
-
-### Wave 2 (2 Disjoint Parallel Workers — After Wave 1 Merges)
-
-#### Wave 2A — Studio-Grade Gauge Redesign + `polar-core` Budget Trim
-- **Owned files:** `packages/axylo/src/charts/gauge.ts`, `packages/axylo/src/charts/polar-core.ts`, `packages/axylo/test/vnext-e1b-polar-funnel.test.ts` (gauge tests only).
-- **Changes:**
-  1. **Zero-byte `animate.ts` invariant:** Keep center at exact `viewBox center` `(width/2, height/2)` with single `.axylo-arc` and single `.axylo-needle` so `animate.ts` (`2,046 / 2,048 B`) requires **0 B edits**.
-  2. **Sleek rounded arcs:** `radius = Math.min(c.x, c.y) - 14`, `thickness = clamp(0.14R, 5, 18)`, `stroke-linecap="round"` (butt on full-turn).
-  3. **Batched radial ticks (2 `<path>` elements total):** Auto-hidden when `innerR < 38`; 2–5 auto-stepped major intervals (always including exact `min`/`max`) + 4 minor ticks per interval when spacing `≥ 5 px`, plus collision-free scale numbers at `innerR - 18` (skipping labels `< 22 px` apart or overlapping the bottom KPI zone).
-  4. **Tapered needle + pivot hub:** Tapered `<polygon class="axylo-needle">` with short counterweight tail + concentric `.axylo-gauge-hub` (`INK` outer + `BG_INK` inner cap). Update `gaugeLookup` & `vnext-e1b-polar-funnel.test.ts` needle tip assertions cleanly.
-  5. **Bold tabular KPI readout:** `.axylo-value` (`clamp(0.22R, 14, 28)`, weight `700`) centered below hub + optional muted unit/subtitle; keep `gaugeRead`/`Summary`/`Table` unchanged. Share helpers in `polar-core.ts` to keep `axylo/polar` within cap.
-
-#### Wave 2B — Cross-Family Alignment & Line Dash Support
-- **Owned files:** `packages/axylo/src/charts/line.ts`, `packages/axylo/src/charts/cartesian-core.ts` (`renderSeriesPaths` only), `packages/axylo/src/charts/calendar.ts`, `packages/axylo/src/charts/bullet.ts`, `packages/axylo/src/charts/slope.ts`, `packages/axylo/test/vnext-core-charts.test.ts`.
-- **Changes:**
-  - `line.ts` / `cartesian-core.ts`: Add optional `dash?: string` on `LineSeries` (`stroke-dasharray` propagated to `<path>` and auto-mirrored by Wave 1A legend swatches).
-  - `calendar.ts`: Horizontally center calendar grid (`left = Math.max(32, (env.width - gridW + 24) / 2)`).
-  - `bullet.ts`: Dynamic horizontal label gutter (`clamp(longest * 7 + 16, 64, 120)`) + `fitTick` clamp on vertical labels.
-  - `slope.ts`: Ellipsize right endpoint labels via `fitTick` when room `≥ 28 px` instead of silently dropping them.
-
-### Phase 1 Gate (Mandatory Before Starting Phase 2)
-- Run `npm run typecheck && npm run build && npm test && npm run test:browser && npm run test:dist:browser`.
-- Run `node apps/gallery/build.mjs && node apps/gallery/test/gallery-gate.mjs` across all 5 modes (`light`, `dark`, `forced`, `mobile`, `reduced-motion`) + inspect Chart Lab `#/31` at 360/640/1200 px.
-- Regenerate `bench/ref/results/visual-comparison.html` (targeted refresh on `line`, `area`, `bar`, `radar`, `pie`, `donut`, `gauge`, `funnel`) to visually confirm Axylo matches or beats Chart.js & ECharts in craft **before** locking Phase 2 perf baselines.
+**Phase 1 Closure Gate (`R1–R6` → `RG`, landing before Wave 3.0):**
+- `R1–R5` (`c6_p1_review_fixes`): Preserve `LineSeries.dash` in `features/committed.ts` through zoom reset & XY brush; apply visibility masks to funnel leaders/labels, radar vertices, and donut/funnel/radar hit-testing & keyboard focus; fix 9+-slice donut `Other` legend & "Show all" recovery; add scheme-aware WCAG 4.5:1 fallback ink on funnel/donut/hierarchy when `contrast-color()` is absent; make root `withMultiLegendDefaults` reactive on `1↔2` updates & layer-kind swaps; implement roving tabindex (Spec A2) + readable `--axylo-muted` hidden legend ink; bound narrow bullet gutter (`<= 45%`), donut callout spacing (`>= 15 px`), narrow-sweep gauge endpoints, counterweight hit-test, and fixed-size side-legend fit.
+- `R6` (`apps/gallery/shell/style.css`): Fix mobile `.g-bar .g-home` specificity override & mobile launcher wrapping + `scroll-padding-top` so `#/19/overview` and `#/30/overview` pass mobile `axe target-size` with 0 failures.
+- `RG` (Revision-Pinned Phase 1 Release Receipt → `C6_P1_SHA`): Clean `npm run typecheck && npm run build && npm test && npm run test:dist && npm run test:dist:browser && node scripts/size.mjs --check` (workspace `TMPDIR`), gallery Vitest + build + 5-mode `gallery-gate.mjs` (0 failures including `#/19`, `#/30`, `#/31`), and `bench/ref` smoke/report tests.
 
 ---
 
-## 4. Phase 2 — Pure Performance, Memory & Bundle Optimization
+## 3. Wave 3.0 — Pre-Perf Protocol, Witnesses & Matched Baseline Lock (Executes Before Prism v7.2)
 
-### Wave 3.0 — Lock Post-Phase-1 Perf Baselines & Micro-Attribution (Director)
-Capture fresh current-spec baselines on the Phase 1 commit (tagged `C6_P1_SHA`) + run a quick `97460a5~1` vs `97460a5` attribution check to isolate the exact double-render share (`5.09 ms` second rAF) vs callback #1 JS (`~4.5 ms`).
+### Wave 3.0-Prep (`Protocol / Harness H1`)
+- **Owned files:** `bench/ref/{adapters/axylo.mjs,adapters/axylo-compat.mjs,runtime/driver.mjs,measure/memory.mjs,run.mjs,test/smoke.test.mjs,report/report.test.mjs}`.
+- **Required harness fixes before locking `specHash`:**
+  1. **Polished Bubble legend parity (`adapters/axylo.mjs`):** Include `"bubble"` in Polished `legend` kinds to match Chart.js/ECharts Polished legend parity.
+  2. **True `renderCount` tracking (`adapters/axylo-compat.mjs`):** Count actual `chart.on("render", ...)` callbacks separately from `chart.ready` `signal.draw()`, so Wave 3A can certify `renderCount === 1` through ResizeObserver settlement without perturbing timed completion signals.
+  3. **Untimed diagnostic witnesses (`runtime/driver.mjs`, `run.mjs`):** Keep timed benchmark replays intact while verifying:
+     - `renderCount` through observer settlement (baseline records current double-render count; Wave 3A certifies `=== 1`).
+     - `200/200` hover witness (matching datum + visible readout/rows + single guide where enabled).
+     - `300/300` stream commits (0 missed/coalesced), `60/60` zoom commits, `120 × 12` resize acknowledgements.
+     - Per-chart legend/content inventory.
+     - Default tier coverage in `memory.mjs` / leak runner alongside Raw & Polished.
+- **Oracle:** `node --test --test-isolation=none bench/ref/test/smoke.test.mjs bench/ref/report/report.test.mjs`.
 
-### Wave 3 (3 Disjoint Parallel Workers — Highest-ROI Perf Wins)
+### Wave 3.0-Lock (`L0` Cohort Lock + `L1` Trace Attribution & Floor Freeze)
+- **Director action on `C6_P1_SHA`:**
+  - Clean packed size receipt (`TMPDIR=$PWD/.tmp node scripts/size.mjs --check`) archived alongside `bench/size-latest.json`.
+  - Lock ONE matched Chrome 158 baseline cohort (`7 runs / 2 warmups / 3 traces`, `ARMS=axylo,uplot,chartjs,echarts-canvas,echarts-svg,null`, `tiers=raw,default,polished`):
+    - Full `desktop-gpu` matrix
+    - Full `retina-gpu` matrix (zoom/resize off-main CPU + `memory-24x-line` PSS & GPU PSS)
+    - Focused `cpu-throttled` & `software-cpu` selection (`hover-1x100k`, `hover-3x120-multi`, `stream-w600`, `zoom-1x100k`, `resize-12x-mixed`, `line-1x1m`, `bubble-1x1k`, `radar-3x6`).
+  - Seal `C6_P1_SHA`, `specHash`, `envHash`, Chrome build, dist/pack integrity, and peer lockfile versions (`uPlot 1.6.32`, `Chart.js 4.6.1`, `ECharts 6.1.0`). Keep earlier `ee0bf81` historical progression archived separately — never compare across mismatched `specHash` or Chrome builds.
+  - **L1 Physical Floor Check:** Inspect the matched `null`-control CPU and Chrome traces for raw hover (`hover-1x100k`, `hover-3x120-multi`), `stream-w600`, `resize-12x-mixed`, `line-1x1m`, and Retina `DoRasterCHROMIUM`. Any "beat peer" cell whose target sits below the measured `null` control / browser floor is explicitly documented as floor-bound (recorded non-claim rather than driving weakened oracles).
 
-#### Wave 3A — Single-Pass Polished Mount & Legend Handshake
-- **Owned files:** `packages/axylo/src/shell/runtime.ts`, `packages/axylo/src/shell/services.ts`, `packages/axylo/src/shell/dom.ts`, `packages/axylo/src/features/chrome.ts` (`syncSvg` skip only), `packages/axylo/src/theme/feel-css.ts` (`adoptFeelCss` cache only), `packages/axylo/test/shell-runtime.test.ts`, `tests/dist/stage-sizing.browser.test.ts`.
-- **Root cause (`97460a5`):** `readSize()` measures the host while off-DOM, paints the SVG, attaches `.axylo-legend`, and `services.observeSize(stage, onSize)` immediately fires `invalidate(DIRTY_SIZE)` for a **second full render** (on 1M points, render #2 also builds the full 1M-point min/max pyramid `indexLine(y, n)` + re-encodes!).
+---
+
+## 4. Phase 2 — Ambitious Performance, Retained Rendering, GPU & Bundle Architecture (Held for Prism v7.2)
+
+**Core Architectural Thesis:** Eliminate double-renders on first paint across **both Default and Polished**, then make **retained rendering** universal across `stream`, `zoom`, `resize`, and `hover` so every interaction mutates ONLY the exact SVG geometry, chrome, and readout that changed — followed by Retina 2× raster reduction, leak/heap elimination, and structural bundle claw-back.
+
+### Wave 3 — First Paint, Line Commits & Point Clouds (3 Disjoint Parallel Workers)
+
+#### Wave 3A · Single-Pass Default & Polished Mount (`systems_builder:deep` + `3A-c` `challenger:standard`)
+- **Owned files:** `packages/axylo/src/shell/{runtime,services,dom}.ts`, `packages/axylo/src/features/chrome.ts`, `packages/axylo/src/theme/feel-css.ts` (chrome/stage rules), `packages/axylo/test/{shell-runtime,vnext-s1a-ux-chrome,vnext-k2a-format-donut}.test.ts`, `tests/dist/stage-sizing.browser.test.ts`.
 - **Strategy:**
-  1. When no `data-axylo-ssr` markup exists, attach the empty figure skeleton (summary, `.axylo-stage`, `.axylo-legend` chrome slots) synchronously during mount so the very first batched read phase measures `.axylo-stage`'s real post-legend height before drawing marks (`renderCount === 1`, preserving batched read-before-write across 24 charts and atomic SSR swap).
-  2. Skip duplicate `legend()` visibility SVG walks (`syncSvg`) when all series are visible and marks are current.
-  3. Cache per-document external `style.css` presence in `adoptFeelCss()` (`feel-css.ts:53-73`).
-- **Targets:** `polished line-1x1m ≤ 8.5 ms` (from `18.43 ms`), `line-1x100k ≤ 3.5 ms`, `line-3x120 ≤ 2.0 ms`, `multi-24x-line ≤ 9.0 ms`, `multi-12x-mixed ≤ 7.5 ms`.
+  1. For connected non-SSR client mounts with layout-affecting chrome (`legend()` / `title()`), attach the **already-populated** figure skeleton after setup, then read the real post-legend `.axylo-stage` box in the batched read phase before drawing marks (preserving atomic `[data-axylo-ssr]` replacement, rollback on destroy-during-mount, detached/zero-size host fallback, and `donut.ts:181` `:scope > .axylo-legend` detection).
+  2. Carry latest ResizeObserver client-box dimensions into the read phase, dedupe host/stage deliveries, and bypass box reads when explicit `size: { width, height }` is provided.
+  3. In `chrome.ts` `syncSvg()`: run once per paint revision (skip duplicate `ready` sync), restrict dash discovery strictly to `line`/`area` swatches, and reuse one mark inventory per structural revision.
+  4. Scope `adoptFeelCss()` stylesheet-presence caching per document/shadow root with safe invalidation.
+- **Gates:** Actual chart `renderCount === 1` through ResizeObserver settlement across single, explicit-size, wrapped-title/legend, side-legend, and 24-chart dashboards; `3A-c` blind SSR/rollback/destroy-mid-mount tests pass; `multi-24x-line ≤ 4.5 / 6.5 ms` core (`≤ 3.2 / 5.0 ms` stretch); `polished line-1x1m ≤ 8.0 ms` core (`< 6.5 ms` stretch).
 
-#### Wave 3B — Zero-Thrash Polished Hover Dispatch
-- **Owned files:** `packages/axylo/src/features/tooltip.ts`, `packages/axylo/src/features/crosshair.ts`, `packages/axylo/src/features/pointer-frame.ts`, `packages/axylo/src/features/interactive.ts`, `packages/axylo/test/{c5-core-ux-dom,c6-ux-sync-guides,vnext-ux-hover-polish,filled-marks-readout}.test.ts`. *(Coordinate `runtime.ts` `syncFocusRing` attribute diffing after Wave 3A merges.)*
-- **Root cause:** Raw trace confirms **400 product `move` calls for 200 inputs**, **`57.23 ms` style/layout**, and **`50.24 ms` paint/composite** — driven by `tooltip.ts:117-124` (`tip.offsetWidth/offsetHeight` forced sync layout after text writes), `tooltip.ts:327` (`tip.replaceChildren` per multi-series move), unconditional `data-axylo-emphasis` attribute writes, un-diffed scrub/focus attributes, up to 3 `readPoint`+`Intl` calls per move, and `querySelector(".axylo-scrub")` per move in `crosshair.ts`.
-- **Strategy:** Eliminate forced sync layout in `place()` (cached dimensions + batched/CSS positioning, strict CSP safe), mutate pooled tooltip rows in place instead of `replaceChildren`, diff-before-write on all stage/scrub/focus attributes, collapse duplicate `move` & `readPoint` calls, cache `NON_CARTESIAN` & scrub ref in `crosshair.ts`, and profile `.axylo-tip-glide` separately after DOM churn is gone.
-- **Targets:** `polished hover-1x100k < 210 ms` (from `267.9 ms`, beating Chart.js `223.8 ms`), `polished hover-3x120-multi < 180 ms` (from `284.2 ms`, beating Chart.js `187.5 ms`), `200/200` matching datum/label/guide responses.
+#### Wave 3B · Split Line Loops, Block Extrema & Retained Streaming (`perf_engineer:deep` + `3B-c` `challenger:standard`)
+- **Owned files:** `packages/axylo/src/charts/{line,cartesian-core}.ts`, `packages/axylo/src/features/stream.ts`, `packages/axylo/test/{vnext-line,vnext-p1a-line-speed,vnext-k3a-line-zoom,vnext-k4-delta-stream}.test.ts`.
+- **Strategy:**
+  1. Profile validation vs encoding separately; specialize tight loops in `scanExtent` and `encodeLinePath` for monotonic typed X, `RegularX`, and ordered/gapped fallback while preserving `LineSeries.dash`, invalid-X diagnostics, and lazy indexing.
+  2. A/B single-pass block min/max extrema during cold 1M validation (admit only with measured cold + interaction win and bounded memory vs the `~630 KiB` pyramid).
+  3. Carry committed frame metadata across fresh `subarray` views on `chart.update()`, invalidating clip/grid/Y-axis/paths strictly by dependency while updating `d`, x-ticks, accessible summary, table, and lookup together.
+- **Gates:** Fast/slow equivalence across regular/shuffled X, gaps, spikes, duplicates, singletons, clipping, dash, DPR 1/2; `raw stream-w600 < 90 ms` core (`< 80 ms` stretch — beating uPlot `105.2 ms`); `polished stream-w600 ≤ 110 ms` core (`≤ 90 ms` stretch); `raw line-1x1m ≤ 6.5 ms` core (`< 5.5 ms` stretch); `300/300` stream commits (0 missed/coalesced, max op `< 25 ms`), `60/60` zoom commits.
 
-#### Wave 3C — Restore Split Fast/Slow Loops (`encodeLinePath` & `scanExtent`)
-- **Owned files:** `packages/axylo/src/charts/cartesian-core.ts` (`scanExtent` & `encodeLinePath` only), `packages/axylo/test/vnext-p1a-line-speed.test.ts`.
-- **Strategy:** Undo `c5ff5fc`'s loop merge that added per-sample branches (`order ?`, `!fast || !noGaps`, `!decimate`, `!inside(k)`) to the 1M-point hot loop.
-- **Target:** `raw line-1x1m ≤ 6.8 ms` (from `7.80–7.95 ms`).
+#### Wave 3C · Scatter Hoist & Bubble Fast Scalar Emission (`perf_engineer:standard`)
+- **Owned files:** `packages/axylo/src/charts/{scatter,bubble,basic-cartesian}.ts`, `packages/axylo/test/{vnext-k3b-scatter-bubble,vnext-p1b-dense-perf,animate}.test.ts`.
+- **Strategy:**
+  1. Hoist finite projection coefficients in `scatter.ts` (keeping extreme-domain fallback and live CSS-token paint).
+  2. Replace per-point `mark()` attribute object churn in `bubble.ts` (`<= 1,000` pts) with a direct scalar emitter + stable mark reuse; lower compound-path cutoff ONLY for proven paint-safe cases.
+- **Gates:** `999 / 1,000 / 1,001` boundary tests covering alpha overlap, hollow zero-size marks, `data-index`/`data-series`, hit order, and WAAPI replay; `scatter-1x10k ≤ 4.5 ms` R/P core (`< 3.5 ms` stretch); `bubble-1x1k ≤ 4.1 / 4.3 ms` R/P core (`< 3.5 ms` stretch).
 
-### Wave 4 (3 Disjoint Parallel Workers — After Wave 3A & 3C Merge)
-
-#### Wave 4A — Rolling-Window Stream Frame Retention (`stream-w600`)
-- **Owned files:** `packages/axylo/src/charts/line.ts`, `packages/axylo/src/charts/cartesian-core.ts` (frame/axis diffing), `packages/axylo/test/{vnext-k4-delta-stream,vnext-k3a-line-zoom,vnext-p1a-line-speed}.test.ts`.
-- **Root cause:** Fresh `subarray` views return `DIRTY_ALL` (`31`) in `line.ts:200`, producing **300 layout events (`36.84 ms` style/layout)** across 300 submissions.
-- **Strategy:** Emit `DIRTY_DATA` when size/theme/series count are unchanged, retain Cartesian frame DOM (skipping proven-identical clip/grid/y-ticks/overlay detach), and update only x-ticks, path `d`, lookup, and accessible summary (**never** throttle summary on `update()`).
-- **Targets:** `raw stream-w600 < 105 ms` (from `139.8 ms`, beating uPlot `105.2 ms`), `polished ≤ 135 ms`, `300/300` commits, 0 coalesced/missed, max op `< 25 ms`.
-
-#### Wave 4B — Scatter Post-3A & Zero-Object Bubble Emission (`scatter-1x10k`, `bubble-1x1k`)
-- **Owned files:** `packages/axylo/src/charts/scatter.ts`, `packages/axylo/src/charts/bubble.ts`, `packages/axylo/src/charts/basic-cartesian.ts`, `packages/axylo/test/{vnext-k3b-scatter-bubble,vnext-p1b-dense-perf}.test.ts`.
-- **Strategy:** Re-measure `polished scatter-1x10k` after Wave 3A (expected to drop back to `~3.2–4.5 ms`); in `bubble.ts:93-108, 240-251`, eliminate per-point attribute object allocation, hoist shared series attributes to `<g>`, and evaluate lowering the `> 1_000` `dense()` threshold only if 999/1,000/1,001, alpha overlap, hollow marks, forced-colors, and WAAPI all stay exact.
-- **Targets:** `polished scatter-1x10k ≤ 4.5 ms` (`3.5 ms` stretch), `polished bubble-1x1k ≤ 5.0 ms`, `raw bubble-1x1k ≤ 5.5 ms`.
-
-#### Wave 4C — Radar Post-3A Check (`radar-3x6`)
-- **Owned files:** `packages/axylo/src/charts/radar.ts`, `packages/axylo/test/vnext-e1b-polar-funnel.test.ts`.
-- **Strategy:** Re-measure `polished radar-3x6` immediately after Wave 3A removes the legend double render. Close with **0 code edits** if already `≤ 2.95 ms`; otherwise reuse projected vertices within one pass.
-
-### Wave 5 (2 Workers — After Wave 3 & 4A Merge)
-
-#### Wave 5A — Retina 2× DPR Off-Main Raster A/B (`zoom-1x100k`)
-- **Owned files:** `packages/axylo/src/charts/line.ts`, `packages/axylo/src/charts/cartesian-core.ts` (`renderSeriesPaths`), `packages/axylo/test/vnext-k3a-line-zoom.test.ts`.
-- **Root cause:** Raw Retina trace isolates **`1,408 ms` of `1,644.32 ms` off-main CPU** in `RasterDecoderImpl::DoRasterCHROMIUM::Deserializing` on `CrGpuMain`.
-- **Strategy:** Trace-led A/B of (1) switching `stroke-linejoin: round` (`1c65d12`) to `bevel`/`miter` on dense decimated paths (`> 1 vertex / CSS px`), and (2) CSS-pixel bucketing for strokes `≥ 2 CSS px` (verified against `visual.mjs` `envelopeError`).
-- **Hard Prohibition:** **NEVER** add persistent `will-change: transform` / `translateZ(0)` to chart SVGs (would add `~25–100 MB` GPU memory on `memory-24x-line` at 2× DPR without reusing rasterized path mutations).
-- **Targets:** `retina-gpu polished zoom-1x100k` off-main CPU `≤ 1,315 ms` (`≥20%` drop), main-thread `≤ 56 ms`, `memory-24x-line` `canvasBackingBytes === 0`, renderer PSS `≤ 11.5 MiB raw / 14.5 MiB polished`, GPU PSS delta `≤ +1 MiB`.
-
-#### Wave 5B — Lifecycle Leak Slope & Bundle Hygiene
-- **Owned files:** `packages/axylo/src/shell/{runtime,services}.ts`, `packages/axylo/src/features/{tooltip,crosshair,chrome}.ts`, `packages/axylo/test/shell-runtime.test.ts`, `tests/dist/lifecycle.browser.test.ts`.
-- **Strategy:** 3-snapshot heap-dominator diff on `polished leak-100x-line-3x120` (plus open/pinned tips & detached hosts) targeting retained observer/closure entries (`≤ 600 B/c` unadjusted Theil–Sen slope, 0 DOM delta). Run esbuild metafile audit to reclaim Phase 1 + historical bundle overhead (e.g., tooltip-only driver hooks `describe`/`hoverColumn`/`hoverColor`) so all `scripts/size.mjs --check` caps stay green cleanly.
+#### Wave 3 Gate (`W3_GATE`, `reviewer:deep`)
+- Cross-provider review + quick Chrome trace confirming `renderCount === 1`, 0 regressions, and clean file handoff for `runtime.ts`, `cartesian-core.ts`, `basic-cartesian.ts`.
 
 ---
 
-## 5. Phase 3 — Final Certification & Release Commands
+### Wave 4 — Hover, Retained Mixed-Dashboard Resize, Niche & Overlay Handoff (3 Disjoint Workers → `4D`)
 
-**Targeted Wave Probes (`--quick`) & Final Certification (omit `--quick`: 7 runs / 3 traces):**
+#### Wave 4A · Unified Hover, Strict-CSP Tooltip Placement & Transient Sibling Overlay A/B (`perf_engineer:deep`)
+- **Owned files:** `packages/axylo/src/features/{tooltip,crosshair,pointer-frame,interactive}.ts`, `packages/axylo/src/theme/feel-css.ts` (readout rules), `packages/axylo/src/shell/runtime.ts` (`syncFocusRing` only), `packages/axylo/test/{c5-core-ux-dom,c6-ux-sync-guides,vnext-ux-hover-polish,filled-marks-readout}.test.ts`, `tests/dist/csp.browser.test.ts`.
+- **Strategy:**
+  1. Unify pointer/frame dispatch inside `interactive()` (preserving standalone `tooltip()`/`crosshair()` fallback), sharing `readPoint` + projected coordinates per input (eliminating 400 `move` calls per 200 inputs).
+  2. Mutate pooled tooltip rows in place (kill `replaceChildren`), diff scrub/focus/emphasis attributes before writing, eliminate per-move forced `offsetWidth/offsetHeight` layout reads, and replace inline `tip.style.transform` with strict-CSP attribute-free placement (verified across both stylesheet delivery modes in `csp.browser.test.ts` with 0 chart-owned `style` attributes!).
+  3. A/B `backdrop-filter: blur(8px)` and `.axylo-tip-glide` separately; prototype a lazy `aria-hidden` transient sibling `<svg>` for scrub guide/crosshair/focus ring ONLY if Chrome paint traces prove dense-marks raster savings and focus/export/a11y parity holds.
+- **Gates:** `polished hover-1x100k < 180 ms` core (`≤ 130 ms` stretch); `polished hover-3x120-multi < 160 ms` core (`≤ 120 ms` stretch); raw hover `< 69 / < 73 ms` subject to L1 null-control floor; `200/200` matching datum+guide+rows witness; p95 wall within `+0.5 ms` of baseline; pin, Escape, keyboard, and sync intact.
 
-```bash
-OUT="$PWD/bench/ref/results/campaign6"
-mkdir -p "$OUT"
+#### Wave 4B · Retained Mixed-Dashboard Geometry (`systems_builder:deep`)
+- **Owned files:** `packages/axylo/src/charts/{basic-cartesian,area,bar,donut}.ts`, `packages/axylo/test/{vnext-core-charts,vnext-k2a-format-donut}.test.ts`.
+- **Strategy:** Retain & reconcile owned SVG nodes in place across resize and data updates for **Area** (`<linearGradient>` + `<stop>` defs + paths), **Bar** (zero-line + series paths), and **Donut/Pie** (slices, labels, leaders, `Other`, `centerLabel` keyed by stable identity without `beginSvg()` teardown, losing hidden state, or breaking hit/focus maps).
+- **Gates:** `resize-12x-mixed < 300 ms` AND `≤ 50%` of matched baseline R/P core (`≤ 245 / 260 ms` stretch); same-node DOM identity assertions; `120 × 12` valid resize acknowledgements.
 
-# Targeted probes (run with --quick per wave, omit --quick for final certification)
-node bench/ref/run.mjs --axylo-ref HEAD --profiles desktop-gpu --tiers raw,polished --arms axylo,null \
-  --only line-1x1m,line-1x100k,line-3x120,multi-24x-line,multi-12x-mixed --out "$OUT/mount.json"
-node bench/ref/run.mjs --axylo-ref HEAD --profiles desktop-gpu --tiers raw,polished --arms axylo,chartjs,null \
-  --only hover-1x100k,hover-3x120-multi --out "$OUT/hover.json"
-node bench/ref/run.mjs --axylo-ref HEAD --profiles desktop-gpu --tiers raw,polished --arms axylo,uplot,null \
-  --only stream-w600 --out "$OUT/stream.json"
-node bench/ref/run.mjs --axylo-ref HEAD --profiles desktop-gpu --tiers raw,polished --arms axylo,chartjs,null \
-  --only scatter-1x10k,bubble-1x1k,radar-3x6 --out "$OUT/cloud-radar.json"
-node bench/ref/run.mjs --axylo-ref HEAD --profiles retina-gpu --tiers raw,polished --arms axylo,null \
-  --only zoom-1x100k,memory-24x-line,multi-24x-line --out "$OUT/retina.json"
-node bench/ref/run.mjs --axylo-ref HEAD --profiles desktop-gpu --tiers raw,polished --arms axylo,null \
-  --only leak-100x-line-3x120,memory-24x-line --out "$OUT/lifecycle.json"
+#### Wave 4C · Niche Dashboard Stretch (`perf_engineer:standard`, with Hard Stop Rule)
+- **Owned files:** `packages/axylo/src/charts/{hierarchy-core,treemap,sunburst,radar,funnel,gauge}.ts`, `packages/axylo/test/{vnext-hierarchy,vnext-e1b-polar-funnel}.test.ts`.
+- **Strategy:** Profile `multi-8x-niche` per family after 3A. Reuse hierarchy color slots & bounded typed scratch on size-only renders, share projected vertices in `radar.ts`, avoid per-stage temporary arrays in `funnel.ts`. **Stop rule:** skip if 3A already clears the gate, or discard any prototype saving `< 0.25 ms`, adding `> 200 B gz`, or drifting visually.
+- **Gates:** `multi-8x-niche ≤ 4.5 / 4.0 ms` R/P core (`≤ 3.5 / 2.8 ms` stretch); `polished radar-3x6 < 2.95 ms` core (`≤ 2.6 ms` stretch).
 
-# Interleaved progression proof vs Campaign 4 (efb6822) & Campaign 5 baseline (ee0bf81)
-node bench/ref/progression.mjs --refs efb6822,ee0bf81,HEAD --profile desktop-gpu --tiers raw,polished --arms axylo,null \
-  --only line-3x120,line-1x100k,line-1x1m,scatter-1x10k,bubble-1x1k,radar-3x6,donut-1x8,gauge-1,funnel-6,multi-24x-line,multi-12x-mixed,hover-1x100k,hover-3x120-multi,stream-w600,leak-100x-line-3x120 \
-  --out-dir "$OUT/progression"
-```
-
-**Mandatory Non-Regression Release Suite:**
-
-```bash
-npm run typecheck
-npm run build
-npm test
-npm run test:browser
-npm run test:dist
-npm run test:dist:browser
-node scripts/size.mjs --check --no-pack
-node_modules/.bin/vitest run --config apps/gallery/vitest.config.ts
-node apps/gallery/build.mjs
-node apps/gallery/test/gallery-gate.mjs --out "$OUT/gallery"
-node --test bench/ref/test/smoke.test.mjs bench/ref/report/report.test.mjs
-```
+#### Wave 4D · Central Overlay Handoff (`systems_builder:deep`, after `3B, 4A, 4B`)
+- **Owned files:** `packages/axylo/src/shell/runtime.ts`, `packages/axylo/src/charts/{cartesian-core,basic-cartesian}.ts`, `packages/axylo/test/shell-runtime.test.ts`, `tests/dist/stage-sizing.browser.test.ts`.
+- **Strategy:** Finish overlay preservation centrally — skip `runtime.ts:263` overlay detach ONLY for internal retained render paths whose DOM reconciliation guarantees stable overlay order & identity, while keeping detach/reattach for custom drivers and preserving `ShellHost.overlay()` + primary `<svg>` focus/event target.
+- **Gates:** Single overlay instance, stable z-order, zero detach on qualifying retained updates.
 
 ---
 
-## 6. Non-Negotiable Guardrails & Stop Rules
+### Wave 5 — Retina 2× DPR Raster & Lifecycle / Heap (2 Disjoint Workers after `4D, 4C`)
 
-1. **Zero Campaign 5 / Phase 1 UX, A11y & Security Regressions:** Strict CSP & Trusted Types (zero `<style>`, `innerHTML`, inline `style=`), WCAG 4.5:1 contrast, forced-colors focus, keyboard bar ring, single scrub guide, `Escape` dismissal, float-free readouts, `axylo/features/animate` WAAPI replay & reduced-motion intact across all 28 chart families & Chart Lab `#/31`.
-2. **No Cheating the Benchmark:** Reject any mount gain that defers paint past `ready` or drops 1M-point hover inspection, and any hover gain that drops inputs (`< 200/200`) or adds a frame of lag.
-3. **Strict Stop Rules:**
-   - **Radar / Bubble:** Stop after one prototype if saving `< 0.25 ms`, adding `> 200 B gz`, or altering visual/animation semantics.
-   - **Stream / Retina:** Stop after one trace-led prototype if requiring a public contract change, adding `> 500 B gz`, missing exact geometry, or breaching Retina PSS/VRAM ceilings.
-   - **Leak slope:** Stop speculative cleanup if two paired cohorts + heap-dominator diff show no product retaining path.
-   - **Control regression:** Any reproducible `> 5%` regression on an unchanged control blocks merge.
+#### Wave 5A · Retina 2× DPR Off-Main Raster Breakthrough (`perf_engineer:deep`, `perf_breakthrough` recipe)
+- **Owned files:** `packages/axylo/src/charts/{cartesian-core,line,basic-cartesian,area,bar,donut}.ts`, `packages/axylo/src/export.ts`, `packages/axylo/test/vnext-k3a-line-zoom.test.ts`, `tests/dist/export.browser.test.ts`.
+- **Strategy (trace-led A/B on matched DPR 2 cohort):**
+  1. Evaluate exact bounded path spans on dense zoomed paths, dense-only join optimization (`bevel`/`miter` strictly when `> 1 vertex / CSS px`, keeping round joins on sparse lines), and keeping static grid/Y-axis/clip untouched on zoom.
+  2. Measure Retina GPU PSS with and without the existing conditional `[data-axylo-dense] { will-change: transform }` rule (`hierarchy/draw.ts`, `bubble.ts`); NEVER add persistent `will-change` / `translateZ(0)` on chart SVGs.
+  3. Verify `export.ts` (`toSvgString`/`toPng`) captures all retained/layered marks cleanly, and confirm raster work was eliminated rather than shifted past the trace window.
+- **Gates:** Retina off-main zoom & resize **`≤ 60%` of matched baseline** core (`≤ 40%` stretch: ~`1,644 → ≤ 987 / ≤ 658 ms` zoom, ~`1,795 → ≤ 1,077 / ≤ 718 ms` resize); Retina polished zoom main-thread `≤ 56 ms` (`≤ 45 ms` stretch); zoomed-frame pixel witness for solid/dashed seams, dash phase, joins/caps, and adjacent extrema; `canvasBackingBytes === 0`, renderer PSS `≤ 11.5 / 14.5 MiB` R/P, GPU-process PSS delta `≤ +1 MiB`.
+
+#### Wave 5B · Lifecycle 100-Cycle Leak & Dashboard Heap (`systems_builder:deep`)
+- **Owned files:** `packages/axylo/src/shell/{runtime,services}.ts`, `packages/axylo/src/features/{tooltip,crosshair,chrome,pointer-frame}.ts`, `packages/axylo/test/{shell-runtime,vnext-s1a-ux-chrome}.test.ts`, `tests/dist/lifecycle.browser.test.ts`.
+- **Strategy:** Capture 3 separate diagnostic heap snapshots + retaining-path diffs across Raw, Default, and Polished 100-cycle mount/destroy (covering kept destroyed handles, detached/reparented hosts, queued `ready` tasks, open/pinned tips, and legend shrink). Make optional listener sets/closures lazy and trim retained arrays (`shapes`/`kinds`). **Stop rule:** halt speculative edits after 2 paired cohorts showing zero product-owned retaining path (any missed slope remains an explicit release blocker for investigation).
+- **Gates:** Unadjusted leak slope **`< 300 B/c` raw** / **`< 400 B/c` polished**, `0` DOM delta, `0` product-owned detached nodes; `memory-24x-line` JS heap **`≤ 450 KiB` raw / `≤ 600 KiB` polished**.
+
+---
+
+### Wave 6 — Structural Bundle Claw-Back (`-4 to -8 KiB gz`, `subtractive_cutter:standard` + Director `6-caps`)
+
+- **Owned files (`6`):** `packages/axylo/src/{defaults/wrap.ts,features/{chrome,committed,tooltip}.ts,theme/{css,feel-css}.ts,charts/{basic-core,hierarchy-core,polar-core,cartesian,cartesian-core,line,donut,funnel}.ts,hierarchy/sunburst/layout.ts,format/{fast,intl,number}.ts}` + matching unit tests. (Director owns `scripts/size.mjs`, `scripts/build.mjs`, and `tests/dist/{subpaths,tree-shaking,package-contents}.test.ts`.)
+- **Order of structural cuts (each measured independently on packed gzip + ref JS+CSS; keep ONLY verified wins with 100% parity):**
+  1. **Specialize root-line legend shell (`-0.7 to -1.5 KiB` on root `line only`):** Factor common legend button/delegated-click/mask/roving-focus core once; pass family-specific inference from each wrapper so `export { line } from 'axylo'` tree-shakes donut/funnel/cartesian inference & unused swatch shapes.
+  2. **Deduplicate shared chart primitives (`-2.5 to -5.0 KiB` on `everything`):** Share witness/path helpers between `cartesian.ts` and `cartesian-core.ts`; unify SVG emitters (`basic-core.svgChild`, `hierarchy-core.svgAdd`, `chrome.svgEl`); share annular sector math (`polar-core.ts` & `sunburst/layout.ts`); consolidate `acceptedData`/`committed.ts`; share end-truncation helpers.
+  3. **Move tooltip-only hooks off lean driver objects (`-0.6 to -1.0 KiB` on `axylo/charts/line`):** Resolve `describe`/`hoverColumn`/`hoverColor` feature-side for built-in line state (retaining custom-driver fallback & exported `lineDriver` semantics).
+  4. **Deduplicate formatting & CSS rules:** Share decimal/grouping primitives between `fast.ts` and `number.ts`; trim redundant feel/base CSS selectors while respecting `scripts/build.mjs:49-51`'s 2-literal constraint.
+- **Gates (`6` + `6-caps`):**
+  - Reclaim **`≥ 4,096 B` net** from clean `C6_P1_SHA` packed `everything` (`≤ 90.0 KiB` core, `< 88.0 KiB` / `≥ 8,192 B` stretch).
+  - Packed root `line only`: **`≤ 19.0 KiB` core**.
+  - Packed lean `axylo/charts/line`: **`< 12.0 KiB` core**.
+  - `features/animate`: **`≤ 2,048 B`** · Bare imports: **`0 B`** · Tighten `scripts/size.mjs` & `tests/dist/*` caps to lock the gains.
+
+---
+
+## 5. Phase 3 — Ambitious Scorecard & Final Certification
+
+### Target Main-Thread CPU Scorecard (`desktop-gpu`, Raw / Polished, ms — Frozen Against Wave 3.0 Cohort)
+
+| Workload | Historical Ref (R / P) | Phase 2 Core Gate (R / P) | Phase 2 Stretch (R / P) | Peer Reference (R / P) |
+| :--- | :---: | :---: | :---: | :--- |
+| **`hover-1x100k`** (200 ops) | 79.80 / 267.92 | **`< 69*` / `< 180`** | `< 65*` / `≤ 130` | uPlot `69.49` / Chart.js `223.75` |
+| **`hover-3x120-multi`** (200 ops) | 93.22 / 284.22 | **`< 73*` / `< 160`** | `< 65*` / `≤ 120` | uPlot `76.92` / Chart.js `187.46` |
+| **`stream-w600`** (300 ops) | 139.78 / 153.29 | **`< 90` / `≤ 110`** | `< 80` / `≤ 90` | uPlot `105.23` / Chart.js `289.07` |
+| **`zoom-1x100k`** (60 ops) | 41.59 / 41.51 | **`≤ 36` / `≤ 38`** | `≤ 30` / `≤ 32` | uPlot `50.65` / Chart.js `541.46` |
+| **`resize-12x-mixed`** (120 ops) | 484.52 / 636.43 | **`< 300 & ≤50%`** | `≤ 245 / ≤ 260` | Chart.js `918.86` / `1,224.00` |
+| **`line-1x1m`** (1M pts) | 7.80 / 19.49 | **`≤ 6.5` / `≤ 8.0`** | `< 5.5` / `< 6.5` | uPlot `10.14` / ECharts `96.65` |
+| **`multi-24x-line`** | 6.45 / 11.56 | **`≤ 4.5` / `≤ 6.5`** | `≤ 3.2` / `≤ 5.0` | uPlot `6.82` / Chart.js `30.92` |
+| **`multi-12x-mixed`** | 4.94 / 10.51 | **`≤ 3.6` / `≤ 6.0`** | `≤ 2.45` / `≤ 4.6` | Chart.js `14.54` / `17.47` |
+| **`multi-8x-niche`** | 7.07 / 5.61 | **`≤ 4.5` / `≤ 4.0`** | `≤ 3.5` / `≤ 2.8` | ECharts `24.93` / `26.09` |
+| **`scatter-1x10k`** | 7.00 / 7.97 | **`≤ 4.5` / `≤ 4.5`** | `< 3.5` / `< 3.5` | Chart.js `9.84` / `10.40` |
+| **`bubble-1x1k`** | 6.46 / 5.92 | **`≤ 4.1` / `≤ 4.3`** | `< 3.5` / `< 3.5` | Chart.js `4.50` / `5.09` |
+| **`radar-3x6`** | 2.22 / 4.22 | **`≤ 2.22` / `< 2.95`** | `≤ 2.0` / `≤ 2.6` | Chart.js `2.53` / `2.95` |
+
+*\*Raw hover peer-beating targets are subject to the Wave 3.0 L1 matched `null`-control physical floor check; any floor-bound cell is published explicitly rather than weakening hover witnesses.*
+
+### Certification Commands & Auditors
+- **Full matched certification:** `progression.mjs --refs "$C6_P1_SHA,HEAD"` on `desktop-gpu`, `retina-gpu`, and focused `cpu-throttled`/`software-cpu` across `raw,default,polished` with all 6 locked peers (`7 runs / 2 warmups / 3 traces`). Require paired 95% bootstrap ratio CI upper bound `< 1.0` for every `#1` claim; publish Default, null, and unsupported cells explicitly.
+- **Release oracles (single candidate SHA, workspace `TMPDIR`):**
+  `npm run typecheck && npm run build && npm test && npm run test:dist && npm run test:dist:browser && node scripts/size.mjs --check && node_modules/.bin/vitest run --config apps/gallery/vitest.config.ts && node apps/gallery/build.mjs && node apps/gallery/test/gallery-gate.mjs && node --test --test-isolation=none bench/ref/test/smoke.test.mjs bench/ref/report/report.test.mjs`.
+- **Independent Phase 3 Auditors:** `auditor:deep:security_wire` (CSP, Trusted Types, zero chart-owned inline `style` attrs), `auditor:deep:invariant` (WCAG 2.2 AA, roving focus, live regions, tables), `auditor:standard:doc_semantic` (plan & receipts match code), and final cross-provider `reviewer:deep`.

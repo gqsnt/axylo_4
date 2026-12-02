@@ -127,6 +127,7 @@ export function inventory() {
     domNodes: hosts.reduce((n, h) => n + h.querySelectorAll("*").length, 0),
     content: handles.map((h) => h.content?.() ?? null),
     drawn: handles.map((h) => h.drawn?.() ?? null),
+    renderCounts: handles.map((h) => h.renderCount?.() ?? null),
   };
 }
 export function release() {
@@ -212,6 +213,7 @@ export function armHover(id, point) {
   });
 }
 export const takeHover = () => hover;
+export const hoverWitness = () => handles[0]?.hoverWitness?.() ?? null;
 
 export async function updates() {
   const w = cfg.workload,

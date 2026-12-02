@@ -36,7 +36,7 @@ export function axyloOptions(fix, tier, start = 0) {
 
 export function prepare(product, fix, tier) {
   const config = axyloOptions(fix, tier);
-  const legend = ["line", "area", "bar", "scatter", "radar", "pie", "donut", "funnel"].includes(
+  const legend = ["line", "area", "bar", "scatter", "bubble", "radar", "pie", "donut", "funnel"].includes(
     fix.kind,
   );
   const features =

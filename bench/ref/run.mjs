@@ -283,6 +283,20 @@ async function sample(ctx, c, phase, rep, options, save) {
     c.row.visualCheck = check;
     if (check.status !== "ok")
       throw new Error("Data perturbation screenshot oracle failed for " + c.w.id);
+    if (c.w.operation === "hover" && c.arm === "axylo" && c.tier === "polished") {
+      const pts = await page.evaluate(() => window.ref.hoverPoints());
+      const picks = [0, 0.25, 0.5, 0.75, 1].map((t) => pts[Math.round(t * (pts.length - 1))]);
+      const probe = [];
+      for (const p of picks) {
+        await page.mouse.move(p.x, p.y);
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const w = await page.evaluate(() => window.ref.hoverWitness());
+        probe.push(w);
+        if (!w || w.index === null || !w.tooltipVisible || w.guides !== 1)
+          throw new Error("Polished hover witness failed: " + JSON.stringify(w));
+      }
+      check.hoverWitness = probe;
+    }
     for (const [i, content] of check.inventory.content.entries()) {
       if (c.arm !== "null" && c.w.charts[i] === "line" && content.axes < 2)
         throw new Error("Content manifest: required Cartesian axes missing");
