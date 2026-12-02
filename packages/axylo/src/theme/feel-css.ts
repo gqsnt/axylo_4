@@ -11,15 +11,15 @@ export const AXYLO_FEEL_READOUT_CSS = `@layer axylo {.axylo{--axylo-tip-solid:#f
 
 // Minified by hand: this string ships inside axylo/features/chrome, whose gzip budget is tight. Side legends turn the
 // figure (the .axylo element itself, hence `&`) into a wrapping row: title bar first at full width, stage and legend side by side.
-export const AXYLO_FEEL_CHROME_CSS = `@layer axylo {.axylo{.axylo-title{font-weight:600}.axylo-subtitle{opacity:.75}.axylo-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 4px; padding: 4px 4px 2px; }.axylo-legend[hidden]{display:none}.axylo-legend[data-align="start"] { justify-content: flex-start; }.axylo-legend[data-align="end"] { justify-content: flex-end; }&[data-legend-side] { flex-direction: row; flex-wrap: wrap; }&[data-legend-side] > .axylo-title-bar { flex: 0 0 100%; order: -1; }&[data-legend-side] > .axylo-stage { flex: 1 1 0; min-width: 0; }&[data-legend-side] > .axylo-legend { flex-direction: column; align-items: flex-start; justify-content: center; padding: 4px 8px; }&[data-legend-side]>.axylo-legend[data-align="center"]{align-items:center}&[data-legend-side]>.axylo-legend[data-align="end"]{align-items:flex-end}.axylo-legend button {display:inline-flex;align-items:center;gap:5px;min-height:24px;font:inherit;color:inherit;appearance: none;background:transparent;border:1px solid transparent;border-radius: 999px;padding: 2px 7px;cursor:pointer;transition: opacity 140ms, background-color 140ms;&:hover{background-color:rgb(127 127 127/.14)}&:focus-visible{outline:2px solid var(--axylo-focus,var(--axylo-default-focus));outline-offset:1px}}.axylo-legend [aria-pressed="false"] { color: var(--axylo-muted, var(--axylo-default-muted)); text-decoration: line-through; }.axylo-legend [aria-pressed="false"] .axylo-legend-swatch { opacity: .45; }}@supports (background:color-mix(in srgb,red 10%,transparent)){.axylo .axylo-legend button:hover{background-color:color-mix(in srgb,currentColor 10%,transparent)}}@media (forced-colors:active){.axylo .axylo-legend button{border-color:ButtonText}.axylo .axylo-legend-swatch{opacity:1!important}}@media (prefers-reduced-motion:reduce){.axylo .axylo-legend button{transition:none}}}`;
+export const AXYLO_FEEL_CHROME_CSS = `@layer axylo {.axylo{.axylo-title{font-weight:600}.axylo-subtitle{opacity:.75}.axylo-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 4px; padding: 4px 4px 2px; }.axylo-legend[hidden]{display:none}.axylo-legend[data-align="start"] { justify-content: flex-start; }.axylo-legend[data-align="end"] { justify-content: flex-end; }&[data-legend-side] { flex-direction: row; flex-wrap: wrap; }&[data-legend-side] > .axylo-title-bar { flex: 0 0 100%; order: -1; }&[data-legend-side] > .axylo-stage { flex: 1 1 0; min-width: 0; }&[data-legend-side] > .axylo-legend { flex-direction: column; align-items: flex-start; justify-content: center; padding: 4px 8px; }&[data-legend-side]>.axylo-legend[data-align="center"]{align-items:center}&[data-legend-side]>.axylo-legend[data-align="end"]{align-items:flex-end}.axylo-legend button {display:inline-flex;align-items:center;gap:5px;min-height:24px;font:inherit;color:inherit;appearance: none;background:none;border:1px solid transparent;border-radius: 999px;padding: 2px 7px;cursor:pointer;transition: opacity 140ms, background-color 140ms;&:hover{background-color:rgb(127 127 127/.14);background-color:color-mix(in srgb,currentColor 10%,transparent)}&:focus-visible{outline:2px solid var(--axylo-focus,var(--axylo-default-focus));outline-offset:1px}@media (forced-colors:active){border-color:ButtonText}@media (prefers-reduced-motion:reduce){transition:none}}.axylo-legend [aria-pressed="false"] { color: var(--axylo-muted, var(--axylo-default-muted)); text-decoration: line-through; }.axylo-legend [aria-pressed="false"] .axylo-legend-swatch { opacity: .45; }}@media (forced-colors:active){.axylo .axylo-legend-swatch{opacity:1!important}}}`;
 
 /** The whole feel sheet, for dist/axylo.css. A function, so nothing is concatenated at import time. */
 export function feelCss(): string {
   return AXYLO_FEEL_READOUT_CSS + AXYLO_FEEL_CHROME_CSS;
 }
 
-// Which parts each document (or shadow root) already adopted.
-const adopted = new WeakMap<object, string[]>();
+// Sheet identity at its last slot makes repeat calls cheap even in roots with many author sheets.
+const adopted = new WeakMap<Document | ShadowRoot, Map<string, [CSSStyleSheet, number]>>();
 
 export function feelRoot(element: HTMLElement): Document | ShadowRoot {
   const root = element.getRootNode?.();
@@ -32,23 +32,26 @@ export function feelRoot(element: HTMLElement): Document | ShadowRoot {
  * dist/axylo.css, which carries the same rules.
  */
 export function adoptFeelCss(doc: Document | ShadowRoot | null | undefined, css: string): boolean {
-  if (!doc) return false;
-  const parts = adopted.get(doc) ?? [];
-  if (parts.includes(css)) return true;
-  const view = "defaultView" in doc ? doc.defaultView : doc.ownerDocument?.defaultView;
+  const sheets = doc?.adoptedStyleSheets;
+  if (!doc || !sheets) return false;
+  const parts = adopted.get(doc) ?? new Map<string, [CSSStyleSheet, number]>();
+  const part = parts.get(css);
+  if (part && (sheets[part[1]] === part[0] || (part[1] = sheets.indexOf(part[0])) >= 0))
+    return true;
+  const root = doc as Document;
+  const view = (root.ownerDocument ?? root).defaultView;
   const Sheet = view?.CSSStyleSheet;
-  if (!Sheet || !("adoptedStyleSheets" in doc)) return false;
+  if (!Sheet) return false;
   const rootEl = (doc as Document).documentElement;
   if (
     rootEl &&
-    !doc.adoptedStyleSheets.length &&
+    !sheets.length &&
     view?.getComputedStyle?.(rootEl)?.getPropertyValue("--axylo-stylesheet").trim() === "1"
   )
     return false;
   const sheet = new Sheet();
   sheet.replaceSync(css);
-  doc.adoptedStyleSheets.push(sheet);
-  parts.push(css);
+  parts.set(css, [sheet, sheets.push(sheet) - 1]);
   adopted.set(doc, parts);
   return true;
 }

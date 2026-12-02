@@ -3,6 +3,8 @@ import { expect, it, vi } from "vitest";
 import { bubble, bubbleDriver, type BubbleOptions } from "../src/charts/bubble";
 import { scatter, scatterDriver } from "../src/charts/scatter";
 import { toCsv } from "../src/export";
+import { animate } from "../src/features/animate";
+import { legend } from "../src/features/chrome";
 import type { ChartDriver, Diagnostic, RenderEnv } from "../src/shell/contracts";
 import { internalsOf, rawNumber } from "../src/shell/runtime";
 import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
@@ -14,6 +16,10 @@ const env: RenderEnv = {
   theme: { values: {}, forcedColors: false },
 };
 const domains = { xDomain: [0, 340], yDomain: [0, 260] } as const;
+const tokens = [
+  "var(--axylo-series-1, var(--axylo-default-series-1, #1f77b4))",
+  "var(--axylo-series-2, var(--axylo-default-series-2, #d62728))",
+];
 
 function prepare<O, S, P>(
   driver: ChartDriver<O, S, P>,
@@ -37,8 +43,33 @@ class ChartElement extends FakeElement {
   get localName(): string {
     return this.tagName;
   }
+  querySelectorAll(selectors: string): FakeElement[] {
+    const classes = selectors.split(",").map((selector) => selector.slice(1));
+    return this.all((node) => classes.includes(node.getAttribute("class") ?? ""));
+  }
+  animate(keyframes: Keyframe[], options: KeyframeAnimationOptions): RecordedAnimation {
+    const animation: RecordedAnimation = {
+      target: this,
+      keyframes,
+      options,
+      cancelled: false,
+      cancel() {
+        this.cancelled = true;
+      },
+    };
+    (this.ownerDocument as ChartDocument).animations.push(animation);
+    return animation;
+  }
+}
+interface RecordedAnimation {
+  readonly target: FakeElement;
+  readonly keyframes: Keyframe[];
+  readonly options: KeyframeAnimationOptions;
+  cancelled: boolean;
+  cancel(): void;
 }
 class ChartDocument extends FakeDocument {
+  readonly animations: RecordedAnimation[] = [];
   override createElement(tag: string): ChartElement {
     return new ChartElement(this, tag);
   }
@@ -50,7 +81,7 @@ function fakeTarget() {
   const doc = new ChartDocument();
   const host = doc.createElement("div");
   doc.body.append(host);
-  return { host, target: host as unknown as HTMLElement };
+  return { doc, host, target: host as unknown as HTMLElement };
 }
 function stage(ratio = 1) {
   const doc = new ChartDocument();
@@ -73,12 +104,19 @@ function disks(path: FakeElement) {
     r: Number(r),
   }));
 }
+function circle(mark: FakeElement) {
+  return {
+    x: Number(mark.getAttribute("cx")),
+    y: Number(mark.getAttribute("cy")),
+    r: Number(mark.getAttribute("r")),
+  };
+}
 function geometricAlpha(paths: FakeElement[], x: number, y: number, paintAlpha = 1): number {
   let transparent = 1;
   for (const p of paths) {
     const ring = p.getAttribute("fill") === "none";
     if (
-      disks(p).some((d) => {
+      (p.tagName === "circle" ? [circle(p)] : disks(p)).some((d) => {
         const distance = Math.hypot(d.x - x, d.y - y);
         return ring ? Math.abs(distance - d.r) < 0.5 : distance < d.r;
       })
@@ -87,6 +125,19 @@ function geometricAlpha(paths: FakeElement[], x: number, y: number, paintAlpha =
         1 - paintAlpha * Number(p.getAttribute(ring ? "stroke-opacity" : "fill-opacity"));
   }
   return 1 - transparent;
+}
+
+function renderAfter(
+  chart: Pick<ReturnType<typeof bubble>, "on">,
+  change: () => void,
+): Promise<void> {
+  return new Promise((resolve) => {
+    const off = chart.on("render", () => {
+      off();
+      resolve();
+    });
+    change();
+  });
 }
 
 it.each([10_000, 50_000, 100_000])(
@@ -198,6 +249,265 @@ function denseFixture(count: number, xs: number[], y = 100) {
   x.set(xs);
   return { x, y: new Float64Array(count).fill(y), size: new Float64Array(count).fill(1) };
 }
+
+it.each([999, 1_000, 1_001])("preserves bubble paint and animation at %i points", async (count) => {
+  for (const hollow of [false, true]) {
+    const { doc, host, target } = fakeTarget();
+    const x = Float64Array.from({ length: count - 1 }, (_, i) =>
+      i < 2 ? 100 : 130 + ((i - 2) % 40) * 5,
+    );
+    const y = Float64Array.from(x, (_, i) => (i < 2 ? 100 : 10 + Math.floor((i - 2) / 40) * 5));
+    const size = new Float64Array(x.length).fill(hollow ? 0 : 1);
+    const chart = bubble(
+      target,
+      {
+        ...domains,
+        maxRadius: 2,
+        series: [
+          { x, y, size, opacity: 0.5 },
+          { x: [100], y: [100], size: [hollow ? 0 : 1], opacity: 0.25 },
+        ],
+      },
+      { size: env, sink: { report() {} }, features: [animate()] },
+    );
+    try {
+      await chart.ready;
+      const points = marks(host),
+        dense = count > 1_000;
+      if (dense) {
+        expect(points.map((p) => p.tagName)).toEqual(["path", "path", "path"]);
+        expect(points.map((p) => p.getAttribute("data-series"))).toEqual(["0", "0", "1"]);
+        expect(points.every((p) => !p.hasAttribute("data-index"))).toBe(true);
+        expect(doc.animations.map((a) => a.target)).toEqual(points);
+        expect(doc.animations[0]!.options).toMatchObject({ fill: "backwards", duration: 420 });
+      } else {
+        expect(points).toHaveLength(count);
+        expect(points.every((p) => p.tagName === "circle")).toBe(true);
+        expect(points.map((p) => p.getAttribute("data-series"))).toEqual(
+          Array.from({ length: count }, (_, rank) => (rank === 2 ? "1" : "0")),
+        );
+        expect(points.map((p) => p.getAttribute("data-index"))).toEqual(
+          Array.from({ length: count }, (_, rank) => String(rank)),
+        );
+        expect(doc.animations).toHaveLength(0);
+      }
+      for (const p of points) {
+        const series = Number(p.getAttribute("data-series"));
+        expect(p.getAttribute(hollow ? "stroke" : "fill")).toBe(tokens[series]);
+        expect(p.getAttribute(hollow ? "fill" : "stroke")).toBe("none");
+        expect(p.getAttribute(hollow ? "stroke-opacity" : "fill-opacity")).toBe(
+          series ? "0.25" : "0.5",
+        );
+        expect(p.hasAttribute(hollow ? "fill-opacity" : "stroke-opacity")).toBe(false);
+      }
+      expect(points[0]!.parentNode!.hasAttribute("data-axylo-dense")).toBe(false);
+      if (hollow) expect(geometricAlpha(points, 148, 172)).toBe(0);
+      for (const paintAlpha of [1, 0.4]) {
+        expect(geometricAlpha(points, hollow ? 146 : 148, 172, paintAlpha)).toBeCloseTo(
+          1 - (1 - 0.5 * paintAlpha) ** 2 * (1 - 0.25 * paintAlpha),
+          13,
+        );
+      }
+      const state = internalsOf(chart)!.state() as Parameters<
+        typeof bubbleDriver.measureAndRender
+      >[0];
+      const hit = bubbleDriver.createLookup!(state).hit(148, 172);
+      expect(hit).toEqual({ index: 2, distance: 0 });
+      expect(bubbleDriver.readPoint(state, hit!.index)?.point).toMatchObject({
+        seriesIndex: 1,
+        pointIndex: 0,
+      });
+
+      await renderAfter(chart, () => chart.resize(430, 325));
+      expect(doc.animations).toHaveLength(dense ? 3 : 0);
+      expect(doc.animations.every((a) => a.cancelled)).toBe(true);
+      if (!dense) {
+        const resized = marks(host);
+        expect(resized).toHaveLength(points.length);
+        expect(resized.every((p, i) => p === points[i])).toBe(true);
+        const first = circle(resized[0]!);
+        expect(first.x).toBeCloseTo(48 + (100 / 340) * 370, 12);
+        expect(first.y).toBeCloseTo(297 - (100 / 260) * 285, 12);
+        expect(first.r).toBe(2);
+      }
+    } finally {
+      chart.destroy();
+    }
+  }
+});
+
+it("reuses bubbles in paint order, updates their attributes, and clears marks on regime changes", async () => {
+  const { doc, host, target } = fakeTarget();
+  const chart = bubble(
+    target,
+    { ...domains, series: [denseFixture(1_000, [100, 100, 103])] },
+    { size: env, sink: { report() {} }, features: [animate()] },
+  );
+  try {
+    await chart.ready;
+    const initial = marks(host);
+    expect(initial).toHaveLength(3);
+    expect(doc.animations.map((a) => a.target)).toEqual(initial);
+    expect(doc.animations[0]!.keyframes.map((frame) => frame.transform)).toEqual([
+      "scale(0.96)",
+      "scale(1)",
+    ]);
+
+    const expanded = denseFixture(999, [105, 103, 103, 102]);
+    expanded.size.fill(0);
+    await renderAfter(chart, () =>
+      chart.update({
+        ...domains,
+        series: [{ ...expanded, color: "var(--bubble-stroke)", opacity: 0.7 }],
+      }),
+    );
+    const rings = marks(host);
+    expect(rings).toHaveLength(4);
+    expect(rings.slice(0, 3).every((p, i) => p === initial[i])).toBe(true);
+    expect(rings.map((p) => p.getAttribute("data-index"))).toEqual(["0", "1", "2", "3"]);
+    expect(rings.map((p) => circle(p).x)).toEqual([150, 151, 151, 153]);
+    for (const p of rings) {
+      expect(circle(p).r).toBe(2);
+      expect(p.getAttribute("fill")).toBe("none");
+      expect(p.getAttribute("stroke")).toBe("var(--bubble-stroke)");
+      expect(p.getAttribute("stroke-opacity")).toBe("0.7");
+      expect(p.hasAttribute("fill-opacity")).toBe(false);
+    }
+    expect(doc.animations).toHaveLength(3);
+    expect(doc.animations.every((a) => a.cancelled)).toBe(true);
+
+    const redraw = (count: number) =>
+      renderAfter(chart, () => chart.update({ ...domains, series: [denseFixture(count, [100])] }));
+    await redraw(1_000);
+    const filled = marks(host);
+    expect(filled).toHaveLength(1);
+    expect(filled[0]).toBe(initial[0]);
+    expect(filled[0]!.getAttribute("fill")).toBe(tokens[0]);
+    expect(filled[0]!.getAttribute("stroke")).toBe("none");
+    expect(filled[0]!.getAttribute("fill-opacity")).toBe("1");
+    expect(filled[0]!.hasAttribute("stroke-opacity")).toBe(false);
+    expect(rings.slice(1).every((p) => p.parentNode === null)).toBe(true);
+
+    await redraw(1_001);
+    const batched = marks(host);
+    expect(batched.map((p) => p.tagName)).toEqual(["path"]);
+    expect(filled[0]!.parentNode).toBeNull();
+    await redraw(1_000);
+    expect(marks(host).map((p) => p.tagName)).toEqual(["circle"]);
+    expect(batched[0]!.parentNode).toBeNull();
+    expect(doc.animations).toHaveLength(3);
+  } finally {
+    chart.destroy();
+  }
+});
+
+it("clears legend visibility when an existing circle is reassigned to an unlisted series", async () => {
+  const { host, target } = fakeTarget();
+  const original = { name: "Listed", x: [100], y: [100], size: [1] };
+  const chart = bubble(
+    target,
+    { ...domains, series: [original] },
+    { size: env, sink: { report() {} }, features: [legend({ items: [{ name: "Listed" }] })] },
+  );
+  try {
+    await chart.ready;
+    const first = marks(host)[0]!;
+    chart.legend.setVisible(0, false);
+    expect(first.getAttribute("display")).toBe("none");
+    await renderAfter(chart, () =>
+      chart.update({
+        ...domains,
+        series: [
+          { ...original, x: [10_000] },
+          { ...original, name: "Unlisted" },
+        ],
+      }),
+    );
+    expect(marks(host)[0]).toBe(first);
+    expect(first.getAttribute("data-series")).toBe("1");
+    expect(first.hasAttribute("display")).toBe(false);
+  } finally {
+    chart.destroy();
+  }
+});
+
+it.each([
+  {
+    name: "large offset",
+    xDomain: [1e15, 1e15 + 3],
+    yDomain: [-1e15, -1e15 + 3],
+    x: 1e15 + 1,
+    y: -1e15 + 2,
+    at: [48 + 340 / 3, 272 - (2 * 260) / 3],
+    snapped: [161.33, 98.67],
+  },
+  {
+    name: "overflowed span and slope",
+    xDomain: [-1e308, 1e308],
+    yDomain: [0, 2 * Number.MIN_VALUE],
+    x: 0,
+    y: Number.MIN_VALUE,
+    at: [218, 142],
+    snapped: [218, 142],
+  },
+] as const)("projects $name domains on both circle and batched marks", (entry) => {
+  const { xDomain, yDomain, x, y, at, snapped } = entry;
+  for (const dense of [false, true]) {
+    const check = (p: FakeElement) => {
+      expect(p.getAttribute("fill")).toBe(tokens[0]);
+      const projected = dense ? disks(p)[0]! : circle(p);
+      expect(projected.x).toBeCloseTo((dense ? snapped : at)[0], 12);
+      expect(projected.y).toBeCloseTo((dense ? snapped : at)[1], 12);
+    };
+    const make = (count: number) => ({
+      x: new Float64Array(count).fill(x),
+      y: new Float64Array(count).fill(y),
+      size: new Float64Array(count).fill(1),
+    });
+    const options = { xDomain, yDomain, yAxis: { format: () => "" } };
+    const s = stage();
+    scatterDriver.measureAndRender(
+      prepare(scatterDriver, { ...options, series: [make(dense ? 2_001 : 1)] }),
+      env,
+      s.svg,
+      31,
+    );
+    check(marks(s.node)[0]!);
+    const b = stage();
+    bubbleDriver.measureAndRender(
+      prepare(bubbleDriver, { ...options, series: [make(dense ? 1_001 : 1)] }),
+      env,
+      b.svg,
+      31,
+    );
+    check(marks(b.node)[0]!);
+  }
+});
+
+it("keeps circles whose radii reach the exact clip edge from outside the domain", () => {
+  const maxRadius = (1 - 0.9) * 340;
+  const options = { ...domains, xDomain: [1, 2] as const };
+  const data = { x: [0.9], y: [130], size: [1] };
+  const s = stage();
+  scatterDriver.measureAndRender(
+    prepare(scatterDriver, { ...options, series: [{ ...data, radius: maxRadius }] }),
+    env,
+    s.svg,
+    31,
+  );
+  const b = stage();
+  bubbleDriver.measureAndRender(
+    prepare(bubbleDriver, { ...options, maxRadius, series: [data] }),
+    env,
+    b.svg,
+    31,
+  );
+  for (const { node } of [s, b]) {
+    const points = marks(node);
+    expect(points).toHaveLength(1);
+    expect(circle(points[0]!).x + circle(points[0]!).r).toBe(48);
+  }
+});
 
 it("culls opaque scatter by device pixel and keeps partial alpha overlaps and series independent", () => {
   const data = denseFixture(2_001, [-2, -1.99, 100, 100.1, 103]);

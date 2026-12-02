@@ -22,6 +22,12 @@ it("keeps the SVG above the legend when title changes shrink a fixed-height char
             { name: 'Plan', values: [39, 41, 43] },
           ] },
         }, { features: [legend(), title({ title: 'Revenue vs plan' })] });
+        const paints: { width: number; height: number }[] = [];
+        Object.assign(window, { stageSizingPaints: paints });
+        chart.on('render', () => {
+          const box = host.querySelector<SVGSVGElement>('.axylo-svg')!.viewBox.baseVal;
+          paints.push({ width: box.width, height: box.height });
+        });
         document.querySelector('#subtitle')!.addEventListener('click', () => {
           chart.title.setTitle('Revenue vs plan', 'Quarterly, USD millions');
         });
@@ -49,6 +55,7 @@ it("keeps the SVG above the legend when title changes shrink a fixed-height char
           const box = svg.getBoundingClientRect();
           return {
             hostHeight: host.clientHeight,
+            stageWidth: stage.clientWidth,
             stageHeight: stage.clientHeight,
             fits:
               svg.viewBox.baseVal.width === stage.clientWidth &&
@@ -63,6 +70,13 @@ it("keeps the SVG above the legend when title changes shrink a fixed-height char
       const initial = await layout();
       expect(initial.hostHeight).toBe(360);
       expect(initial.stageHeight).toBeLessThan(initial.hostHeight);
+      const paints = await page.evaluate(async () => {
+        // Give both the initial ResizeObserver delivery and any frame it scheduled time to run.
+        for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+        return (window as unknown as { stageSizingPaints: { width: number; height: number }[] })
+          .stageSizingPaints;
+      });
+      expect(paints).toEqual([{ width: initial.stageWidth, height: initial.stageHeight }]);
 
       await page.getByRole("button", { name: "Add subtitle" }).click();
       await expect

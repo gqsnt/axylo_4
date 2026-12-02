@@ -121,6 +121,8 @@ function paintChunks(
   const groups = (chunkGroups ??= new WeakMap());
   const first = parent.children[0];
   let chunks = first && groups.get(first);
+  // A dash pattern must continue across chunk boundaries. Keep a single canonical path for it.
+  if (!chunks && state.options.data.series.some(s => s.dash)) return false;
   const previousKx = chunks?.kx ?? plot.width / (state.xDomain[1] - state.xDomain[0]);
   const drift = Math.abs(kx - previousKx);
   // The absolute tolerance for tiny slopes must still keep visible coordinates within rounding error.

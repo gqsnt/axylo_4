@@ -1,5 +1,6 @@
 // Lean cartesian engine for vNext charts: pure column scans, linear ticks, envelope decimation and an
 // in-place SVG frame. Node-safe; the DOM is only touched through the svg root passed to the frame renderer.
+import { report } from "./basic-core.js";
 import type { AlignedState } from "./aligned-core.js";
 import type { ColumnReading } from "../shell/runtime.js";
 import { formatSig6 } from "../format/fast.js";
@@ -19,6 +20,7 @@ export interface Extent {
   max: number;
   count: number;
   sorted?: boolean;
+  blocks?: Int32Array;
 }
 
 /** Returns x[i] in O(1) arithmetic for RegularX or direct indexing for ArrayLike. */
@@ -33,28 +35,80 @@ export function scanExtent(
   out: Extent,
   x?: ArrayLike<number> | RegularX,
 ): Extent {
-  const n = values.length;
+  if (!order) {
+    if (x) out.sorted = xOrder(x) === null;
+    return Object.assign(out, scanColumn(values, values.length));
+  }
   let min = Infinity,
     max = -Infinity,
-    bad = 0;
-  const checkX = !order && x && !isRegularX(x) ? x : null;
-  let last = -Infinity;
-  for (let i = 0; i < n; i++) {
-    if (checkX) {
-      const xv = checkX[i]!;
-      last = xv > last ? xv : Infinity;
-    }
-    const v = values[order ? order[i]! : i]!;
-    if (v - v === 0) {
+    gaps = 0;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[order[i]!]!;
+    if (Number.isFinite(v)) {
       if (v < min) min = v;
       if (v > max) max = v;
-    } else bad++;
+    } else gaps++;
   }
-  if (!order && x) out.sorted = last < Infinity;
   out.min = min;
   out.max = max;
-  out.count = bad;
+  out.count = gaps;
   return out;
+}
+
+export function scanColumn(values: ArrayLike<number>, n: number, blocks = false): Extent {
+  const small = n >>> 5;
+  const index = blocks ? new Int32Array(small + (n >>> 10)) : undefined;
+  let min = Infinity,
+    max = -Infinity,
+    gaps = 0;
+  let superMin = Infinity,
+    superMax = -Infinity,
+    superLow = 0,
+    superHigh = 0,
+    superGaps = 0;
+  const size = index ? 32 : n;
+  for (let start = 0; start < n; start += size) {
+    const end = Math.min(start + size, n),
+      before = gaps;
+    let low = 0,
+      high = 0,
+      lo = Infinity,
+      hi = -Infinity;
+    for (let i = start; i < end; i++) {
+      const v = values[i]!;
+      if (!Number.isFinite(v)) gaps++;
+      else {
+        if (v < lo) {
+          lo = v;
+          low = i;
+        }
+        if (v > hi) {
+          hi = v;
+          high = i;
+        }
+      }
+    }
+    if (lo < min) min = lo;
+    if (hi > max) max = hi;
+    if (!index || end - start < 32) break;
+    index[start >>> 5] = gaps === before ? ((low - start) << 10) | (high - start) : -1;
+    if (lo < superMin) {
+      superMin = lo;
+      superLow = low;
+    }
+    if (hi > superMax) {
+      superMax = hi;
+      superHigh = high;
+    }
+    if (!(end & 1023)) {
+      index[small + (start >>> 10)] =
+        gaps === superGaps ? ((superLow & 1023) << 10) | (superHigh & 1023) : -1;
+      superMin = Infinity;
+      superMax = -Infinity;
+      superGaps = gaps;
+    }
+  }
+  return { min, max, count: gaps, blocks: index };
 }
 
 /**
@@ -67,42 +121,35 @@ export function xOrder(
   n = x.length,
 ): Uint32Array | null | false {
   if (isRegularX(x)) return null;
-  let sorted = true;
-  for (let i = 0; i < n; i++) {
+  let last = -Infinity,
+    first = 0;
+  for (; first < n; first++) {
+    const v = x[first]!;
+    if (!Number.isFinite(v) || v <= last) break;
+    last = v;
+  }
+  if (first === n) return null;
+  if (!sink) return false;
+  for (let i = first; i < n; i++) {
     const v = x[i]!;
     if (!Number.isFinite(v)) {
-      sink?.report(
-        __DEV__
-          ? {
-              code: "AX103",
-              severity: "error",
-              field: "x",
-              index: i,
-              message: `x[${i}] is not a finite number; x positions cannot have gaps.`,
-            }
-          : { code: "AX103", severity: "error", field: "x", index: i },
+      report(
+        sink,
+        { code: "AX103", severity: "error", field: "x", index: i },
+        __DEV__ ? `x[${i}] is not a finite number; x positions cannot have gaps.` : "",
       );
       return false;
     }
-    if (i > 0 && v <= x[i - 1]!) sorted = false;
   }
-  if (sorted) return null;
-  if (!sink) return false;
   const order = new Uint32Array(n);
   for (let i = 0; i < n; i++) order[i] = i;
   order.sort((a, b) => x[a]! - x[b]!);
   for (let i = 1; i < n; i++)
     if (x[order[i]!] === x[order[i - 1]!]) {
-      sink?.report(
-        __DEV__
-          ? {
-              code: "AX108",
-              severity: "error",
-              field: "x",
-              index: order[i]!,
-              message: `x holds the value ${x[order[i]!]} twice; a line cannot pass through both.`,
-            }
-          : { code: "AX108", severity: "error", field: "x", index: order[i]! },
+      report(
+        sink,
+        { code: "AX108", severity: "error", field: "x", index: order[i]! },
+        __DEV__ ? `x holds the value ${x[order[i]!]} twice; a line cannot pass through both.` : "",
       );
       return false;
     }
@@ -170,7 +217,9 @@ export function fitLeft(plot: Plot, width: number, chars: number, title?: string
  * reads as a date rather than "1,764,828,000,000"; anything else keeps the chart's number text.
  */
 export function xValueText(v: number, numberText: (v: number) => string): string {
-  return Number.isInteger(v) && v >= 1e12 && v < 1e13 ? new Date(v).toLocaleString() : numberText(v);
+  return Number.isInteger(v) && v >= 1e12 && v < 1e13
+    ? new Date(v).toLocaleString()
+    : numberText(v);
 }
 
 export function fitTick(label: string, pixels: number): string {
@@ -182,35 +231,10 @@ export function fitTick(label: string, pixels: number): string {
     : "…";
 }
 
-/** 2-level min/max pyramid (B1=32, B2=1024) packed into 3 contiguous typed arrays; NaN minY marks a gap. */
-export function indexLine(y: ArrayLike<number>, n: number) {
-  const s1 = n >>> 5,
-    tot = s1 + (s1 >>> 5);
-  const minY = new Float64Array(tot),
-    maxY = new Float64Array(tot),
-    off = new Int32Array(tot);
-  for (let b = 0; b < tot; b++) {
-    let lo = Infinity,
-      hi = -Infinity,
-      mn = 0,
-      mx = 0;
-    const l2 = b >= s1,
-      base = (l2 ? b - s1 : b) << 5;
-    for (let o = 0; o < 32; o++) {
-      const i = base + o,
-        vlo = l2 ? minY[i]! : y[i]!,
-        vhi = l2 ? maxY[i]! : vlo;
-      if (vlo - vlo === 0) {
-        const oi = l2 ? off[i]! : o;
-        if (vlo < lo) ((lo = vlo), (mn = l2 ? (o << 5) | (oi >>> 10) : o));
-        if (vhi > hi) ((hi = vhi), (mx = l2 ? (o << 5) | (oi & 1023) : o));
-      } else lo = NaN;
-    }
-    minY[b] = lo;
-    maxY[b] = hi;
-    off[b] = (mn << 10) | mx;
-  }
-  return [minY, maxY, off, s1] as const;
+/** Offsets into the borrowed column, four bytes per complete 32- or 1024-sample block.
+ * A negative entry forces the encoder to visit the gaps inside that block. */
+export function indexLine(y: ArrayLike<number>, n: number): Int32Array {
+  return scanColumn(y, n, true).blocks!;
 }
 
 interface LineCache {
@@ -247,128 +271,124 @@ export function encodeLinePath(
   dpr = 1,
   noGaps = false,
 ): string {
-  // Witnesses are held as ranks in draw order (not source indices) so shuffled x still emits them left to right.
-  const reg = !order && isRegularX(x),
-    rx0 = reg ? x.start : 0,
-    rStep = reg ? x.step : 0,
-    atRank = (k: number): number => x[order ? order[k]! : k]!,
-    visLo = reg
-      ? Math.max(0, Math.min(n, Math.ceil((x0 - rx0) / rStep)))
-      : lowerBound(n, x0, atRank),
-    visHi = reg
-      ? Math.max(visLo, Math.min(n, Math.floor((x1 - rx0) / rStep) + 1))
-      : lowerBound(n, x1, atRank, true, visLo);
-  // All points strictly to one side of [x0, x1] cannot cross the viewport.
-  if (visHi === 0 || visLo === n) return "";
-  // Include immediate edge neighbors to preserve boundary crossings and NaN gaps at the edges.
-  const start = Math.max(0, visLo - 1),
-    end = Math.min(n, visHi + 1),
-    plotLeft = plot.left,
-    plotBottom = plot.top + plot.height,
-    kx = plot.width / (x1 - x0),
-    ky = plot.height / (y1 - y0),
-    scale = dpr > 1 && dpr - dpr === 0 ? dpr : 1,
-    decimate = end - start > 2 * plot.width * scale,
-    step = !order && kx > 0,
-    indexed = cache && step && n >= 4096;
+  const reg = !order && isRegularX(x);
+  const origin = reg ? x.start : 0,
+    step = reg ? x.step : 0;
+  const readX = reg
+    ? (k: number) => origin + k * step
+    : order
+      ? (k: number) => x[order[k]!]!
+      : (k: number) => x[k]!;
+  const readY = order ? (k: number) => y[order[k]!]! : (k: number) => y[k]!;
+  const lo = lowerBound(n, x0, readX),
+    hi = lowerBound(n, x1, readX, true, lo);
+  if (!hi || lo === n) return "";
+  const start = Math.max(0, lo - 1),
+    end = Math.min(n, hi + 1);
+  const left = plot.left,
+    bottom = plot.top + plot.height;
+  const kx = plot.width / (x1 - x0),
+    ky = plot.height / (y1 - y0);
+  const scale = dpr > 1 && Number.isFinite(dpr) ? dpr : 1;
   let d = "",
-    pen = "M",
-    col = NaN,
-    nextBucketX = -Infinity,
-    fI = -1,
-    mnI = -1,
-    mxI = -1,
-    mnV = Infinity,
-    mxV = -Infinity;
-  const put = (rank: number): void => {
-    const i = order ? order[rank]! : rank;
-    d +=
-      pen +
-      coordinate(plotLeft + (xAt(x, i) - x0) * kx) +
-      "," +
-      coordinate(plotBottom - (y[i]! - y0) * ky);
+    pen = "M";
+  function put(xv: number, v: number) {
+    d += pen + coordinate(left + (xv - x0) * kx) + "," + coordinate(bottom - (v - y0) * ky);
     pen = "L";
-  };
-  const flush = (lastRank: number): void => {
-    if (fI < 0) return;
-    const b = Math.min(mnI, mxI),
-      c = Math.max(mnI, mxI);
-    put(fI);
-    if (b > fI) put(b);
-    if (c > b) put(c);
-    if (lastRank > c) put(lastRank);
-    fI = -1;
-  };
-  const fast = step && decimate;
-  const kxPix = kx * scale,
-    leftPix = plotLeft * scale;
-  let minY: Float64Array | undefined,
-    maxY: Float64Array | undefined,
-    off: Int32Array | undefined,
-    s1 = 0,
-    nextK = -1;
-  if (fast && indexed && cache.indices?.[series]) [minY, maxY, off, s1] = cache.indices[series]!;
-  const inside = (i: number): boolean => (reg ? i < nextK : x[i]! < nextBucketX);
-  for (let k = start; k < end; k++) {
-    const i = order ? order[k]! : k,
-      v = y[i]!;
-    if ((!fast || !noGaps) && v - v !== 0) {
-      flush(k - 1);
-      pen = "M";
-      col = NaN;
-      nextBucketX = -Infinity;
-      nextK = -1;
-      continue;
-    }
-    if (!decimate) {
-      put(k);
-      continue;
-    }
-    if (!fast || !inside(k)) {
-      // Keep both expressions' rounding so a sample on a pixel boundary stays in the same bucket.
-      const c = Math.floor(
-        fast ? leftPix + (xAt(x, k) - x0) * kxPix : (plotLeft + (x[i]! - x0) * kx) * scale,
-      );
-      if (c !== col) {
-        flush(k - 1);
-        col = c;
-        fI = mnI = mxI = k;
-        mnV = mxV = v;
-        if (fast) {
-          const bound = x0 + (c + 0.999999 - leftPix) / kxPix;
-          if (reg) nextK = Math.max(k + 1, Math.min(end, Math.ceil((bound - rx0) / rStep) || 0));
-          else nextBucketX = leftPix + (bound - x0) * kxPix < c + 1 ? bound : -Infinity;
-        }
-      } else if (fast && reg) nextK = k + 1;
-    }
-    if (fast && indexed && !(k & 31) && k + 32 <= end && inside(k + 31)) {
-      if (!minY) [minY, maxY, off, s1] = (cache.indices ??= [])[series] = indexLine(y, n);
-      const b2 = s1 + (k >>> 10),
-        l2 = !(k & 1023) && k + 1024 <= end && inside(k + 1023) && minY[b2]! === minY[b2]!,
-        b = l2 ? b2 : k >>> 5,
-        lo = minY[b]!;
-      if (lo === lo) {
-        const ob = off![b]!;
-        if (lo < mnV) ((mnV = lo), (mnI = k + (ob >>> 10)));
-        if (maxY![b]! > mxV) ((mxV = maxY![b]!), (mxI = k + (ob & 1023)));
-        k += l2 ? 1023 : 31;
-        continue;
-      }
-    }
-    if (v < mnV) ((mnV = v), (mnI = k));
-    if (v > mxV) ((mxV = v), (mxI = k));
-    if (fast && noGaps && !reg) {
-      const lim = indexed ? Math.min(end, (k + 32) & ~31) - 1 : end - 1;
-      let e = indexed && x[lim]! < nextBucketX ? lim : k;
-      if (!indexed) while (e + 64 <= lim && x[e + 64]! < nextBucketX) e += 64;
-      while (k < e || (k < lim && x[k + 1]! < nextBucketX)) {
-        const u = y[++k]!;
-        if (u < mnV) ((mnV = u), (mnI = k));
-        if (u > mxV) ((mxV = u), (mxI = k));
-      }
-    }
   }
-  flush(end - 1);
+  if (end - start <= 2 * plot.width * scale) {
+    if (noGaps && !order) {
+      for (let k = start; k < end; k++) put(readX(k), y[k]!);
+    } else
+      for (let k = start; k < end; k++) {
+        const v = readY(k);
+        if (Number.isFinite(v)) put(readX(k), v);
+        else pen = "M";
+      }
+    return d;
+  }
+
+  const column = (rank: number) => Math.floor((left + (readX(rank) - x0) * kx) * scale);
+  const emit = (rank: number) => put(readX(rank), readY(rank));
+  let blocks = cache?.indices?.[series];
+  let first = start,
+    low = start,
+    high = start;
+  function flush(last: number) {
+    if (last < first) return;
+    emit(first);
+    const a = Math.min(low, high),
+      b = Math.max(low, high);
+    if (a > first) emit(a);
+    if (b > a) emit(b);
+    if (last > b) emit(last);
+  }
+  for (let k = start; k < end;) {
+    const col = column(k);
+    // Forward projection also resolves exact ties at floating-point pixel boundaries.
+    const stop = lowerBound(end, col, column, true, k + 1);
+    first = low = high = k;
+    let min = Infinity,
+      max = -Infinity;
+    while (k < stop) {
+      if (!order && cache && n >= 4096 && !(k & 31) && k + 32 <= stop) {
+        blocks ??= (cache.indices ??= [])[series] = indexLine(y, n);
+        const superBlock = blocks[(n >>> 5) + (k >>> 10)]!;
+        const large = !(k & 1023) && k + 1024 <= stop && superBlock >= 0;
+        const offsets = large ? superBlock : blocks[k >>> 5]!;
+        if (offsets >= 0) {
+          const a = k + (offsets >>> 10),
+            b = k + (offsets & 1023);
+          const lo = y[a]!,
+            hi = y[b]!;
+          if (lo < min) {
+            min = lo;
+            low = a;
+          }
+          if (hi > max) {
+            max = hi;
+            high = b;
+          }
+          k += large ? 1024 : 32;
+          continue;
+        }
+      }
+      const limit = cache && !order ? Math.min(stop, k - (k & 31) + 32) : stop;
+      if (noGaps && !order) {
+        for (; k < limit; k++) {
+          const v = y[k]!;
+          if (v < min) {
+            min = v;
+            low = k;
+          }
+          if (v > max) {
+            max = v;
+            high = k;
+          }
+        }
+      } else
+        for (; k < limit; k++) {
+          const v = readY(k);
+          if (!Number.isFinite(v)) {
+            flush(k - 1);
+            first = k + 1;
+            min = Infinity;
+            max = -Infinity;
+            pen = "M";
+          } else {
+            if (v < min) {
+              min = v;
+              low = k;
+            }
+            if (v > max) {
+              max = v;
+              high = k;
+            }
+          }
+        }
+    }
+    flush(stop - 1);
+  }
   return d;
 }
 
@@ -466,7 +486,7 @@ function writeAxis(
 }
 
 type TickMap = Map<number | "-0", string>;
-type TickLabels = [FrameAxis["format"], TickMap, TickMap];
+type TickLabels = [FrameAxis["format"], TickMap];
 let xLabels: WeakMap<Element, TickLabels> | undefined;
 
 /** Writes x tick labels (and optional title) into the x axis group, reusing text nodes. */
@@ -476,18 +496,16 @@ export function renderXTicks(
 ): void {
   const format = spec.x.format;
   const groups = (xLabels ??= new WeakMap());
-  let cache = groups.get(group);
-  if (cache?.[0] !== format) groups.set(group, (cache = [format, new Map(), new Map()]));
-  const [, previous, scratch] = cache;
-  scratch.clear();
+  const last = groups.get(group);
+  const previous = last?.[0] === format ? last[1] : undefined;
+  const labels: TickMap = new Map();
   writeAxis(group, spec.x, spec.xDomain, spec.plot, true, undefined, (value) => {
     const key = Object.is(value, -0) ? "-0" : value;
-    const label = scratch.get(key) ?? previous.get(key) ?? format(value);
-    scratch.set(key, label);
+    const label = labels.get(key) ?? previous?.get(key) ?? format(value);
+    labels.set(key, label);
     return label;
   });
-  cache[1] = scratch;
-  cache[2] = previous;
+  groups.set(group, [format, labels]);
 }
 
 export function renderSeriesPaths(
@@ -502,7 +520,7 @@ export function renderSeriesPaths(
     const d = encode(i);
     const p = child(group, "path", i, "axylo-line");
     set(p, "data-series", "" + i);
-    p.setAttribute("d", d);
+    set(p, "d", d);
     set(p, "fill", "none");
     set(p, "stroke", colors[i]!);
     set(p, "stroke-dasharray", series[i]!.dash || null);
@@ -581,7 +599,7 @@ export function createAlignedLookup(
         dist = Infinity;
       for (let s = 0; s < ys.length; s++) {
         const v = ys[s]![i]!;
-        if (v - v !== 0) continue;
+        if (!Number.isFinite(v)) continue;
         const dy = Math.abs(plot.top + plot.height - (v - yDomain[0]) * ky - py);
         if (dy < dist) {
           dist = dy;

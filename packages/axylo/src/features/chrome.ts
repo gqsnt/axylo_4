@@ -38,10 +38,8 @@ export interface ChromeHost {
 const hasClass = (el: Element, cls: string): boolean =>
   ` ${el.getAttribute("class") ?? ""} `.includes(` ${cls} `);
 
-const findChildByClass = (parent: Element, cls: string): Element | null => {
-  for (const c of parent.children) if (hasClass(c, cls)) return c;
-  return null;
-};
+const findChildByClass = (parent: Element, cls: string): Element | null =>
+  Array.from(parent.children).find((c) => hasClass(c, cls)) ?? null;
 
 const resolveFigure = (host: ChromeHost, svg: SVGSVGElement | null): HTMLElement =>
   host.figure ?? (svg?.closest?.("figure") as HTMLElement | null) ?? host.element;
@@ -190,7 +188,8 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
         container: HTMLDivElement | null = null,
         reset: HTMLButtonElement | null = null,
         svg = host.svg ?? inner?.svg,
-        gone = false;
+        gone = false,
+        synced = false;
       css(host.element);
 
       const seek = (index: number, back: boolean): number => {
@@ -284,7 +283,7 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
       };
       const dashSwatch = ({ shape, kind }: Item, dash?: string | null): void => {
         if (!shape || kind > 1) return;
-        const d = dash && dash !== "none" ? dash : null;
+        const d = dash === "none" ? null : dash;
         d ? shape.setAttribute(DASH, d) : shape.removeAttribute(DASH);
         if (!kind) shape.setAttribute("stroke-linecap", d ? "butt" : "round");
       };
@@ -356,7 +355,9 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
           }
           for (const c of el.children) walk(c);
         };
-        for (const item of items) dashSwatch(item, item.dash);
+        for (const item of items) {
+          if (item.kind < 2 && !item.dash) dashSwatch(item);
+        }
         walk(svg);
         if (!tagged) {
           let i = 0;
@@ -403,11 +404,12 @@ export function legend(opts: LegendOptions = {}): FeaturePlugin<ChromeHost, Lege
       const render = (): void => {
         refreshItems();
         syncSvg();
+        synced = !!(svg && container);
       };
       const offRender = host.chart.on?.("render", render);
       host.chart.ready.then(
         () => {
-          if (gone) return;
+          if (gone || synced) return;
           svg ??= svgOf(host.chart) ?? undefined;
           if (!container) mountLegend(resolveFigure(host, svg ?? null));
           render();
@@ -479,7 +481,6 @@ export function title(opts: TitleOptions): FeaturePlugin<ChromeHost, TitleCapabi
       };
 
       const mountTitle = (figure: HTMLElement): void => {
-        if (bar || gone) return;
         const doc = figure.ownerDocument,
           id = `axylo-t-${++titleCounter}`;
         fig = figure;
@@ -496,7 +497,7 @@ export function title(opts: TitleOptions): FeaturePlugin<ChromeHost, TitleCapabi
       if (host.figure) mountTitle(host.figure);
       host.chart.ready.then(
         () => {
-          if (!gone && !bar) mountTitle(resolveFigure(host, host.svg ?? svgOf(host.chart)));
+          if (!bar && !gone) mountTitle(resolveFigure(host, host.svg ?? svgOf(host.chart)));
         },
         () => {},
       );
@@ -600,9 +601,9 @@ export function annotations(
           right = left + width,
           bottom = top + height;
         g.replaceChildren();
-        const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v)),
-          out = (v: number, lo: number, hi: number) => !(v >= lo && v <= hi),
-          p = (v: number, x: boolean): number => {
+        const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+        const inside = (v: number, lo: number, hi: number) => v >= lo && v <= hi;
+        const p = (v: number, x: boolean): number => {
             const s = x ? geom.projectX : geom.projectY;
             if (s) return s.call(geom, v);
             const d = x ? geom.xDomain : geom.yDomain;
@@ -629,7 +630,7 @@ export function annotations(
           if (item.kind === "point") {
             const x = p(item.x, true),
               y = p(item.y, false);
-            if (out(x, left, right) || out(y, top, bottom)) continue;
+            if (!inside(x, left, right) || !inside(y, top, bottom)) continue;
             add("circle", { class: cls, cx: x, cy: y, r: 4, fill: col });
             addLabel(x + 6, Math.max(top + 11, y - 6), col, item.label);
           } else {
@@ -638,7 +639,7 @@ export function annotations(
               high = isX ? right : bottom;
             if (item.kind === "line") {
               const v = p(item.value, isX);
-              if (out(v, low, high)) continue;
+              if (!inside(v, low, high)) continue;
               add("line", { class: cls, x1: isX ? v : left, x2: isX ? v : right, y1: isX ? top : v, y2: isX ? bottom : v, stroke: col, "stroke-width": 1, [DASH]: "4 3" });
               addLabel(isX ? v + 4 : left + 4, isX ? top + 12 : Math.max(top + 11, v - 4), col, item.label);
             } else {

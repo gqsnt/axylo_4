@@ -131,6 +131,7 @@ export function axes(
   yCategories?: readonly string[],
   zero?: "x" | "y",
   yDescending?: boolean,
+  retainMarks = false,
 ): Element {
   const axis = (
     domain: Domain,
@@ -166,7 +167,7 @@ export function axes(
     y,
     yDescending,
   });
-  clearSvg(group);
+  if (!retainMarks) clearSvg(group);
   return group;
 }
 
@@ -187,6 +188,27 @@ export const inPlot = (p: Plot, x: number, y: number, r = 0): boolean =>
   x - r <= p.left + p.width &&
   y + r >= p.top &&
   y - r <= p.top + p.height;
+
+export function cloudProjection(
+  domain: Domain,
+  start: number,
+  size: number,
+  quantized: boolean,
+): (value: number) => number {
+  const [min, max] = domain,
+    span = max - min;
+  if (!Number.isFinite(span)) return (value) => project(value, domain, start, size);
+
+  const normalized = (value: number) => start + ((value - min) / span) * size;
+  // Narrow domains need subtraction before scaling. Dense paths also need the
+  // original rounding order at occupancy-cell and device-pixel boundaries.
+  if (quantized || Math.abs(min) > span) return normalized;
+  const scale = size / span,
+    offset = start - min * scale;
+  if (!scale || !Number.isFinite(offset + max * scale)) return normalized;
+  // An endpoint or an off-domain mark can touch the clip edge exactly.
+  return (value) => (value > min && value < max ? value * scale + offset : normalized(value));
+}
 
 export function reuseLayer(svg: SVGSVGElement, current: Element | null, cls: string): SVGGElement {
   if (current?.parentNode !== svg) {

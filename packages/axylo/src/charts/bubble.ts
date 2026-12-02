@@ -11,11 +11,12 @@ import type {
 import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
 import { internalsOf, type TableDriver } from "../shell/runtime.js";
-import { navigateIndex, pageOf, svgChild, wrapPrepared } from "./basic-core.js";
+import { clearSvg, navigateIndex, pageOf, svgChild, wrapPrepared } from "./basic-core.js";
 import {
   axes,
   cloudLookup,
   cloudPoint,
+  cloudProjection,
   coincidentSuffix,
   diskPath,
   ensurePointOrder,
@@ -31,7 +32,7 @@ import {
   round,
   type CartesianOptions,
 } from "./basic-cartesian.js";
-import { project, type Domain, type Plot } from "./cartesian-core.js";
+import type { Domain, Plot } from "./cartesian-core.js";
 
 export interface BubbleSeries {
   readonly name?: string;
@@ -90,23 +91,6 @@ export function bubbleRadius(size: number, maxSize: number, maxRadius: number): 
   return maxSize > 0 ? maxRadius * Math.sqrt(size / maxSize) : 0;
 }
 
-function mark(
-  group: Element,
-  tag: "path" | "circle",
-  geometry: Record<string, string | number>,
-  paint: string,
-  alpha: number,
-  ring: boolean,
-): void {
-  svgChild(group, tag, {
-    ...geometry,
-    class: "axylo-point",
-    fill: ring ? "none" : paint,
-    stroke: ring ? paint : "none",
-    [ring ? "stroke-opacity" : "fill-opacity"]: alpha,
-  });
-}
-
 function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): boolean {
   const fin = Number.isFinite,
     ratio = env.dpr || group.ownerDocument.defaultView?.devicePixelRatio || 1,
@@ -114,7 +98,8 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
     rows = Math.ceil(env.height * ratio) + 1,
     bytes = Math.ceil((stride * rows) / 8),
     ring = !s.maxSize,
-    bottom = plot.top + plot.height,
+    projectX = cloudProjection(s.xDomain, plot.left, plot.width, true),
+    projectY = cloudProjection(s.yDomain, plot.top + plot.height, -plot.height, true),
     cellSize = ring ? 6 : 2 * s.maxRadius + 2;
   let heavy = false;
   for (let series = 0; series < s.series.length; series++) {
@@ -124,7 +109,14 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
     const opaque = literal && alpha === 1,
       emit = (d: string, eff = alpha): void => {
         heavy ||= d.length >= 65_536;
-        mark(group, "path", { d, "data-series": series }, paint, eff, ring);
+        svgChild(group, "path", {
+          d,
+          "data-series": series,
+          class: "axylo-point",
+          fill: ring ? "none" : paint,
+          stroke: ring ? paint : "none",
+          [ring ? "stroke-opacity" : "fill-opacity"]: eff,
+        });
       };
     let used = 0,
       wide: Map<string, number> | undefined;
@@ -142,15 +134,15 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
       if (!fin(size) || size < 0) continue;
       const r = bubbleRadius(size, s.maxSize, s.maxRadius);
       if (!r && !ring) continue;
-      let x = project(item.x[i]!, s.xDomain, plot.left, plot.width),
-        y = project(item.y[i]!, s.yDomain, bottom, -plot.height);
+      let x = projectX(item.x[i]!),
+        y = projectY(item.y[i]!);
       if (!inPlot(plot, x, y, r || 2.5)) continue;
       const radius = round(r || 2);
       let fresh = false;
       if (opaque) {
         const px = Math.round(x * ratio),
           py = Math.round(y * ratio);
-        if (fin(px + py)) (x = px / ratio), (y = py / ratio);
+        if (fin(px + py)) ((x = px / ratio), (y = py / ratio));
         if (pixels && px >= 0 && px < stride && py >= 0 && py < rows) {
           let plane = radii.indexOf(radius);
           if (plane < 0 && radii.length < 4) plane = radii.push(radius) - 1;
@@ -198,14 +190,14 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
       const sorted = s.keys!.subarray(0, used).sort();
       for (let i = 0, j: number; i < used; i = j) {
         const key = sorted[i]!;
-        for (j = i + 1; sorted[j] === key; ) j++;
+        for (j = i + 1; sorted[j] === key;) j++;
         const pos = Math.floor(key / 8192),
           left = ((pos & 1048575) - 524288) / 100,
           y = (((pos / 1048576) | 0) - 524288) / 100;
         let layer = 0;
         if (blend && j === i + 1) {
           const cy = Math.floor(y / cellSize);
-          if (cy !== row) (row = cy), (layers.length = 0);
+          if (cy !== row) ((row = cy), (layers.length = 0));
           const cx = Math.floor((left + 5242.88) / cellSize),
             depth = layers[cx] ?? 0;
           layers[cx] = depth + 1;
@@ -220,6 +212,58 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
   return heavy;
 }
 
+function circleAttribute(circle: Element, reused: boolean, name: string, value: string): void {
+  if (!reused || circle.getAttribute(name) !== value) circle.setAttribute(name, value);
+}
+
+function circles(s: BubbleState, plot: Plot, group: Element): void {
+  const children = group.children;
+  if (children[0] && children[0].localName !== "circle") clearSvg(group);
+  const existing = children.length,
+    doc = group.ownerDocument,
+    projectX = cloudProjection(s.xDomain, plot.left, plot.width, false),
+    projectY = cloudProjection(s.yDomain, plot.top + plot.height, -plot.height, false),
+    order = ensurePointOrder(s),
+    ring = !s.maxSize,
+    opacity = ring ? "stroke-opacity" : "fill-opacity",
+    oldOpacity = ring ? "fill-opacity" : "stroke-opacity";
+  let used = 0;
+  for (let rank = 0; rank < s.count; rank++) {
+    const at = order?.[rank] ?? rank,
+      series = s.seriesAt?.[at] ?? 0,
+      item = s.series[series]!,
+      i = s.rowAt?.[at] ?? at,
+      r = bubbleRadius(item.size[i]!, s.maxSize, s.maxRadius);
+    if (!item.alpha || (!r && !ring)) continue;
+    const x = projectX(item.x[i]!),
+      y = projectY(item.y[i]!);
+    if (!inPlot(plot, x, y, r || 2.5)) continue;
+
+    // Visible ranks are written in paint order, even when clipping leaves gaps.
+    const old = used < existing ? children[used] : undefined,
+      reused = !!old,
+      circle = old ?? doc.createElementNS("http://www.w3.org/2000/svg", "circle"),
+      seriesId = String(series);
+    circle.setAttribute("cx", String(x));
+    circle.setAttribute("cy", String(y));
+    circleAttribute(circle, reused, "r", String(r || 2));
+    if (!old || circle.getAttribute("data-series") !== seriesId) {
+      // A recycled circle can move to a series with no matching legend item.
+      if (old) circle.removeAttribute("display");
+      circle.setAttribute("data-series", seriesId);
+    }
+    circleAttribute(circle, reused, "data-index", String(rank));
+    if (!old) circle.setAttribute("class", "axylo-point");
+    circleAttribute(circle, reused, "fill", ring ? "none" : item.paint);
+    circleAttribute(circle, reused, "stroke", ring ? item.paint : "none");
+    circleAttribute(circle, reused, opacity, String(item.alpha));
+    if (old) circle.removeAttribute(oldOpacity);
+    else group.appendChild(circle);
+    used++;
+  }
+  for (let i = existing; i > used; i--) group.lastElementChild!.remove();
+}
+
 export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> = {
   cssTheme: true,
   kind: "bubble",
@@ -232,24 +276,24 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env, s.sink));
     if (!plot) return;
-    const group = axes(svg, env, plot, s.options, s.sink, s.xDomain, s.yDomain) as SVGGElement;
+    const retain = s.count <= 1_000;
+    const group = axes(
+      svg,
+      env,
+      plot,
+      s.options,
+      s.sink,
+      s.xDomain,
+      s.yDomain,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      retain,
+    );
     group.removeAttribute("data-axylo-dense");
-    if (s.count > 1_000) {
-      if (dense(s, plot, group, env)) group.setAttribute("data-axylo-dense", "");
-      return;
-    }
-    const order = ensurePointOrder(s);
-    for (let rank = 0; rank < s.count; rank++) {
-      const at = order?.[rank] ?? rank,
-        series = s.seriesAt?.[at] ?? 0,
-        item = s.series[series]!,
-        i = s.rowAt?.[at] ?? at,
-        x = project(item.x[i]!, s.xDomain, plot.left, plot.width),
-        y = project(item.y[i]!, s.yDomain, plot.top + plot.height, -plot.height),
-        r = bubbleRadius(item.size[i]!, s.maxSize, s.maxRadius);
-      if (!item.alpha || (!r && s.maxSize) || !inPlot(plot, x, y, r || 2.5)) continue;
-      mark(group, "circle", { cx: x, cy: y, r: r || 2, "data-series": series, "data-index": rank }, item.paint, item.alpha, !r);
-    }
+    if (retain) circles(s, plot, group);
+    else if (dense(s, plot, group, env)) group.setAttribute("data-axylo-dense", "");
   },
   summary: (s) =>
     `${s.options.label ?? "Bubble chart"}: ${s.count} bubbles, ${s.series.length} series` +
@@ -288,7 +332,14 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
   focusCoords(s, i) {
     if (!inRange(i, s.count)) return null;
     const p = pointOf(s, i);
-    return pointFocusCoords(s.plot, p.x, p.y, s.xDomain, s.yDomain, (bubbleRadius(p.size, s.maxSize, s.maxRadius) || 2) + 3);
+    return pointFocusCoords(
+      s.plot,
+      p.x,
+      p.y,
+      s.xDomain,
+      s.yDomain,
+      (bubbleRadius(p.size, s.maxSize, s.maxRadius) || 2) + 3,
+    );
   },
   hoverColor: (s, i) => cloudPoint(s, i)[1].paint,
   keyOf: pointKeyOf,

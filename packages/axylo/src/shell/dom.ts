@@ -1,6 +1,7 @@
 // The frame-1 skeleton: exactly five shell elements, so screen readers get the summary and live region before any paint.
 const SVG = 'http://www.w3.org/2000/svg';
 const SENTINEL = 'axylo-shell-sentinel';
+const SSR = 'data-axylo-ssr';
 let counter = 0;
 // A module counter instead of getElementById scans: ids only need to be unique within the page.
 const nextId = (): string => `axylo-s-${++counter}`;
@@ -12,6 +13,8 @@ export interface Skeleton {
   readonly svg: SVGSVGElement;
   readonly live: HTMLDivElement;
 }
+
+export const isSsrChild = (child: Element): boolean => child.getAttribute?.(SSR) != null;
 
 export function createSkeleton(doc: Document, label: string, summaryText: string, focusable = true): Skeleton {
   const figure = doc.createElement('figure');
@@ -75,9 +78,7 @@ export function attachDetachSentinel(doc: Document, figure: HTMLElement, onDetac
   sentinel[hook] = onDetach;
   figure.append(sentinel);
   return () => {
-    if (!sentinel[hook]) return false;
-    delete sentinel[hook];
-    return true;
+    return !!sentinel[hook] && delete sentinel[hook];
   };
 }
 

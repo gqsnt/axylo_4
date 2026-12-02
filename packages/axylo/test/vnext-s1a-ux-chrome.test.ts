@@ -14,7 +14,7 @@ import { tooltip, type HoverDetail } from "../src/features/tooltip";
 import { crosshair } from "../src/features/crosshair";
 import { zoom, onZoomDomain } from "../src/features/zoom";
 import { brush, type BrushRange } from "../src/features/brush";
-import { legend, title, annotations } from "../src/features/chrome";
+import { legend, title, annotations, type ChromeHost } from "../src/features/chrome";
 import { radar } from "../src/charts/radar";
 import { slope } from "../src/charts/slope";
 import { donut } from "../src/charts/donut";
@@ -27,7 +27,7 @@ import {
   pyramid as rootPyramid,
   radar as rootRadar,
 } from "../src/index";
-import { AXYLO_FEEL_CHROME_CSS } from "../src/theme/feel-css";
+import { adoptFeelCss, AXYLO_FEEL_CHROME_CSS, AXYLO_FEEL_READOUT_CSS } from "../src/theme/feel-css";
 import { AXYLO_CSS } from "../src/theme/css";
 import { toSvgString } from "../src/export";
 
@@ -621,6 +621,135 @@ describe("S1-A brush: select mode, zoom mode, Escape clear, capture, capability 
 });
 
 describe("S1-A composable chrome: legend, title, exportable annotations", () => {
+  it.each([
+    ["top", false, 1],
+    ["bottom", false, 24],
+    ["left", true, 1],
+    ["right", true, 24],
+    [undefined, true, 1],
+  ] as const)("paints once with %s legend, title=%s, on %i connected host(s)", async (position, withTitle, count) => {
+    const doc = new FakeDoc();
+    doc.syncRaf = false;
+    type Entry = { target: DomNode; contentRect: { width: number; height: number } };
+    let deliver!: (entries: Entry[]) => void;
+    doc.defaultView.ResizeObserver = class {
+      constructor(callback: typeof deliver) { deliver = callback; }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    const side = position === "left" || position === "right";
+    const width = side ? 540 : 640;
+    const height = 300 - (position && !side ? 30 : 0) - (withTitle ? 40 : 0);
+    let extraHeight = 0;
+    const makeChart = () => {
+      const el = doc.createElement("div");
+      Object.defineProperty(el, "isConnected", { value: true });
+      const paints: (string | null)[] = [];
+      const resized = vi.fn();
+      const clientWidth = vi.fn();
+      const clientHeight = vi.fn();
+      let stage!: DomNode;
+      const box = {
+        id: "clientBox",
+        setup(host: ChromeHost) {
+          const figure = host.figure as unknown as DomNode;
+          const svg = host.svg as unknown as DomNode;
+          stage = svg.parentNode!;
+          const inLayout = () => figure.parentNode === el &&
+            (!position || figure.querySelectorAll(".axylo-legend-item").length === 2) &&
+            (!withTitle || figure.querySelectorAll(".axylo-title-bar").length === 1);
+          clientWidth.mockImplementation(() => inLayout() ? width : 0);
+          clientHeight.mockImplementation(() => inLayout() ? height - extraHeight : 0);
+          Object.defineProperties(stage, { clientWidth: { get: clientWidth }, clientHeight: { get: clientHeight } });
+          host.chart.on!("render", () => paints.push(svg.getAttribute("viewBox")));
+          host.chart.on!("resize", resized);
+        },
+      };
+      const chart = line(asEl(el), {
+        data: { x: [1, 2, 3], series: [{ name: "Actual", values: [38, 40, 42] }, { name: "Plan", values: [39, 41, 43] }] },
+      }, { features: [box, ...(position ? [legend({ position })] : []), ...(withTitle ? [title({ title: "Revenue" })] : [])] });
+      return { chart, paints, el, stage, resized, clientWidth, clientHeight };
+    };
+    const charts = Array.from({ length: count }, makeChart);
+    const notify = () => deliver(charts.flatMap(({ el, stage }) => [el, stage].map((target) => ({
+      target,
+      // The content rectangle is distinct from the padding-inclusive, integer client box.
+      contentRect: { width: target === el ? 638.5 : width - 1.5, height: target === el ? 298.5 : height - extraHeight - 1.5 },
+    }))));
+    try {
+      await Promise.all(charts.map(({ chart }) => chart.ready));
+      notify();
+      expect(doc.rafQueue).toHaveLength(0);
+      doc.flushRaf();
+      for (const { paints, resized, clientWidth, clientHeight } of charts) {
+        expect(paints).toEqual([`0 0 ${width} ${height}`]);
+        expect(resized).not.toHaveBeenCalled();
+        expect(clientWidth).toHaveBeenCalledTimes(2);
+        expect(clientHeight).toHaveBeenCalledTimes(2);
+      }
+
+      extraHeight = 10;
+      notify();
+      extraHeight = 20;
+      notify();
+      notify();
+      expect(doc.rafQueue).toHaveLength(1);
+      doc.flushRaf();
+      for (const { paints, resized, clientWidth, clientHeight } of charts) {
+        expect(paints).toEqual([`0 0 ${width} ${height}`, `0 0 ${width} ${height - 20}`]);
+        expect(resized).toHaveBeenCalledTimes(2);
+        expect(clientWidth).toHaveBeenCalledTimes(5);
+        expect(clientHeight).toHaveBeenCalledTimes(5);
+      }
+      notify();
+      expect(doc.rafQueue).toHaveLength(0);
+    } finally {
+      for (const { chart } of charts) chart.destroy();
+    }
+  });
+
+  it("walks the SVG once for the first paint and performs no dash discovery for dot swatches", async () => {
+    const doc = new FakeDoc();
+    const el = doc.createElement("div");
+    const reads = vi.spyOn(DomNode.prototype, "getAttribute");
+    const chart = scatter(asEl(el), { series: [{ name: "Points", x: [0, 5], y: [1, 4] }] }, { features: [legend()] });
+    try {
+      await chart.ready;
+      const svg = el.querySelectorAll("svg.axylo-svg")[0]!;
+      expect(reads.mock.calls.filter(([attr], i) => attr === "data-series" && reads.mock.contexts[i] === svg)).toHaveLength(1);
+      expect(reads.mock.calls.filter(([attr]) => attr === "stroke-dasharray")).toHaveLength(0);
+    } finally {
+      chart.destroy();
+      reads.mockRestore();
+    }
+  });
+
+  it("finds retained constructable sheets after changes and restores removed parts in their own root", () => {
+    class Sheet { replaceSync(readonlyText: string) { this.text = readonlyText; } text = ""; }
+    const doc = { defaultView: { CSSStyleSheet: Sheet }, adoptedStyleSheets: [] as Sheet[] };
+    const shadow = { ownerDocument: doc, adoptedStyleSheets: [] as Sheet[] };
+    const document = doc as unknown as Document;
+    const root = shadow as unknown as ShadowRoot;
+    const adopt = (target: Document | ShadowRoot) => {
+      expect(adoptFeelCss(target, AXYLO_FEEL_CHROME_CSS)).toBe(true);
+      expect(adoptFeelCss(target, AXYLO_FEEL_READOUT_CSS)).toBe(true);
+    };
+    adopt(document);
+    adopt(root);
+    const [chromeSheet, readoutSheet] = doc.adoptedStyleSheets;
+    const external = new Sheet();
+    doc.adoptedStyleSheets = [readoutSheet!, external, chromeSheet!];
+    adopt(document);
+    expect(doc.adoptedStyleSheets).toEqual([readoutSheet, external, chromeSheet]);
+    doc.adoptedStyleSheets.splice(2, 1, new Sheet());
+    expect(adoptFeelCss(document, AXYLO_FEEL_CHROME_CSS)).toBe(true);
+    expect(doc.adoptedStyleSheets.map(({ text }) => text)).toEqual([AXYLO_FEEL_READOUT_CSS, "", "", AXYLO_FEEL_CHROME_CSS]);
+    shadow.adoptedStyleSheets.length = 0;
+    adopt(root);
+    expect(shadow.adoptedStyleSheets.map(({ text }) => text)).toEqual([AXYLO_FEEL_CHROME_CSS, AXYLO_FEEL_READOUT_CSS]);
+  });
+
   it("infers funnel stages in draw order and masks the stage, leader, anchor, label and inspection", async () => {
     const doc = new FakeDoc();
     const el = doc.createElement("div");

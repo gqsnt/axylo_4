@@ -51,7 +51,7 @@ function create(doc: Document): DocumentServices {
   const view = doc.defaultView;
   const sizeTargets = new Map<Element, Set<(rect?: DOMRectReadOnly) => void>>();
   let resizeObserver: ResizeObserver | null = null;
-  const themes = new Map<Element | ThemeRoot, SharedTheme & { count(): number }>();
+  const themes = new Map<Element | ThemeRoot, SharedTheme>();
   let themeSubscribers = 0;
   let media: MediaQueryList | null = null;
   const onMedia = (): void => { for (const t of themes.values()) t.invalidate(); };
@@ -60,9 +60,8 @@ function create(doc: Document): DocumentServices {
   // Kept apart so a new chart's first frame never steals or orphans a queued frame.
   const firsts = new Set<FrameJob>();
   const laters = new Set<FrameJob>();
-  let microtask = false;
+
   let frame = 0;
-  let usesFrame = false;
   const run = (set: Set<FrameJob>): void => {
     const jobs = [...set];
     set.clear();
@@ -74,16 +73,20 @@ function create(doc: Document): DocumentServices {
     for (const job of jobs) if (!failed.has(job)) try { job.write(); } catch (error) { fail(job, error); }
   };
   const fail = (job: FrameJob, error: unknown): void => {
-    let consumed = false;
-    try { consumed = job.fail(error); } catch (inner) { report(inner); }
-    if (!consumed) report(error);
+    try { if (job.fail(error)) return; } catch (inner) { report(inner); }
+    report(error);
   };
   let sentinelCount = 0;
   const detaches = new Set<{ target: Element; figure: Element; seen: boolean; mounted: boolean; listener: () => void }>();
   let detachObserver: MutationObserver | null = null;
   let probe: ReturnType<typeof setTimeout> | 0 = 0;
-  const stopProbe = (): void => { if (probe) clearTimeout(probe); probe = 0; };
-  const stopDetach = (): void => { if (!detaches.size) { stopProbe(); detachObserver?.disconnect(); detachObserver = null; } };
+  const stopDetach = (): void => {
+    if (detaches.size) return;
+    clearTimeout(probe);
+    probe = 0;
+    detachObserver?.disconnect();
+    detachObserver = null;
+  };
   // Shadow-root observers can only be added once a target is connected, so watch its enclosing roots then.
   const watchRoots = (target: Element): void => {
     for (let root = target.getRootNode?.() as Node | undefined; root && 'host' in root; root = (root as ShadowRoot).host.getRootNode()) {
@@ -100,11 +103,11 @@ function create(doc: Document): DocumentServices {
     }
     if (pending && detachObserver) probe = setTimeout(checkUnseen, 100);
   };
-  const flushFirst = (): void => { microtask = false; run(firsts); };
+  const flushFirst = (): void => run(firsts);
   const flushLater = (): void => { frame = 0; run(laters); };
   const cancelFrame = (): void => {
     if (!frame) return;
-    if (usesFrame) view?.cancelAnimationFrame?.(frame); else clearTimeout(frame);
+    if (view?.requestAnimationFrame) view.cancelAnimationFrame?.(frame); else clearTimeout(frame);
     frame = 0;
   };
   const report = (error: unknown): void => { queueMicrotask(() => { throw error; }); };
@@ -117,7 +120,13 @@ function create(doc: Document): DocumentServices {
       if (!set) {
         // Record the target only once observe() succeeded, and drop an observer nobody else holds.
         const observer = (resizeObserver ??= new Observer((entries) => {
-          for (const entry of entries) for (const l of [...(sizeTargets.get(entry.target) ?? [])]) try { l(entry.contentRect); } catch (error) { report(error); }
+          // A chart observing both the stage and host samples the same client box for either entry.
+          const notified = new Set();
+          for (const entry of entries) for (const l of [...(sizeTargets.get(entry.target) ?? [])]) {
+            if (notified.has(l)) continue;
+            notified.add(l);
+            try { l(entry.contentRect); } catch (error) { report(error); }
+          }
         }));
         try { observer.observe(target); } catch (error) {
           if (!sizeTargets.size) { resizeObserver = null; observer.disconnect(); }
@@ -167,7 +176,7 @@ function create(doc: Document): DocumentServices {
       return () => { if (detaches.delete(record)) stopDetach(); };
     },
     theme(root) {
-      let theme = themes.get(root);
+      const theme = themes.get(root);
       if (theme) return theme;
       const supplied = 'read' in root ? root : null;
       const element = supplied ? supplied.element : (root as Element);
@@ -176,10 +185,9 @@ function create(doc: Document): DocumentServices {
       let mutation: MutationObserver | null = null;
       const release = (): void => {
         mutation?.disconnect();
-        mutation = null;
         if (themes.get(root) === shared) themes.delete(root);
       };
-      const shared = {
+      const shared: SharedTheme = {
         element,
         read(): ThemeTokens {
           if (cached) return cached;
@@ -194,15 +202,12 @@ function create(doc: Document): DocumentServices {
           supplied?.invalidate();
           for (const l of [...listeners]) try { l(); } catch (error) { report(error); }
         },
-        count: () => listeners.size,
         subscribe(listener: () => void): () => void {
           // Every step is undone if a later one throws, so a failed subscribe leaves nothing listening.
-          let mediaAdded = false;
           try {
             if (!listeners.size) {
-              const Observer = view?.MutationObserver;
-              if (Observer) {
-                mutation = new Observer(() => shared.invalidate());
+              if (view?.MutationObserver) {
+                mutation = new view.MutationObserver(() => shared.invalidate());
                 mutation.observe(element, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
               }
             }
@@ -211,13 +216,11 @@ function create(doc: Document): DocumentServices {
               list.addEventListener?.('change', onMedia);
               media = list;
             }
-            mediaAdded = true;
-            themeSubscribers++;
           } catch (error) {
-            if (!mediaAdded && !themeSubscribers) media = null;
             if (!listeners.size) release();
             throw error;
           }
+          themeSubscribers++;
           listeners.add(listener);
           return () => {
             if (!listeners.delete(listener)) return;
@@ -226,28 +229,26 @@ function create(doc: Document): DocumentServices {
           };
         },
       };
-      themes.set(root, (theme = shared));
-      return theme;
+      themes.set(root, shared);
+      return shared;
     },
     schedule(job, first) {
       if (first) {
         laters.delete(job);
+        if (!firsts.size) queueMicrotask(flushFirst);
         firsts.add(job);
-        if (!microtask) { microtask = true; queueMicrotask(() => { if (microtask) flushFirst(); }); }
         return;
       }
       if (firsts.has(job)) return;
       laters.add(job);
       if (!frame) {
-        usesFrame = !!view?.requestAnimationFrame;
-        frame = usesFrame ? view!.requestAnimationFrame(flushLater) : (setTimeout(flushLater, 16) as unknown as number);
+        frame = view?.requestAnimationFrame?.(flushLater) ?? (setTimeout(flushLater, 16) as unknown as number);
       }
     },
     cancel(job) {
       firsts.delete(job);
       laters.delete(job);
       if (!laters.size) cancelFrame();
-      if (!firsts.size) microtask = false;
     },
     counts: () => ({ size: [...sizeTargets.values()].reduce((n, s) => n + s.size, 0), theme: themeSubscribers, detach: sentinelCount + detaches.size, pending: firsts.size + laters.size + (frame ? 1 : 0) }),
   };

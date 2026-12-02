@@ -18,12 +18,13 @@ import type {
   ThemeTokens,
 } from "./contracts.js";
 import { servicesFor, type FrameJob } from "./services.js";
-import { createSkeleton } from "./dom.js";
+import { createSkeleton, isSsrChild } from "./dom.js";
 import { clampPage, closeTable, openTable, TABLE_PAGE_SIZE, type OpenTable } from "./table.js";
 
 export const DIRTY_DATA = 1, DIRTY_SIZE = 2, DIRTY_THEME = 4, DIRTY_FOCUS = 8, DIRTY_TABLE = 16, DIRTY_ALL = 31;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const FOCUS_PAINT = 'var(--axylo-focus, var(--axylo-default-focus, #1f5fcc))';
+const SKELETON_CHILDREN = 3;
 const SUMMARY_INTERVAL = 1000;
 const BASE_KEYS = ['ready', 'update', 'resize', 'destroy', 'focus', 'openTable', 'closeTable', 'readout', 'diagnostics', 'on'];
 const KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Enter', ' ', 'Escape'];
@@ -144,7 +145,7 @@ export function mountChart<Options, State, Point, Delta>(
   const features = mountOptions.features ?? [];
   const log: Diagnostic[] = [];
   const listeners = new Map<ShellEvent, Set<(detail: unknown) => void>>();
-  const emit = (event: ShellEvent, detail: unknown): void => { const set = listeners.get(event); if (set) for (const l of [...set]) l(detail); };
+  const emit = (event: ShellEvent, detail: unknown): void => { for (const l of [...(listeners.get(event) ?? [])]) l(detail); };
   const sink: DiagnosticSink = {
     report(d) { log.push(d); mountOptions.sink?.report(d); emit('diagnostic', d); },
   };
@@ -162,6 +163,7 @@ export function mountChart<Options, State, Point, Delta>(
   const first = driver.prepare(mountOptions.options, sink);
   if (!first.ok) throw new Error('axylo/shell: options rejected');
 
+  const ssrChildren = () => [...(element.children ?? [])].filter(isSsrChild);
   const doc = element.ownerDocument;
   const connectedAtMount = element.isConnected;
   const services = servicesFor(doc);
@@ -181,6 +183,7 @@ export function mountChart<Options, State, Point, Delta>(
   let fixedWidth: number | undefined = mountOptions.size?.width;
   let fixedHeight: number | undefined = mountOptions.size?.height;
   let width = 0, height = 0;
+  let observedSize = false;
   let destroyed = false, painted = false, scheduled = false;
   const ended = new Set<() => void>();
   let lookup: LookupIndex | null = null;
@@ -197,14 +200,14 @@ export function mountChart<Options, State, Point, Delta>(
     const label = (o as { label?: unknown } | null | undefined)?.label;
     return typeof label === 'string' && label.trim() ? label : driver.kind;
   };
-  let currentLabel = figureLabel(mountOptions.options);
+  let currentLabel = figureLabel(options);
   const focusable = mountOptions.focusable !== false;
   const { figure, summary, stage, svg, live } = createSkeleton(doc, currentLabel, driver.summary(state), focusable);
   const readSize = (): void => {
-    // The first paint builds the figure off-DOM. Also allow DOM stubs with no flex layout.
-    const box = painted && stage.clientWidth && stage.clientHeight ? stage : element;
-    width = fixedWidth ?? box.clientWidth;
-    height = fixedHeight ?? box.clientHeight;
+    const w = (fixedWidth == null || fixedHeight == null) && figure.parentNode ? stage.clientWidth : 0;
+    const h = w && stage.clientHeight;
+    width = fixedWidth ?? (h ? w : element.clientWidth);
+    height = fixedHeight ?? (h || element.clientHeight);
   };
   // The prepared revision already has a summary. An accepted update can invalidate it even if it reuses state.
   let initialSummaryCurrent = true;
@@ -261,7 +264,8 @@ export function mountChart<Options, State, Point, Delta>(
       // A table-only refresh draws nothing from geometry or theme, so it skips the reads.
       if (painted && dirty === DIRTY_TABLE) return;
       // Skip forced layout reads on data/zoom/focus updates when size has not changed.
-      if (!painted || dirty & DIRTY_SIZE) readSize();
+      if (!painted || (dirty & DIRTY_SIZE && !observedSize)) readSize();
+      observedSize = false;
       // Initialize on demand so a bare import has no work to retain.
       tokens = theme ? theme.read() : (emptyTheme ??= Object.freeze({ values: Object.freeze({}), forcedColors: false }));
       // Keep the dev probe in the read phase even when the driver needs no snapshot.
@@ -281,15 +285,16 @@ export function mountChart<Options, State, Point, Delta>(
         // Hit-testing depends on layout as well as state, so any geometry-bearing render stales the index.
         if (mask & ~DIRTY_FOCUS) lookup = null;
         if (overlayEl && overlayEl.parentNode === svg) overlayEl.remove();
-        const dpr = doc.defaultView?.devicePixelRatio || 1;
-        driver.measureAndRender(state, { width, height, theme: tokens, locale: doc.documentElement.lang || 'en', dpr }, svg, mask);
+        driver.measureAndRender(state, {
+          width, height, theme: tokens, locale: doc.documentElement.lang || 'en', dpr: doc.defaultView?.devicePixelRatio || 1,
+        }, svg, mask);
         if (destroyed) return;
         syncFocusRing();
         if (overlayEl && overlayEl.parentNode !== svg) svg.append(overlayEl);
-        // The populated figure enters the live tree in one insertion, atomically replacing any SSR markup.
+        // SSR stays live until the replacement figure has rendered.
         if (!painted) {
           if (connectedAtMount && !element.isConnected) { chart.destroy(); return; }
-          for (const c of [...(element.children ?? [])]) if (c !== figure && c.hasAttribute?.('data-axylo-ssr')) c.remove();
+          for (const c of ssrChildren()) if (c !== figure) c.remove();
           if (!figure.parentNode) element.append(figure);
         }
         emit('render', null);
@@ -380,7 +385,7 @@ export function mountChart<Options, State, Point, Delta>(
   function handleEvent(event: Event): void {
     const key = (event as KeyboardEvent).key as NavigationKey;
     // DOM adapters can supply a typeless event with an empty key for pointer input.
-    if (event.type === 'pointerdown' || (!event.type && !key)) { svg.focus(); return; }
+    if (event.type === 'pointerdown' || !(event.type || key)) { svg.focus(); return; }
     if (!KEYS.includes(key)) return;
     if ((event as KeyboardEvent).shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')) return;
     event.preventDefault();
@@ -406,7 +411,7 @@ export function mountChart<Options, State, Point, Delta>(
     ready,
     // Full options supersede any delta still waiting for the pending render.
     update(next) { if (!destroyed && adopt(next)) queued = []; },
-    resize(w, h) { fixedWidth = w; fixedHeight = h; invalidate(DIRTY_SIZE); },
+    resize(w, h) { fixedWidth = w; fixedHeight = h; observedSize = false; invalidate(DIRTY_SIZE); },
     destroy() {
       if (destroyed) return;
       destroyed = true;
@@ -425,8 +430,7 @@ export function mountChart<Options, State, Point, Delta>(
       figure.remove();
       listeners.clear();
       internals.delete(chart);
-      const owners = hosted.get(element);
-      if (owners) owners.splice(owners.indexOf(inner) >>> 0, 1);
+      owners.splice(owners.indexOf(inner) >>> 0, 1);
       finish([...ended]);
       ended.clear();
       if (!painted) { painted = true; rejectReady(new Error('axylo/shell: destroyed before ready')); }
@@ -496,15 +500,17 @@ export function mountChart<Options, State, Point, Delta>(
     },
   };
   internals.set(chart, inner);
-  let owners = hosted.get(element);
-  if (!owners) hosted.set(element, owners = []);
+  const owners = hosted.get(element) ?? [];
   owners.push(inner);
+  hosted.set(element, owners);
 
-  const handle = chart as ShellChartBase<Options, Point> & Record<string, unknown>;
   try {
     // Registration is inside the rollback so a throwing observer strands nothing registered before it.
     if (focusable) {
-      cleanups.push(() => { svg.removeEventListener('keydown', handleEvent); svg.removeEventListener('pointerdown', handleEvent); });
+      cleanups.push(() => {
+        svg.removeEventListener('keydown', handleEvent);
+        svg.removeEventListener('pointerdown', handleEvent);
+      });
       svg.addEventListener('keydown', handleEvent);
       svg.addEventListener('pointerdown', handleEvent);
     }
@@ -517,11 +523,13 @@ export function mountChart<Options, State, Point, Delta>(
           readSize();
           if (width === pw && height === ph) return;
         }
+        observedSize = !!rect;
         invalidate(DIRTY_SIZE);
         emit('resize', null);
       };
       // Legend wrapping and title changes can resize the stage without resizing the host.
-      cleanups.push(services.observeSize(element, onSize), services.observeSize(stage, onSize));
+      cleanups.push(services.observeSize(element, onSize));
+      cleanups.push(services.observeSize(stage, onSize));
     }
     if (theme) cleanups.push(theme.subscribe(() => invalidate(DIRTY_THEME)));
     cleanups.push(services.watchDetach(element, figure, () => chart.destroy()));
@@ -530,13 +538,19 @@ export function mountChart<Options, State, Point, Delta>(
       if (typeof result === 'function') cleanups.push(result);
       else if (result) {
         if (result.cleanup) cleanups.push(result.cleanup);
-        Object.defineProperty(handle, feature.id, { value: result.capability, enumerable: true });
+        Object.defineProperty(chart, feature.id, { value: result.capability, enumerable: true });
       }
+    }
+    // Only the populated client chrome needs to enter layout before the shared size reads.
+    if (!destroyed && connectedAtMount && !mountOptions.size) {
+      let visible = 0;
+      for (const child of figure.children) if (!(child as HTMLElement).hidden) visible++;
+      if (visible > SKELETON_CHILDREN && !ssrChildren().length) element.append(figure);
     }
   } catch (error) {
     try { chart.destroy(); } catch { /* the setup error is the one to report */ }
     throw error;
   }
   invalidate(DIRTY_ALL);
-  return handle;
+  return chart;
 }

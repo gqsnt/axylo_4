@@ -770,6 +770,104 @@ describe('shared scheduler phases', () => {
     expect(resizes).toHaveLength(0);
   });
 
+  const chrome = {
+    id: 'chrome',
+    setup({ figure }: ShellHost<Opts, number, number>) {
+      figure!.append(figure!.ownerDocument.createElement('header'));
+    },
+  };
+
+  it('keeps every SSR child until the replacement figure has rendered', async () => {
+    const { doc, node, setConnected } = liveDoc();
+    const el = node();
+    setConnected(el, true);
+    const before = doc.createElement('figure'), after = doc.createElement('div'), sibling = doc.createElement('p');
+    before.setAttribute('data-axylo-ssr', '');
+    after.setAttribute('data-axylo-ssr', '1');
+    el.append(before, sibling, after);
+    const { driver } = makeDriver(doc, {
+      measureAndRender: (_state, _env, svg) => {
+        expect(el.children).toEqual([before, sibling, after]);
+        svg.setAttribute('data-drawn', '1');
+      },
+    });
+    const chart = mount(el as unknown as HTMLElement, driver, { options: { values: [1] }, features: [chrome] });
+    try {
+      expect(el.children).toEqual([before, sibling, after]);
+      await chart.ready;
+      const newFigure = el.find('figure')[0]!;
+      expect(el.children).toEqual([sibling, newFigure]);
+      expect(newFigure.find('svg')[0]?.getAttribute('data-drawn')).toBe('1');
+      expect(newFigure.find('header')).toHaveLength(1);
+    } finally { chart.destroy(); }
+  });
+
+  it.each(['destroy', 'disconnect', 'render error'] as const)('rolls back connected chrome on %s before ready', async (failure) => {
+    const { doc, node, setConnected, services } = liveDoc();
+    const el = node();
+    setConnected(el, true);
+    const sibling = doc.createElement('p');
+    el.append(sibling);
+    const measureAndRender = vi.fn(() => { throw new Error('render error'); });
+    const { driver } = makeDriver(doc, { measureAndRender });
+    const cleanup = vi.fn();
+    const chart = mount(el as unknown as HTMLElement, driver, {
+      options: { values: [1] }, features: [chrome, { id: 'cleanup', setup: () => cleanup }],
+    });
+    expect(el.find('figure')).toHaveLength(1);
+    if (failure === 'disconnect') setConnected(el, false);
+    if (failure === 'destroy') chart.destroy();
+    await expect(chart.ready).rejects.toThrow(failure === 'render error' ? /render error/ : /destroyed before ready/);
+    expect(measureAndRender).toHaveBeenCalledTimes(failure === 'render error' ? 1 : 0);
+    expect(el.children).toEqual([sibling]);
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(services.counts()).toEqual({ size: 0, theme: 0, detach: 0, pending: 0 });
+    expect(doc.activeListeners).toBe(0);
+  });
+
+  it('a throwing feature setup rolls back a populated figure without replacing SSR', () => {
+    const { doc, node, setConnected, services } = liveDoc();
+    const el = node();
+    setConnected(el, true);
+    const ssr = doc.createElement('figure');
+    ssr.setAttribute('data-axylo-ssr', '1');
+    el.append(ssr);
+    const { driver, calls } = makeDriver(doc);
+    const cleanup = vi.fn();
+    expect(() => mount(el as unknown as HTMLElement, driver, {
+      options: { values: [1] },
+      features: [chrome, { id: 'cleanup', setup: () => cleanup }, { id: 'throw', setup: () => { throw new Error('setup'); } }],
+    })).toThrow('setup');
+    expect(el.children).toEqual([ssr]);
+    expect(calls.render).toBe(0);
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(services.counts()).toEqual({ size: 0, theme: 0, detach: 0, pending: 0 });
+    expect(doc.activeListeners).toBe(0);
+  });
+
+  it.each([undefined, { width: 280, height: 190 }])('uses host fallback or explicit dimensions with a zero-size stage (%j)', async (size) => {
+    const { doc, node, setConnected, services } = liveDoc();
+    const el = node();
+    setConnected(el, true);
+    const hostWidth = vi.fn(() => 400), hostHeight = vi.fn(() => 300);
+    const stageWidth = vi.fn(() => 340), stageHeight = vi.fn(() => 0);
+    Object.defineProperties(el, { clientWidth: { get: hostWidth }, clientHeight: { get: hostHeight } });
+    const dims: number[][] = [];
+    const { driver } = makeDriver(doc, { measureAndRender: (_state, env) => { dims.push([env.width, env.height]); } });
+    const chart = mount(el as unknown as HTMLElement, driver, {
+      options: { values: [1] }, size,
+      features: [chrome, { id: 'stageBox', setup({ svg }: ShellHost<Opts, number, number>) {
+        Object.defineProperties(svg!.parentNode!, { clientWidth: { get: stageWidth }, clientHeight: { get: stageHeight } });
+      } }],
+    });
+    try {
+      await chart.ready;
+      expect(dims).toEqual([size ? [size.width, size.height] : [400, 300]]);
+      for (const read of [hostWidth, hostHeight, stageWidth, stageHeight]) expect(read).toHaveBeenCalledTimes(size ? 0 : 1);
+      expect(services.counts().size).toBe(size ? 0 : 2);
+    } finally { chart.destroy(); }
+  });
+
   it('a chart removed inside nested shadow roots is released through a shadow-root mutation', async () => {
     const { doc, node, setConnected, services } = liveDoc();
     const observed: unknown[] = [];

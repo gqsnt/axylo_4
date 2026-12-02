@@ -15,9 +15,9 @@ import {
   axes,
   cloudLookup,
   cloudPoint,
+  cloudProjection,
   coincidentAt,
   coincidentSuffix,
-  diskPath,
   ensurePointOrder,
   inPlot,
   inRange,
@@ -32,7 +32,7 @@ import {
   round,
   type CartesianOptions,
 } from "./basic-cartesian.js";
-import { project, type Domain, type Plot } from "./cartesian-core.js";
+import type { Domain, Plot } from "./cartesian-core.js";
 
 export interface ScatterSeries {
   readonly name?: string;
@@ -91,7 +91,8 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
   cssTheme: true,
   kind: "scatter",
   defaultLookupMode: "nearest",
-  prepare: (options, sink) => wrapPrepared(prepareCloud<ScatterOptions, Series>(options, sink, false)),
+  prepare: (options, sink) =>
+    wrapPrepared(prepareCloud<ScatterOptions, Series>(options, sink, false)),
   measureAndRender(s, env, svg, dirty) {
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env, s.sink));
@@ -103,23 +104,32 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
       height = Math.ceil(env.height * ratio) + 1,
       bytes = Math.ceil((stride * height) / 8),
       dense = s.count > 2_000,
-      bottom = plot.top + plot.height;
+      projectX = cloudProjection(s.xDomain, plot.left, plot.width, dense),
+      projectY = cloudProjection(s.yDomain, plot.top + plot.height, -plot.height, dense);
     group.removeAttribute("data-axylo-dense");
     if (!dense) {
       const order = ensurePointOrder(s);
       // Use reading indices on marks while keeping coincident circles in source paint order.
       const ranks = order && new Uint32Array(order.length);
-      ranks?.forEach((_, rank) => { ranks[order![rank]!] = rank; });
+      ranks?.forEach((_, rank) => {
+        ranks[order![rank]!] = rank;
+      });
       for (let at = 0; at < s.count; at++) {
         const series = s.seriesAt?.[at] ?? 0,
           i = s.rowAt?.[at] ?? at,
           { x: xs, y: ys, color: fill, radius: r, opacity } = s.series[series]!,
-          cx = project(xs[i]!, s.xDomain, plot.left, plot.width),
-          cy = project(ys[i]!, s.yDomain, bottom, -plot.height);
+          cx = projectX(xs[i]!),
+          cy = projectY(ys[i]!);
         if (opacity && inPlot(plot, cx, cy, r))
           svgChild(group, "circle", {
-            class: "axylo-point", "data-series": series, "data-index": ranks?.[at] ?? at,
-            cx, cy, r, fill, "fill-opacity": opacity,
+            class: "axylo-point",
+            "data-series": series,
+            "data-index": ranks?.[at] ?? at,
+            cx,
+            cy,
+            r,
+            fill,
+            "fill-opacity": opacity,
           });
       }
       return;
@@ -136,15 +146,19 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
       }
       const bits = pixels ? s.bits! : null,
         radius = Math.max(0.01, round(r)),
-        size = 2 * radius + 0.02,
+        diameter = 2 * radius,
+        arc = `a${radius},${radius} 0 1 0 `,
+        tail = `${arc}${diameter},0${arc}${-diameter},0Z`,
+        wholePixels = opaque && ratio === 1 && Number.isInteger(radius),
+        size = diameter + 0.02,
         paths: Record<number, string> = {};
       let cells: Float64Array | null = null;
       for (let i = 0; i < xs.length; i++) {
         const ax = xs[i]!,
           ay = ys[i]!;
         if (!fin(ax) || !fin(ay)) continue;
-        let x = project(ax, s.xDomain, plot.left, plot.width),
-          y = project(ay, s.yDomain, bottom, -plot.height);
+        let x = projectX(ax),
+          y = projectY(ay);
         if (!inPlot(plot, x, y, r)) continue;
         const px = opaque ? Math.round(x * ratio) : Math.floor(x / size),
           py = opaque ? Math.round(y * ratio) : Math.floor(y / size);
@@ -174,12 +188,26 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
             cells[idx + 1] = depth + 1;
           }
         }
-        if (opaque && fin(px + py)) (x = px / ratio), (y = py / ratio);
-        paths[layer] = (paths[layer] ?? "") + diskPath(round(round(x) - radius), round(y), radius);
+        let left: number;
+        if (wholePixels) {
+          left = px - radius;
+          y = py;
+        } else {
+          if (opaque && fin(px + py)) ((x = px / ratio), (y = py / ratio));
+          left = round(round(x) - radius);
+          y = round(y);
+        }
+        paths[layer] = (paths[layer] ?? "") + `M${left},${y}${tail}`;
       }
       for (const d of Object.values(paths)) {
         heavy ||= d.length >= 65_536;
-        svgChild(group, "path", { class: "axylo-point", "data-series": series, d, fill, "fill-opacity": opacity });
+        svgChild(group, "path", {
+          class: "axylo-point",
+          "data-series": series,
+          d,
+          fill,
+          "fill-opacity": opacity,
+        });
       }
     }
     if (heavy) group.setAttribute("data-axylo-dense", "");
