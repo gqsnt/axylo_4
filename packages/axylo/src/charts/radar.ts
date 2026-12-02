@@ -147,7 +147,15 @@ export function radarRender(s: RadarState, { width, height }: RenderEnv, svg: SV
       const v = valueAt(s, k, a);
       if (v === null || v < s.min[a]! || v > s.max[a]!) continue;
       const [x, y] = polarPoint(c, fraction(s, a, v) * radius, angleOf(s, a));
-      svgChild(svg, "circle", { cx: x, cy: y, r: 3, class: "axylo-point", "data-index": k * n + a, fill: paint });
+      svgChild(svg, "circle", {
+        cx: x,
+        cy: y,
+        r: 3,
+        class: "axylo-point",
+        "data-index": k * n + a,
+        "data-series": k,
+        fill: paint,
+      });
     }
   });
 }
@@ -208,6 +216,7 @@ export const radarDriver: TableDriver<RadarOptions, RadarState, RadarPoint> = {
   measureAndRender: radarRender,
   summary: radarSummary,
   readPoint: radarRead,
+  seriesIndex: (s, index) => Math.floor(index / s.names.length),
   navigate: radarNavigate,
   table: radarTable,
   createLookup: radarLookup,

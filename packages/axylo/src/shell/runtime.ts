@@ -1,13 +1,25 @@
 // The shell runtime: one mutable record per chart with a dirty bitmask, modeled on hierarchy/chart.ts.
 // Nothing here runs at import time; every DOM touch goes through the element's own document and realm.
 import type {
-  AnyFeature, ChartDriver, ChartGeometry, Diagnostic, DiagnosticSink, KeyboardReading,
-  LookupIndex, MountOptions, NavigationKey, ShellChartBase, ShellEvent, ShellHost, SyncKey,
-  TablePage, ThemeTokens,
-} from './contracts.js';
-import { servicesFor, type FrameJob } from './services.js';
-import { createSkeleton } from './dom.js';
-import { clampPage, closeTable, openTable, TABLE_PAGE_SIZE, type OpenTable } from './table.js';
+  AnyFeature,
+  ChartDriver,
+  ChartGeometry,
+  Diagnostic,
+  DiagnosticSink,
+  KeyboardReading,
+  LookupIndex,
+  MountOptions,
+  NavigationKey,
+  ShellChartBase,
+  ShellEvent,
+  ShellHost,
+  SyncKey,
+  TablePage,
+  ThemeTokens,
+} from "./contracts.js";
+import { servicesFor, type FrameJob } from "./services.js";
+import { createSkeleton } from "./dom.js";
+import { clampPage, closeTable, openTable, TABLE_PAGE_SIZE, type OpenTable } from "./table.js";
 
 export const DIRTY_DATA = 1, DIRTY_SIZE = 2, DIRTY_THEME = 4, DIRTY_FOCUS = 8, DIRTY_TABLE = 16, DIRTY_ALL = 31;
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -38,6 +50,8 @@ export const rawNumber: NumberText = (v) => (Number.isFinite(v) ? String(v) : ''
 export type TableDriver<O, S, P, D = never> = Omit<ChartDriver<O, S, P, D>, 'table'> & {
   /** The driver paints with CSS custom properties and does not read theme tokens. */
   readonly cssTheme?: true;
+  /** Visibility key for marks whose reading doesn't carry a seriesIndex. */
+  seriesIndex?(state: S, index: number): number;
   /** Shape outline for marks whose geometry is not represented by their keyboard focus coordinates. */
   hoverPath?(state: S, index: number): string | null;
   /** Paint of a point mark, including points whose radius also encodes a value. */
@@ -66,14 +80,15 @@ export interface MountInternals {
   readonly state: () => unknown;
   readonly table: (page: number, pageSize: number, format?: NumberText) => TablePage;
   /** Moves the reading focus (announce, emit, repaint) without taking DOM focus. */
-  readonly point: (index: number) => void;
+  readonly point: (index?: number) => void;
+  filterFocus?: (index: number, back: boolean) => number;
   /**
    * Pointer hover: marks the datum (index < 0 restores the keyboard ring) without announcing,
    * and emits `detail` as the one 'hover' event; callers build it with `hoverDetail` so the core stays lean.
    */
   readonly hover: (index: number, detail?: HoverPayload | null) => void;
   /** The mounted driver, for feature-side helpers such as `hoverDetail`. */
-  readonly driver: ChartDriver<unknown, unknown, unknown, unknown>;
+  readonly driver: TableDriver<unknown, unknown, unknown, unknown>;
   /** True when the driver provides keyed sync hooks (`keyOf` and `resolveKey`). */
   readonly hasKeys: boolean;
   /** Whether the driver can read `index` (hierarchy reading indices can exceed its visible table count). */
@@ -115,7 +130,8 @@ export const internalsOf = (target: object): MountInternals | null => internals.
 /** Internal: the stage <svg> of a live mounted handle, so features need no chart-specific lookup. */
 export const svgOf = (chart: object): SVGSVGElement | null => internalsOf(chart)?.svg ?? null;
 /** Internal: the driver's reading of one point on a live handle's committed state, built only when asked. */
-export const readPointOf = (chart: object, index: number): KeyboardReading<unknown> | null => internalsOf(chart)?.readPoint(index) ?? null;
+export const readPointOf = (chart: object, index: number): KeyboardReading<unknown> | null =>
+  internalsOf(chart)?.readPoint(index) ?? null;
 
 let hinted = false;
 let emptyTheme: ThemeTokens | undefined;
@@ -134,9 +150,9 @@ export function mountChart<Options, State, Point, Delta>(
   };
 
   // Validate the whole list before any setup, so a collision installs nothing.
-  const seen = new Set<string>();
+  const seen = new Set(BASE_KEYS);
   for (const f of features) {
-    if (seen.has(f.id) || BASE_KEYS.includes(f.id)) {
+    if (seen.has(f.id)) {
       sink.report(__DEV__ ? { code: 'AX199', severity: 'error', field: 'features', message: `Feature id "${f.id}" is duplicated or collides with the chart handle.` } : { code: 'AX199', severity: 'error', field: 'features' });
       throw new Error(`axylo/shell: feature id "${f.id}"`);
     }
@@ -273,7 +289,7 @@ export function mountChart<Options, State, Point, Delta>(
         // The populated figure enters the live tree in one insertion, atomically replacing any SSR markup.
         if (!painted) {
           if (connectedAtMount && !element.isConnected) { chart.destroy(); return; }
-          for (const c of Array.from(element.children ?? [])) if (c !== figure && c.getAttribute?.('data-axylo-ssr') != null) c.remove();
+          for (const c of [...(element.children ?? [])]) if (c !== figure && c.hasAttribute?.('data-axylo-ssr')) c.remove();
           if (!figure.parentNode) element.append(figure);
         }
         emit('render', null);
@@ -307,10 +323,9 @@ export function mountChart<Options, State, Point, Delta>(
     },
   };
   const showTable = (page: number): void => {
-    const first = driver.table(state, 0, TABLE_PAGE_SIZE);
-    const at = clampPage(page, first.total, TABLE_PAGE_SIZE);
-    const view = at === 0 ? first : driver.table(state, at, TABLE_PAGE_SIZE);
-    table = openTable(stage, `${driver.kind} data`, view, showTable, () => chart.closeTable(), table);
+    const first = driver.table(state, 0, TABLE_PAGE_SIZE),
+      at = clampPage(page, first.total, TABLE_PAGE_SIZE);
+    table = openTable(stage, `${driver.kind} data`, at ? driver.table(state, at, TABLE_PAGE_SIZE) : first, showTable, chart.closeTable, table);
   };
   const invalidate = (mask: number): void => {
     if (destroyed) return;
@@ -354,7 +369,7 @@ export function mountChart<Options, State, Point, Delta>(
     return true;
   };
   const moveFocus = (index: number): KeyboardReading<Point> | null => {
-    focusIndex = cursor = index;
+    focusIndex = cursor = index = inner.filterFocus?.(index, index < focusIndex) ?? index;
     hoverIndex = -1;
     const reading = driver.readPoint(state, index);
     live.textContent = reading?.text ?? '';
@@ -370,9 +385,8 @@ export function mountChart<Options, State, Point, Delta>(
     if ((event as KeyboardEvent).shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')) return;
     event.preventDefault();
     const result = driver.navigate(state, cursor, key);
-    const entry = typeof result === 'number' ? null : result;
-    const index = entry?.focus ?? result as number;
-    const select = entry ? entry.select : key === 'Enter' || key === ' ';
+    const entry = typeof result === "number" ? null : result;
+    const select = entry ? entry.select : key === "Enter" || key === " ";
     const root = entry?.rootChanged;
     const mask = (entry?.dirtyMask ?? 0) | (root ? DIRTY_DATA : 0);
     if (mask) {
@@ -380,6 +394,7 @@ export function mountChart<Options, State, Point, Delta>(
       lookup = null;
       invalidate(mask);
     }
+    const index = entry?.focus ?? (result as number);
     // One reading serves the announcement, the focus event and the selection.
     const reading = index !== focusIndex || root ? moveFocus(index) : select ? driver.readPoint(state, index) : null;
     if (select && (reading || entry)) emit('select', reading);
@@ -418,10 +433,7 @@ export function mountChart<Options, State, Point, Delta>(
       if (failure) throw failure;
     },
     focus(index) { svg.focus(); if (index !== undefined) moveFocus(index); },
-    openTable(page = 0) {
-      if (destroyed) return;
-      showTable(page);
-    },
+    openTable(page = 0) { if (!destroyed) showTable(page); },
     closeTable() { if (table) closeTable(table, svg, true); table = null; },
     readout: () => (focusIndex < 0 ? null : driver.readPoint(state, focusIndex)),
     diagnostics: () => log.slice(),
@@ -435,9 +447,7 @@ export function mountChart<Options, State, Point, Delta>(
 
   const geometry = (): ChartGeometry | null => (destroyed ? null : (driver.geometry?.(state) ?? null));
   const viewFast = (domain: readonly [number, number]): boolean => {
-    if (destroyed || !painted || !driver.viewFast) return false;
-    const ok = driver.viewFast(state, domain, svg);
-    if (!ok) return false;
+    if (destroyed || !painted || !driver.viewFast?.(state, domain, svg)) return false;
     lookup = null;
     syncFocusRing();
     setSummary(driver.summary(state));
@@ -453,17 +463,19 @@ export function mountChart<Options, State, Point, Delta>(
     lookup: () => (lookup ??= driver.createLookup?.(state) ?? null),
     submit(delta, next) {
       if (destroyed) return;
-      if (!driver.patchFast) { adopt(next()); return; }
+      if (!driver.patchFast) adopt(next());
       // Before the first paint, or behind a pending full render, the patch would target DOM about to be
       // replaced, so it waits for that write; size, theme or focus repaints read the patched state and need not.
-      if (!painted || dirty & DIRTY_DATA || queued.length) { queued.push({ delta, next }); return; }
-      if (!patch(delta)) adopt(next());
+      else if (!painted || dirty & DIRTY_DATA || queued.length) queued.push({ delta, next });
+      else if (!patch(delta)) adopt(next());
     },
   };
   const inner: MountInternals = {
     kind: driver.kind, element, svg, host: host as ShellHost<unknown, unknown, unknown>, state: () => state,
     table: (page, size, format) => tableDriver.table(state, page, size, format),
-    point: (index) => { if (!destroyed) moveFocus(index); },
+    point: (index = focusIndex) => {
+      if (!destroyed) moveFocus(index);
+    },
     hover: (index, detail) => {
       if (destroyed) return;
       hoverIndex = index;
@@ -471,9 +483,9 @@ export function mountChart<Options, State, Point, Delta>(
       syncFocusRing();
       emit('hover', detail ?? null);
     },
-    driver: driver as ChartDriver<unknown, unknown, unknown, unknown>,
+    driver: tableDriver as TableDriver<unknown, unknown, unknown, unknown>,
     hasKeys: !!(driver.keyOf && driver.resolveKey),
-    readable: (index) => inner.readPoint(index) !== null,
+    readable: (index) => !!inner.readPoint(index),
     readPoint: (index) => (destroyed ? null : driver.readPoint(state, index)),
     keyOf: (index) => (destroyed ? null : (driver.keyOf?.(state, index) ?? null)),
     resolveKey: (key, seriesIndex) => (destroyed ? -1 : (driver.resolveKey?.(state, key, seriesIndex) ?? -1)),
@@ -501,16 +513,15 @@ export function mountChart<Options, State, Point, Delta>(
     if (!mountOptions.size) {
       const onSize = (rect?: DOMRectReadOnly): void => {
         if (rect) {
-          const previousWidth = width, previousHeight = height;
+          const pw = width, ph = height;
           readSize();
-          if (width === previousWidth && height === previousHeight) return;
+          if (width === pw && height === ph) return;
         }
         invalidate(DIRTY_SIZE);
         emit('resize', null);
       };
-      cleanups.push(services.observeSize(element, onSize));
       // Legend wrapping and title changes can resize the stage without resizing the host.
-      cleanups.push(services.observeSize(stage, onSize));
+      cleanups.push(services.observeSize(element, onSize), services.observeSize(stage, onSize));
     }
     if (theme) cleanups.push(theme.subscribe(() => invalidate(DIRTY_THEME)));
     cleanups.push(services.watchDetach(element, figure, () => chart.destroy()));

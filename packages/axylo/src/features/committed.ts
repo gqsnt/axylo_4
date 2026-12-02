@@ -10,10 +10,14 @@ export function committedLineData(chart: object): LineOptions["data"] | null {
     c.length === n ? c : c instanceof Float64Array ? c.subarray(0, n) : Array.prototype.slice.call(c, 0, n);
   return {
     x: cut(st.x),
-    series: st.ys.map((values, i) => ({
-      name: st.names[i],
-      values: cut(values),
-      color: st.options.data.series[i]?.color,
-    })),
+    series: st.ys.map((values, i) => {
+      const s = st.options.data.series[i];
+      return {
+        name: st.names[i],
+        values: cut(values),
+        color: s?.color,
+        ...(s?.dash ? { dash: s.dash } : {}),
+      };
+    }),
   };
 }

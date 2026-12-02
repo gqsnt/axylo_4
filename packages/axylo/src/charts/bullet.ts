@@ -108,9 +108,17 @@ export function bulletRender(s: BulletState, { width, height }: RenderEnv, svg: 
   if (!(dirty & 3) && s.geometry) return;
   s.geometry = s.plot = null;
   if (!beginSvg(svg, width, height) || !s.items.length) return;
-  const n = s.items.length, vert = s.vertical, geometry = new Float64Array(n * 4);
-  const slot = (vert ? width : height) / n, band = Math.min(40, slot * 0.6);
-  const gutter = vert ? 0 : clamp(s.items.reduce((max, p) => Math.max(max, p.label.length), 0) * 7 + 16, 64, 120);
+  const n = s.items.length,
+    vert = s.vertical,
+    geometry = new Float64Array(n * 4);
+  const slot = (vert ? width : height) / n,
+    band = Math.min(40, slot * 0.6);
+  const gutter = vert
+    ? 0
+    : Math.min(
+        Math.floor(width * 0.45),
+        clamp(s.items.reduce((max, p) => Math.max(max, p.label.length), 0) * 7 + 16, 64, 120),
+      );
   for (let i = 0; i < n; i++) {
     const p = s.items[i]!, off = i * slot + (slot - band) / 2;
     const x = vert ? off : gutter, y = vert ? 8 : off, w = vert ? band : width - gutter - 12, h = vert ? height - 32 : band;

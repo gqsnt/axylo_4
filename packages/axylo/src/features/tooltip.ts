@@ -14,7 +14,7 @@ import {
   type TableDriver,
 } from "../shell/runtime.js";
 import { adoptFeelCss, AXYLO_FEEL_READOUT_CSS, feelRoot } from "../theme/feel-css.js";
-import { hasHiddenSeries, isSeriesVisible } from "../inspection/visibility.js";
+import { hasHiddenSeries, isSeriesVisible, readingVisible } from "../inspection/visibility.js";
 import { pointerFrame } from "./pointer-frame.js";
 
 export interface TooltipOptions {
@@ -152,14 +152,6 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
           sy: box.height / h || 1,
         });
       };
-      // A series the legend hid is not inspectable: its hit reads as no hit.
-      const visibleHit = (index: number): boolean => {
-        if (!hasHiddenSeries(host.chart)) return true;
-        const at = (
-          inner?.readPoint(index)?.point as { readonly seriesIndex?: unknown } | null | undefined
-        )?.seriesIndex;
-        return typeof at !== "number" || isSeriesVisible(host.chart, at);
-      };
       const mode: LookupMode =
         opts.mode && opts.mode !== "auto" ? opts.mode : (host.defaultLookupMode ?? "nearest");
       const radius = opts.radius ?? (mode === "x" ? Infinity : 40);
@@ -256,7 +248,11 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
       };
       const onRender = (): void => {
         // New data can retire the pinned datum; a pin must never describe a point that is gone.
-        if (pinned && inner?.readPoint(current) === null) {
+        if (
+          inner &&
+          ((tip && !tip.hidden && !readingVisible(inner, current)) ||
+            (pinned && inner.readPoint(current) === null))
+        ) {
           pinned = false;
           setStageState();
           clearHover();
@@ -348,7 +344,7 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         // Custom text wins, then the lookup's own reader, then the driver's keyboard reading (every chart has one);
         // an explicit null from the first available reader still suppresses the tip.
         const label =
-          hit && visibleHit(hit.index) && hit.distance <= radius
+          hit && hit.distance <= radius && (!inner || readingVisible(inner, hit.index))
             ? opts.text
               ? opts.text(hit.index)
               : lookup?.read

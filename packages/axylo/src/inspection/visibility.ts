@@ -35,3 +35,26 @@ export function allSeriesHidden(target: object, count: number): boolean {
 export const clearSeriesVisibility = (target: object): void => {
   hiddenSeries.delete(target);
 };
+
+/** A legend's paint index can differ from a flat keyboard reading index. */
+export function readingVisible(
+  inner: {
+    readonly host: { readonly chart: object };
+    readonly driver: { seriesIndex?(state: unknown, index: number): number };
+    readonly state: () => unknown;
+    readonly readPoint: (index: number) => { readonly point?: unknown } | null;
+  },
+  index: number,
+): boolean {
+  const { chart } = inner.host;
+  return (
+    index < 0 ||
+    !hasHiddenSeries(chart) ||
+    isSeriesVisible(
+      chart,
+      inner.driver.seriesIndex?.(inner.state(), index) ??
+        (inner.readPoint(index)?.point as { readonly seriesIndex?: number } | null)?.seriesIndex ??
+        -1,
+    )
+  );
+}

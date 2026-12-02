@@ -154,7 +154,10 @@ describe("C5 feel sheet", () => {
       /\.axylo-legend button \{[^}]*appearance: none;[^}]*border-radius: 999px;[^}]*padding: 2px 7px;[^}]*transition: opacity 140ms, background-color 140ms/,
     );
     expect(AXYLO_FEEL_CHROME_CSS).toMatch(
-      /\[aria-pressed="false"\] \{ opacity: \.45; text-decoration: line-through; \}/,
+      /\[aria-pressed="false"\] \{ color: var\(--axylo-muted, var\(--axylo-default-muted\)\); text-decoration: line-through; \}/,
+    );
+    expect(AXYLO_FEEL_CHROME_CSS).toMatch(
+      /\[aria-pressed="false"\] \.axylo-legend-swatch \{ opacity: \.45; \}/,
     );
   });
 });

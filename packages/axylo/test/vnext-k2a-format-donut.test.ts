@@ -436,20 +436,36 @@ describe("donut draws each slice once", () => {
     },
   );
 
-  it("the legend names and toggles the grouped Other slice in auto mode", async () => {
+  it("the grouped legend offers recovery after hiding every drawn slice", async () => {
     const el = new Doc().createElement("div");
     const chart = donut(
       el as unknown as HTMLElement,
-      { data: Array.from({ length: 9 }, (_, i) => ({ label: `Slice ${i + 1}`, value: 9 - i })) },
+      { data: [1, 9, 8, 2, 7, 6, 5, 4, 3].map((value) => ({ label: `Slice ${value}`, value })) },
       { size: { width: 640, height: 320 }, features: [legend()] },
     );
     try {
       await chart.ready;
-      const slice = byClass(el, "axylo-slice").find((el) => el.getAttribute("data-series") === "9");
-      expect(byClass(el, "axylo-legend-label").at(-1)?.text).toBe("Other (2)");
+      const marks = byClass(el, "axylo-slice");
+      const slice = marks.find((el) => el.getAttribute("data-series") === "9");
+      expect(byClass(el, "axylo-legend-label").map((n) => n.text)).toEqual([
+        "Slice 9",
+        "Slice 8",
+        "Slice 7",
+        "Slice 6",
+        "Slice 5",
+        "Slice 4",
+        "Slice 3",
+        "Other (2)",
+      ]);
       expect(slice).toBeDefined();
       chart.legend.toggle(9);
       expect(slice!.getAttribute("display")).toBe("none");
+      expect(byClass(el, "axylo-legend-reset")).toHaveLength(0);
+      for (const index of [1, 2, 4, 5, 6, 7, 8]) chart.legend.setVisible(index, false);
+      expect(marks.map((n) => n.getAttribute("display"))).toEqual(Array(8).fill("none"));
+      expect(byClass(el, "axylo-legend-reset").map((n) => n.text)).toEqual([
+        "All series hidden. Show all",
+      ]);
     } finally {
       chart.destroy();
     }
@@ -543,6 +559,18 @@ describe("donut draws each slice once", () => {
       (t) => t.text,
     );
     expect(texts.sort()).toEqual(["A · 25%", "B · 50%", "C · 25%"]);
+  });
+
+  it("falls back to inside labels when one side has too many callouts for the height", () => {
+    // The seven small slices lie on the left. Their 105 px of rows exceed the 98 px available.
+    const data = [{ label: "A", value: 70 }, ..."BCDEFGH"].map((item) =>
+      typeof item === "string" ? { label: item, value: 1 } : item,
+    );
+    const { svg } = render({ data, labels: "callout", innerRadiusRatio: 0.1 }, 360, 114);
+    expect(byClass(svg, "axylo-leader")).toHaveLength(0);
+    expect(byClass(svg, "axylo-slice")).toHaveLength(8);
+    expect(byClass(svg, "axylo-slice-label").map((n) => n.text)).toEqual(["A"]);
+    expect(svg.children[0]!.getAttribute("d")).toMatch(/^M180,12A45,45/);
   });
 
   it("centerLabel draws a value and subtitle inside the donut hole, apart from slice labels", () => {

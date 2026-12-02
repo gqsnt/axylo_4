@@ -127,14 +127,32 @@ export function gaugeRender(s: GaugeState, { width, height }: RenderEnv, svg: SV
   if (at > 0) stroke(arcPath(c, mid, s.start, a), "axylo-arc", color(0), thickness, { "data-index": 0 });
   // Ticks are batched into two paths so a dashboard of gauges does not grow the DOM per tick.
   if (innerR >= 38) {
-    const n = radius >= 110 ? 25 : radius >= 70 ? 20 : 10, step = sweep / n, minor = (innerR - 3) * step >= 5; // arc length stands in for the chord: under 0.07% apart at a fifth of a major step
-    let major = "", minors = "", lx!: number, ly!: number;
+    const n = radius >= 110 ? 25 : radius >= 70 ? 20 : 10,
+      step = sweep / n,
+      minor = (innerR - 3) * step >= 5; // arc length stands in for the chord: under 0.07% apart at a fifth of a major step
+    let major = "",
+      minors = "",
+      lx = Infinity,
+      ly = Infinity;
     // A full turn puts the maximum on top of the minimum, so that end is drawn once.
     for (let k = 0; k <= n - +full; k++) {
       const t = s.start + k * step, d = `M${polarXY(c, innerR - 3, t)}L${polarXY(c, innerR - (k % 5 ? 6 : 9), t)}`, [x, y] = polarPoint(c, innerR - 18, t);
       if (k % 5) minors += minor ? d : "";
-      else if ((major += d), !(k % n) || (Math.hypot(x - lx, y - ly) >= 22 && !(y > c.y + radius * 0.25 && Math.abs(x - c.x) < radius * 0.45)))
-        text(x, y, "axylo-tick", clamp(Math.round(radius * 0.095), 9, 11), MUTED_INK, plain(s, s.min + ((s.max - s.min) * k) / n)), (lx = x), (ly = y);
+      else if (
+        ((major += d),
+        Math.hypot(x - lx, y - ly) >= 22 &&
+          (!(k % n) || !(y > c.y + radius * 0.25 && Math.abs(x - c.x) < radius * 0.45)))
+      )
+        (text(
+          x,
+          y,
+          "axylo-tick",
+          clamp(Math.round(radius * 0.095), 9, 11),
+          MUTED_INK,
+          plain(s, s.min + ((s.max - s.min) * k) / n),
+        ),
+          (lx = x),
+          (ly = y));
     }
     stroke(minors, "axylo-gauge-ticks-minor", GRID_INK, 1);
     stroke(major, "axylo-gauge-ticks-major", MUTED_INK, 1.5);
@@ -177,11 +195,21 @@ export function gaugeLookup(s: GaugeState): LookupIndex {
         const along = r * Math.cos(a - angle);
         return Math.hypot(r * Math.sin(a - angle), along - clamp(along, from, to));
       };
-      const dt = spoke(gaugeAngle(s, t!), inner - 4, g.radius + 6), dn = spoke(at, 0, inner - 6);
-      const zi = r >= g.radius + 2 && r <= g.radius + 6 ? s.zones.findIndex((z) => angleWithin(a, gaugeAngle(s, z.from), gaugeAngle(s, z.to))) : -1;
-      return dt <= 4 ? { index: 1, distance: dt } : dn <= 4 ? { index: 0, distance: dn }
-        : r >= inner && r <= g.radius && angleWithin(a, 0, at) ? { index: 0, distance: 0 }
-        : zi < 0 ? null : { index: s.points.length - n + zi, distance: 0 };
+      const dt = spoke(gaugeAngle(s, t!), inner - 4, g.radius + 6),
+        dn = spoke(at, -g.radius * 0.12, inner - 6);
+      const zi =
+        r >= g.radius + 2 && r <= g.radius + 6
+          ? s.zones.findIndex((z) => angleWithin(a, gaugeAngle(s, z.from), gaugeAngle(s, z.to)))
+          : -1;
+      return dt <= 4
+        ? { index: 1, distance: dt }
+        : dn <= 4
+          ? { index: 0, distance: dn }
+          : r >= inner && r <= g.radius && angleWithin(a, 0, at)
+            ? { index: 0, distance: 0 }
+            : zi < 0
+              ? null
+              : { index: s.points.length - n + zi, distance: 0 };
     },
   };
 }

@@ -24,7 +24,7 @@ import {
   svgChild,
   type BasicOptions,
 } from "./basic-core.js";
-import { BG_INK, beginSvg } from "./polar-core.js";
+import { BG_INK, INK, beginSvg, inkOn } from "./polar-core.js";
 
 export interface FunnelStage {
   readonly name: string;
@@ -246,6 +246,7 @@ export function funnelRender(
       const x = cx + (ht + hb) / 2 + 2;
       svgChild(svg, "line", {
         class: "axylo-funnel-leader",
+        "data-series": i,
         x1: x,
         y1: y,
         x2: labelX - 5,
@@ -254,8 +255,10 @@ export function funnelRender(
         "stroke-opacity": 0.7,
         "stroke-width": 1.25,
       });
-      svgChild(svg, "circle", { cx: x, cy: y, r: 2, fill });
+      svgChild(svg, "circle", { cx: x, cy: y, r: 2, fill, "data-series": i });
     }
+    const liveInk = `contrast-color(${fill})`;
+    const ink = side ? null : globalThis.CSS?.supports("color", liveInk) ? liveInk : inkOn(fill);
     svgChild(
       svg,
       "text",
@@ -264,8 +267,9 @@ export function funnelRender(
         y,
         "dominant-baseline": "middle",
         "font-size": 12,
-        class: "axylo-slice-label",
-        ...(side ? null : { "text-anchor": "middle", fill: `contrast-color(${fill})` }),
+        "data-series": i,
+        class: side || ink ? "axylo-slice-label" : "axylo-slice-label axylo-text-halo",
+        ...(side ? null : { "text-anchor": "middle", fill: ink ?? INK }),
       },
       label,
     );
@@ -338,6 +342,7 @@ export const funnelDriver: TableDriver<FunnelOptions, FunnelState, FunnelPoint> 
   measureAndRender: funnelRender,
   summary: funnelSummary,
   readPoint: funnelRead,
+  seriesIndex: (_, index) => index,
   navigate: funnelNavigate,
   table: funnelTable,
   createLookup: funnelLookup,

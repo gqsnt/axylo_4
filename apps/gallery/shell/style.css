@@ -11,6 +11,7 @@
 :root[data-theme="contrast"] { --g-bar-bg: #000000; --g-bar-pill: #000000; --g-bar-muted: #ffffff; --g-bg: #ffffff; --g-border: #000000; --g-text: #000000; --g-muted: #1f1f1f; --g-accent: #0000c8; --g-focus: #ffbf00; }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
+html { scroll-padding-top: 48px; }
 :focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .g-skip { position: absolute; left: 8px; top: -48px; z-index: 20; padding: 6px 10px; background: var(--g-bar-bg); color: var(--g-bar-text); font: 13px var(--g-font); }
 .g-skip:focus { top: 4px; }
@@ -38,7 +39,7 @@ html, body { margin: 0; }
 .g-jump-title { flex: 1; }
 .g-jump .g-badge { color: var(--g-bar-muted); }
 .g-dx-code { margin: 0; overflow-x: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; }
-@media (max-width: 720px) { .g-home { font-size: 0; } .g-home::after { content: "Axylo"; font-size: 13px; } .g-tabs { display: none; } }
+@media (max-width: 720px) { .g-bar { position: static; flex-wrap: wrap; height: auto; min-height: 40px; padding: 6px 8px; } .g-bar .g-home { font-size: 0; } .g-bar .g-home::after { content: "Axylo"; font-size: 13px; } .g-tabs { display: none; } }
 
 /* Full-bleed stage: no background, font, padding or width limit is imposed on a showcase. */
 .g-main { display: block; outline: none; }

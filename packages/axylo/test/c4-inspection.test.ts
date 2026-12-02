@@ -187,6 +187,7 @@ class DomNode {
   }
   dispatch(type: string, ev: Record<string, unknown> = {}): void {
     for (const fn of [...(this.listeners.get(type) ?? [])]) fn(ev);
+    if (type === "click") this.parentNode?.dispatch(type, { target: this, ...ev });
   }
   totalListeners(): number {
     let n = 0;

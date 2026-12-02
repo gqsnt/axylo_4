@@ -22,6 +22,7 @@ import { funnel } from "../src/charts/funnel";
 import {
   donut as rootDonut,
   funnel as rootFunnel,
+  line as rootLine,
   pie as rootPie,
   pyramid as rootPyramid,
   radar as rootRadar,
@@ -193,6 +194,7 @@ class DomNode {
   }
   dispatch(type: string, ev: Record<string, unknown> = {}): void {
     for (const fn of [...(this.listeners.get(type) ?? [])]) fn(ev);
+    if (type === "click") this.parentNode?.dispatch(type, { target: this, ...ev });
   }
   totalListeners(): number {
     let n = 0;
@@ -522,6 +524,38 @@ describe("S1-A universal zoom: viewFast, cached rect, capture, modifier, keyboar
 });
 
 describe("S1-A brush: select mode, zoom mode, Escape clear, capture, capability API", () => {
+  it("preserves the author dash through zoom reset and XY brush zoom", async () => {
+    const el = new FakeDoc().createElement("div");
+    const dash = "7 3 2 3";
+    const c = line(
+      asEl(el),
+      {
+        data: {
+          x: [0, 25, 50, 75, 100],
+          series: [{ name: "Dashed", values: [0, 2, 5, 7, 10], dash }],
+        },
+        yDomain: [0, 10],
+      },
+      { features: [zoom(), brush({ axis: "xy", mode: "zoom" })] },
+    );
+    await c.ready;
+    const svg = el.querySelector("svg.axylo-svg")!;
+    const stroke = () =>
+      svg.querySelectorAll("path").find((p) => p.getAttribute("stroke-dasharray") === dash);
+    expect(stroke()).toBeDefined();
+    c.zoom.setDomain([20, 80]);
+    c.zoom.reset();
+    expect(c.zoom.domain()).toBeNull();
+    expect(stroke()).toBeDefined();
+
+    svg.dispatch("pointerdown", { pointerId: 5, clientX: 193, clientY: 64 });
+    svg.dispatch("pointermove", { pointerId: 5, clientX: 483, clientY: 220 });
+    svg.dispatch("pointerup", { pointerId: 5, clientX: 483, clientY: 220 });
+    expect(c.brush.range()).toEqual({ x: [25, 75], y: [2, 8] });
+    expect(stroke()).toBeDefined();
+    c.destroy();
+  });
+
   it("draws transient overlay rect, captures pointer, fires onChange/onRange, clears on Escape, and zooms in mode='zoom'", async () => {
     const doc = new FakeDoc();
     const el = doc.createElement("div");
@@ -587,7 +621,7 @@ describe("S1-A brush: select mode, zoom mode, Escape clear, capture, capability 
 });
 
 describe("S1-A composable chrome: legend, title, exportable annotations", () => {
-  it("infers funnel stage names and paints in draw order, and toggles the matching polygon across renders", async () => {
+  it("infers funnel stages in draw order and masks the stage, leader, anchor, label and inspection", async () => {
     const doc = new FakeDoc();
     const el = doc.createElement("div");
     const stages = [
@@ -595,7 +629,7 @@ describe("S1-A composable chrome: legend, title, exportable annotations", () => 
       { name: "Visited", value: 100, color: "#006080" },
       { name: "Applied", value: 60 },
     ];
-    const c = funnel(asEl(el), { stages, sort: "descending" }, { features: [legend()] });
+    const c = funnel(asEl(el), { stages, sort: "descending" }, { features: [legend(), tooltip()] });
     try {
       await c.ready;
       const buttons = el.querySelectorAll(".axylo-legend-item");
@@ -606,17 +640,110 @@ describe("S1-A composable chrome: legend, title, exportable annotations", () => 
       expect(swatchPaints[0]).toBe("#006080");
       expect(swatchPaints[2]).toBe("#804000");
       const polygons = () => el.querySelectorAll("polygon");
+      const svg = el.querySelector("svg.axylo-svg")!;
+      const stageMarks = () =>
+        svg.querySelectorAll("*").filter((n) => n.getAttribute("data-series") === "0");
       expect(polygons().map((p) => p.getAttribute("fill"))).toEqual(swatchPaints);
       expect(stages.map((s) => s.name)).toEqual(["Signed", "Visited", "Applied"]);
+      expect(stageMarks().map((n) => n.localName)).toEqual(["polygon", "line", "circle", "text"]);
+      const [x0, y0, x1] = polygons()[0]!.getAttribute("points")!.split(/[ ,]/).map(Number);
+      const move = { clientX: (x0! + x1!) / 2, clientY: y0! + 1 };
+      svg.dispatch("pointermove", move);
+      const tip = el.querySelector(".axylo-tooltip")!;
+      expect(tip.textContent).toContain("Visited");
+      svg.dispatch("click"); // A pin on a hidden stage must be dismissed too.
       buttons[0]!.dispatch("click");
-      expect(polygons().map((p) => p.getAttribute("display"))).toEqual(["none", null, null]);
+      expect(stageMarks().map((n) => n.getAttribute("display"))).toEqual(Array(4).fill("none"));
+      expect(tip.hidden).toBe(true);
+      svg.dispatch("pointermove", move);
+      expect(tip.hidden).toBe(true);
       c.resize(480, 260);
-      expect(polygons().map((p) => p.getAttribute("display"))).toEqual(["none", null, null]);
+      expect(stageMarks().map((n) => n.getAttribute("display"))).toEqual(Array(4).fill("none"));
+      const seen: unknown[] = [];
+      c.on("focus", (d) => seen.push(d));
+      svg.dispatch("keydown", { key: "Home", preventDefault() {} });
+      expect(seen).toEqual([expect.objectContaining({ index: 1 })]);
+      svg.dispatch("keydown", { key: "ArrowLeft", preventDefault() {} });
+      expect(c.readout()?.point.name).toBe("Applied");
       buttons[0]!.dispatch("click");
       expect(polygons()[0]!.getAttribute("display")).toBeNull();
     } finally {
       c.destroy();
     }
+  });
+
+  it("masks radar vertices and skips a hidden series on hover and keyboard", async () => {
+    const el = new FakeDoc().createElement("div");
+    const c = radar(
+      asEl(el),
+      {
+        axes: ["A", "B", "C"].map((name) => ({ name, min: 0, max: 10 })),
+        series: [
+          { name: "Inner", values: [2, 2, 2] },
+          { name: "Hidden", values: [6, 6, 6] },
+          { name: "Outer", values: [10, 10, 10] },
+        ],
+      },
+      { features: [legend(), tooltip()] },
+    );
+    await c.ready;
+    const svg = el.querySelector("svg.axylo-svg")!;
+    const marks = svg.querySelectorAll("*").filter((n) => n.getAttribute("data-series") === "1");
+    expect(marks.map((n) => n.localName)).toEqual(["polygon", "circle", "circle", "circle"]);
+    const move = {
+      clientX: Number(marks[1]!.getAttribute("cx")),
+      clientY: Number(marks[1]!.getAttribute("cy")),
+    };
+    svg.dispatch("pointermove", move);
+    const tip = el.querySelector(".axylo-tooltip")!;
+    expect(tip.textContent).toBe("Hidden, A: 6");
+    c.legend.toggle(1);
+    expect(marks.map((n) => n.getAttribute("display"))).toEqual(Array(4).fill("none"));
+    svg.dispatch("pointermove", move);
+    expect(tip.hidden).toBe(true);
+    const seen: unknown[] = [];
+    c.on("focus", (d) => seen.push(d));
+    c.focus(1);
+    svg.dispatch("keydown", { key: "ArrowDown", preventDefault() {} });
+    expect(seen).toEqual([
+      expect.objectContaining({ index: 1 }),
+      expect.objectContaining({ index: 7 }),
+    ]);
+    expect(tip.textContent).toBe("Outer, B: 10");
+    c.destroy();
+  });
+
+  it("hides a donut slice and its label and skips it during inspection", async () => {
+    const el = new FakeDoc().createElement("div");
+    const c = donut(
+      asEl(el),
+      {
+        data: [
+          { label: "East", value: 1 },
+          { label: "West", value: 1 },
+        ],
+        labels: "inside",
+      },
+      { features: [legend(), tooltip()] },
+    );
+    await c.ready;
+    const svg = el.querySelector("svg.axylo-svg")!;
+    const marks = svg.querySelectorAll("*").filter((n) => n.getAttribute("data-series") === "0");
+    expect(marks.map((n) => n.localName)).toEqual(["path", "text"]);
+    // The 138 px radius and 0.58 inner ratio put (420, 150) inside the eastern half-ring.
+    const move = { clientX: 420, clientY: 150 };
+    svg.dispatch("pointermove", move);
+    const tip = el.querySelector(".axylo-tooltip")!;
+    expect(tip.textContent).toContain("East");
+    c.legend.setVisible(0, false);
+    expect(marks.map((n) => n.getAttribute("display"))).toEqual(["none", "none"]);
+    svg.dispatch("pointermove", move);
+    expect(tip.hidden).toBe(true);
+    const seen: unknown[] = [];
+    c.on("focus", (d) => seen.push(d));
+    svg.dispatch("keydown", { key: "Home", preventDefault() {} });
+    expect(seen).toEqual([expect.objectContaining({ index: 1 })]);
+    c.destroy();
   });
 
   it("legend renders accessible toggle buttons, hides/shows SVG series, fires onToggle, and cleans up", async () => {
@@ -842,6 +969,78 @@ describe("S1-A composable chrome: legend, title, exportable annotations", () => 
     c.destroy();
   });
 
+  it.each(["bottom", "left"] as const)(
+    "keeps one tab stop in the %s legend, including recovery",
+    async (position) => {
+      const doc = new FakeDoc();
+      const el = doc.createElement("div");
+      const c = line(
+        asEl(el),
+        {
+          data: {
+            x: [0, 1],
+            series: [
+              { name: "A", values: [1, 2] },
+              { name: "B", values: [2, 1] },
+              { name: "C", values: [1, 1] },
+            ],
+          },
+        },
+        { features: [legend({ position })] },
+      );
+      await c.ready;
+      const leg = el.querySelector(".axylo-legend")!;
+      const btns = leg.querySelectorAll("button");
+      const tabs = () => leg.querySelectorAll("button").map((b) => b.tabIndex);
+      const key = (key: string) => {
+        const preventDefault = vi.fn();
+        leg.dispatch("keydown", { key, preventDefault });
+        return preventDefault;
+      };
+      expect(tabs()).toEqual([0, -1, -1]);
+      expect(key(position === "left" ? "ArrowDown" : "ArrowRight")).toHaveBeenCalledOnce();
+      expect(doc.activeElement).toBe(btns[1]);
+      expect(tabs()).toEqual([-1, 0, -1]);
+      key(position === "left" ? "ArrowUp" : "ArrowLeft");
+      expect(doc.activeElement).toBe(btns[0]);
+      if (position === "bottom") expect(key("ArrowDown")).not.toHaveBeenCalled();
+      key("End");
+      expect(doc.activeElement).toBe(btns[2]);
+      key("Home");
+      expect(doc.activeElement).toBe(btns[0]);
+      leg.dispatch("focusin", { type: "focusin", target: btns[1] });
+      expect(tabs()).toEqual([-1, 0, -1]);
+      for (const btn of btns) btn.dispatch("click");
+      expect(tabs()).toEqual([-1, 0, -1, -1]);
+      key("End");
+      const reset = leg.querySelector(".axylo-legend-reset")!;
+      expect(doc.activeElement).toBe(reset);
+      expect(tabs()).toEqual([-1, -1, -1, 0]);
+      reset.dispatch("click");
+      expect(doc.activeElement).toBe(btns[0]);
+      expect(tabs()).toEqual([0, -1, -1]);
+      c.destroy();
+    },
+  );
+
+  it("refreshes a Cartesian swatch when the layer changes kind with the same name and color", async () => {
+    const el = new FakeDoc().createElement("div");
+    const values = { name: "A", color: "#123456", x: [0, 1], y: [3, 5] };
+    const c = cartesian(
+      asEl(el),
+      { layers: [{ kind: "line", ...values }] },
+      { features: [legend()] },
+    );
+    await c.ready;
+    const shape = () => el.querySelector(".axylo-legend-swatch")!.children[0]!;
+    expect(shape().localName).toBe("line");
+    c.update({ layers: [{ kind: "area", ...values }] });
+    expect(shape().localName).toBe("rect");
+    expect(shape().getAttribute("fill")).toBe(values.color);
+    expect(shape().getAttribute("fill-opacity")).toBe("0.24");
+    c.destroy();
+  });
+
   it("title inserts before .axylo-stage, wires aria-labelledby, updates via setTitle, and restores on destroy", async () => {
     const doc = new FakeDoc();
     const el = doc.createElement("div");
@@ -937,6 +1136,35 @@ describe("root chart legend defaults", () => {
     { name: "A", value: 10 },
     { name: "B", value: 4 },
   ];
+  it("shows a root line legend only while at least two series are present", async () => {
+    const el = new FakeDoc().createElement("div");
+    const a = { name: "A", values: [1, 2] },
+      b = { name: "B", values: [2, 3] };
+    const options = (...series: LineOptions["data"]["series"]) => ({ data: { x: [0, 1], series } });
+    const c = rootLine(asEl(el), options(a));
+    await c.ready;
+    const leg = el.querySelector(".axylo-legend")!;
+    expect(leg.hidden).toBe(true);
+    expect(leg.querySelectorAll("button")).toHaveLength(0);
+    c.update(options(a, b));
+    expect(leg.hidden).toBe(false);
+    expect(leg.querySelectorAll(".axylo-legend-label").map((n) => n.textContent)).toEqual([
+      "A",
+      "B",
+    ]);
+    leg.querySelectorAll("button")[0]!.dispatch("click");
+    c.update(options(a));
+    expect(leg.hidden).toBe(true);
+    const svg = el.querySelector("svg.axylo-svg")!;
+    const survivors = svg
+      .querySelectorAll("*")
+      .filter((n) => n.getAttribute("data-series") === "0");
+    expect(survivors.length).toBeGreaterThan(0);
+    expect(survivors.every((n) => n.getAttribute("display") === null)).toBe(true);
+    c.update(options());
+    expect(leg.hidden).toBe(true);
+    c.destroy();
+  });
   it.each([
     ["pie", (el: HTMLElement) => rootPie(el, { data })],
     ["donut", (el: HTMLElement) => rootDonut(el, { data })],

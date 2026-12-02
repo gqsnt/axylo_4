@@ -298,6 +298,10 @@ describe("gauge", () => {
     expect(at(g.radius + 3, -Math.PI / 2)).toEqual({ index: 2, distance: 0 });
     expect(at(mid, Math.PI)).toBeNull(); // the gap at the bottom is outside the sweep
     expect(at(g.radius - g.thickness - 20, 0)).toMatchObject({ index: 0 }); // along the needle, value 50 points up
+    // The counterweight projects 16.32 px below the hub, beyond the forward segment's hit tolerance.
+    const tailHit = lookup.hit(320, 150 + 136 * 0.12);
+    expect(tailHit?.index).toBe(0);
+    expect(tailHit?.distance).toBeCloseTo(0);
   });
   it("batches ticks into one minor and one major path and labels the scale from min to max", () => {
     const svg = render(gaugeDriver, prepared(gaugeDriver, { value: 50 }));
@@ -308,6 +312,25 @@ describe("gauge", () => {
     expect(minor[0]!.getAttribute("d")!.match(/M/g)).toHaveLength(20);
     expect(byClass(svg, "axylo-tick").map((t) => t.textContent)).toEqual(["0", "20", "40", "60", "80", "100"]);
     expect(byClass(svg, "axylo-value").map((t) => t.textContent)).toEqual(["50"]);
+  });
+  it("omits a colliding endpoint number on a 30° sweep at 120 × 120", () => {
+    const s = prepared(gaugeDriver, {
+      value: 50,
+      startAngle: -Math.PI / 12,
+      endAngle: Math.PI / 12,
+    });
+    const svg = new Document().createElementNS("http://www.w3.org/2000/svg", "svg");
+    gaugeDriver.measureAndRender(
+      s,
+      { ...env, width: 120, height: 120 },
+      svg as unknown as SVGSVGElement,
+      31,
+    );
+    // Label radius 21.56 px gives an endpoint chord of about 11.16 px.
+    expect(byClass(svg, "axylo-tick").map((t) => t.textContent)).toEqual(["0"]);
+    expect(byClass(svg, "axylo-gauge-ticks-major")[0]!.getAttribute("d")!.match(/M/g)).toHaveLength(
+      3,
+    );
   });
   it("splits the readout into value and muted unit when there is room, and hides ticks on a small gauge", () => {
     const s = prepared(gaugeDriver, { value: 72, unit: "%", label: "CPU" });
@@ -388,6 +411,27 @@ describe("bullet", () => {
     const lookup = bulletDriver.createLookup!(s);
     expect(lookup.hit(150, 75)).toEqual({ index: 0, distance: 0 });
     expect(lookup.hit(50, 75)).toBeNull();
+  });
+  it("fits a horizontal bullet with a long label in 128 px", () => {
+    const s = prepared(bulletDriver, {
+      label: "A very long metric label",
+      value: 5,
+      target: 10,
+      max: 10,
+    });
+    const svg = new Document().createElementNS("http://www.w3.org/2000/svg", "svg");
+    bulletDriver.measureAndRender(
+      s,
+      { ...env, width: 128, height: 72 },
+      svg as unknown as SVGSVGElement,
+      31,
+    );
+    // floor(128 × .45) = 57 px of gutter. With a 12 px right inset there are 59 px left for the plot.
+    expect(bulletDriver.geometry!(s)?.plot.width).toBe(59);
+    const bar = byClass(svg, "axylo-bar")[0]!;
+    expect(bar.getAttribute("x")).toBe("57");
+    expect(bar.getAttribute("width")).toBe("29.5");
+    expect(byClass(svg, "axylo-axis-label")[0]!.textContent).toContain("…");
   });
   it("tables Metric, Value, Target, Max with raw CSV", () => {
     const s = prepared(bulletDriver, items);
@@ -507,9 +551,18 @@ describe("funnel and pyramid", () => {
         expect(labels.map((label) => label.textContent)).toEqual(["Visit · 100 (100%)"]);
         expect(labels[0]!.getAttribute("x")).toBe("320");
         expect(labels[0]!.getAttribute("text-anchor")).toBe("middle");
-        expect(labels[0]!.getAttribute("fill")).toBe("contrast-color(#111)");
+        expect(labels[0]!.getAttribute("fill")).toBe("#ffffff");
       }
     }
+  });
+  it("uses dark fallback ink on a light inside stage", () => {
+    const s = prepared(funnelDriver, {
+      stages: [{ name: "Light", value: 100, color: "#eee" }],
+      labelMode: "inside",
+    });
+    expect(byClass(render(funnelDriver, s), "axylo-slice-label")[0]!.getAttribute("fill")).toBe(
+      "#111827",
+    );
   });
   it("honors explicit neck widths, including a point and a full base", () => {
     const baseWidth = (neckWidth: number) => {
