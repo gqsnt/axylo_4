@@ -20,7 +20,6 @@ import { DIRTY_DATA } from "../shell/runtime.js";
 import type { ColumnReading, TableDriver } from "../shell/runtime.js";
 import {
   createAlignedLookup,
-  encodeLinePath,
   formatNumber,
   fitYAxis,
   indexLine,
@@ -309,30 +308,6 @@ function formats(state: LineState, prev?: LineState) {
   return (state.formats ??= [axisFormat(state, "x", prev), axisFormat(state, "y", prev)]);
 }
 
-function renderLinePaths(state: LineState, group: Element, plot: Plot): void {
-  // A fallback stream prepare owns fresh snapshots and takes the same cold path as any replacement.
-  const cache = state.indices !== null && (state.spec || state.indices) ? state : undefined;
-  const dpr = state.dpr ?? 1;
-  const noGaps = !state.gaps;
-  renderSeriesPaths(group, state.ys.length, state.colors, state.options.data.series, (s) => {
-    const d = encodeLinePath(
-      state.x,
-      state.ys[s]!,
-      state.order,
-      state.n,
-      ...state.xDomain,
-      ...state.yDomain,
-      plot,
-      cache,
-      s,
-      dpr,
-      noGaps,
-    );
-    // An explicit zero-length segment with round caps paints a dot at each isolated sample.
-    return noGaps && state.n > 1 ? d : d.replace(/M([^ML]+)(?=M|$)/g, "$&L$1");
-  });
-}
-
 function viewSpec(state: LineState, spec: LineFrame, xDomain: FrameSpec["xDomain"]): LineFrame {
   return { ...spec, xDomain, x: frameX(state, spec.plot, xDomain) };
 }
@@ -385,7 +360,7 @@ export function acceptedData(svg: Element | null): LineOptions["data"] | null {
 
 function paintView(state: LineState, frame: LineFrame) {
   const next = viewSpec(state, frame, state.xDomain);
-  renderLinePaths(state, frame.series, frame.plot);
+  renderSeriesPaths(frame.series, state, frame.plot);
   renderXTicks(frame.xGroup, next);
   state.spec = next;
 }
@@ -447,10 +422,10 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       label: options.yAxis?.label,
     });
     const spec = { plot, xDomain, yDomain, y, x: frameX(state, plot) };
-    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    const viewBox = `0 0 ${w} ${h}`;
+    if (svg.getAttribute("viewBox") !== viewBox) svg.setAttribute("viewBox", viewBox);
     const series = renderCartesianFrame(svg, spec);
-    series.setAttribute("stroke-linecap", "round");
-    renderLinePaths(state, series, plot);
+    renderSeriesPaths(series, state, plot);
     state.spec = { ...spec, series, xGroup: svg.children[2]! };
   },
   summary(state) {
@@ -594,7 +569,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     const { series, xGroup, plot } = spec;
     const xDomain = state.options.xDomain ?? xRange(xMin, xMax, n);
     const nextSpec = sameDomain(xDomain, spec.xDomain) ? spec : viewSpec(state, spec, xDomain);
-    const chunked = inY && trusted?.paint(state, series, xDomain);
+    const chunked = inY && n <= plot.width && trusted?.paint(state, series, xDomain);
     state.x = dx;
     state.indices = state.order = null;
     state.ys = ys as Float64Array[];
@@ -604,7 +579,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     state.dataYMax = ymax;
     state.gaps = gaps;
     state.delta = trusted ? delta : null;
-    if (!chunked) renderLinePaths(state, series, plot);
+    if (!chunked) renderSeriesPaths(series, state, plot);
     accepted.set(svg, state);
     if (nextSpec !== spec) {
       state.spec = nextSpec;

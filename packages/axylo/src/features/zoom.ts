@@ -119,12 +119,15 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
       };
 
       const apply = (d: Domain | undefined): void => {
+        if (gone) return;
         if (d && !(Number.isFinite(d[0]) && Number.isFinite(d[1]) && d[1] > d[0])) return;
         current = d ?? null;
         // Fast path: viewFast updates the x view in-place without re-running prepare() and emits 'view' itself.
         const fast = !!d && !!host.viewFast?.(d);
+        if (gone) return;
         if (!fast) {
           const o = host.options();
+          if (!o) return;
           const data = committedLineData(host.chart);
           (host.chart.update as (next: unknown) => void)(data ? { ...o, data, xDomain: d } : { ...o, xDomain: d });
           host.emit?.("view", current);
@@ -239,7 +242,9 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
 
       const capability: ZoomCapability = {
         reset: () => apply(initial),
-        setDomain: (d) => apply([d[0], d[1]]),
+        setDomain(d) {
+          if (!gone) apply([d[0], d[1]]);
+        },
         domain: () => current,
       };
 

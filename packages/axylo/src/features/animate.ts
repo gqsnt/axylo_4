@@ -31,7 +31,7 @@ const grow = (
 ): Keyframe[] =>
   (peak ? [from, peak, to] : [from, to]).map((transform, i) => ({
     transform,
-    opacity: Number(i > 0),
+    opacity: i ? 1 : 0,
     transformBox: box,
     transformOrigin: origin,
   }));
@@ -91,7 +91,14 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
         running.length = 0;
       };
 
-      const play = (): void => {
+      const offRender = host.chart.on?.("render", () => {
+        // Later paints replace the animated marks, so cancel any entrance effects still in flight.
+        if (played) {
+          stop();
+          return;
+        }
+        played = true;
+
         const inner = internalsOf(host.chart);
         const svg = host.svg ?? inner?.svg;
         const view = svg?.ownerDocument.defaultView;
@@ -134,11 +141,10 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
         const beat = Math.min(step, 180 / (marks.length + 5));
         for (const m of marks) {
           if (typeof m.animate !== "function") continue;
-          const attr = (name: string) => m.getAttribute(name);
-          const cls = attr("class")!;
+          const cls = m.getAttribute("class")!;
           const role = cls.split(" ")[0]!.slice(6);
-          const id = attr("data-index");
-          const index = Number(id);
+          const id = m.getAttribute("data-index");
+          const index = +(id ?? 0);
           const count = counts[role] ?? 0;
           counts[role] = count + 1;
           let order = count;
@@ -191,9 +197,9 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             order =
               2 *
                 (state as { column: Int32Array }).column[
-                  ribbon ? Number(attr("data-source")) : index
+                  ribbon ? +(m.getAttribute("data-source") ?? 0) : index
                 ]! +
-              Number(ribbon);
+              +ribbon;
             frames = ribbon ? axisGrow(true) : fade();
           } else if (kind === "bullet") {
             order =
@@ -208,12 +214,13 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           } else if (kind === "dumbbell" || kind === "lollipop") {
             if (role === "point") {
               frames = pop();
-              order = kind === "lollipop" ? count + 5 : index + (attr("stroke") ? 6 : 0);
+              order = kind === "lollipop" ? count + 5 : index + (m.getAttribute("stroke") ? 6 : 0);
             } else if (kind === "dumbbell") {
-              frames = connectors(attr("d")!, step > 0);
+              frames = connectors(m.getAttribute("d")!, step > 0);
             } else {
               // Every subpath starts at the same projected zero, even for mixed-sign series.
-              const parts = attr("d")!
+              const parts = m
+                .getAttribute("d")!
                 .slice(1)
                 .split("M")
                 .map((s) => s.split(/[,HV]/).map(Number));
@@ -242,16 +249,6 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
               fill: "backwards",
             }),
           );
-        }
-      };
-
-      const offRender = host.chart.on?.("render", () => {
-        // Only the first paint is an entrance; any later frame replaces the marks, so motion still in flight
-        // would animate nodes that are no longer drawn.
-        stop();
-        if (!played) {
-          played = true;
-          play();
         }
       });
 

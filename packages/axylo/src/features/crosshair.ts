@@ -57,8 +57,7 @@ export function crosshair(
   return {
     id: "crosshair",
     setup(host) {
-      const inner = internalsOf(host.chart);
-      const overlayOf = inner ? guideLayer(inner) : host.overlay;
+      let inner = internalsOf(host.chart);
       let readout: PointerReadout | undefined;
       const axis = opts.axis ?? "x";
       const wantX = axis === "x" || axis === "both";
@@ -89,9 +88,9 @@ export function crosshair(
 
       const ensureLines = (): boolean => {
         if (vLine || hLine) return true;
-        const overlay = overlayOf?.();
-        const doc = overlay?.ownerDocument ?? svg?.ownerDocument ?? host.element.ownerDocument;
-        if (!overlay || !doc) return false;
+        const overlay = inner ? guideLayer(inner)() : host.overlay?.();
+        if (!overlay) return false;
+        const doc = overlay.ownerDocument;
         if (wantX) {
           vLine = makeLine(doc);
           overlay.append(vLine);
@@ -106,6 +105,7 @@ export function crosshair(
       const place = (px: number, py: number, clampToPlot: boolean): void => {
         if (gone || NON_CARTESIAN.test(inner?.kind ?? "")) return;
         const geom = host.geometry?.();
+        if (gone) return;
         let left = 0,
           top = 0,
           width = 0,
@@ -146,6 +146,9 @@ export function crosshair(
       };
 
       let pointer: ReturnType<typeof pointerFrame> | undefined;
+      const move = (event: PointerEvent): void => {
+        if (!gone) (pointer ??= pointerFrame(applyPointer, view)).move(event);
+      };
       const freeGuide = (x: number, y: number): void => {
         if (!hoverActive) place(x, y, false);
       };
@@ -194,34 +197,37 @@ export function crosshair(
             readout.guide = freeGuide;
             return;
           }
-          pointer = pointerFrame(applyPointer, () => svg?.ownerDocument.defaultView);
-          svg.addEventListener("pointermove", pointer.move);
           const v = svg.ownerDocument.defaultView;
+          view = v;
+          svg.addEventListener("pointermove", move);
           if (v && typeof v.addEventListener === "function") {
-            view = v;
-            view.addEventListener("scroll", invalidateRect, { passive: true, capture: true });
-            view.addEventListener("resize", invalidateRect, { passive: true });
+            v.addEventListener("scroll", invalidateRect, { passive: true, capture: true });
+            v.addEventListener("resize", invalidateRect, { passive: true });
           }
         },
         () => {},
       );
 
       return () => {
+        if (gone) return;
         gone = true;
         pointer?.cancel();
+        pointer = undefined;
         offResize?.();
         offHover?.();
-        if (view) {
-          view.removeEventListener("scroll", invalidateRect, { capture: true });
-          view.removeEventListener("resize", invalidateRect);
-          view = null;
+        if (readout?.guide === freeGuide) delete readout.guide;
+        if (!readout) {
+          view?.removeEventListener?.("scroll", invalidateRect, true);
+          view?.removeEventListener?.("resize", invalidateRect);
+          svg?.removeEventListener("pointermove", move);
         }
-        if (readout) delete readout.guide;
-        if (pointer) svg?.removeEventListener("pointermove", pointer.move);
+        readout = undefined;
+        view = null;
         svg?.removeEventListener("pointerleave", leave);
         vLine?.remove();
         hLine?.remove();
-        vLine = hLine = svg = rect = null;
+        vLine = hLine = svg = rect = inner = null;
+        host = undefined as never;
       };
     },
   };

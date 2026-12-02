@@ -231,9 +231,9 @@ export function stream(
   return {
     id: "stream",
     setup(host) {
-      const mount = internalsOf(host.chart);
+      let mount = internalsOf(host.chart);
       const trustedSubmit = mount && mount.host === (host as unknown) ? (mount.host.submit as typeof host.submit) : undefined;
-      const svg = trustedSubmit && mount?.svg;
+      let svg = trustedSubmit && mount?.svg;
       const submitDelta = trustedSubmit ?? host.submit.bind(host);
       let keep = 600;
       if (opts.keep !== undefined) {
@@ -264,10 +264,10 @@ export function stream(
       }
 
       // Canonical circular buffer: mutated only after preflight validation succeeds.
-      const ringX = new Float64Array(keep);
+      let ringX = new Float64Array(keep);
       const ringYs = Array.from({ length: width }, () => new Float64Array(keep));
       // Bounded scratch buffer for duplicate-X checks when incoming or retained X is not strictly ordered.
-      const scratchX = new Float64Array(keep);
+      let scratchX = new Float64Array(keep);
       const lows = ringYs.map(() => new Extrema(keep, true));
       const highs = ringYs.map(() => new Extrema(keep, false));
       let head = 0;
@@ -304,8 +304,9 @@ export function stream(
       });
       // Two preallocated contiguous delta banks: steady-state fast patches alternate without allocating,
       // and the bank currently borrowed by the chart is never overwritten.
-      const banks: [Bank, Bank] = [makeBank(), makeBank()];
+      const banks = [makeBank(), makeBank()];
       let borrowed: Bank | null = null;
+      let gone = false;
       let active = false;
       let pending: (() => void)[] | undefined;
       let last: LineStreamDelta | undefined;
@@ -371,7 +372,7 @@ export function stream(
       const submit = (appended: number): void => {
         const deferred = active || inLineCallback(host.sink);
         const slot = banks[0] === borrowed ? 1 : 0;
-        const bank = deferred || pending?.length ? makeBank() : banks[slot];
+        const bank = deferred || pending?.length ? makeBank() : banks[slot]!;
         copyRing(ringX, bank.x, head, count, keep);
 
         let xMin = bank.x[0]!;
@@ -429,7 +430,7 @@ export function stream(
         if (active || !pending?.length) return;
         active = true;
         try {
-          while (pending.length) pending.shift()!();
+          while (pending?.length) pending.shift()!();
         } finally {
           active = false;
         }
@@ -493,13 +494,16 @@ export function stream(
       return {
         capability: {
           append(xv, ...values) {
+            if (gone) return;
+            const options = host.options();
+            if (!options) return;
             if (xv - xv !== 0) {
               report(host.sink, { code: "AX103", severity: "error", field: "x", index: 0 }, __DEV__ ? "x[0] is not a finite number; x positions cannot have gaps." : "");
               return;
             }
             const retain = Math.min(count, keep - 1);
             const drop = count - retain;
-            if (host.options().strict) {
+            if (options.strict) {
               let badY = retainedGaps(drop);
               for (let s = 0; s < width; s++) {
                 if (!Number.isFinite(values[s] ?? NaN)) badY++;
@@ -535,8 +539,9 @@ export function stream(
             submit(1);
           },
           appendBatch(xs, columns) {
+            if (gone) return;
             const len = xs.length;
-            if (!len) return;
+            if (gone || !len) return;
             if (columns.length !== width) {
               host.sink.report(
                 __DEV__
@@ -575,12 +580,14 @@ export function stream(
               }
             }
 
+            const options = host.options();
+            if (gone || !options) return;
             const incomingStart = len > keep ? len - keep : 0;
             const incomingLen = len - incomingStart;
             // ArrayLike can expose getters or alias borrowed columns. Validate the values we will commit.
             const batchX = new Float64Array(incomingLen);
             const batchYs = ringYs.map(() => new Float64Array(incomingLen));
-            const strict = !!host.options().strict;
+            const strict = !!options.strict;
             let badY = 0;
             for (let i = 0; i < len; i++) {
               const xv = xs[i]!;
@@ -607,6 +614,7 @@ export function stream(
                   if (at >= 0) batchYs[s]![at] = y;
                 }
             }
+            if (gone) return;
             const retain = Math.min(count, keep - incomingLen);
             const drop = count - retain;
             if (strict) badY += retainedGaps(drop);
@@ -645,6 +653,14 @@ export function stream(
             submit(incomingLen);
           },
           length: () => count,
+        },
+        cleanup() {
+          gone = true;
+          count = 0;
+          ringX = scratchX = new Float64Array(0);
+          ringYs.length = lows.length = highs.length = banks.length = 0;
+          borrowed = mount = null;
+          pending = last = replacement = svg = undefined;
         },
       };
     },

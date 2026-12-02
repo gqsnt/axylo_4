@@ -83,7 +83,7 @@ function bake(svg: SVGSVGElement, view: (Window & typeof globalThis) | null, pag
   const to = [copy, ...Array.from(copy.querySelectorAll('*'))];
   for (let i = 0; i < from.length; i++) {
     const out = to[i]!;
-    if (out.getAttribute('data-axylo-transient') != null) {
+    if (out.getAttribute('data-axylo-transient') != null || out.getAttribute('class')?.split(/\s+/).includes('axylo-transient-svg')) {
       out.remove();
       continue;
     }

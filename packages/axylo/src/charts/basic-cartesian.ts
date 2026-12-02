@@ -302,7 +302,7 @@ export function plotFor(svg: SVGSVGElement, { width, height }: RenderEnv, sink?:
     if (sink) report(sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
     return null;
   }
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  updateSvg(svg, { viewBox: `0 0 ${width} ${height}` });
   return plot;
 }
 

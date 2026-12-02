@@ -27,11 +27,11 @@ export interface SharedTheme extends ThemeRoot {
 }
 
 export interface DocumentServices {
-  observeSize(target: Element, listener: (rect?: DOMRectReadOnly) => void): () => void;
+  observeSize(target: Element, listener: (rect?: DOMRectReadOnly) => void): (() => void) | undefined;
   /** The shared theme for an element, or a shared cache and invalidation fan-out over a supplied root. */
   theme(root: Element | ThemeRoot): SharedTheme;
   /** Releases a mounted figure when it leaves the document. */
-  watchDetach(target: Element, figure: HTMLElement, listener: () => void): () => void;
+  watchDetach(target: Element, figure: HTMLElement, listener: () => void): (() => void) | undefined;
   /** `first` runs in this task's microtask; later work coalesces onto the next animation frame. */
   schedule(job: FrameJob, first: boolean): void;
   cancel(job: FrameJob): void;
@@ -40,6 +40,25 @@ export interface DocumentServices {
 }
 
 const registry = new WeakMap<Document, DocumentServices>();
+type SizeListener = (rect?: DOMRectReadOnly) => void;
+const detachOptions = { childList: true, subtree: true };
+
+export function addListener<K, L>(map: Map<K, L | Set<L>>, key: K, listener: L): void {
+  const entry = map.get(key);
+  if (entry instanceof Set) entry.add(listener);
+  else if (entry === undefined) map.set(key, listener);
+  else if (entry !== listener) map.set(key, new Set([entry, listener]));
+}
+
+/** Returns true when the last listener for this key leaves. */
+export function removeListener<K, L>(map: Map<K, L | Set<L>>, key: K, listener: L): boolean {
+  const entry = map.get(key);
+  if (entry instanceof Set) {
+    if (entry.delete(listener) && entry.size === 1) map.set(key, entry.values().next().value!);
+    return false;
+  }
+  return entry === listener && map.delete(key);
+}
 
 export function servicesFor(doc: Document): DocumentServices {
   let services = registry.get(doc);
@@ -49,7 +68,7 @@ export function servicesFor(doc: Document): DocumentServices {
 
 function create(doc: Document): DocumentServices {
   const view = doc.defaultView;
-  const sizeTargets = new Map<Element, Set<(rect?: DOMRectReadOnly) => void>>();
+  const sizeTargets = new Map<Element, SizeListener | Set<SizeListener>>();
   let resizeObserver: ResizeObserver | null = null;
   const themes = new Map<Element | ThemeRoot, SharedTheme>();
   let themeSubscribers = 0;
@@ -61,16 +80,17 @@ function create(doc: Document): DocumentServices {
   const firsts = new Set<FrameJob>();
   const laters = new Set<FrameJob>();
 
-  let frame = 0;
+  let firstQueued = false;
+  let frame: number | ReturnType<typeof setTimeout> | null = null;
   const run = (set: Set<FrameJob>): void => {
     const jobs = [...set];
     set.clear();
     // A failing chart must not stop the others' reads or writes.
     // Failures are handled after the read pass so a failed chart's cleanup cannot write between sibling reads.
-    const failed = new Map<FrameJob, unknown>();
-    for (const job of jobs) try { job.read(); } catch (error) { failed.set(job, error); }
-    for (const [job, error] of failed) fail(job, error);
-    for (const job of jobs) if (!failed.has(job)) try { job.write(); } catch (error) { fail(job, error); }
+    let failed: Map<FrameJob, unknown> | undefined;
+    for (const job of jobs) try { job.read(); } catch (error) { (failed ??= new Map()).set(job, error); }
+    if (failed) for (const [job, error] of failed) fail(job, error);
+    for (const job of jobs) if (!failed?.has(job)) try { job.write(); } catch (error) { fail(job, error); }
   };
   const fail = (job: FrameJob, error: unknown): void => {
     try { if (job.fail(error)) return; } catch (inner) { report(inner); }
@@ -79,6 +99,7 @@ function create(doc: Document): DocumentServices {
   let sentinelCount = 0;
   const detaches = new Set<{ target: Element; figure: Element; seen: boolean; mounted: boolean; listener: () => void }>();
   let detachObserver: MutationObserver | null = null;
+  let watchedRoots: WeakSet<Node> | undefined;
   let probe: ReturnType<typeof setTimeout> | 0 = 0;
   const stopDetach = (): void => {
     if (detaches.size) return;
@@ -86,11 +107,14 @@ function create(doc: Document): DocumentServices {
     probe = 0;
     detachObserver?.disconnect();
     detachObserver = null;
+    watchedRoots = undefined;
   };
   // Shadow-root observers can only be added once a target is connected, so watch its enclosing roots then.
   const watchRoots = (target: Element): void => {
     for (let root = target.getRootNode?.() as Node | undefined; root && 'host' in root; root = (root as ShadowRoot).host.getRootNode()) {
-      detachObserver?.observe(root, { childList: true, subtree: true });
+      if (watchedRoots?.has(root)) continue;
+      detachObserver?.observe(root, detachOptions);
+      (watchedRoots ??= new WeakSet()).add(root);
     }
   };
   // Insertion into an already-connected shadow tree reaches no document record, so unresolved targets are polled.
@@ -103,42 +127,43 @@ function create(doc: Document): DocumentServices {
     }
     if (pending && detachObserver) probe = setTimeout(checkUnseen, 100);
   };
-  const flushFirst = (): void => run(firsts);
-  const flushLater = (): void => { frame = 0; run(laters); };
+  const flushFirst = (): void => { firstQueued = false; run(firsts); };
+  const flushLater = (): void => { frame = null; run(laters); };
   const cancelFrame = (): void => {
-    if (!frame) return;
-    if (view?.requestAnimationFrame) view.cancelAnimationFrame?.(frame); else clearTimeout(frame);
-    frame = 0;
+    if (frame === null) return;
+    if (view?.requestAnimationFrame) view.cancelAnimationFrame?.(frame as number); else clearTimeout(frame);
+    frame = null;
   };
   const report = (error: unknown): void => { queueMicrotask(() => { throw error; }); };
 
   return {
     observeSize(target, listener) {
       const Observer = view?.ResizeObserver;
-      if (!Observer) return () => {};
-      let set = sizeTargets.get(target);
-      if (!set) {
+      if (!Observer) return;
+      if (!sizeTargets.has(target)) {
         // Record the target only once observe() succeeded, and drop an observer nobody else holds.
         const observer = (resizeObserver ??= new Observer((entries) => {
           // A chart observing both the stage and host samples the same client box for either entry.
-          const notified = new Set();
-          for (const entry of entries) for (const l of [...(sizeTargets.get(entry.target) ?? [])]) {
-            if (notified.has(l)) continue;
+          const notified = new Set<SizeListener>();
+          const notify = (l: SizeListener, rect: DOMRectReadOnly): void => {
+            if (notified.has(l)) return;
             notified.add(l);
-            try { l(entry.contentRect); } catch (error) { report(error); }
+            try { l(rect); } catch (error) { report(error); }
+          };
+          for (const { target, contentRect } of entries) {
+            const entry = sizeTargets.get(target);
+            if (typeof entry === 'function') notify(entry, contentRect);
+            else if (entry) for (const l of [...entry]) notify(l, contentRect);
           }
         }));
         try { observer.observe(target); } catch (error) {
           if (!sizeTargets.size) { resizeObserver = null; observer.disconnect(); }
           throw error;
         }
-        sizeTargets.set(target, (set = new Set()));
       }
-      const own = set;
-      own.add(listener);
+      addListener(sizeTargets, target, listener);
       return () => {
-        if (!own.delete(listener) || own.size) return;
-        sizeTargets.delete(target);
+        if (!removeListener(sizeTargets, target, listener)) return;
         resizeObserver?.unobserve(target);
         if (!sizeTargets.size) { resizeObserver?.disconnect(); resizeObserver = null; }
       };
@@ -151,7 +176,7 @@ function create(doc: Document): DocumentServices {
       }
 
       const Observer = view?.MutationObserver ?? globalThis.MutationObserver;
-      if (!Observer) return () => {};
+      if (!Observer) return;
       const record = { target, figure, seen: !!target.isConnected, mounted: false, listener };
       if (!detachObserver) {
         const observer = new Observer((records) => {
@@ -160,13 +185,16 @@ function create(doc: Document): DocumentServices {
           for (const m of records ?? []) for (const n of m.removedNodes) removed.add(n);
           for (const r of [...detaches]) {
             if (r.figure.isConnected) r.mounted = true;
-            if (r.target.isConnected && (r.figure.isConnected || !(r.mounted || removed.has(r.figure)))) { if (!r.seen) { r.seen = true; watchRoots(r.target); } }
+            if (r.target.isConnected && (r.figure.isConnected || !(r.mounted || removed.has(r.figure)))) {
+              r.seen = true;
+              watchRoots(r.target);
+            }
             // A chart mounted detached may attach later; only one that was attached (or whose figure was explicitly removed) is released.
             else if (r.seen || removed.has(r.figure)) { detaches.delete(r); try { r.listener(); } catch (error) { report(error); } }
           }
           stopDetach();
         });
-        try { observer.observe(doc, { childList: true, subtree: true }); } catch (error) { observer.disconnect(); throw error; }
+        try { observer.observe(doc, detachOptions); } catch (error) { observer.disconnect(); throw error; }
         detachObserver = observer;
       }
       // Document subtree records skip shadow trees, so each enclosing shadow root (nested too) is watched as well.
@@ -184,8 +212,10 @@ function create(doc: Document): DocumentServices {
       const listeners = new Set<() => void>();
       let mutation: MutationObserver | null = null;
       const release = (): void => {
-        mutation?.disconnect();
         if (themes.get(root) === shared) themes.delete(root);
+        cached = null;
+        mutation?.disconnect();
+        mutation = null;
       };
       const shared: SharedTheme = {
         element,
@@ -203,6 +233,8 @@ function create(doc: Document): DocumentServices {
           for (const l of [...listeners]) try { l(); } catch (error) { report(error); }
         },
         subscribe(listener: () => void): () => void {
+          const active = themes.get(root);
+          if (active && active !== shared) return active.subscribe(listener);
           // Every step is undone if a later one throws, so a failed subscribe leaves nothing listening.
           try {
             if (!listeners.size) {
@@ -220,8 +252,11 @@ function create(doc: Document): DocumentServices {
             if (!listeners.size) release();
             throw error;
           }
-          themeSubscribers++;
-          listeners.add(listener);
+          if (!listeners.has(listener)) {
+            themeSubscribers++;
+            listeners.add(listener);
+            themes.set(root, shared);
+          }
           return () => {
             if (!listeners.delete(listener)) return;
             if (!listeners.size) release();
@@ -229,20 +264,21 @@ function create(doc: Document): DocumentServices {
           };
         },
       };
-      themes.set(root, shared);
       return shared;
     },
     schedule(job, first) {
       if (first) {
         laters.delete(job);
-        if (!firsts.size) queueMicrotask(flushFirst);
+        if (!firstQueued) { firstQueued = true; queueMicrotask(flushFirst); }
         firsts.add(job);
         return;
       }
       if (firsts.has(job)) return;
       laters.add(job);
-      if (!frame) {
-        frame = view?.requestAnimationFrame?.(flushLater) ?? (setTimeout(flushLater, 16) as unknown as number);
+      if (frame === null) {
+        frame = 0;
+        const id = view?.requestAnimationFrame?.(flushLater) ?? setTimeout(flushLater, 16);
+        if (frame !== null) frame = id;
       }
     },
     cancel(job) {
@@ -250,6 +286,10 @@ function create(doc: Document): DocumentServices {
       laters.delete(job);
       if (!laters.size) cancelFrame();
     },
-    counts: () => ({ size: [...sizeTargets.values()].reduce((n, s) => n + s.size, 0), theme: themeSubscribers, detach: sentinelCount + detaches.size, pending: firsts.size + laters.size + (frame ? 1 : 0) }),
+    counts() {
+      let size = 0;
+      for (const entry of sizeTargets.values()) size += typeof entry === 'function' ? 1 : entry.size;
+      return { size, theme: themeSubscribers, detach: sentinelCount + detaches.size, pending: firsts.size + laters.size + (frame === null ? 0 : 1) };
+    },
   };
 }

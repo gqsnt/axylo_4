@@ -183,12 +183,14 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
       };
 
       const notify = (next: BrushRange | null): void => {
+        if (gone) return;
         current = next;
         opts.onChange?.(next);
         for (const cb of [...rangeListeners]) cb(next);
       };
 
       const setRange = (next: BrushRange | null): void => {
+        if (gone) return;
         if (!next) {
           hideRect();
           notify(null);
@@ -271,6 +273,7 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
         if (mode === "zoom") {
           hideRect();
           notify(next);
+          if (gone) return;
           if (x && !y) {
             if (!host.viewFast?.(x)) {
               const o = host.options() as Record<string, unknown>;
@@ -341,6 +344,7 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
         setRange,
         clear: () => setRange(null),
         onRange(listener) {
+          if (gone) return () => {};
           rangeListeners.add(listener);
           return () => {
             rangeListeners.delete(listener);

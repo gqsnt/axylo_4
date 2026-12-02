@@ -1,6 +1,7 @@
 // Lean cartesian engine for vNext charts: pure column scans, linear ticks, envelope decimation and an
 // in-place SVG frame. Node-safe; the DOM is only touched through the svg root passed to the frame renderer.
 import { report } from "./basic-core.js";
+import type { LineState } from "./line.js";
 import type { AlignedState } from "./aligned-core.js";
 import type { ColumnReading } from "../shell/runtime.js";
 import { formatSig6 } from "../format/fast.js";
@@ -244,17 +245,120 @@ interface LineCache {
 let tenths: string[] | undefined;
 
 export function coordinate(v: number): string {
-  const t = Math.round(v * 10),
-    a = t < 0 ? -t : t;
+  return tenthsText(Math.round(v * 10));
+}
+
+function tenthsText(t: number): string {
+  const a = t < 0 ? -t : t;
   if (!(a < 16384)) return "" + t / 10;
   const s = ((tenths ??= Array<string>(16384))[a] ??= "" + a / 10);
   return t < 0 ? "-" + s : s;
 }
 
+export function lineWindow(
+  x: ArrayLike<number> | RegularX,
+  order: Uint32Array | null,
+  n: number,
+  x0: number,
+  x1: number,
+) {
+  const reg = !order && isRegularX(x);
+  const origin = reg ? x.start : 0,
+    step = reg ? x.step : 0;
+  const readX: (k: number) => number = reg
+    ? (k: number) => origin + k * step
+    : order
+      ? (k: number) => x[order[k]!]!
+      : (k: number) => x[k]!;
+  const lo = lowerBound(n, x0, readX),
+    hi = lowerBound(n, x1, readX, true, lo);
+  return { lo, hi, readX };
+}
+
+type Vertex = (x: number, y: number, move: boolean) => void;
+
+/** Keep only the endpoints of straight axis-aligned runs. A reversal is an extremum. */
+export function compactPath(compact = true) {
+  let d = "",
+    command = "";
+  let ax = NaN,
+    ay = NaN,
+    bx = NaN,
+    by = NaN;
+  let original: string | undefined;
+  function flush() {
+    if (command) d += command + (original ?? tenthsText(bx) + "," + tenthsText(by));
+    command = "";
+  }
+  const put = (px: number, py: number, move: boolean, exact?: string) => {
+    const x = exact === undefined ? Math.round(px * 10) : px * 10;
+    const y = exact === undefined ? Math.round(py * 10) : py * 10;
+    if (
+      compact &&
+      !move &&
+      (exact === undefined
+        ? x === bx && y === by
+        : Math.round(x) === Math.round(bx) && Math.round(y) === Math.round(by))
+    )
+      return;
+    const straight =
+      compact &&
+      !move &&
+      command === "L" &&
+      ((ay === by && by === y && (bx - ax) * (x - bx) > 0) ||
+        (ax === bx && bx === x && (by - ay) * (y - by) > 0));
+    if (!straight) flush();
+    ax = bx;
+    ay = by;
+    bx = x;
+    by = y;
+    command = move ? "M" : "L";
+    original = exact;
+  };
+  return {
+    put,
+    close() {
+      flush();
+      d += "Z";
+    },
+    finish() {
+      flush();
+      return d;
+    },
+  };
+}
+
+/** Clip a polyline to a strip. Swapping the two axes lets the same operation clip a rectangle. */
+function clipAxis(put: Vertex, lo: number, hi: number): Vertex {
+  let last = 0,
+    lastAcross = 0,
+    previousSide = 0;
+  return (v, across, move) => {
+    const side = v < lo ? -1 : v > hi ? 1 : 0;
+    if (!move && side !== previousSide) {
+      const edge = (at: number, start: boolean) => {
+        // Weights from both ends avoid cancellation near a distant neighbour. Halving
+        // handles a finite pair whose difference exceeds the range of a double.
+        const scale = Number.isFinite(v - last) ? 1 : 0.5;
+        const span = v * scale - last * scale;
+        const a = (v * scale - at * scale) / span;
+        const b = (at * scale - last * scale) / span;
+        put(lastAcross * a + across * b, at, start);
+      };
+      if (previousSide) edge(previousSide < 0 ? lo : hi, true);
+      if (side) edge(side < 0 ? lo : hi, false);
+    }
+    if (!side) put(across, v, move);
+    last = v;
+    lastAcross = across;
+    previousSide = side;
+  };
+}
+
 /**
  * Encodes one series as path data in pixel space. Non-finite y starts a new `M` subpath. When a gap-free run
  * has more points than twice the plot width, each pixel column keeps its first, min, max and last point in
- * source order, so every extremum survives. Segments leaving the plot are kept; the clip path trims them.
+ * source order. Solid paint can discard coincident vertices and clip long off-screen spans.
  */
 export function encodeLinePath(
   x: ArrayLike<number> | RegularX,
@@ -270,17 +374,11 @@ export function encodeLinePath(
   series = 0,
   dpr = 1,
   noGaps = false,
+  view = lineWindow(x, order, n, x0, x1),
+  compact = false,
+  clip = false,
 ): string {
-  const reg = !order && isRegularX(x);
-  const origin = reg ? x.start : 0,
-    step = reg ? x.step : 0;
-  const readX = reg
-    ? (k: number) => origin + k * step
-    : order
-      ? (k: number) => x[order[k]!]!
-      : (k: number) => x[k]!;
-  const lo = lowerBound(n, x0, readX),
-    hi = lowerBound(n, x1, readX, true, lo);
+  const { lo, hi, readX } = view;
   if (!hi || lo === n) return "";
   const start = Math.max(0, lo - 1),
     end = Math.min(n, hi + 1);
@@ -289,34 +387,27 @@ export function encodeLinePath(
   const kx = plot.width / (x1 - x0),
     ky = plot.height / (y1 - y0);
   const scale = dpr > 1 && Number.isFinite(dpr) ? dpr : 1;
-  let d = "";
   const sparse = end - start <= 2 * plot.width * scale;
-  if (sparse && noGaps && !order) {
-    // Subtract the domain origin first. Folding it into the offset loses precision for epoch values.
-    const first = reg ? origin + start * step : x[start]!;
-    d = "M" + coordinate(left + (first - x0) * kx) + "," + coordinate(bottom - (y[start]! - y0) * ky);
-    if (reg) {
-      for (let k = start + 1; k < end; k++)
-        d += "L" + coordinate(left + (origin + k * step - x0) * kx) + "," + coordinate(bottom - (y[k]! - y0) * ky);
-    } else {
-      for (let k = start + 1; k < end; k++)
-        d += "L" + coordinate(left + (x[k]! - x0) * kx) + "," + coordinate(bottom - (y[k]! - y0) * ky);
-    }
-    return d;
-  }
   const readY = (k: number) => y[order ? order[k]! : k]!;
-  let pen = "M";
+  const path = compactPath(compact);
+  let move = true;
+  const projectPoint: Vertex = (xv, v, start) =>
+    path.put(left + (xv - x0) * kx, bottom - (v - y0) * ky, start);
+  // Two CSS pixels leave the edge antialiasing and the stroke radius inside the SVG clip.
+  const vertex = clip
+    ? clipAxis(clipAxis(projectPoint, y0 - 2 / ky, y1 + 2 / ky), x0 - 2 / kx, x1 + 2 / kx)
+    : projectPoint;
   function put(xv: number, v: number) {
-    d += pen + coordinate(left + (xv - x0) * kx) + "," + coordinate(bottom - (v - y0) * ky);
-    pen = "L";
+    vertex(xv, v, move);
+    move = false;
   }
   if (sparse) {
     for (let k = start; k < end; k++) {
       const v = readY(k);
-      if (Number.isFinite(v)) put(readX(k), v);
-      else pen = "M";
+      if (noGaps || Number.isFinite(v)) put(readX(k), v);
+      else move = true;
     }
-    return d;
+    return path.finish();
   }
 
   const column = (rank: number) => Math.floor((left + (readX(rank) - x0) * kx) * scale);
@@ -334,10 +425,16 @@ export function encodeLinePath(
     if (b > a) emit(b);
     if (last > b) emit(last);
   }
+  const average = Math.max(1, Math.floor((hi - lo) / (plot.width * scale)));
   for (let k = start; k < end;) {
     const col = column(k);
     // Forward projection also resolves exact ties at floating-point pixel boundaries.
-    const stop = lowerBound(end, col, column, true, k + 1);
+    let guess = Math.min(end, k + average);
+    if (guess < end && column(guess) === col) guess++;
+    const stop =
+      (guess === end || column(guess) > col) && column(guess - 1) === col
+        ? guess
+        : lowerBound(end, col, column, true, k + 1);
     first = low = high = k;
     let min = Infinity,
       max = -Infinity;
@@ -385,7 +482,7 @@ export function encodeLinePath(
             first = k + 1;
             min = Infinity;
             max = -Infinity;
-            pen = "M";
+            move = true;
           } else {
             if (v < min) {
               min = v;
@@ -400,7 +497,7 @@ export function encodeLinePath(
     }
     flush(stop - 1);
   }
-  return d;
+  return path.finish();
 }
 
 export interface FrameAxis {
@@ -433,7 +530,11 @@ export interface FrameSpec {
 let clipCounter = 0;
 function child(parent: Element, tag: string, index: number, cls?: string): Element {
   const el = parent.children[index];
-  if (!el || el.localName !== tag || (tag === "g" && el.getAttribute("class") === "axylo-overlay")) {
+  if (
+    !el ||
+    el.localName !== tag ||
+    (tag === "g" && el.getAttribute("class") === "axylo-overlay")
+  ) {
     const node = parent.ownerDocument.createElementNS(SVG, tag);
     if (cls) node.setAttribute("class", cls);
     parent.insertBefore(node, el ?? null);
@@ -529,27 +630,58 @@ export function renderXTicks(
   if (last?.[1] !== labels) groups.set(group, [format, labels]);
 }
 
-export function renderSeriesPaths(
-  group: Element,
-  count: number,
-  colors: readonly string[],
-  series: readonly { readonly dash?: string }[],
-  encode: (index: number) => string,
-): void {
-  // child inserts canonical paths ahead of any chunk groups; trim then removes those groups.
-  for (let i = 0; i < count; i++) {
-    const d = encode(i);
+export function renderSeriesPaths(group: Element, state: LineState, plot: Plot): void {
+  const { x, ys, order, n, xDomain, yDomain, gaps } = state;
+  const view = lineWindow(x, order, n, ...xDomain);
+  const visible = view.hi - view.lo;
+  const dense = visible > plot.width;
+  const noGaps = !gaps;
+  set(group, "stroke-linecap", dense && noGaps ? "butt" : "round");
+  const cache = state.indices !== null && (state.spec || state.indices) ? state : undefined;
+  const pad = ((xDomain[1] - xDomain[0]) * 2) / plot.width;
+  const clip =
+    dense &&
+    (state.dataYMin < yDomain[0] ||
+      state.dataYMax > yDomain[1] ||
+      (view.lo > 0 && view.readX(view.lo - 1) < xDomain[0] - pad) ||
+      (view.hi < n && view.readX(view.hi) > xDomain[1] + pad));
+  for (let i = 0; i < ys.length; i++) {
+    // Count this series only when the gaps could put it on either side of the threshold.
+    let count = visible;
+    if (dense && visible - gaps <= plot.width) {
+      count = 0;
+      for (let k = view.lo; k < view.hi && count <= plot.width; k++)
+        if (Number.isFinite(ys[i]![order ? order[k]! : k])) count++;
+    }
+    const bevel = count > plot.width;
+    const dash = state.options.data.series[i]!.dash;
+    let d = encodeLinePath(
+      x,
+      ys[i]!,
+      order,
+      n,
+      ...xDomain,
+      ...yDomain,
+      plot,
+      cache,
+      i,
+      state.dpr,
+      noGaps,
+      view,
+      bevel,
+      bevel && !dash && clip,
+    );
+    if (!noGaps || n === 1) d = d.replace(/M([^ML]+)(?=M|$)/g, "$&L$1");
     const p = child(group, "path", i, "axylo-line");
     set(p, "data-series", "" + i);
     set(p, "d", d);
     set(p, "fill", "none");
-    set(p, "stroke", colors[i]!);
-    set(p, "stroke-dasharray", series[i]!.dash || null);
+    set(p, "stroke", state.colors[i]!);
+    set(p, "stroke-dasharray", dash || null);
     set(p, "stroke-width", "2");
-    // Round joins keep sharp turns from mitering into spikes.
-    set(p, "stroke-linejoin", "round");
+    set(p, "stroke-linejoin", bevel ? "bevel" : "round");
   }
-  trim(group, count);
+  trim(group, ys.length);
 }
 
 /**
