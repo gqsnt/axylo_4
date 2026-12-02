@@ -1,3 +1,4 @@
+import { svgAttr } from "../shell/runtime.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -171,14 +172,13 @@ const text = (s: FunnelState, p: FunnelPoint): string =>
 // Estimate the width of 12 px text without a layout read.
 const CHAR_WIDTH = 6.8;
 function gutterText(label: string, max: number): string {
-  const chars = Array.from(label);
-  if (chars.length <= max) return label;
-  return max >= 4
-    ? chars
-        .slice(0, max - 1)
-        .join("")
-        .trimEnd() + "…"
-    : "";
+  if (label.length <= max) return label;
+  let count = 0, cut = 0;
+  for (const char of label) {
+    if (!(++count <= max)) return max >= 4 ? label.slice(0, cut).trimEnd() + "…" : "";
+    if (count <= max - 1) cut += char.length;
+  }
+  return label;
 }
 
 export function funnelRender(
@@ -211,7 +211,8 @@ export function funnelRender(
   const left = side ? Math.max(8, (width - (W + 16 + labelCol)) / 2) : (width - W) / 2;
   const cx = left + W / 2,
     labelX = left + W + 18;
-  const sideRoom = width - labelX - left;
+  const sideLimit = (width - labelX - left) / CHAR_WIDTH, leaderEnd = String(labelX - 5);
+  const doc = svg.ownerDocument, ns = "http://www.w3.org/2000/svg";
   const geometry = new Float64Array(stages.length * 5);
   funnelShape(s, W, H, (i, top, bottom, wTop, wBottom) => {
     const a = 8 + top,
@@ -220,21 +221,25 @@ export function funnelRender(
       hb = wBottom / 2;
     if (!(b > a && (ht > 0 || hb > 0))) return;
     s.plot ??= { left, top: 8, width: W, height: H };
-    geometry.set([cx, a, b, ht, hb], i * 5);
-    const stage = stages[i]!,
-      fill = stage.color ?? color(i);
-    svgChild(svg, "polygon", {
-      points: `${cx - ht},${a} ${cx + ht},${a} ${cx + hb},${b} ${cx - hb},${b}`,
-      class: "axylo-slice",
-      "data-index": i,
-      "data-series": i,
-      fill,
-      stroke: BG_INK,
-      "stroke-width": 1.5,
-      "stroke-linejoin": "round",
-    });
+    const offset = i * 5;
+    geometry[offset] = cx;
+    geometry[offset + 1] = a;
+    geometry[offset + 2] = b;
+    geometry[offset + 3] = ht;
+    geometry[offset + 4] = hb;
+    const stage = stages[i]!, fill = stage.color ?? color(i), index = String(i);
+    const polygon = doc.createElementNS(ns, "polygon");
+    svgAttr(polygon, "points", `${cx - ht},${a} ${cx + ht},${a} ${cx + hb},${b} ${cx - hb},${b}`);
+    svgAttr(polygon, "class", "axylo-slice");
+    svgAttr(polygon, "data-index", index);
+    svgAttr(polygon, "data-series", index);
+    svgAttr(polygon, "fill", fill);
+    svgAttr(polygon, "stroke", BG_INK);
+    svgAttr(polygon, "stroke-width", "1.5");
+    svgAttr(polygon, "stroke-linejoin", "round");
+    svg.appendChild(polygon);
     if (!labels) return;
-    const limit = (side ? sideRoom : Math.min(wTop, wBottom) - 12) / CHAR_WIDTH;
+    const limit = side ? sideLimit : (Math.min(wTop, wBottom) - 12) / CHAR_WIDTH;
     let label = labels[i]!;
     if (label.length > limit) {
       label = label.replace(/ \([^)]*\)$/, "");
@@ -243,21 +248,27 @@ export function funnelRender(
     if (!label) return;
     const y = (a + b) / 2;
     if (side) {
-      const x = cx + (ht + hb) / 2 + 2;
-      svgChild(svg, "line", {
-        class: "axylo-funnel-leader",
-        "data-series": i,
-        x1: x,
-        y1: y,
-        x2: labelX - 5,
-        y2: y,
-        stroke: fill,
-        "stroke-opacity": 0.7,
-        "stroke-width": 1.25,
-      });
-      svgChild(svg, "circle", { cx: x, cy: y, r: 2, fill, "data-series": i });
+      const x = String(cx + (ht + hb) / 2 + 2), mid = String(y);
+      const leader = doc.createElementNS(ns, "line");
+      svgAttr(leader, "class", "axylo-funnel-leader");
+      svgAttr(leader, "data-series", index);
+      svgAttr(leader, "x1", x);
+      svgAttr(leader, "y1", mid);
+      svgAttr(leader, "x2", leaderEnd);
+      svgAttr(leader, "y2", mid);
+      svgAttr(leader, "stroke", fill);
+      svgAttr(leader, "stroke-opacity", "0.7");
+      svgAttr(leader, "stroke-width", "1.25");
+      svg.appendChild(leader);
+      const dot = doc.createElementNS(ns, "circle");
+      svgAttr(dot, "cx", x);
+      svgAttr(dot, "cy", mid);
+      svgAttr(dot, "r", "2");
+      svgAttr(dot, "fill", fill);
+      svgAttr(dot, "data-series", index);
+      svg.appendChild(dot);
     }
-    const liveInk = `contrast-color(${fill})`;
+    const liveInk = side ? "" : `contrast-color(${fill})`;
     const ink = side ? null : globalThis.CSS?.supports("color", liveInk) ? liveInk : inkOn(fill);
     svgChild(
       svg,
@@ -267,7 +278,7 @@ export function funnelRender(
         y,
         "dominant-baseline": "middle",
         "font-size": 12,
-        "data-series": i,
+        "data-series": index,
         class: side || ink ? "axylo-slice-label" : "axylo-slice-label axylo-text-halo",
         ...(side ? null : { "text-anchor": "middle", fill: ink ?? INK }),
       },

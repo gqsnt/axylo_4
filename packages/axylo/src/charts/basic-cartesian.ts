@@ -1,3 +1,4 @@
+import { updateSvg } from "../shell/runtime.js";
 import { formatReadout, formatSig6 } from "../format/fast.js";
 import type {
   ChartGeometry,
@@ -26,12 +27,16 @@ export { boxPath, clampIndex, diskPath, inRange, round };
 import {
   type Domain,
   type FrameAxis,
+  type FrameSpec,
   type Plot,
+  coordinate,
   domainOf,
+  fitTick,
   fitYAxis,
   linearTicks,
   project,
   renderCartesianFrame,
+  renderXTicks,
   resolveNumericX,
 } from "./cartesian-core.js";
 
@@ -132,6 +137,7 @@ export function axes(
   zero?: "x" | "y",
   yDescending?: boolean,
   retainMarks = false,
+  renderFrame = renderCartesianFrame,
 ): Element {
   const axis = (
     domain: Domain,
@@ -144,7 +150,11 @@ export function axes(
     const count = Math.max(2, Math.floor(span / space));
     const ticks: number[] = categories ? [] : linearTicks(domain[0], domain[1], count);
     if (categories)
-      for (let i = 0, step = Math.max(1, Math.ceil(categories.length / count)); i < categories.length; i += step)
+      for (
+        let i = 0, step = Math.max(1, Math.ceil(categories.length / count));
+        i < categories.length;
+        i += step
+      )
         ticks.push(i);
     if ((field === "xAxis" ? zero === "x" : zero === "y") && !ticks.includes(0)) {
       ticks.push(0);
@@ -158,8 +168,12 @@ export function axes(
         : safeFormat(opt?.format, sink, field, (v) => formatSig6(v, env.locale)),
     };
   };
-  const y = fitYAxis(plot, env.width, axis(yDomain, plot.height, 36, options.yAxis, "yAxis", yCategories));
-  const group = renderCartesianFrame(svg, {
+  const y = fitYAxis(
+    plot,
+    env.width,
+    axis(yDomain, plot.height, 36, options.yAxis, "yAxis", yCategories),
+  );
+  const group = renderFrame(svg, {
     plot,
     xDomain,
     yDomain,
@@ -169,6 +183,115 @@ export function axes(
   });
   if (!retainMarks) clearSvg(group);
   return group;
+}
+
+type SvgAttrs = Record<string, string | number | null>;
+
+export { updateSvg } from "../shell/runtime.js";
+
+class RetainedSvg {
+  private nodes = new Map<number, SVGElement>();
+  private next = new Map<number, SVGElement>();
+
+  constructor(
+    private readonly parent: Element,
+    private readonly offset: number,
+  ) {}
+
+  begin(): void {
+    this.next.clear();
+  }
+
+  child(key: number, tag: string, attrs: SvgAttrs, text?: string): Element {
+    const node =
+      this.nodes.get(key) ??
+      this.parent.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
+    this.next.set(key, node);
+    updateSvg(node, attrs, text);
+    return node;
+  }
+
+  finish(): void {
+    // Drop obsolete nodes first so removing a series does not move every surviving sibling.
+    for (const [key, node] of this.nodes) if (!this.next.has(key)) node.remove();
+    let i = this.offset;
+    for (const node of this.next.values()) {
+      const before = this.parent.children[i++];
+      if (node !== before) this.parent.insertBefore(node, before ?? null);
+    }
+    const previous = this.nodes;
+    this.nodes = this.next;
+    this.next = previous;
+    this.next.clear();
+  }
+}
+
+let retained: WeakMap<Element, RetainedSvg> | undefined;
+
+export function retainSvg(parent: Element, offset = 0): RetainedSvg {
+  const cache = (retained ??= new WeakMap());
+  let paint = cache.get(parent);
+  if (!paint) cache.set(parent, (paint = new RetainedSvg(parent, offset)));
+  paint.begin();
+  return paint;
+}
+
+let retainedClips = 0;
+
+export function renderRetainedFrame(svg: SVGSVGElement, spec: FrameSpec): Element {
+  const { plot, y, yDomain, yDescending } = spec;
+  const { left, top, width, height } = plot;
+  const gridPaint = "var(--axylo-grid, var(--axylo-default-grid, #8884))";
+  const frame = retainSvg(svg);
+  const defs = frame.child(0, "defs", {});
+  const grid = frame.child(1, "g", { class: "axylo-grid", stroke: gridPaint, fill: "none" });
+  const x = frame.child(2, "g", { class: "axylo-axis axylo-x" });
+  const yGroup = frame.child(3, "g", { class: "axylo-axis axylo-y" });
+  // The frame and Area's gradients share the defs element, with the clip path in the first slot.
+  const clip =
+    defs.children[0] ??
+    svgChild(defs, "clipPath", { id: `axylo-retained-clip-${++retainedClips}` });
+  const rect = clip.children[0] ?? svgChild(clip, "rect", {});
+  updateSvg(rect, { x: left, y: top, width, height });
+  const series = frame.child(4, "g", {
+    class: "axylo-series",
+    "clip-path": `url(#${clip.getAttribute("id")})`,
+  });
+  frame.finish();
+  renderXTicks(x, spec);
+
+  const rules = retainSvg(grid);
+  const ticks = retainSvg(yGroup);
+  const start = yDescending ? top : top + height;
+  const span = yDescending ? height : -height;
+  let row = 0;
+  for (let i = 0; i < y.ticks.length; i++) {
+    const value = y.ticks[i]!;
+    if (value < yDomain[0] || value > yDomain[1]) continue;
+    const p = project(value, yDomain, start, span),
+      pos = coordinate(p);
+    rules.child(row, "line", { x1: left, x2: left + width, y1: pos, y2: pos });
+    const text = fitTick(y.labels?.[i] ?? y.format(value), left - (y.label ? 26 : 12));
+    ticks.child(row++, "text", { x: left - 6, y: coordinate(p + 4), "text-anchor": "end" }, text);
+  }
+  if (y.label) {
+    const pos = coordinate(top + height / 2);
+    ticks.child(
+      -1,
+      "text",
+      {
+        class: "axylo-axis-title",
+        x: 12,
+        y: pos,
+        "text-anchor": "middle",
+        transform: `rotate(-90 12 ${pos})`,
+      },
+      y.label,
+    );
+  }
+  rules.finish();
+  ticks.finish();
+  return series;
 }
 
 export function plotFor(svg: SVGSVGElement, { width, height }: RenderEnv, sink?: DiagnosticSink): Plot | null {

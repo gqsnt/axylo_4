@@ -1,4 +1,5 @@
 // Shared vNext hierarchy driver helpers on axylo/shell. Pure at import: DOM is only touched inside render.
+import { svgAttr } from "../shell/runtime.js";
 import type {
   ChartGeometry,
   Diagnostic,
@@ -79,6 +80,8 @@ export interface HierarchyState<O extends HierarchyOptions = HierarchyOptions> {
   plot: PlotRect | null;
   focusAt: ((index: number) => FocusCoords | null) | null;
   hoverAt?: (index: number) => string | null;
+  /** Scratch for the active subtree only. A drill changes which families own the palette slots. */
+  drawCache?: { readonly root: number; readonly slots: Uint8Array; readonly drawn: Uint8Array };
 }
 
 const DIRTY_DATA = 1;
@@ -236,29 +239,59 @@ export function prepareSvg(svg: SVGSVGElement, width: number, height: number): v
 /** Renders the AX192 empty-state message with zero hittable marks when the active root has no positive value. */
 export const isEmptyView = (m: HierarchyModel, root: number): boolean => !m.count || !isPositive(m, root);
 
+let liveInks: string[] | undefined;
+let fallbackInks: string[] | undefined;
+
 /**
  * Label ink per color slot. Where CSS can resolve `contrast-color()` the ink follows the live palette token, so
  * a theme, scheme or forced-colors change re-inks without a redraw; otherwise WCAG 4.5:1 against the paint's
  * literal fallback hex (inkOn; for this palette the same pick as trying white first). Slot 0 sits on the root surface and takes the theme ink.
  */
-export const labelInks = (): string[] =>
-  Array.from({ length: PALETTE.length + 1 }, (_, s) => {
-    const paint = fillForSlot(s), live = `contrast-color(${paint})`;
-    return !s ? "var(--axylo-text, currentColor)" : globalThis.CSS?.supports("color", live) ? live : inkOn(paint)!;
-  });
+export function labelInks(): readonly string[] {
+  const live = globalThis.CSS?.supports("color", liveInks?.[1] ?? `contrast-color(${fillForSlot(1)})`);
+  let inks = live ? liveInks : fallbackInks;
+  if (!inks) {
+    inks = ["var(--axylo-text, currentColor)"];
+    for (let slot = 1; slot <= PALETTE.length; slot++) {
+      const paint = fillForSlot(slot);
+      inks.push(live ? `contrast-color(${paint})` : inkOn(paint)!);
+    }
+    if (live) liveInks = inks;
+    else fallbackInks = inks;
+  }
+  return inks;
+}
 
 /** The label cut to `room` pixels at `perChar` px per glyph with an ellipsis; "" when fewer than 2 glyphs fit. */
 export function fitLabel(text: string, room: number, perChar: number): string {
-  const n = Math.floor(room / perChar), c = Array.from(text);
-  return n < 2 || !c.length ? "" : c.length <= n ? text : c.slice(0, n - 1).join("").trimEnd() + "…";
+  const n = Math.floor(room / perChar);
+  if (n < 2 || !text) return "";
+  if (text.length <= n) return text;
+  let count = 0, cut = 0;
+  for (const char of text) {
+    if (!(++count <= n)) return text.slice(0, cut).trimEnd() + "…";
+    if (count < n) cut += char.length;
+  }
+  return text;
 }
 
 /** A non-interactive mark label; the slice-label class lends it the forced-colors halo from the stylesheet. */
-export function addLabel(svg: SVGSVGElement, cls: string, text: string, x: number, y: number, ink: string, attrs: Record<string, string | number> = {}): void {
-  if (text) svgAdd(svg, "text", {
-    x, y, "text-anchor": "middle", "dominant-baseline": "central", "font-size": 11, fill: ink, "pointer-events": "none",
-    class: `axylo-${cls}-label axylo-slice-label`, ...attrs,
-  }, text);
+export function addLabel(svg: SVGSVGElement, cls: string, text: string, x: number, y: number, ink: string, header = false, rotation?: number): void {
+  if (!text) return;
+  const el = svg.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "text");
+  svgAttr(el, "x", x);
+  svgAttr(el, "y", y);
+  svgAttr(el, "text-anchor", header ? "start" : "middle");
+  svgAttr(el, "dominant-baseline", "central");
+  svgAttr(el, "font-size", "11");
+  svgAttr(el, "fill", ink);
+  svgAttr(el, "pointer-events", "none");
+  svgAttr(el, "class", cls);
+  if (header) svgAttr(el, "font-weight", "600");
+  if (rotation !== undefined)
+    svgAttr(el, "transform", `rotate(${+rotation.toFixed(2)} ${+x.toFixed(2)} ${+y.toFixed(2)})`);
+  el.textContent = text;
+  svg.insertBefore(el, null);
 }
 
 export function emitBatchedPaths(svg: SVGSVGElement, paths: readonly string[], cls: string): void {
@@ -287,5 +320,9 @@ export function renderHierarchy(
   if (isEmptyView(m, root)) return (renderEmpty(svg, env.width, env.height), void (state.pick = () => -1));
   if (!(env.width > 0 && env.height > 0 && Number.isFinite(env.width + env.height))) return void (state.pick = () => -1);
   const end = subtreeEnd(m, root);
-  draw(state, env, svg, m, root, end, new Uint8Array(m.count), colorSlots(m, root, end));
+  const cache = state.drawCache?.root === root
+    ? state.drawCache
+    : (state.drawCache = { root, slots: colorSlots(m, root, end), drawn: new Uint8Array(end - root) });
+  cache.drawn.fill(0);
+  draw(state, env, svg, m, root, end, cache.drawn, cache.slots);
 }

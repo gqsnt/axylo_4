@@ -9,7 +9,15 @@ import type {
 import { mount } from "../shell/index.js";
 import type { TableDriver } from "../shell/runtime.js";
 import { svgChild, report, noHit } from "./basic-core.js";
-import { axes, plotFor, numberText, type CartesianOptions } from "./basic-cartesian.js";
+import {
+  axes,
+  plotFor,
+  numberText,
+  renderRetainedFrame,
+  retainSvg,
+  updateSvg,
+  type CartesianOptions,
+} from "./basic-cartesian.js";
 import {
   align,
   alignedFocusCoords,
@@ -85,6 +93,9 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
       undefined,
       undefined,
       "y",
+      undefined,
+      true,
+      renderRetainedFrame,
     );
     const ratio = env.dpr ?? (svg.ownerDocument.defaultView?.devicePixelRatio || 1);
     // Sparse unstacked areas fade toward the baseline under a crisp top line; stacked, dense and forced-colors
@@ -92,55 +103,78 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
     const n = x.length;
     const fade = !options.stacked && !env.theme.forcedColors && n > 0 && n <= plot.width;
     const valueY = (v: number): number => project(v, yDomain, plot.top + plot.height, -plot.height);
-    const defs = fade ? svgChild(plotGroup, "defs", {}) : null;
+    const base = valueY(Math.min(yDomain[1], Math.max(yDomain[0], 0)));
+    // Both paths share the same top for a fully visible, unsimplified band. Reuse each projected x
+    // for the flat return edge so resizing does not reproject the band to draw the top line.
+    const flat =
+      fade &&
+      !state.positive &&
+      n <= 2 * plot.width * ratio &&
+      x[order?.[0] ?? 0]! >= xDomain[0] &&
+      x[order?.[n - 1] ?? n - 1]! <= xDomain[1];
+    const defs = retainSvg(svg.children[0]!, 1);
+    const marks = retainSvg(plotGroup);
     bands.forEach(({ start, end }, i) => {
-      const d = encodeBandPath(
-        x,
-        start,
-        end,
-        order,
-        xDomain,
-        yDomain,
-        plot,
-        ratio,
-        state.positive ? state.ys[i] : undefined,
-      );
+      let d = flat
+        ? ""
+        : encodeBandPath(
+            x,
+            start,
+            end,
+            order,
+            xDomain,
+            yDomain,
+            plot,
+            ratio,
+            state.positive ? state.ys[i] : undefined,
+          );
+      if (!flat && !d) return;
+      let top = "",
+        lo = Infinity,
+        hi = -Infinity;
+      if (fade) {
+        let run = "",
+          bottom = "";
+        const close = (): void => {
+          if (!run) return;
+          top += run;
+          if (flat) d += run + bottom + "Z";
+          run = bottom = "";
+        };
+        for (let rank = 0; rank < n; rank++) {
+          const k = sourceIndex(state, rank),
+            v = end[k]!;
+          if (v - v !== 0) {
+            close();
+            continue;
+          }
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+          const p = project(x[k]!, xDomain, plot.left, plot.width);
+          run += `${run ? "L" : "M"}${p},${valueY(v)}`;
+          if (flat) bottom = `L${p},${base}` + bottom;
+        }
+        close();
+        if (!d) return;
+      }
       const color = colors[i]!;
-      if (!d) return;
-      if (!defs) {
-        svgChild(plotGroup, "path", {
+      // The group owns the visibility of both paths across fade and solid modes.
+      const g = marks.child(i, "g", { "data-series": i });
+      const fill = g.children[0] ?? svgChild(g, "path", { class: "axylo-area" });
+      if (!fade) {
+        updateSvg(fill, {
           d,
-          class: "axylo-area",
-          "data-series": i,
           fill: color,
           "fill-opacity": 0.65,
           stroke: color,
           "stroke-width": 1,
         });
+        g.children[1]?.remove();
         return;
       }
-      let top = "",
-        lo = Infinity,
-        hi = -Infinity,
-        move = true;
-      for (let rank = 0; rank < n; rank++) {
-        const k = sourceIndex(state, rank),
-          v = end[k]!;
-        if (v - v !== 0) {
-          move = true;
-          continue;
-        }
-        if (v < lo) lo = v;
-        if (v > hi) hi = v;
-        top += `${move ? "M" : "L"}${project(x[k]!, xDomain, plot.left, plot.width)},${valueY(v)}`;
-        move = false;
-      }
       // The strongest tint sits at the extreme farthest from zero, so negative areas mirror downward.
-      const base = valueY(Math.min(yDomain[1], Math.max(yDomain[0], 0)));
       const peak = valueY(Math.abs(lo) > Math.abs(hi) ? lo : hi);
-      const id = `axylo-area-fade-${++gradients}`;
-      const grad = svgChild(defs, "linearGradient", {
-        id,
+      const grad = defs.child(i, "linearGradient", {
         class: "axylo-area-fade",
         gradientUnits: "userSpaceOnUse",
         x1: 0,
@@ -148,21 +182,34 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
         y1: peak,
         y2: base === peak ? peak + 1 : base,
       });
-      for (const [offset, opacity] of STOPS)
-        svgChild(grad, "stop", { offset, "stop-color": color, "stop-opacity": opacity });
-      // One element per series carries data-series, so the fade and its top line dim together.
-      const g = svgChild(plotGroup, "g", { "data-series": i });
-      svgChild(g, "path", { d, class: "axylo-area", fill: `url(#${id})`, stroke: "none" });
-      svgChild(g, "path", {
-        d: top,
-        class: "axylo-area-line",
-        fill: "none",
-        stroke: color,
-        "stroke-width": 2,
-        "stroke-linejoin": "round",
-        "stroke-linecap": "round",
+      let id = grad.getAttribute("id");
+      if (!id) grad.setAttribute("id", (id = `axylo-area-fade-${++gradients}`));
+      for (let j = 0; j < STOPS.length; j++) {
+        const [offset, opacity] = STOPS[j]!;
+        const stop =
+          grad.children[j] ?? svgChild(grad, "stop", { offset, "stop-opacity": opacity });
+        updateSvg(stop, { "stop-color": color });
+      }
+      updateSvg(fill, {
+        d,
+        fill: `url(#${id})`,
+        stroke: "none",
+        "fill-opacity": null,
+        "stroke-width": null,
       });
+      const line =
+        g.children[1] ??
+        svgChild(g, "path", {
+          class: "axylo-area-line",
+          fill: "none",
+          "stroke-width": 2,
+          "stroke-linejoin": "round",
+          "stroke-linecap": "round",
+        });
+      updateSvg(line, { d: top, stroke: color });
     });
+    defs.finish();
+    marks.finish();
   },
   summary: (s) =>
     `${s.options.label ?? "Area chart"}: ${s.ys.length} series, ${s.x.length} x positions, value axis from ${numberText(s.yDomain[0])} to ${numberText(s.yDomain[1])}.`,

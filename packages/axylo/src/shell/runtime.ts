@@ -6,6 +6,7 @@ import type {
   ChartGeometry,
   Diagnostic,
   DiagnosticSink,
+  FocusCoords,
   KeyboardReading,
   LookupIndex,
   MountOptions,
@@ -87,7 +88,10 @@ export interface MountInternals {
    * Pointer hover: marks the datum (index < 0 restores the keyboard ring) without announcing,
    * and emits `detail` as the one 'hover' event; callers build it with `hoverDetail` so the core stays lean.
    */
-  readonly hover: (index: number, detail?: HoverPayload | null) => void;
+  readonly hover: (index: number, detail?: HoverPayload | null, coords?: FocusCoords | null) => void;
+  /** Installed by readout features, so the bare shell only pays for its keyboard overlay. */
+  guides?: () => SVGElement;
+  paintHover?: typeof paintHover;
   /** The mounted driver, for feature-side helpers such as `hoverDetail`. */
   readonly driver: TableDriver<unknown, unknown, unknown, unknown>;
   /** True when the driver provides keyed sync hooks (`keyOf` and `resolveKey`). */
@@ -117,12 +121,84 @@ export interface HoverPayload extends KeyboardReading<unknown> {
   readonly label: string;
   readonly reading: KeyboardReading<unknown>;
 }
-/** Builds the 'hover' payload for `index` on a live mount, or null when the driver cannot read it. */
-export const hoverDetail = (inner: MountInternals, index: number, label?: string | null, px?: number, py?: number): HoverPayload | null => {
-  const reading = index < 0 ? null : inner.readPoint(index);
-  const c = reading ? inner.driver.focusCoords?.(inner.state(), index) : null;
+/** New nodes need no attribute comparison. */
+export function svgAttr(el: Element, name: string, value: string | number): void {
+  el.setAttribute(name, '' + value);
+}
+
+/** Shared by retained cartesian and polar marks so unchanged attributes are not rewritten. */
+export function updateSvg(node: Element, attrs: Record<string, string | number | null>, text?: string): void {
+  for (const name in attrs) {
+    const raw = attrs[name];
+    const value = raw === null ? null : '' + raw;
+    if (node.getAttribute(name) === value) continue;
+    if (value === null) node.removeAttribute(name);
+    else node.setAttribute(name, value);
+  }
+  if (text !== undefined && node.textContent !== text) node.textContent = text;
+}
+
+/** Presentation attributes are shared by the shell ring and the pointer features. */
+export function setAttrs<T extends Element>(el: T, attrs: Record<string, string | number>): T {
+  for (const key in attrs) {
+    const value = '' + attrs[key];
+    if (el.getAttribute(key) !== value) el.setAttribute(key, value);
+  }
+  return el;
+}
+
+/** A hover feature opts the mount into a separate SVG viewport, created only when it has ink to draw. */
+export function guideLayer(inner: MountInternals): () => SVGElement {
+  if (inner.guides) return inner.guides;
+  inner.paintHover = paintHover;
+  const { svg, host } = inner;
+  const stage = svg.parentElement;
+  if (!("viewBox" in svg) || !stage?.matches?.('.axylo-stage')) return inner.guides = host.overlay!;
+  let overlay: SVGElement;
+  return inner.guides = () => {
+    if (overlay) return overlay;
+    const layer = svg.ownerDocument.createElementNS(SVG_NS, 'svg');
+    setAttrs(layer, { class: 'axylo-transient-svg', 'aria-hidden': 'true', 'pointer-events': 'none' });
+    const sync = (): void => {
+      for (const name of ['viewBox', 'width', 'height', 'preserveAspectRatio']) {
+        const value = svg.getAttribute(name);
+        if (value !== layer.getAttribute(name)) {
+          if (value === null) layer.removeAttribute(name);
+          else layer.setAttribute(name, value);
+        }
+      }
+    };
+    sync();
+    svg.after(layer);
+    // A base-sheet-only mount has no positioning rule for this sibling.
+    if (svg.ownerDocument.defaultView?.getComputedStyle(layer).position === 'static') {
+      layer.remove();
+      return overlay = host.overlay!();
+    }
+    host.chart.on('render', sync);
+    return overlay = layer;
+  };
+}
+
+function paintHover(inner: MountInternals, ring: SVGElement, index: number, point: boolean, r: number): void {
+  const color = index >= 0 && point && inner.driver.hoverColor?.(inner.state(), index);
+  const dot = index >= 0 && point && (color || r <= 6);
+  setAttrs(ring, {
+    class: index < 0 ? '' : dot ? 'axylo-hover-dot' : 'axylo-hover',
+    fill: dot ? `var(--axylo-active, ${color || FOCUS_PAINT})` : 'none',
+  });
+}
+
+/** Local and synced hovers publish the same reading and the same datum coordinates. */
+export function hoverReading(index: number, reading: KeyboardReading<unknown> | null, c?: FocusCoords | null,
+  label?: string | null, px?: number, py?: number): HoverPayload | null {
   return reading && { ...reading, index, px: px ?? c?.x, py: py ?? c?.y, fx: c?.x, fy: c?.y, label: label ?? reading.text, reading };
-};
+}
+export function hoverDetail(inner: MountInternals, index: number, label?: string | null, px?: number, py?: number): HoverPayload | null {
+  const reading = index < 0 ? null : inner.readPoint(index);
+  if (reading) guideLayer(inner);
+  return hoverReading(index, reading, reading && inner.driver.focusCoords?.(inner.state(), index), label, px, py);
+}
 const internals = new WeakMap<object, MountInternals>();
 // Every live mount per host element, oldest first, so destroying the newest restores the one beneath it.
 const hosted = new WeakMap<object, MountInternals[]>();
@@ -214,7 +290,7 @@ export function mountChart<Options, State, Point, Delta>(
 
   const getOverlay = (): SVGGElement => {
     if (!overlayEl) {
-      overlayEl = doc.createElementNS(SVG_NS, 'g') as SVGGElement;
+      overlayEl = doc.createElementNS(SVG_NS, 'g');
       overlayEl.setAttribute('class', 'axylo-overlay');
       overlayEl.setAttribute('pointer-events', 'none');
     }
@@ -222,31 +298,32 @@ export function mountChart<Options, State, Point, Delta>(
     return overlayEl;
   };
 
-  const syncFocusRing = (): void => {
+  const setPath = (d: string): void => {
+    if (focusRingEl && focusRingEl.getAttribute('d') !== d) focusRingEl.setAttribute('d', d);
+  };
+  const syncFocusRing = (coords?: FocusCoords | null): void => {
     const active = hoverIndex >= 0 ? hoverIndex : focusIndex;
-    const fc = active >= 0 ? driver.focusCoords?.(state, active) : null;
+    const fc = coords === undefined && active >= 0 ? driver.focusCoords?.(state, active) : coords;
     // A filled mark is outlined in its own shape for keyboard focus too: the point ring is for point marks, and a
     // bar's focus coordinate (its top edge) would otherwise draw an orphaned circle whenever no hover followed.
     const outline = active >= 0 && tableDriver.hoverPath?.(state, active);
-    if (!outline && (!fc || !Number.isFinite(fc.x + fc.y))) {
-      focusRingEl?.setAttribute('d', '');
+    if (!(outline || (fc && Number.isFinite(fc.x + fc.y)))) {
+      setPath('');
       return;
     }
     if (!focusRingEl) {
-      focusRingEl = doc.createElementNS(SVG_NS, 'path') as SVGElement;
+      focusRingEl = doc.createElementNS(SVG_NS, 'path');
       focusRingEl.setAttribute('data-axylo-transient', '1');
       focusRingEl.setAttribute('stroke', FOCUS_PAINT);
       focusRingEl.setAttribute('stroke-width', '2');
-      getOverlay().append(focusRingEl);
+      focusRingEl.setAttribute('fill', 'none');
     }
+    const overlay = (inner.guides ?? getOverlay)();
+    if (focusRingEl.parentNode !== overlay) overlay.append(focusRingEl);
     const { x, y, width, height, r = 5 } = fc ?? {};
     const box = width !== undefined && height !== undefined;
-    const color = hoverIndex >= 0 && tableDriver.hoverColor?.(state, active);
-    const dot = hoverIndex >= 0 && !outline && !box && (color || r <= 6);
-    // Keyboard focus (hoverIndex < 0) always keeps the crisp 2px ring; pointer hover gets the softer marks.
-    focusRingEl.setAttribute('class', hoverIndex < 0 ? '' : dot ? 'axylo-hover-dot' : 'axylo-hover');
-    focusRingEl.setAttribute('fill', dot ? `var(--axylo-active, ${color || FOCUS_PAINT})` : 'none');
-    focusRingEl.setAttribute('d', outline || (box
+    inner.paintHover?.(inner, focusRingEl, hoverIndex, !outline && !box, r);
+    setPath(outline || (box
       ? `M${x},${y}h${width}v${height}h${-width}Z`
       : `M${x! - r},${y}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0`));
   };
@@ -480,11 +557,11 @@ export function mountChart<Options, State, Point, Delta>(
     point: (index = focusIndex) => {
       if (!destroyed) moveFocus(index);
     },
-    hover: (index, detail) => {
+    hover: (index, detail, coords) => {
       if (destroyed) return;
       hoverIndex = index;
       if (index >= 0) cursor = index;
-      syncFocusRing();
+      syncFocusRing(coords);
       emit('hover', detail ?? null);
     },
     driver: tableDriver as TableDriver<unknown, unknown, unknown, unknown>,

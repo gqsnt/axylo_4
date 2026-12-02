@@ -16,9 +16,8 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
-import type { TableDriver } from "../shell/runtime.js";
 import type { DiagnosticSink } from "../shell/contracts.js";
-import type { NumberText } from "../shell/runtime.js";
+import { DIRTY_DATA, DIRTY_SIZE, updateSvg, type NumberText, type TableDriver } from "../shell/runtime.js";
 import {
   color,
   inRange,
@@ -26,13 +25,11 @@ import {
   noHit,
   pageOf,
   report,
-  svgChild,
   type BasicOptions,
 } from "./basic-core.js";
 import {
   TURN,
   angleWithin,
-  beginSvg,
   circleGeom,
   finite,
   inkOn,
@@ -41,7 +38,6 @@ import {
   percentFormat,
   polarFocus,
   polarPoint,
-  readOf,
   sectorPath,
   toPolar,
   wrapPrepared,
@@ -169,21 +165,54 @@ function sectors(s: PolarState<PolarOptions>, visit: (index: number, from: numbe
   }
 }
 
-export function polarRender(s: PolarState<PolarOptions>, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
-  if (!(dirty & 3) && s.geometry) return;
+// Each series gets slots for its slice, label, swatch and leader. Other's slots stay fixed as its public index moves.
+const sliceKey = (s: PolarState<PolarOptions>, index: number): number =>
+  index === s.slices.length ? -4 : index * 4;
+
+type Paint = (
+  key: number,
+  tag: string,
+  attrs: Record<string, string | number | null>,
+  text?: string,
+) => void;
+let frames: WeakMap<SVGSVGElement, Map<number, SVGElement>> | undefined;
+
+export function polarRender(
+  s: PolarState<PolarOptions>,
+  env: RenderEnv,
+  svg: SVGSVGElement,
+  dirty: number,
+): void {
+  if (!(dirty & (DIRTY_DATA | DIRTY_SIZE)) && s.geometry) return;
   s.geometry = null;
-  if (!beginSvg(svg, width, height)) return;
+  const { width, height } = env;
+  const cache = (frames ??= new WeakMap());
+  const previous = cache.get(svg);
+  if (!(width > 0 && height > 0 && Number.isFinite(width + height))) {
+    previous?.forEach((node) => node.remove());
+    cache.delete(svg);
+    return;
+  }
+  const nodes = new Map<number, SVGElement>();
+  const paint: Paint = (key, tag, attrs, text) => {
+    const node =
+      previous?.get(key) ?? svg.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
+    nodes.set(key, node);
+    updateSvg(node, attrs, text);
+  };
+  const viewBox = `0 0 ${width} ${height}`;
+  if (svg.getAttribute("viewBox") !== viewBox) svg.setAttribute("viewBox", viewBox);
   const n = sliceCount(s),
     x = width / 2,
     y = height / 2;
   let mode = s.options.labels ?? "auto";
   // The shell mounts the legend beside the stage before the first render.
-  if (
-    mode === "auto" &&
-    (svg.parentNode?.parentNode?.querySelector?.(":scope > .axylo-legend") as HTMLElement | null)
-      ?.hidden === false
-  )
-    mode = "none";
+  const legend =
+    mode === "auto"
+      ? svg.parentNode?.parentNode?.querySelector?.<HTMLElement>(":scope > .axylo-legend")
+      : null;
+  const legendHidden = legend?.hidden;
+  if (legendHidden === false) mode = "none";
   if (mode === "callout" && width >= 320) {
     let left = 0,
       right = 0;
@@ -193,34 +222,45 @@ export function polarRender(s: PolarState<PolarOptions>, { width, height }: Rend
     if (Math.max(left, right) * 15 > height - 16) mode = "inside";
   }
   // A side list or callouts need room; without it the chart falls back to the centred inside layout.
-  const side = mode == "side" && width >= 320 && n * 18 <= height, callout = mode == "callout" && width >= 320;
+  const side = mode == "side" && width >= 320 && n * 18 <= height,
+    callout = mode == "callout" && width >= 320;
   const list = Math.min(width * 0.4, 200);
   // Circle and side list are centred together as one group, with a 16 px gutter between them.
-  const radius = callout ? Math.min(width * 0.28, height * 0.42) : Math.max(12, Math.min(side ? (width - list - 16) / 2 : x, y) - 12);
+  const radius = callout
+    ? Math.min(width * 0.28, height * 0.42)
+    : Math.max(12, Math.min(side ? (width - list - 16) / 2 : x, y) - 12);
   const cx = side ? (width - list - 16) / 2 : x;
   const g = { x: cx, y, outer: radius, inner: radius * s.ratio };
   if (radius > 0 && s.shown.length) {
     s.geometry = g;
     let drawn = 0;
-    sectors(s, (_, from, to) => { if (to > from) drawn++; });
+    sectors(s, (_, from, to) => {
+      if (to > from) drawn++;
+    });
     // Seams in the background colour separate neighbours; a lone full slice has no neighbour, so it stays seamless.
     // Forced colours replace both paint attributes through the stylesheet, so the seam follows Canvas there.
-    const seam = drawn > 1
-      ? { stroke: "var(--axylo-background, var(--axylo-default-background, #ffffff))", "stroke-width": 1.5, "stroke-linejoin": "round" }
-      : null;
+    const seam = drawn > 1;
     sectors(s, (i, from, to) => {
       // data-series lets legend() toggle and emphasise a slice like any other series mark.
       if (to > from)
-        svgChild(svg, "path", {
-          d: sectorPath(g, g.inner, g.outer, from, to), class: "axylo-slice axylo-arc",
-          "data-index": i, "data-series": i, fill: paintOf(s, i), "fill-rule": "evenodd", ...seam,
+        paint(sliceKey(s, i), "path", {
+          d: sectorPath(g, g.inner, g.outer, from, to),
+          class: "axylo-slice axylo-arc",
+          "data-index": i,
+          "data-series": i,
+          fill: paintOf(s, i),
+          "fill-rule": "evenodd",
+          stroke: seam ? "var(--axylo-background, var(--axylo-default-background, #ffffff))" : null,
+          "stroke-width": seam ? 1.5 : null,
+          "stroke-linejoin": seam ? "round" : null,
         });
     });
-  } else svgChild(svg, "text", { x, y, "text-anchor": "middle" }, "No positive values");
+  } else paint(-5, "text", { x, y, "text-anchor": "middle" }, n ? "No positive values" : "No data");
   if (side) {
     const left = cx + radius + 16;
     for (let i = 0, ry = y + 9 - n * 9; i < n; i++, ry += 18) {
-      svgChild(svg, "rect", {
+      const key = sliceKey(s, i);
+      paint(key + 2, "rect", {
         x: left,
         y: ry - 4,
         width: 8,
@@ -231,12 +271,14 @@ export function polarRender(s: PolarState<PolarOptions>, { width, height }: Rend
         "data-series": i,
       });
       // Past the 8 px swatch and an 8 px gap, with a 6 px right margin, so a long row never clips at the edge.
-      svgChild(
-        svg,
+      paint(
+        key + 1,
         "text",
         {
           x: left + 16,
           y: ry,
+          "text-anchor": null,
+          fill: null,
           "dominant-baseline": "central",
           "font-size": 12,
           class: "axylo-slice-label",
@@ -245,24 +287,26 @@ export function polarRender(s: PolarState<PolarOptions>, { width, height }: Rend
         fitRow(sliceText(s, sliceOf(s, i)), width - left - 22),
       );
     }
-  } else if (callout && s.geometry) calloutLabels(s, g, width, height, svg);
+  } else if (callout && s.geometry) calloutLabels(s, g, width, height, paint);
   else if (mode != "none" && s.geometry && g.outer - g.inner >= 16) {
     // Mid-ring leaves the most room for a horizontal label in a ring; a pie has more width further out.
     const at = g.inner + (g.outer - g.inner) * (g.inner ? 0.5 : 0.65);
     sectors(s, (i, from, to) => {
       const [lx, ly] = polarPoint(g, at, (from + to) / 2);
       const chord = 2 * at * Math.sin(Math.min(to - from, Math.PI) / 2);
-      const text = fitSlice(sliceOf(s, i).label, (w) => w <= chord && inRing(g, from, to, lx, ly, w));
+      const label = i === s.slices.length ? s.other!.label : s.slices[i]!.label;
+      const text = fitSlice(label, (w) => w <= chord && inRing(g, from, to, lx, ly, w));
       if (!text) return;
-      const paint = paintOf(s, i), fallback = inkOn(paint);
+      const color = paintOf(s, i),
+        fallback = inkOn(color);
       // Resolve live series tokens in CSS so changing the page palette also changes the ink.
       const ink =
-        (!fallback || paint.includes("var(")) &&
-        globalThis.CSS?.supports("color", `contrast-color(${paint})`)
-          ? `contrast-color(${paint})`
+        (!fallback || color.includes("var(")) &&
+        globalThis.CSS?.supports("color", `contrast-color(${color})`)
+          ? `contrast-color(${color})`
           : fallback;
-      svgChild(
-        svg,
+      paint(
+        sliceKey(s, i) + 1,
         "text",
         {
           x: lx,
@@ -281,20 +325,73 @@ export function polarRender(s: PolarState<PolarOptions>, { width, height }: Rend
   // Not an axylo-slice-label, so the entrance animation keeps its slice-label timing to the slice names.
   const centre = (s.options as DonutOptions).centerLabel;
   if (centre && s.geometry && g.inner >= 32) {
-    const { value, subtitle } = typeof centre == "string" ? { value: centre, subtitle: "" } : centre;
+    const { value, subtitle } =
+      typeof centre == "string" ? { value: centre, subtitle: "" } : centre;
     // Sized to the hole and to its width at about 0.6 em per character, so the value never touches the ring.
-    svgChild(svg, "text", {
-      x: cx, y: subtitle ? y - 6 : y, "text-anchor": "middle", "dominant-baseline": "central",
-      "font-size": Math.round(Math.max(12, Math.min(g.inner * 0.42, (g.inner * 2.6) / value.length))), "font-weight": 700,
-      "font-variant-numeric": "tabular-nums", class: "axylo-value",
-    }, value);
+    paint(
+      -6,
+      "text",
+      {
+        x: cx,
+        y: subtitle ? y - 6 : y,
+        "text-anchor": "middle",
+        "dominant-baseline": "central",
+        "font-size": Math.round(
+          Math.max(12, Math.min(g.inner * 0.42, (g.inner * 2.6) / value.length)),
+        ),
+        "font-weight": 700,
+        "font-variant-numeric": "tabular-nums",
+        class: "axylo-value",
+      },
+      value,
+    );
     if (subtitle)
-      svgChild(svg, "text", { x: cx, y: y + 12, "text-anchor": "middle", "dominant-baseline": "hanging", "font-size": 11, fill: MUTED_INK, class: "axylo-tick" }, fitRow(subtitle, g.inner * 1.6));
+      paint(
+        -7,
+        "text",
+        {
+          x: cx,
+          y: y + 12,
+          "text-anchor": "middle",
+          "dominant-baseline": "hanging",
+          "font-size": 11,
+          fill: MUTED_INK,
+          class: "axylo-tick",
+        },
+        fitRow(subtitle, g.inner * 1.6),
+      );
+  }
+  previous?.forEach((node, key) => {
+    if (!nodes.has(key)) node.remove();
+  });
+  let slot = 0;
+  for (const node of nodes.values()) {
+    const before = svg.children[slot++];
+    if (node !== before) svg.insertBefore(node, before ?? null);
+  }
+  cache.set(svg, nodes);
+  // Legend items are refreshed by the shell's render event, after the driver has drawn. Auto labels
+  // must follow a visibility change from that refresh without waiting for a later resize.
+  if (legend && s.geometry && dirty & DIRTY_DATA) {
+    queueMicrotask(() => {
+      if (
+        cache.get(svg) === nodes &&
+        legend.hidden !== legendHidden &&
+        svg.parentNode?.parentNode === legend.parentNode
+      )
+        polarRender(s, env, svg, DIRTY_SIZE);
+    });
   }
 }
 
 /** Elbow leaders to `name · share` text beside the circle, relaxed per side so rows sit at least 15 px apart. */
-function calloutLabels(s: PolarState<PolarOptions>, g: Geometry, width: number, height: number, svg: SVGSVGElement): void {
+function calloutLabels(
+  s: PolarState<PolarOptions>,
+  g: Geometry,
+  width: number,
+  height: number,
+  paint: Paint,
+): void {
   // Each row: slice index, side (1 right, -1 left), leader start x and y, elbow x, relaxed y.
   const rows: number[][] = [];
   sectors(s, (i, from, to) => {
@@ -306,11 +403,13 @@ function calloutLabels(s: PolarState<PolarOptions>, g: Geometry, width: number, 
   rows.sort((p, q) => p[1]! - q[1]! || p[5]! - q[5]!);
   // Push each row down past the previous one on its side, then back up from the bottom edge, never above the top.
   for (let k = 0; k < rows.length; k++) {
-    const r = rows[k]!, prev = rows[k - 1];
+    const r = rows[k]!,
+      prev = rows[k - 1];
     r[5] = Math.max(r[5]!, prev && prev[1] === r[1] ? prev[5]! + 15 : 8);
   }
-  for (let k = rows.length; k--; ) {
-    const r = rows[k]!, next = rows[k + 1];
+  for (let k = rows.length; k--;) {
+    const r = rows[k]!,
+      next = rows[k + 1];
     r[5] = Math.max(8, Math.min(r[5]!, next && next[1] === r[1] ? next[5]! - 15 : height - 8));
   }
   for (const [i, side, x0, y0, x1, y] of rows as [
@@ -325,7 +424,8 @@ function calloutLabels(s: PolarState<PolarOptions>, g: Geometry, width: number, 
       tx = x2 + side * 3,
       p = sliceOf(s, i),
       share = ` · ${s.percents.format(p.share)}`;
-    svgChild(svg, "path", {
+    const key = sliceKey(s, i);
+    paint(key + 3, "path", {
       d: `M${x0},${y0}L${x1},${y}L${x2},${y}`,
       fill: "none",
       stroke: MUTED_INK,
@@ -333,13 +433,14 @@ function calloutLabels(s: PolarState<PolarOptions>, g: Geometry, width: number, 
       "data-series": i,
     });
     // The name gives way first, so the share always stays readable at the end of the row.
-    svgChild(
-      svg,
+    paint(
+      key + 1,
       "text",
       {
         x: tx,
         y,
         "text-anchor": side > 0 ? "start" : "end",
+        fill: null,
         "dominant-baseline": "central",
         "font-size": 12,
         class: "axylo-slice-label",
@@ -385,12 +486,22 @@ export function polarSummary(s: PolarState<PolarOptions>): string {
   const label = s.options.label ?? (s.kind === "pie" ? "Pie chart" : "Donut chart");
   const entries = s.slices.map((_, i) => sliceText(s, sliceOf(s, i)));
   if (s.other) entries.push(sliceText(s, s.other));
-  return `${label}: ${s.shown.length ? `${s.shown.length} drawn slices` : "No positive values"}.${entries.length ? " " + entries.join(". ") + "." : ""}`;
+  const count = s.shown.length
+    ? `${s.shown.length} drawn slices`
+    : entries.length ? "No positive values" : "No data";
+  return `${label}: ${count}.${entries.length ? " " + entries.join(". ") + "." : ""}`;
 }
 export const polarRead = (
   s: PolarState<PolarOptions>,
   index: number,
-): KeyboardReading<DonutSlice> | null => readOf(sliceCount(s), index, s, sliceOf, sliceText);
+): KeyboardReading<DonutSlice> | null => {
+  if (!inRange(index, sliceCount(s))) return null;
+  const slice = sliceOf(s, index);
+  // Pie uses the inspection fallback for visibility. Keep its series key off the enumerable reading fields.
+  const point =
+    s.kind === "pie" ? Object.defineProperty({ ...slice }, "seriesIndex", { value: index }) : slice;
+  return { index, point, text: sliceText(s, point) };
+};
 export const polarNavigate = (
   s: PolarState<PolarOptions>,
   index: number,

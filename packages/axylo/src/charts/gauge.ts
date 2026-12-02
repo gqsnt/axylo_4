@@ -16,7 +16,7 @@ import { mount } from "../shell/index.js";
 import { cachedNumberFormat } from "../format/fast.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { color, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
-import { BG_INK, GRID_INK, INK, MUTED_INK, TURN, angleWithin, arcPath, beginSvg, circleGeom, clamp, finite, numberFormat, polarFocus, polarPoint, polarXY, readOf, toPolar, wrapPrepared, type Centre } from "./polar-core.js";
+import { BG_INK, GRID_INK, INK, MUTED_INK, TURN, angleWithin, arcPath, beginSvg, circleGeom, clamp, finite, numberFormat, polarFocus, readOf, toPolar, wrapPrepared, type Centre } from "./polar-core.js";
 
 export interface GaugeZone {
   readonly from: number;
@@ -108,7 +108,7 @@ function text(s: GaugeState, p: GaugePoint): string {
 export function gaugeRender(s: GaugeState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
   if (!(dirty & 3) && s.geometry) return;
   s.geometry = null;
-  const c = { x: width / 2, y: height / 2 }, half = Math.min(c.x, c.y);
+  const c = { x: width / 2, y: height / 2 }, { x: cx, y: cy } = c, half = Math.min(cx, cy);
   // Below this the old 0.18R track would have swallowed the dial; nothing readable fits.
   if (!(beginSvg(svg, width, height) && half > 16)) return;
   const radius = Math.max(16, half - 14), thickness = clamp(radius * 0.14, 5, 18), innerR = radius - thickness, mid = radius - thickness / 2;
@@ -130,40 +130,42 @@ export function gaugeRender(s: GaugeState, { width, height }: RenderEnv, svg: SV
     const n = radius >= 110 ? 25 : radius >= 70 ? 20 : 10,
       step = sweep / n,
       minor = (innerR - 3) * step >= 5; // arc length stands in for the chord: under 0.07% apart at a fifth of a major step
+    const tickSize = clamp(Math.round(radius * 0.095), 9, 11);
     let major = "",
       minors = "",
       lx = Infinity,
       ly = Infinity;
     // A full turn puts the maximum on top of the minimum, so that end is drawn once.
     for (let k = 0; k <= n - +full; k++) {
-      const t = s.start + k * step, d = `M${polarXY(c, innerR - 3, t)}L${polarXY(c, innerR - (k % 5 ? 6 : 9), t)}`, [x, y] = polarPoint(c, innerR - 18, t);
-      if (k % 5) minors += minor ? d : "";
-      else if (
-        ((major += d),
-        Math.hypot(x - lx, y - ly) >= 22 &&
-          (!(k % n) || !(y > c.y + radius * 0.25 && Math.abs(x - c.x) < radius * 0.45)))
-      )
-        (text(
-          x,
-          y,
-          "axylo-tick",
-          clamp(Math.round(radius * 0.095), 9, 11),
-          MUTED_INK,
-          plain(s, s.min + ((s.max - s.min) * k) / n),
-        ),
-          (lx = x),
-          (ly = y));
+      const short = k % 5;
+      if (short && !minor) continue;
+      const t = s.start + k * step, sin = Math.sin(t), cos = Math.cos(t);
+      const outer = innerR - 3, inner = innerR - (short ? 6 : 9);
+      const d = `M${cx + sin * outer},${cy - cos * outer}L${cx + sin * inner},${cy - cos * inner}`;
+      if (short) {
+        minors += d;
+        continue;
+      }
+      major += d;
+      const x = cx + sin * (innerR - 18), y = cy - cos * (innerR - 18);
+      if (Math.hypot(x - lx, y - ly) >= 22 && (!(k % n) || !(y > cy + radius * 0.25 && Math.abs(x - cx) < radius * 0.45))) {
+        text(x, y, "axylo-tick", tickSize, MUTED_INK, plain(s, s.min + ((s.max - s.min) * k) / n));
+        lx = x;
+        ly = y;
+      }
     }
     stroke(minors, "axylo-gauge-ticks-minor", GRID_INK, 1);
     stroke(major, "axylo-gauge-ticks-major", MUTED_INK, 1.5);
   }
   const bw = Math.max(2.5, radius * 0.032);
-  svgChild(svg, "polygon", { points: [polarXY(c, innerR - 6, a), polarXY(c, bw, a + Math.PI / 2), polarXY(c, -radius * 0.12, a), polarXY(c, bw, a - Math.PI / 2)].join(" "), class: "axylo-needle", "data-index": 0, fill: INK });
+  const sin = Math.sin(a), cos = Math.cos(a), tip = innerR - 6, tail = -radius * 0.12;
+  const xy = (r: number, angle: number): string => `${cx + Math.sin(angle) * r},${cy - Math.cos(angle) * r}`;
+  svgChild(svg, "polygon", { points: `${cx + sin * tip},${cy - cos * tip} ${xy(bw, a + Math.PI / 2)} ${cx + sin * tail},${cy - cos * tail} ${xy(bw, a - Math.PI / 2)}`, class: "axylo-needle", "data-index": 0, fill: INK });
   svgChild(svg, "circle", { cx: c.x, cy: c.y, r: Math.max(5, radius * 0.055), class: "axylo-gauge-hub", fill: INK });
   svgChild(svg, "circle", { cx: c.x, cy: c.y, r: Math.max(2.5, radius * 0.025), fill: BG_INK });
   if (o.target !== undefined) {
     const t = s.start + gaugeAngle(s, o.target);
-    stroke(`M${polarXY(c, innerR - 4, t)}L${polarXY(c, radius + 6, t)}`, "axylo-target", INK, 3, { "data-index": 1 });
+    stroke(`M${xy(innerR - 4, t)}L${xy(radius + 6, t)}`, "axylo-target", INK, 3, { "data-index": 1 });
   }
   const fs = clamp(Math.round(radius * 0.22), 14, 28), y = c.y + radius * 0.46, sub = radius >= 75 && (o.unit ?? o.label);
   text(c.x, y, "axylo-value", fs, INK, sub ? plain(s, s.value) : show(s, s.value), 700);

@@ -1,9 +1,18 @@
+/** A tooltip dispatches the free guide after its lookup, in the same local coordinates. */
+export interface PointerReadout {
+  bounds?: () => { width: number; height: number };
+  guide?: (x: number, y: number) => void;
+}
+export const readouts = new WeakMap<object, PointerReadout>();
+
 /** Respond immediately, then keep only the latest pointer position until the next frame. */
 export function pointerFrame(
   apply: (x: number, y: number) => void,
   viewOf: () => Window | null | undefined,
 ) {
-  let frame = 0, scheduled = false, pending: PointerEvent | undefined;
+  let frame = 0,
+    scheduled = false,
+    pending: PointerEvent | undefined;
   return {
     move(event: PointerEvent): void {
       if (scheduled) {

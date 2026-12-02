@@ -29,14 +29,14 @@ export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, Sunburs
     for (let i = root; i < end; i++) {
       const a0 = g.a0[i]!, a1 = g.a1[i]!, r0 = g.r0[i]!, r1 = g.r1[i]!;
       if (!(r1 > r0 && a1 > a0 && (a1 - a0) * r1 >= 0.5)) continue;
-      drawn[i] = 1;
+      drawn[i - root] = 1;
       const d = sectorPath(cx, cy, r0, r1, a0, a1), slot = slots[i - root]!;
       if (paths) paths[slot] += d;
       else svgAdd(out, "path", { d, fill: fillForSlot(slot), stroke: SEPARATOR, "stroke-width": 1, "data-index": i, class: "axylo-arc" });
       if (!inks) continue;
       const da = a1 - a0, dr = r1 - r0, rm = (r0 + r1) / 2, arcW = da * rm, am = (a0 + a1) / 2, text = m.labels[i]!, ink = inks[slot]!;
       if (i === root) {
-        if (!r0 && r1 >= 22) addLabel(out, "arc", fitLabel(text, r1 * 1.7, 6.2), cx, cy, ink);
+        if (!r0 && r1 >= 22) addLabel(out, "axylo-arc-label axylo-slice-label", fitLabel(text, r1 * 1.7, 6.2), cx, cy, ink);
         continue;
       }
       // An 11 px line must stay inside the sector: straight text drifts off the arc toward its ends, so the
@@ -50,23 +50,25 @@ export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, Sunburs
         room = Math.min(dr - 8, 2 * (rm - 5.5 / half));
         turn = am - Math.PI / 2;
       } else continue;
+      const fitted = fitLabel(text, room, 6.2);
+      if (!fitted) continue;
       // Upright: fold the rotation into (-90°, 90°] so no label reads upside down.
       let deg = (turn * 180) / Math.PI;
       deg -= 180 * Math.ceil((deg - 90) / 180);
       const x = cx + Math.sin(am) * rm, y = cy - Math.cos(am) * rm;
-      addLabel(out, "arc", fitLabel(text, room, 6.2), x, y, ink, { transform: `rotate(${+deg.toFixed(2)} ${+x.toFixed(2)} ${+y.toFixed(2)})` });
+      addLabel(out, "axylo-arc-label axylo-slice-label", fitted, x, y, ink, false, deg);
     }
     if (paths) emitBatchedPaths(out, paths, "axylo-arc");
-    if (drawn[root]) s.plot = { left: cx - rad, top: cy - rad, width: rad * 2, height: rad * 2 };
+    if (drawn[0]) s.plot = { left: cx - rad, top: cy - rad, width: rad * 2, height: rad * 2 };
     s.focusAt = (i) => {
-      if (!drawn[i]) return null;
+      if (!drawn[i - root]) return null;
       const a0 = g.a0[i]!, a1 = g.a1[i]!, r0 = g.r0[i]!, r = !r0 && a1 - a0 >= 6.283 ? 0 : (r0 + g.r1[i]!) / 2, a = (a0 + a1) / 2;
       return { x: cx + Math.sin(a) * r, y: cy - Math.cos(a) * r, r: 6 };
     };
-    s.hoverAt = (i) => drawn[i] ? sectorPath(cx, cy, g.r0[i]!, g.r1[i]!, g.a0[i]!, g.a1[i]!) : null;
+    s.hoverAt = (i) => drawn[i - root] ? sectorPath(cx, cy, g.r0[i]!, g.r1[i]!, g.a0[i]!, g.a1[i]!) : null;
     s.pick = (x, y) => {
       const i = pickSunburst(m, g, x, y);
-      return i >= 0 && drawn[i] ? i : -1;
+      return i >= 0 && drawn[i - root] ? i : -1;
     };
   }),
   summary: (state) => hierarchySummary("Sunburst", state),

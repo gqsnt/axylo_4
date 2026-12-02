@@ -1,8 +1,8 @@
 // axylo/features/crosshair: transient SVG crosshair lines in the shell overlay, synced to hover or pointermove.
 import type { FeaturePlugin } from "../shell/contracts.js";
-import { internalsOf, svgOf } from "../shell/runtime.js";
+import { guideLayer, internalsOf, setAttrs } from "../shell/runtime.js";
 import type { PointerHost } from "./tooltip.js";
-import { pointerFrame } from "./pointer-frame.js";
+import { pointerFrame, readouts, type PointerReadout } from "./pointer-frame.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const STROKE = "var(--axylo-axis, var(--axylo-default-axis, #5f6470))";
@@ -40,15 +40,15 @@ function positionLine(line: SVGLineElement, x1: number, x2: number, y1: number, 
 }
 
 function makeLine(doc: Document): SVGLineElement {
-  const line = doc.createElementNS(SVG_NS, "line") as SVGLineElement;
-  line.setAttribute("class", "axylo-crosshair");
-  line.setAttribute("data-axylo-transient", "1");
-  line.setAttribute("stroke", STROKE);
-  line.setAttribute("stroke-width", "1");
-  line.setAttribute("stroke-dasharray", "3 3");
-  line.setAttribute("pointer-events", "none");
-  line.setAttribute("display", "none");
-  return line;
+  return setAttrs(doc.createElementNS(SVG_NS, "line"), {
+    class: "axylo-crosshair",
+    "data-axylo-transient": 1,
+    stroke: STROKE,
+    "stroke-width": 1,
+    "stroke-dasharray": "3 3",
+    "pointer-events": "none",
+    display: "none",
+  });
 }
 
 export function crosshair(
@@ -57,6 +57,9 @@ export function crosshair(
   return {
     id: "crosshair",
     setup(host) {
+      const inner = internalsOf(host.chart);
+      const overlayOf = inner ? guideLayer(inner) : host.overlay;
+      let readout: PointerReadout | undefined;
       const axis = opts.axis ?? "x";
       const wantX = axis === "x" || axis === "both";
       const wantY = axis === "y" || axis === "both";
@@ -72,6 +75,13 @@ export function crosshair(
         rect = null;
       };
 
+      const bounds = (): Rect => {
+        if (rect) return rect;
+        const box = svg!.getBoundingClientRect();
+        if (box.width > 0 || box.height > 0) rect = box;
+        return box;
+      };
+
       const hide = (): void => {
         if (vLine) setAttr(vLine, "display", "none");
         if (hLine) setAttr(hLine, "display", "none");
@@ -79,7 +89,7 @@ export function crosshair(
 
       const ensureLines = (): boolean => {
         if (vLine || hLine) return true;
-        const overlay = host.overlay?.();
+        const overlay = overlayOf?.();
         const doc = overlay?.ownerDocument ?? svg?.ownerDocument ?? host.element.ownerDocument;
         if (!overlay || !doc) return false;
         if (wantX) {
@@ -94,7 +104,7 @@ export function crosshair(
       };
 
       const place = (px: number, py: number, clampToPlot: boolean): void => {
-        if (gone || NON_CARTESIAN.test(internalsOf(host.chart)?.kind ?? "")) return;
+        if (gone || NON_CARTESIAN.test(inner?.kind ?? "")) return;
         const geom = host.geometry?.();
         let left = 0,
           top = 0,
@@ -103,11 +113,7 @@ export function crosshair(
         if (geom?.plot) {
           ({ left, top, width, height } = geom.plot);
         } else if (svg) {
-          let box = rect;
-          if (!box) {
-            box = svg.getBoundingClientRect();
-            if (box.width > 0 || box.height > 0) rect = box;
-          }
+          const box = readout?.bounds?.() ?? bounds();
           width = box.width;
           height = box.height;
         }
@@ -125,7 +131,7 @@ export function crosshair(
         const x = Math.min(right, Math.max(left, px));
         const y = Math.min(bottom, Math.max(top, py));
         // The tooltip's column scrub already draws one solid guide; a second dashed line on it reads as noise.
-        const scrub = host.overlay?.().querySelector?.(".axylo-scrub");
+        const scrub = vLine?.parentElement?.querySelector?.(".axylo-scrub");
         if (vLine && scrub && scrub.getAttribute("display") !== "none")
           setAttr(vLine, "display", "none");
         else if (vLine) positionLine(vLine, x, x, top, bottom);
@@ -135,18 +141,17 @@ export function crosshair(
       const applyPointer = (clientX: number, clientY: number): void => {
         // While a hover carries datum coordinates the guide stays snapped there; the cursor is the fallback.
         if (gone || !svg || hoverActive) return;
-        let box = rect;
-        if (!box) {
-          box = svg.getBoundingClientRect();
-          if (box.width > 0 || box.height > 0) rect = box;
-        }
+        const box = bounds();
         place(clientX - box.left, clientY - box.top, false);
       };
 
-      const pointer = pointerFrame(applyPointer, () => svg?.ownerDocument.defaultView);
+      let pointer: ReturnType<typeof pointerFrame> | undefined;
+      const freeGuide = (x: number, y: number): void => {
+        if (!hoverActive) place(x, y, false);
+      };
 
       const leave = (): void => {
-        pointer.cancel();
+        pointer?.cancel();
         hoverActive = false;
         hide();
       };
@@ -181,10 +186,16 @@ export function crosshair(
       host.chart.ready.then(
         () => {
           if (gone) return;
-          svg = host.svg ?? svgOf(host.chart);
+          svg = host.svg ?? inner?.svg ?? null;
           if (!svg) return;
-          svg.addEventListener("pointermove", pointer.move);
           svg.addEventListener("pointerleave", leave);
+          readout = readouts.get(host);
+          if (readout) {
+            readout.guide = freeGuide;
+            return;
+          }
+          pointer = pointerFrame(applyPointer, () => svg?.ownerDocument.defaultView);
+          svg.addEventListener("pointermove", pointer.move);
           const v = svg.ownerDocument.defaultView;
           if (v && typeof v.addEventListener === "function") {
             view = v;
@@ -197,7 +208,7 @@ export function crosshair(
 
       return () => {
         gone = true;
-        pointer.cancel();
+        pointer?.cancel();
         offResize?.();
         offHover?.();
         if (view) {
@@ -205,7 +216,8 @@ export function crosshair(
           view.removeEventListener("resize", invalidateRect);
           view = null;
         }
-        svg?.removeEventListener("pointermove", pointer.move);
+        if (readout) delete readout.guide;
+        if (pointer) svg?.removeEventListener("pointermove", pointer.move);
         svg?.removeEventListener("pointerleave", leave);
         vLine?.remove();
         hLine?.remove();

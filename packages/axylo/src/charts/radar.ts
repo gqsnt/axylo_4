@@ -1,3 +1,4 @@
+import { svgAttr } from "../shell/runtime.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -14,9 +15,9 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { color, inRange, nameOf, navigateIndex, noHit, pageOf, report, resolveLabel, svgChild, type BasicOptions } from "./basic-core.js";
+import { color, dotFocus, inRange, nameOf, navigateIndex, noHit, pageOf, report, resolveLabel, svgChild, type BasicOptions } from "./basic-core.js";
 import { fitTick } from "./cartesian-core.js";
-import { DASHES, GRID_INK, TURN, beginSvg, circleGeom, clamp, clampSeries, finite, numberFormat, polarFocus, polarPoint, polygonPoints, readOf, wrapPrepared, type Centre } from "./polar-core.js";
+import { DASHES, GRID_INK, TURN, beginSvg, circleGeom, clamp, clampSeries, finite, numberFormat, readOf, wrapPrepared, type Centre } from "./polar-core.js";
 
 export interface RadarAxis {
   readonly name: string;
@@ -51,24 +52,32 @@ export interface RadarState {
   readonly max: Float64Array;
   readonly levels: number;
   readonly values: { format(value: number): string };
-  geometry: (Centre & { readonly radius: number }) | null;
+  readonly spokes: Float64Array;
+  readonly longest: number;
+  geometry: (Centre & { readonly radius: number; readonly vertices: Float64Array; readonly marks: Uint8Array }) | null;
 }
 
 export function prepareRadar(options: RadarOptions, sink: DiagnosticSink): RadarState | null {
   const n = options.axes.length, series = options.series;
   if (n < 3) return (report(sink, { code: "AX199", severity: "error", field: "axes", count: n }, __DEV__ ? "A radar chart needs at least three axes." : ""), null);
   const names: string[] = [], min = new Float64Array(n), max = new Float64Array(n);
-  let bad = 0, first = -1, clipped = 0, firstClipped = -1;
+  const spokes = new Float64Array(n * 2);
+  let bad = 0, first = -1, clipped = 0, firstClipped = -1, longest = 0;
   for (let a = 0; a < n; a++) {
-    const axis = options.axes[a]!, spec: RadarAxis = typeof axis === "string" ? { name: axis } : axis;
-    names.push(spec.name);
+    const axis = options.axes[a]!, spec = typeof axis === "string" ? undefined : axis;
+    const name = typeof axis === "string" ? axis : axis.name;
+    names.push(name);
+    longest = Math.max(longest, name.length);
+    const angle = (a * TURN) / n;
+    spokes[a * 2] = Math.sin(angle);
+    spokes[a * 2 + 1] = Math.cos(angle);
     let high = -Infinity;
     for (let s = 0; s < series.length; s++) {
       const vals = series[s]!.values, v = vals[a];
       if (finite(v)) high = Math.max(high, v);
       else if (a < vals.length && !bad++) first = s;
     }
-    const lo = min[a] = spec.min ?? 0, hi = max[a] = spec.max ?? (high > lo ? high : lo + 1);
+    const lo = min[a] = spec?.min ?? 0, hi = max[a] = spec?.max ?? (high > lo ? high : lo + 1);
     if (!(finite(lo) && finite(hi) && hi > lo))
       return (report(sink, { code: "AX150", severity: "error", field: "axes", index: a }, __DEV__ ? "A radar axis needs a finite minimum below its maximum." : ""), null);
     for (let s = 0; s < series.length; s++) {
@@ -84,16 +93,14 @@ export function prepareRadar(options: RadarOptions, sink: DiagnosticSink): Radar
     report(sink, { code: "AX150", severity: "warning", field: "values", index: firstClipped, count: clipped }, __DEV__ ? "Radar values outside an axis range are clipped." : "");
     if (options.strict) return null;
   }
-  return { options, names, min, max, levels: clamp(Math.floor(options.levels ?? 4) || 4, 1, 10), values: numberFormat(options.locale), geometry: null };
+  return { options, names, min, max, spokes, longest, levels: clamp(Math.floor(options.levels ?? 4) || 4, 1, 10), values: numberFormat(options.locale), geometry: null };
 }
 
 const valueAt = (s: RadarState, series: number, axis: number): number | null => {
   const v = s.options.series[series]!.values[axis];
   return finite(v) ? v : null;
 };
-const fraction = (s: RadarState, axis: number, v: number): number =>
-  clamp((v - s.min[axis]!) / (s.max[axis]! - s.min[axis]!), 0, 1);
-const angleOf = (s: RadarState, axis: number): number => (axis * TURN) / s.names.length;
+const CLIPPED = 1, DOT = 2;
 
 function pointOf(s: RadarState, index: number): RadarPoint {
   const n = s.names.length, series = (index / n) | 0, axis = index % n;
@@ -107,57 +114,78 @@ export function radarRender(s: RadarState, { width, height }: RenderEnv, svg: SV
   s.geometry = null;
   if (!beginSvg(svg, width, height)) return;
   // Reserve room for the longest axis label at 3 and 9 o'clock, capped so the web stays readable.
-  let longest = 0;
-  for (const name of s.names) longest = Math.max(longest, name.length);
-  const c = { x: width / 2, y: height / 2 }, radius = Math.min(c.y - 28, c.x - Math.min(Math.max(28, longest * 6.5 + 18), c.x * 0.4));
+  const cx = width / 2, cy = height / 2;
+  const radius = Math.min(cy - 28, cx - Math.min(Math.max(28, s.longest * 6.5 + 18), cx * 0.4));
   if (!(radius > 0)) return;
-  s.geometry = { ...c, radius };
-  const n = s.names.length;
-  for (let level = 1; level <= s.levels; level++) {
-    const r = (radius * level) / s.levels;
-    svgChild(svg, s.options.grid === "circle" ? "circle" : "polygon", s.options.grid === "circle"
-      ? { cx: c.x, cy: c.y, r, class: "axylo-grid", fill: "none", stroke: GRID_INK }
-      : { points: polygonPoints(c, n, 0, () => r), class: "axylo-grid", fill: "none", stroke: GRID_INK });
+  const { names, spokes, options, levels, min, max } = s, n = names.length;
+  const vertices = new Float64Array(n * options.series.length * 2);
+  // A clipped value shapes the outline and receives keyboard focus, but has no dot or pointer target.
+  const marks = new Uint8Array(n * options.series.length);
+  for (let level = 1; level <= levels; level++) {
+    const r = (radius * level) / levels;
+    if (options.grid === "circle") {
+      svgChild(svg, "circle", { cx, cy, r, class: "axylo-grid", fill: "none", stroke: GRID_INK });
+    } else {
+      let points = "";
+      for (let i = 0; i < spokes.length; i += 2)
+        points += `${i ? " " : ""}${cx + spokes[i]! * r},${cy - spokes[i + 1]! * r}`;
+      svgChild(svg, "polygon", { points, class: "axylo-grid", fill: "none", stroke: GRID_INK });
+    }
   }
   for (let a = 0; a < n; a++) {
-    const ang = angleOf(s, a), [x, y] = polarPoint(c, radius, ang), [lx, ly] = polarPoint(c, radius + 14, ang);
-    svgChild(svg, "line", { x1: c.x, y1: c.y, x2: x, y2: y, class: "axylo-axis", stroke: GRID_INK });
-    const mid = Math.abs(lx - c.x) < 1, room = mid ? width - 4 : lx > c.x ? width - lx - 4 : lx - 4;
+    const sin = spokes[a * 2]!, cos = spokes[a * 2 + 1]!;
+    const lx = cx + sin * (radius + 14), ly = cy - cos * (radius + 14);
+    svgChild(svg, "line", { x1: cx, y1: cy, x2: cx + sin * radius, y2: cy - cos * radius, class: "axylo-axis", stroke: GRID_INK });
+    const mid = Math.abs(lx - cx) < 1, room = mid ? width - 4 : lx > cx ? width - lx - 4 : lx - 4;
     svgChild(svg, "text", {
-      x: lx, y: Math.min(height - 8, Math.max(8, ly)), "text-anchor": mid ? "middle" : lx > c.x ? "start" : "end",
+      x: lx, y: Math.min(height - 8, Math.max(8, ly)), "text-anchor": mid ? "middle" : lx > cx ? "start" : "end",
       "dominant-baseline": "middle", class: "axylo-axis-label axylo-text-halo",
-    }, fitTick(s.names[a]!, room));
+    }, fitTick(names[a]!, room));
   }
-  s.options.series.forEach((series, k) => {
+  options.series.forEach((series, k) => {
     const paint = series.color ?? color(k), opacity = series.fillOpacity ?? 0.2, dash = DASHES[k % DASHES.length]!;
-    let complete = true, d = "", pts = "", pen = false;
+    const base = k * n;
+    let complete = true;
     for (let a = 0; a < n; a++) {
-      const v = valueAt(s, k, a);
-      if (v === null) { complete = pen = false; continue; }
-      const [x, y] = polarPoint(c, fraction(s, a, v) * radius, angleOf(s, a));
-      pts += (a ? " " : "") + `${x},${y}`;
-      d += `${pen ? "L" : "M"}${x},${y}`;
+      const v = series.values[a], i = base + a;
+      if (!finite(v)) { complete = false; continue; }
+      const lo = min[a]!, hi = max[a]!;
+      const r = clamp((v - lo) / (hi - lo), 0, 1) * radius;
+      vertices[i * 2] = cx + spokes[a * 2]! * r;
+      vertices[i * 2 + 1] = cy - spokes[a * 2 + 1]! * r;
+      marks[i] = v < lo || v > hi ? CLIPPED : DOT;
+    }
+    let outline = "", pen = false;
+    for (let i = base; i < base + n; i++) {
+      if (!marks[i]) { pen = false; continue; }
+      outline += `${complete ? (pen ? " " : "") : (pen ? "L" : "M")}${vertices[i * 2]},${vertices[i * 2 + 1]}`;
       pen = true;
     }
-    if (complete)
-      svgChild(svg, "polygon", { points: pts, class: "axylo-area", "data-series": k, fill: paint, "fill-opacity": finite(opacity) ? clamp(opacity, 0, 1) : 0.2, stroke: paint, "stroke-dasharray": dash });
-    else if (d)
-      svgChild(svg, "path", { d, class: "axylo-area", "data-series": k, fill: "none", stroke: paint, "stroke-dasharray": dash });
-    for (let a = 0; a < n; a++) {
-      const v = valueAt(s, k, a);
-      if (v === null || v < s.min[a]! || v > s.max[a]!) continue;
-      const [x, y] = polarPoint(c, fraction(s, a, v) * radius, angleOf(s, a));
-      svgChild(svg, "circle", {
-        cx: x,
-        cy: y,
-        r: 3,
-        class: "axylo-point",
-        "data-index": k * n + a,
-        "data-series": k,
-        fill: paint,
-      });
+    if (complete || outline) {
+      const shape = svg.ownerDocument.createElementNS("http://www.w3.org/2000/svg", complete ? "polygon" : "path");
+      svgAttr(shape, complete ? "points" : "d", outline);
+      svgAttr(shape, "class", "axylo-area");
+      svgAttr(shape, "data-series", k);
+      svgAttr(shape, "fill", complete ? paint : "none");
+      if (complete) svgAttr(shape, "fill-opacity", finite(opacity) ? clamp(opacity, 0, 1) : 0.2);
+      svgAttr(shape, "stroke", paint);
+      svgAttr(shape, "stroke-dasharray", dash);
+      svg.appendChild(shape);
+    }
+    for (let i = base; i < base + n; i++) {
+      if (marks[i] !== DOT) continue;
+      const dot = svg.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "circle");
+      svgAttr(dot, "cx", vertices[i * 2]!);
+      svgAttr(dot, "cy", vertices[i * 2 + 1]!);
+      svgAttr(dot, "r", 3);
+      svgAttr(dot, "class", "axylo-point");
+      svgAttr(dot, "data-index", i);
+      svgAttr(dot, "data-series", k);
+      svgAttr(dot, "fill", paint);
+      svg.appendChild(dot);
     }
   });
+  s.geometry = { x: cx, y: cy, radius, vertices, marks };
 }
 
 export function radarSummary(s: RadarState): string {
@@ -187,20 +215,14 @@ export function radarTable(s: RadarState, page: number, size: number, format?: N
 }
 /** Nearest drawn vertex within a small radius; missing values have no mark and cannot be hit. */
 export function radarLookup(s: RadarState): LookupIndex {
-  const g = s.geometry, n = s.names.length, m = s.options.series.length;
-  if (!g || !m) return { hit: noHit };
-  const xs = new Float64Array(n * m).fill(NaN), ys = new Float64Array(n * m).fill(NaN);
-  for (let k = 0; k < m; k++)
-    for (let a = 0; a < n; a++) {
-      const v = valueAt(s, k, a);
-      if (v === null || v < s.min[a]! || v > s.max[a]!) continue;
-      [xs[k * n + a], ys[k * n + a]] = polarPoint(g, fraction(s, a, v) * g.radius, angleOf(s, a));
-    }
+  if (!s.geometry) return { hit: noHit };
+  const { vertices, marks } = s.geometry;
   return {
     hit(x, y) {
       let best = -1, bestD = 10;
-      for (let i = 0; i < xs.length; i++) {
-        const d = Math.hypot(x - xs[i]!, y - ys[i]!);
+      for (let i = 0; i < marks.length; i++) {
+        if (marks[i] !== DOT) continue;
+        const d = Math.hypot(x - vertices[i * 2]!, y - vertices[i * 2 + 1]!);
         if (d <= bestD) ((best = i), (bestD = d));
       }
       return best < 0 ? null : { index: best, distance: bestD };
@@ -222,10 +244,8 @@ export const radarDriver: TableDriver<RadarOptions, RadarState, RadarPoint> = {
   createLookup: radarLookup,
   geometry: circleGeom,
   focusCoords(s, index) {
-    const g = s.geometry, n = s.names.length;
-    if (!g || !inRange(index, n * s.options.series.length)) return null;
-    const axis = index % n, v = valueAt(s, (index / n) | 0, axis);
-    return v === null ? null : polarFocus(g, fraction(s, axis, v) * g.radius, angleOf(s, axis), 5);
+    const g = s.geometry;
+    return g && g.marks[index] ? dotFocus(g.vertices[index * 2]!, g.vertices[index * 2 + 1]!) : null;
   },
   keyOf: (s, index) => (inRange(index, s.names.length * s.options.series.length) ? s.names[index % s.names.length]! : null),
   resolveKey(s, key, seriesIndex) {

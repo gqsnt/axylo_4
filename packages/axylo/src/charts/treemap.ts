@@ -30,27 +30,27 @@ export const treemapDriver: TableDriver<TreemapOptions, TreemapState, TreemapPoi
     for (let i = root; i < end; i++) {
       const x = g.x[i]!, y = g.y[i]!, w = g.w[i]!, h = g.h[i]!;
       if (!(w > 0 && h > 0)) continue;
-      drawn[i] = 1;
+      drawn[i - root] = 1;
       const slot = slots[i - root]!;
       if (paths) {
         const p = m.parent[i]!;
-        if (i > root && slots[p - root] === slot && drawn[p] && g.x[p] === x && g.y[p] === y && g.w[p] === w && g.h[p] === h) continue;
+        if (i > root && slots[p - root] === slot && drawn[p - root] && g.x[p] === x && g.y[p] === y && g.w[p] === w && g.h[p] === h) continue;
         paths[slot] += boxPath(x, y, w, h);
       } else {
         svgAdd(out, "rect", { x, y, width: w, height: h, fill: fillForSlot(slot), stroke: SEPARATOR, "stroke-width": 1, "data-index": i, class: "axylo-tile" });
         // A branch names itself in its 16 px header strip; without the strip its children cover it.
+        if (!inks || i === root) continue;
         const branch = m.childStart[i + 1]! > m.childStart[i]!;
-        if (inks && i > root && (branch ? g.header[i]! >= 16 && w >= 38 && h >= 16 : w >= 34 && h >= 18))
-          addLabel(out, "tile", fitLabel(m.labels[i]!, w - 8, branch ? 6.2 : 6.5), branch ? x + 4 : x + w / 2, branch ? y + 8.5 : y + h / 2, inks[slot]!,
-            branch ? { "text-anchor": "start", "font-weight": 600 } : {});
+        if (branch ? g.header[i]! >= 16 && w >= 38 && h >= 16 : w >= 34 && h >= 18)
+          addLabel(out, "axylo-tile-label axylo-slice-label", fitLabel(m.labels[i]!, w - 8, branch ? 6.2 : 6.5), branch ? x + 4 : x + w / 2, branch ? y + 8.5 : y + h / 2, inks[slot]!, branch);
       }
     }
     if (paths) emitBatchedPaths(out, paths, "axylo-tile");
-    if (drawn[root]) s.plot = { left: 0, top: 0, width: e.width, height: e.height };
-    s.focusAt = (i) => (drawn[i] ? { x: g.x[i]!, y: g.y[i]!, width: g.w[i]!, height: g.h[i]! } : null);
+    if (drawn[0]) s.plot = { left: 0, top: 0, width: e.width, height: e.height };
+    s.focusAt = (i) => (drawn[i - root] ? { x: g.x[i]!, y: g.y[i]!, width: g.w[i]!, height: g.h[i]! } : null);
     s.pick = (x, y) => {
       let i = pickTreemap(m, g, x, y);
-      while (i >= 0 && !drawn[i]) i = i === root ? -1 : m.parent[i]!;
+      while (i >= 0 && !drawn[i - root]) i = i === root ? -1 : m.parent[i]!;
       return i;
     };
   }),

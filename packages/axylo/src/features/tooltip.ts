@@ -2,20 +2,23 @@
 import type {
   ChartGeometry,
   FeaturePlugin,
+  FocusCoords,
   LookupIndex,
   LookupMode,
   ShellEvent,
 } from "../shell/contracts.js";
 import {
-  hoverDetail,
+  guideLayer,
+  hoverReading,
   internalsOf,
+  setAttrs as set,
   type ColumnReading,
   type ColumnRow,
-  type TableDriver,
+  type HoverPayload,
 } from "../shell/runtime.js";
 import { adoptFeelCss, AXYLO_FEEL_READOUT_CSS, feelRoot } from "../theme/feel-css.js";
-import { hasHiddenSeries, isSeriesVisible, readingVisible } from "../inspection/visibility.js";
-import { pointerFrame } from "./pointer-frame.js";
+import { hasHiddenSeries, isSeriesVisible } from "../inspection/visibility.js";
+import { pointerFrame, readouts, type PointerReadout } from "./pointer-frame.js";
 
 export interface TooltipOptions {
   /** Text for a hit; defaults to the lookup's reader, else the chart driver's keyboard reading of the point. */
@@ -63,13 +66,11 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const MAX_ROWS = 8;
 /** Same-side moves up to this many pixels glide; anything larger (or a flip) jumps. */
 const GLIDE = 24;
-const set = (el: Element, attrs: Record<string, string | number>): Element => {
-  for (const k in attrs) el.setAttribute(k, "" + attrs[k]);
-  return el;
-};
 type Rect = {
   readonly left: number;
   readonly top: number;
+  readonly width: number;
+  readonly height: number;
   readonly sx: number;
   readonly sy: number;
 };
@@ -79,6 +80,9 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
     id: "tooltip",
     setup(host) {
       const inner = internalsOf(host.chart);
+      const overlayOf = inner ? guideLayer(inner) : host.overlay;
+      const readout: PointerReadout = {};
+      readouts.set(host, readout);
       let svg: SVGSVGElement | null = null,
         tip: HTMLDivElement | null = null,
         rect: Rect | null = null,
@@ -99,8 +103,8 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         lastX = 0,
         lastY = 0,
         jump = true,
-        // The structured readout's signature, so an unchanged column rewrites nothing.
-        shown = "";
+        visibleRows = 0;
+      let observer: ResizeObserver | undefined;
       let head: HTMLDivElement | null = null;
       const rowEls: HTMLDivElement[] = [];
       let more: HTMLDivElement | null = null;
@@ -136,7 +140,8 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         const cls = glide ? "axylo-tooltip axylo-tip-glide" : "axylo-tooltip";
         if (tip.className !== cls) tip.className = cls;
         // Property assignment through CSSOM works with style-src 'self'. The tooltip exists only after input.
-        tip.style.transform = `translate(${x}px,${y}px)`;
+        const transform = `translate(${x}px,${y}px)`;
+        if (tip.style.transform !== transform) tip.style.transform = transform;
       };
       const bounds = (): Rect => {
         const box = svg!.getBoundingClientRect();
@@ -146,38 +151,35 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         height = Math.min(h, stage?.clientHeight || h);
         strip = width < 200 || height < 120;
         return (rect = {
+          width: w,
+          height: h,
           left: box.left,
           top: box.top,
           sx: box.width / w || 1,
           sy: box.height / h || 1,
         });
       };
+      const viewport = (): Rect => rect ?? bounds();
+      readout.bounds = viewport;
       const mode: LookupMode =
         opts.mode && opts.mode !== "auto" ? opts.mode : (host.defaultLookupMode ?? "nearest");
       const radius = opts.radius ?? (mode === "x" ? Infinity : 40);
       // A shell mount paints the hover mark and emits the unified payload itself; bare hosts get the event only.
       const mark = (
         index: number,
-        label?: string,
-        px?: number,
-        py?: number,
-        column?: readonly number[],
+        detail: HoverPayload | null,
+        coords?: FocusCoords | null,
+        column?: readonly ColumnRow[],
       ): void => {
-        if (inner) {
-          const detail = hoverDetail(inner, index, label, px, py);
-          // The scrub guide is in place before 'hover' fires, so a crosshair can see it and stand down.
-          scrubbed = index < 0 ? undefined : column;
-          syncScrub(index);
-          inner.hover(index, detail);
-          // CSS dims the other series from one stage attribute, so emphasis costs no SVG repaint; a column
-          // scrub reads every series at once and dims none, and a cleared hover has no detail.
-          stage?.setAttribute(
-            "data-axylo-emphasis",
-            column
+        scrubbed = column?.map((row) => row.seriesIndex);
+        syncScrub(index);
+        inner!.hover(index, detail, coords);
+        if (stage)
+          set(stage, {
+            "data-axylo-emphasis": column
               ? ""
-              : "" + ((detail?.point as { seriesIndex?: number } | undefined)?.seriesIndex ?? ""),
-          );
-        } else host.emit?.("hover", label ? { index, px, py, label } : null);
+              : ((detail?.point as { seriesIndex?: number })?.seriesIndex ?? ""),
+          });
       };
       // The scrub guide plus a halo and dot per visible series, on the transient overlay and reused by
       // position. It lives in this feature, so a chart mounted without a tooltip carries none of it.
@@ -185,15 +187,9 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         scrubbed: readonly number[] | undefined;
       const syncScrub = (index: number): void => {
         const marks =
-          scrubbed && inner
-            ? (inner.driver as TableDriver<unknown, unknown, unknown>).hoverColumn?.(
-                inner.state(),
-                index,
-                scrubbed,
-              )
-            : null;
-        if (!marks || !host.overlay) {
-          scrub?.setAttribute("display", "none");
+          scrubbed && inner ? inner.driver.hoverColumn?.(inner.state(), index, scrubbed) : null;
+        if (!marks || !overlayOf) {
+          if (scrub) set(scrub, { display: "none" });
           return;
         }
         const doc = svg!.ownerDocument;
@@ -208,10 +204,9 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
               "stroke-width": 1,
             }),
           );
+          overlayOf().append(scrub);
         }
-        const overlay = host.overlay();
-        if (scrub.parentNode !== overlay) overlay.append(scrub);
-        scrub.setAttribute("display", "inline");
+        set(scrub, { display: "inline" });
         set(scrub.children[0]!, {
           x1: marks.x,
           x2: marks.x,
@@ -246,16 +241,24 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
           place();
         }
       };
+      const hidden = (index: number, point: unknown): boolean =>
+        !!inner &&
+        hasHiddenSeries(host.chart) &&
+        !isSeriesVisible(
+          host.chart,
+          inner.driver.seriesIndex?.(inner.state(), index) ??
+            (point as { seriesIndex?: number })?.seriesIndex ??
+            -1,
+        );
       const onRender = (): void => {
         // New data can retire the pinned datum; a pin must never describe a point that is gone.
-        if (
-          inner &&
-          ((tip && !tip.hidden && !readingVisible(inner, current)) ||
-            (pinned && inner.readPoint(current) === null))
-        ) {
-          pinned = false;
-          setStageState();
-          clearHover();
+        if (inner && tip && !tip.hidden && (pinned || hasHiddenSeries(host.chart))) {
+          const reading = inner.readPoint(current);
+          if ((pinned && !reading) || hidden(current, reading?.point)) {
+            pinned = false;
+            setStageState();
+            clearHover();
+          }
         }
         // A render or streamed append repaints inside the same box: re-reading geometry here would force a
         // layout in the write phase, and the cached rect, tip size and place all stay valid. Moves that follow
@@ -264,21 +267,6 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
         if (tip && !tip.hidden) syncScrub(current);
       };
 
-      // The visible series of the hit's column, when the lookup can describe one and two or more remain;
-      // `hit` is the hit itself when visible, else null so the first visible row stands in for it.
-      const visibleRows = (
-        lookup: Readable | null | undefined,
-        at: number,
-      ): { header: string; rows: readonly ColumnRow[]; hit: number | null } | null => {
-        const col = lookup?.describe?.(at);
-        if (!col) return null;
-        const hidden = hasHiddenSeries(host.chart);
-        const rows = hidden
-          ? col.rows.filter((r) => isSeriesVisible(host.chart, r.seriesIndex))
-          : col.rows;
-        if (rows.length < 2) return null;
-        return { header: col.header, rows, hit: rows.some((r) => r.index === at) ? at : null };
-      };
       const div = (cls: string): HTMLDivElement => {
         const el = svg!.ownerDocument.createElement("div");
         el.className = cls;
@@ -286,18 +274,25 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
       };
       // Reused nodes and textContent only: no innerHTML and no style attribute, so strict CSP and Trusted
       // Types pages render the same readout.
+      const writeText = (el: Element, text: string): void => {
+        const old = el.textContent;
+        if (old === text) return;
+        // Tabular digits usually change the value without changing the box. Browsers report the
+        // actual border box asynchronously, including font and wrapping changes of equal-length text.
+        if (!observer && old?.length !== text.length) tipWidth = 0;
+        el.textContent = text;
+      };
       const render = (header: string, rows: readonly ColumnRow[]): void => {
-        const extra = rows.length - MAX_ROWS;
-        const list = rows.slice(0, MAX_ROWS);
-        let sig = header + extra;
-        for (const r of list) sig += "\n" + r.color + "\t" + r.name + "\t" + r.value;
-        if (sig === shown) return;
-        shown = sig;
-        tipWidth = 0;
-        (head ??= div("axylo-tip-head")).textContent = header;
+        const count = Math.min(rows.length, MAX_ROWS);
+        if (visibleRows !== count) tipWidth = 0;
+        if (!visibleRows) {
+          tip!.textContent = "";
+          tip!.append((head ??= div("axylo-tip-head")));
+        }
+        writeText(head!, header);
         const doc = svg!.ownerDocument;
-        const nodes: Element[] = [head];
-        list.forEach((r, k) => {
+        for (let k = 0; k < count; k++) {
+          const r = rows[k]!;
           let row = rowEls[k];
           if (!row) {
             row = rowEls[k] = div("axylo-tip-row");
@@ -309,18 +304,25 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
             sw.append(set(doc.createElementNS(SVG_NS, "circle"), { cx: 4, cy: 4, r: 4 }));
             row.append(sw, doc.createElement("span"), doc.createElement("span"));
           }
+          if (row.parentNode !== tip) tip!.append(row);
+          if (row.hidden) row.hidden = false;
           const [sw, name, value] = row.children as unknown as [Element, Element, Element];
-          sw.children[0]!.setAttribute("fill", r.color);
-          name.textContent = r.name;
-          value.textContent = r.value;
-          nodes.push(row);
-        });
-        if (extra > 0) {
-          (more ??= div("axylo-tip-more")).textContent = `+${extra} more`;
-          nodes.push(more);
+          set(sw.children[0]!, { fill: r.color });
+          writeText(name, r.name);
+          writeText(value, r.value);
         }
-        // One call swaps a plain-text readout or the previous rows for the reused nodes.
-        tip!.replaceChildren(...nodes);
+        for (let k = count; k < visibleRows; k++) rowEls[k]!.hidden = true;
+        visibleRows = count;
+        const extra = rows.length - count;
+        if (extra) {
+          more ??= div("axylo-tip-more");
+          if (more.parentNode !== tip) tip!.append(more);
+          writeText(more, `+${extra} more`);
+        }
+        if (more && more.hidden === !!extra) {
+          more.hidden = !extra;
+          tipWidth = 0;
+        }
       };
 
       const clearHover = (): void => {
@@ -328,52 +330,51 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
           tip.hidden = true;
           jump = true;
           svg!.ownerDocument.removeEventListener?.("keydown", key);
-          mark(-1);
+          if (inner) mark(-1, null);
+          else host.emit?.("hover", null);
         }
       };
-      const apply = (clientX: number, clientY: number, focused = -1): void => {
+      const apply = (px: number, py: number, focused = -1, focusCoords?: FocusCoords): void => {
         if (gone || !svg || pinned) return;
-        const box = rect ?? bounds();
-        const px = (clientX - box.left) / box.sx,
-          py = (clientY - box.top) / box.sy;
         const lookup = host.lookup?.() as Readable | null | undefined;
-        const probe = lookup?.hit(px, py, mode);
-        // Keyboard focus names its datum: a probe at a bar's top edge can round to just outside it (or onto a
-        // neighbour), which would clear the readout, so the focused index wins over the geometric hit.
-        const hit = focused >= 0 && probe?.index !== focused ? { index: focused, distance: 0 } : probe;
-        // Custom text wins, then the lookup's own reader, then the driver's keyboard reading (every chart has one);
-        // an explicit null from the first available reader still suppresses the tip.
-        const label =
-          hit && hit.distance <= radius && (!inner || readingVisible(inner, hit.index))
-            ? opts.text
-              ? opts.text(hit.index)
-              : lookup?.read
-                ? lookup.read(hit.index)
-                : inner?.readPoint(hit.index)?.text
-            : null;
-        // Default x inspection of an aligned chart reads the whole column; custom text stays a plain override.
-        const column =
-          !opts.text && mode === "x" && hit && hit.distance <= radius
-            ? visibleRows(lookup, hit.index)
-            : null;
-        const index = column ? (column.hit ?? column.rows[0]!.index) : (hit?.index ?? -1);
-        const text = column
-          ? lookup?.read
+        const hit = focused >= 0 ? { index: focused, distance: 0 } : lookup?.hit(px, py, mode);
+        if (!hit || !(hit.distance <= radius)) return clearHover();
+        const column = !opts.text && mode === "x" ? lookup?.describe?.(hit.index) : null;
+        const rows =
+          column && hasHiddenSeries(host.chart)
+            ? column.rows.filter((r) => isSeriesVisible(host.chart, r.seriesIndex))
+            : column?.rows;
+        const multi = rows && rows.length >= 2;
+        const index =
+          multi && !rows.some((r) => r.index === hit.index) ? rows[0]!.index : hit.index;
+        if (index === dismissed) return clearHover();
+        const reading = inner?.readPoint(index);
+        if (!multi && hidden(index, reading?.point)) return clearHover();
+        const text = opts.text
+          ? opts.text(index)
+          : lookup?.read
             ? lookup.read(index)
-            : inner?.readPoint(index)?.text
-          : label;
-        if (!text || !hit || index === dismissed) {
-          clearHover();
-          return;
-        }
+            : reading?.text;
+        if (!text) return clearHover();
         dismissed = -1;
         if (!tip) {
-          tip = svg.ownerDocument.createElement("div");
-          tip.className = "axylo-tooltip";
+          tip = div("axylo-tooltip");
+          tip.hidden = true;
           tip.setAttribute("role", "presentation");
           // Inside the stage, chrome above the plot (title, legend) cannot shift the tip off its datum.
           tip.addEventListener("pointerleave", leave);
           stage?.append(tip);
+          const Observer = svg.ownerDocument.defaultView?.ResizeObserver;
+          if (Observer) {
+            // The observer runs after layout, including for font changes and wrapping with unchanged text length.
+            observer = new Observer(() => {
+              if (tip && !tip.hidden) {
+                tipWidth = 0;
+                place();
+              }
+            });
+            observer.observe(tip, { box: "border-box" });
+          }
         }
         // Leave a stable route through the gap between the pointer and the readout.
         if (tip.hidden || current !== index || Math.hypot(px - anchorX, py - anchorY) > 18) {
@@ -381,43 +382,52 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
           anchorY = py;
         }
         current = index;
-        tip.hidden = false;
-        // Escape anywhere dismisses an open tip (WCAG 1.4.13), so the document listener lives only while it shows.
-        svg.ownerDocument.addEventListener?.("keydown", key);
-        if (column) render(column.header, column.rows);
-        else if (shown || tip.textContent !== text) {
-          shown = "";
-          tip.textContent = text;
-          tipWidth = 0;
+        if (tip.hidden) {
+          tip.hidden = false;
+          svg.ownerDocument.addEventListener?.("keydown", key);
+        }
+        if (multi) render(column!.header, rows);
+        else {
+          if (visibleRows) {
+            visibleRows = 0;
+            tipWidth = 0;
+            tip.textContent = text;
+          } else writeText(tip, text);
         }
         place();
-        mark(
-          index,
-          text,
-          px,
-          py,
-          column?.rows.map((r) => r.seriesIndex),
-        );
+        if (inner) {
+          const coords = focusCoords ?? inner.driver.focusCoords?.(inner.state(), index) ?? null;
+          mark(
+            index,
+            hoverReading(index, reading!, coords, text, px, py),
+            coords,
+            multi ? rows : undefined,
+          );
+        } else host.emit?.("hover", { index, px, py, label: text });
       };
 
-      // Arrow keys drive the same readout, guide and dots as the pointer, read at the focused datum; only on
-      // the chart holding DOM focus, so a synced peer's focus opens no second readout.
+      // Keyboard focus already supplies local coordinates and the exact reading index.
       const onFocus = (detail: unknown): void => {
+        const index = (detail as { index?: number } | null)?.index ?? -1;
         const c =
-          svg?.ownerDocument.activeElement === svg &&
-          inner?.driver.focusCoords?.(
-            inner.state(),
-            (detail as { readonly index: number } | null)?.index ?? -1,
-          );
-        const box = c && (rect ?? bounds());
-        // A pin follows the keyboard: the readout moves with the focus instead of staying on the clicked datum.
-        if (box) {
+          svg &&
+          svg.ownerDocument.activeElement === svg &&
+          inner?.driver.focusCoords?.(inner.state(), index);
+        if (c) {
+          if (!rect) bounds();
           pinned = false;
-          apply(c.x * box.sx + box.left, c.y * box.sy + box.top, (detail as { readonly index: number }).index);
+          apply(c.x, c.y, index, c);
           setStageState();
         }
       };
-      const pointer = pointerFrame(apply, () => svg?.ownerDocument.defaultView);
+      const move = (clientX: number, clientY: number): void => {
+        const box = viewport();
+        const x = (clientX - box.left) / box.sx,
+          y = (clientY - box.top) / box.sy;
+        apply(x, y);
+        readout.guide?.(x, y);
+      };
+      const pointer = pointerFrame(move, () => svg?.ownerDocument.defaultView);
 
       const leave = (e: PointerEvent): void => {
         pointer.cancel();
@@ -443,25 +453,25 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
       };
       // Touch and pen have no hover: a tap inspects, without preventDefault, so the page still scrolls.
       const tap = (e: PointerEvent): void => {
-        if (e.pointerType !== "mouse") apply(e.clientX, e.clientY);
+        if (e.pointerType !== "mouse") move(e.clientX, e.clientY);
       };
 
       // The figure is attached only after setup returns, so the svg is bound once the chart is ready.
       // One table for attach and detach, so the two cannot drift apart.
-      const listeners: readonly (readonly [string, EventListener])[] = [
-        ["pointermove", pointer.move as EventListener],
-        ["pointerleave", leave as EventListener],
-        ["pointerdown", tap as EventListener],
-        ["keydown", key as EventListener],
-        ["click", click],
+      const off = [
+        host.chart.on?.("resize", invalidateRect),
+        host.chart.on?.("render", onRender),
+        host.chart.on?.("focus", onFocus),
       ];
-      const offResize = host.chart.on?.("resize", invalidateRect);
-      const offRender = host.chart.on?.("render", onRender);
-      const offFocus = host.chart.on?.("focus", onFocus);
-      const viewListeners = [
-        ["scroll", true],
-        ["resize", false],
-      ] as const;
+      function listen(
+        target: EventTarget | null,
+        type: string,
+        listener: EventListener,
+        capture = false,
+      ): void {
+        target?.addEventListener?.(type, listener, { passive: true, capture });
+        off.push(() => target?.removeEventListener?.(type, listener, capture));
+      }
 
       host.chart.ready.then(
         () => {
@@ -469,24 +479,23 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
           svg = host.svg ?? inner?.svg ?? null;
           if (!svg) return;
           stage = svg.parentElement ?? host.figure ?? host.element;
-          for (const [type, listener] of listeners) svg.addEventListener(type, listener);
-          const v = svg.ownerDocument.defaultView;
-          for (const [type, capture] of viewListeners)
-            v?.addEventListener?.(type, invalidateRect, { passive: true, capture });
+          listen(svg, "pointermove", pointer.move as EventListener);
+          listen(svg, "pointerleave", leave as EventListener);
+          listen(svg, "pointerdown", tap as EventListener);
+          listen(svg, "keydown", key as EventListener);
+          listen(svg, "click", click);
+          listen(svg.ownerDocument.defaultView, "scroll", invalidateRect, true);
+          listen(svg.ownerDocument.defaultView, "resize", invalidateRect);
         },
         () => {},
       );
 
       return () => {
         gone = true;
+        readouts.delete(host);
+        observer?.disconnect();
         pointer.cancel();
-        offResize?.();
-        offRender?.();
-        offFocus?.();
-        const v = svg?.ownerDocument.defaultView;
-        for (const [type, capture] of viewListeners)
-          v?.removeEventListener?.(type, invalidateRect, capture);
-        for (const [type, listener] of listeners) svg?.removeEventListener(type, listener);
+        for (const unsubscribe of off) unsubscribe?.();
         pinned = false;
         setStageState(false);
         clearHover();

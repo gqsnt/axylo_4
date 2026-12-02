@@ -9,7 +9,7 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { TableDriver } from "../shell/runtime.js";
-import { svgChild, report, noHit, round } from "./basic-core.js";
+import { report, noHit, round } from "./basic-core.js";
 import {
   axes,
   boxPath,
@@ -18,6 +18,8 @@ import {
   numberText,
   plotFor,
   pointFocusCoords,
+  renderRetainedFrame,
+  retainSvg,
   type CartesianOptions,
 } from "./basic-cartesian.js";
 import {
@@ -109,6 +111,8 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
       horizontal ? categories : undefined,
       horizontal ? "x" : "y",
       horizontal,
+      true,
+      renderRetainedFrame,
     );
     const along = horizontal ? plot.height : plot.width;
     const across = horizontal ? plot.width : plot.height;
@@ -137,7 +141,8 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
     const axis = horizontal
       ? `M${baseline},${plot.top}v${plot.height}`
       : `M${plot.left},${baseline}h${plot.width}`;
-    svgChild(group, "path", {
+    const marks = retainSvg(group);
+    marks.child(-1, "path", {
       class: "axylo-zero",
       d: axis,
       stroke: "var(--axylo-axis, var(--axylo-default-axis, currentColor))",
@@ -165,15 +170,12 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         return horizontal
           ? boxPath(Math.min(a, b), lo, Math.abs(b - a), hi - lo)
           : boxPath(lo, Math.min(a, b), hi - lo, Math.abs(b - a));
-      const back = b < a ? r : -r,
-        [A, B, L, H, I, R] = [a, b, lo, hi, b + back, r].map(round) as [
-          number,
-          number,
-          number,
-          number,
-          number,
-          number,
-        ];
+      const A = round(a),
+        B = round(b),
+        L = round(lo),
+        H = round(hi),
+        I = round(b + (b < a ? r : -r)),
+        R = round(r);
       return horizontal
         ? `M${A},${L}H${I}Q${B},${L} ${B},${round(lo + R)}V${round(hi - R)}Q${B},${H} ${I},${H}H${A}Z`
         : `M${L},${A}V${I}Q${L},${B} ${round(lo + R)},${B}H${round(hi - R)}Q${H},${B} ${H},${I}V${A}Z`;
@@ -270,13 +272,14 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
           d += rect(p, Math.min(catStart + along, p + 1 / ratio), low[k]!, high![k]!);
         }
       if (d)
-        svgChild(group, "path", {
+        marks.child(series, "path", {
           d,
           class: "axylo-bar",
           "data-series": series,
           fill: s.colors[series]!,
         });
     });
+    marks.finish();
   },
   summary: (s) =>
     `${s.options.label ?? "Bar chart"}: ${s.ys.length} series, ${s.x.length} categories, value axis from ${numberText(s.yDomain[0])} to ${numberText(s.yDomain[1])}.`,
