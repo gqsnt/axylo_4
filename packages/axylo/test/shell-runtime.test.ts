@@ -49,8 +49,8 @@ class FakeDocument {
     this.defaultView = {
       getComputedStyle: () => { doc.reads++; doc.log.push('style'); return { getPropertyValue: (n: string) => (n === '--axylo-stylesheet' ? '1' : '') }; },
       matchMedia: () => ({ matches: false, addEventListener: () => { doc.observers++; }, removeEventListener: () => { doc.observers--; } }),
-      ResizeObserver: class { constructor(_cb: unknown) { doc.observers++; } observe() {} unobserve() {} disconnect() { doc.observers--; } },
-      MutationObserver: class { constructor(_cb: unknown) { doc.observers++; } observe() {} disconnect() { doc.observers--; } },
+      ResizeObserver: class { private active = false; constructor(_cb: unknown) {} observe() { if (!this.active) doc.observers++; this.active = true; } unobserve() {} disconnect() { if (this.active) doc.observers--; this.active = false; } },
+      MutationObserver: class { private active = false; constructor(_cb: unknown) {} observe() { if (!this.active) doc.observers++; this.active = true; } disconnect() { if (this.active) doc.observers--; this.active = false; } },
     };
   }
   createElement(tag: string): FakeNode { return new FakeNode(tag, this); }

@@ -24,7 +24,7 @@ import { DARK, LIGHT, type SchemeColors } from './palette';
 
 /** Each default as `light-dark(light, dark)`: the browser picks by the chart's used colour scheme. */
 function following(light: SchemeColors, dark: SchemeColors): string {
-  const pair = (a: string, b: string) => `light-dark(${a}, ${b})`;
+  const pair = (a: string, b: string) => `light-dark(${a},${b})`;
   const series = light.series.map((v, i) => `    --axylo-default-series-${i + 1}: ${pair(v, dark.series[i]!)};`).join('\n');
   return `${series}
     --axylo-default-background: ${pair(light.background, dark.background)};
@@ -40,15 +40,15 @@ function following(light: SchemeColors, dark: SchemeColors): string {
 // `--axylo-forced-series` overrides the hierarchy drivers' series paints (hierarchy/draw.ts paints each as
 // `var(--axylo-forced-series, var(--axylo-series-N, …))`), so they return when forced colors ends.
 const forced = [
-  ...LIGHT.series.map((_, i) => `    --axylo-series-${i + 1}: CanvasText !important;`),
-  '    --axylo-forced-series: CanvasText !important;',
   '    --axylo-background: Canvas !important;',
   '    --axylo-default-background: Canvas !important;',
+  ...LIGHT.series.map((_, i) => `    --axylo-series-${i + 1}: CanvasText !important;`),
+  '    --axylo-forced-series: CanvasText !important;',
   '    --axylo-text: CanvasText !important;',
   '    --axylo-axis: CanvasText !important;',
+  '    --axylo-reference: CanvasText !important;',
   '    --axylo-grid: GrayText !important;',
   '    --axylo-muted: GrayText !important;',
-  '    --axylo-reference: CanvasText !important;',
   '    --axylo-focus: Highlight !important;',
 ].join('\n');
 
@@ -79,7 +79,7 @@ ${forced}
   .axylo-visually-hidden {
     position: absolute !important; width: 1px !important; height: 1px !important; margin: -1px !important;
     padding: 0 !important; border: 0 !important; overflow: hidden !important; clip-path: inset(50%) !important;
-    white-space: nowrap !important;
+    white-space: nowrap !important; contain: strict !important;
   }
   /* The figure fills a container that has a definite height; otherwise it is as tall as its content. */
   .axylo-figure {

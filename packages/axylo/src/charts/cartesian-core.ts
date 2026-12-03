@@ -39,7 +39,7 @@ export function scanExtent(
 ): Extent {
   if (!order) {
     if (x) out.sorted = xOrder(x) === null;
-    return Object.assign(out, scanColumn(values, values.length));
+    return scanColumn(values, values.length, false, out);
   }
   let min = Infinity,
     max = -Infinity,
@@ -57,7 +57,12 @@ export function scanExtent(
   return out;
 }
 
-export function scanColumn(values: ArrayLike<number>, n: number, blocks = false): Extent {
+export function scanColumn(
+  values: ArrayLike<number>,
+  n: number,
+  blocks = false,
+  out: Extent = { min: 0, max: 0, count: 0 },
+): Extent {
   const small = n >>> 5;
   const index = blocks ? new Int32Array(small + (n >>> 10)) : undefined;
   let min = Infinity,
@@ -110,7 +115,11 @@ export function scanColumn(values: ArrayLike<number>, n: number, blocks = false)
       superGaps = gaps;
     }
   }
-  return { min, max, count: gaps, blocks: index };
+  out.min = min;
+  out.max = max;
+  out.count = gaps;
+  out.blocks = index;
+  return out;
 }
 
 /**
@@ -243,7 +252,7 @@ interface LineCache {
   indices?: ReturnType<typeof indexLine>[] | null;
 }
 
-let tenths: string[] | undefined;
+let tenths: string[] | undefined, lineXs: string[] | undefined;
 
 export function coordinate(v: number): string {
   const t = Math.round(v * 10),
@@ -334,29 +343,24 @@ function encodePath(
   const scale = dpr > 1 && Number.isFinite(dpr) ? dpr : 1;
   let d = "";
   const sparse = end - start <= 2 * plot.width * scale;
-  if (sparse && noGaps && !order) {
-    // Subtract the domain origin first. Folding it into the offset loses precision for epoch values.
-    const first = readX(start);
-    d =
-      "M" + coordinate(left + (first - x0) * kx) + "," + coordinate(bottom - (y[start]! - y0) * ky);
-    for (let k = start + 1; k < end; k++)
-      d +=
-        "L" +
-        coordinate(left + (readX(k) - x0) * kx) +
-        "," +
-        coordinate(bottom - (y[k]! - y0) * ky);
-    return d;
-  }
   const readY = (k: number) => y[order ? order[k]! : k]!;
+  noGaps = noGaps && !order;
   let pen = "M";
+  const prefixes = (lineXs ??= []);
   function put(xv: number, v: number) {
-    d += pen + coordinate(left + (xv - x0) * kx) + "," + coordinate(bottom - (v - y0) * ky);
+    // Subtract the origin first to keep epoch precision. Cache the whole repeated SVG x token.
+    const t = Math.round((left + (xv - x0) * kx) * 10);
+    const prefix =
+      pen === "L" && t >= 0 && t < 16384
+        ? (prefixes[t] ??= "L" + t / 10 + ",")
+        : pen + t / 10 + ",";
+    d += prefix + coordinate(bottom - (v - y0) * ky);
     pen = "L";
   }
   if (sparse) {
     for (let k = start; k < end; k++) {
       const v = readY(k);
-      if (Number.isFinite(v)) put(readX(k), v);
+      if (noGaps || Number.isFinite(v)) put(readX(k), v);
       else pen = "M";
     }
     return d;
@@ -408,7 +412,7 @@ function encodePath(
         }
       }
       const limit = cache && !order ? Math.min(stop, k - (k & 31) + 32) : stop;
-      if (noGaps && !order) {
+      if (noGaps) {
         for (; k < limit; k++) {
           const v = y[k]!;
           if (v < min) {
@@ -496,6 +500,17 @@ function trimFrame(parent: Element, keep: number, preserveOverlay = false): void
     else el.remove();
   }
 }
+type GridLine = (grid: Element, index: number, plot: Plot, pos: string) => void;
+
+function drawGridLine(grid: Element, index: number, plot: Plot, pos: string) {
+  updateSvg(frameChild(grid, "line", index), {
+    x1: plot.left,
+    x2: plot.left + plot.width,
+    y1: pos,
+    y2: pos,
+  });
+}
+
 function writeAxis(
   group: Element,
   axis: FrameAxis,
@@ -505,7 +520,7 @@ function writeAxis(
   yDescending?: boolean,
   format = axis.format,
   grid?: Element,
-  gridLines = false,
+  gridLine?: GridLine,
 ): void {
   const { left, top, width, height } = plot;
   const bottom = top + height;
@@ -535,13 +550,7 @@ function writeAxis(
     } else if (!title) label = fitTick(label, left - (axis.label ? 26 : 12));
     const pos = coordinate(p);
     if (grid && !title) {
-      if (gridLines)
-        updateSvg(frameChild(grid, "line", rules++), {
-          x1: left,
-          x2: left + width,
-          y1: pos,
-          y2: pos,
-        });
+      if (gridLine) gridLine(grid, rules++, plot, pos);
       else path += `M${left},${pos}h${width}`;
     }
     // Shrinking the tick list must leave the existing title in the last slot.
@@ -562,14 +571,14 @@ function writeAxis(
   trimFrame(group, n);
   if (grid) {
     const ink = { stroke: "var(--axylo-grid, var(--axylo-default-grid, #8884))", fill: "none" };
-    if (gridLines) {
+    if (gridLine) {
       updateSvg(grid, ink);
       trimFrame(grid, rules);
     } else updateSvg(frameChild(grid, "path", 0), { d: path, ...ink });
   }
 }
 
-type TickMap = Map<number | "-0", { text: string; used: boolean }>;
+type TickMap = Map<number | "-0", string>;
 type TickLabels = [FrameAxis["format"], TickMap];
 let xLabels: WeakMap<Element, TickLabels> | undefined;
 
@@ -581,20 +590,16 @@ export function renderXTicks(
   const { format } = spec.x;
   const groups = (xLabels ??= new WeakMap());
   const last = groups.get(group);
-  const labels: TickMap = last?.[0] === format ? last[1] : new Map();
+  const previous = last?.[0] === format ? last[1] : undefined;
+  const current: TickMap = new Map();
   writeAxis(group, spec.x, spec.xDomain, spec.plot, true, undefined, (v) => {
     const key = Object.is(v, -0) ? "-0" : v;
-    let label = labels.get(key);
-    if (!label) labels.set(key, (label = { text: format(v), used: false }));
-    label.used = true;
-    return label.text;
+    const label = previous?.get(key) ?? current.get(key) ?? format(v);
+    current.set(key, label);
+    return label;
   });
-  // Keep the cache limited to values formatted during this paint, including labels culled for overlap.
-  for (const [key, label] of labels) {
-    if (label.used) label.used = false;
-    else labels.delete(key);
-  }
-  if (last?.[1] !== labels) groups.set(group, [format, labels]);
+  // Only values encountered during this paint survive, including ticks culled for overlap.
+  groups.set(group, [format, current]);
 }
 
 export function renderLinePaths(state: LineState, group: Element, plot: Plot): void {
@@ -639,13 +644,17 @@ export function renderCartesianFrame(
   spec: FrameSpec,
   gridLines = false,
 ): Element {
+  return renderFrame(svg, spec, gridLines ? drawGridLine : undefined);
+}
+
+export function renderFrame(svg: SVGSVGElement, spec: FrameSpec, gridLine?: GridLine): Element {
   const { plot, y, yDomain } = spec;
   const defs = frameChild(svg, "defs", 0);
   const clip = frameChild(defs, "clipPath", 0);
-  let id = gridLines ? clip.getAttribute("id") : clip.id;
+  let id = gridLine ? clip.getAttribute("id") : clip.id;
   if (!id) {
     id = `axylo-clip-${++clipCounter}`;
-    if (gridLines) clip.setAttribute("id", id);
+    if (gridLine) clip.setAttribute("id", id);
     else clip.id = id;
   }
   updateSvg(frameChild(clip, "rect", 0), {
@@ -659,7 +668,7 @@ export function renderCartesianFrame(
   const yg = frameChild(svg, "g", 3, "axylo-axis axylo-y");
   const sg = frameChild(svg, "g", 4, "axylo-series");
   updateSvg(sg, { "clip-path": `url(#${id})` });
-  writeAxis(yg, y, yDomain, plot, false, spec.yDescending, y.format, grid, gridLines);
+  writeAxis(yg, y, yDomain, plot, false, spec.yDescending, y.format, grid, gridLine);
   renderXTicks(xg, spec);
   trimFrame(svg, 5, true);
   return sg;

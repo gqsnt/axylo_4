@@ -26,11 +26,12 @@ import {
   linearTicks,
   niceDomain,
   project,
-  renderCartesianFrame,
+  renderFrame,
   renderLinePaths,
   renderXTicks,
   resolveNumericX,
   scanColumn,
+  type Extent,
   xAt,
   xOrder,
   type Domain,
@@ -130,18 +131,51 @@ function reportGaps(sink: DiagnosticSink, count: number): void {
   );
 }
 
-function scanSeries(ys: readonly ArrayLike<number>[], n: number, indices?: Int32Array[] | null) {
+function scanSeries(
+  ys: readonly ArrayLike<number>[],
+  n: number,
+  x: LineState["x"],
+  sink?: DiagnosticSink,
+  indices?: Int32Array[] | null,
+) {
   let dataYMin = Infinity,
     dataYMax = -Infinity,
     gaps = 0;
-  for (const y of ys) {
-    const ext = scanColumn(y, n, !!indices);
+  let sorted = !!indices;
+  let ext: Extent | undefined;
+  for (let i = 0; i < ys.length; i++) {
+    const y = ys[i]!;
+    if (
+      !i &&
+      !indices &&
+      x instanceof Float64Array &&
+      y instanceof Float64Array &&
+      !isRegularX(x)
+    ) {
+      let last = -Infinity;
+      sorted = true;
+      for (let k = 0; k < n; k++) {
+        const xv = x[k]!,
+          v = y[k]!;
+        if (!(xv > last)) sorted = false;
+        last = xv;
+        dataYMin = Math.min(dataYMin, v);
+        dataYMax = Math.max(dataYMax, v);
+      }
+      sorted &&= last < Infinity;
+      // A gap poisons an extremum. The exact scan also keeps the first zero's sign on ties.
+      if (Number.isFinite(dataYMax - dataYMin) && dataYMin !== 0 && dataYMax !== 0) continue;
+      dataYMin = Infinity;
+      dataYMax = -Infinity;
+    }
+    ext = scanColumn(y, n, !!indices, ext);
     if (ext.blocks) indices!.push(ext.blocks);
+    gaps += ext.count;
     dataYMin = Math.min(dataYMin, ext.min);
     dataYMax = Math.max(dataYMax, ext.max);
-    gaps += ext.count;
   }
-  return { dataYMin, dataYMax, gaps };
+  const order = sorted ? null : xOrder(x, sink, n);
+  return { dataYMin, dataYMax, gaps, order };
 }
 
 function prepare(
@@ -172,44 +206,49 @@ function prepare(
     prev.n === n &&
     prev.ys.length === series.length &&
     series.every((s, i) => s.values === prev.ys[i]);
-  const ys = sameData
-    ? prev.ys
-    : series.map(({ values }, i) => {
-        if (values.length !== n) {
-          report(
-            sink,
-            {
-              code: "AX100",
-              severity: "error",
-              field: `series[${i}].values`,
-              count: values.length,
-            },
-            __DEV__ ? `x has ${n} values but series[${i}] has ${values.length}.` : "",
-          );
-          failed = true;
-        }
-        return values;
-      });
-  if (failed) return { ok: false };
-  const order = sameData ? prev.order : xOrder(x, sink);
-  if (order === false) return { ok: false };
-  // Never reuse block offsets across views, even when both views borrow the same buffer.
-  let indices = sameData ? prev.indices : undefined;
-  if (!sameData && prev?.indices === null) {
-    const buffer = (x as Float64Array).buffer;
-    if (buffer && buffer === (prev.x as Float64Array).buffer) indices = null;
+  const ys = sameData ? prev.ys : [];
+  const names: string[] = [],
+    colors: string[] = [];
+  for (let i = 0; i < series.length; i++) {
+    const { values, name, color: ink } = series[i]!;
+    names.push(nameOf(name, i));
+    colors.push(ink ?? color(i));
+    if (!sameData) {
+      ys.push(values);
+      if (values.length !== n) {
+        report(
+          sink,
+          { code: "AX100", severity: "error", field: `series[${i}].values`, count: values.length },
+          __DEV__ ? `x has ${n} values but series[${i}] has ${values.length}.` : "",
+        );
+        failed = true;
+      }
+    }
   }
-  // At most 264 KiB across all eager series. Smaller columns keep their lazy redraw index.
-  if (!sameData && !order && indices !== null && n >= 65536 && n * ys.length <= 2 ** 21)
-    indices = [];
-  const { dataYMin: ymin, dataYMax: ymax, gaps } = sameData ? prev : scanSeries(ys, n, indices);
+  if (failed) return { ok: false };
+  // Never reuse block offsets across views, even when both views borrow the same buffer.
+  let indices = prev?.indices;
+  if (!sameData) {
+    const buffer = indices === null && (x as Float64Array).buffer;
+    indices = buffer && buffer === (prev!.x as Float64Array).buffer ? null : undefined;
+    // At most 264 KiB across all eager series. Smaller columns keep their lazy redraw index.
+    if (indices !== null && n >= 65536 && n * ys.length <= 2 ** 21 && xOrder(x) === null)
+      indices = [];
+  }
+  const {
+    dataYMin: ymin,
+    dataYMax: ymax,
+    gaps,
+    order,
+  } = sameData ? prev : scanSeries(ys, n, x, sink, indices);
+  if (order === false) return { ok: false };
   if (gaps) {
     reportGaps(sink, gaps);
     if (options.strict) return { ok: false };
   }
-  const first = n ? xAt(x, order ? order[0]! : 0) : 0,
-    last = n ? xAt(x, order ? order[n - 1]! : n - 1) : 1;
-  const xDomain = options.xDomain ?? xRange(first, last, n);
+  const xDomain =
+    options.xDomain ??
+    (n ? xRange(xAt(x, order?.[0] ?? 0), xAt(x, order?.[n - 1] ?? n - 1), n) : [-1, 1]);
   const yDomain =
     options.yDomain ??
     (sameData && !prev.options.yDomain
@@ -227,8 +266,8 @@ function prepare(
       ys,
       order,
       n,
-      names: series.map((s, i) => nameOf(s.name, i)),
-      colors: series.map((s, i) => s.color ?? color(i)),
+      names,
+      colors,
       xDomain,
       yDomain,
       dataYMin: ymin,
@@ -236,6 +275,7 @@ function prepare(
       gaps,
       // A queued data update can be read before repaint. Keep the mounted plot's dimensions.
       plot: prev?.plot ?? null,
+      // Fast patches use this only after data is painted. Repaints diff the last frame in accepted.
       spec: sameData ? prev.spec : null,
       locale: prev?.locale,
       indices,
@@ -425,7 +465,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     const spec = { plot, xDomain, yDomain, y, x: frameX(state, plot) };
     const vb = `0 0 ${w} ${h}`;
     if (svg.getAttribute("viewBox") !== vb) svg.setAttribute("viewBox", vb);
-    const series = renderCartesianFrame(svg, spec);
+    const series = renderFrame(svg, spec);
     renderLinePaths(state, series, plot);
     state.spec = { ...spec, series, xGroup: svg.children[2]! };
   },
@@ -560,11 +600,12 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     let ymin = yMin;
     let ymax = yMax;
     if (!trusted) {
-      if (xOrder(dx, undefined, n) !== null || ys.some((y) => y.length < n)) return false;
-      const extent = scanSeries(ys, n);
+      if (ys.some((y) => y.length < n)) return false;
+      const extent = scanSeries(ys, n, dx);
       ymin = extent.dataYMin;
       ymax = extent.dataYMax;
-      if (extent.gaps || (!fixedY && (ymin < ylo || ymax > yhi))) return false;
+      if (extent.order !== null || extent.gaps || (!fixedY && (ymin < ylo || ymax > yhi)))
+        return false;
     }
     if (gaps && state.options.strict) return false;
     const { series, xGroup, plot } = spec;

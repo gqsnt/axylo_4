@@ -55,6 +55,7 @@ function create(doc: Document): DocumentServices {
   const view = doc.defaultView;
   const sizeTargets = new Map<Element, Set<(rect?: DOMRectReadOnly) => void>>();
   let resizeObserver: ResizeObserver | null = null;
+  let resizeObserverCtor: typeof ResizeObserver | undefined;
   const themes = new Map<Element | ThemeRoot, SharedTheme>();
   let themeSubscribers = 0;
   let media: MediaQueryList | null = null;
@@ -106,15 +107,17 @@ function create(doc: Document): DocumentServices {
     mounted: boolean;
     listener: () => void;
   }>();
-  let detachObserver: MutationObserver | null = null;
+  let detachObserver: MutationObserver | undefined;
+  let detachObserverCtor: typeof MutationObserver | undefined;
+  let observingDetach: MutationObserver | undefined;
   let probe: ReturnType<typeof setTimeout> | 0 = 0;
   const detachOptions = { childList: true, subtree: true };
   const stopDetach = (): void => {
     if (detaches.size) return;
     clearTimeout(probe);
     probe = 0;
-    detachObserver?.disconnect();
-    detachObserver = null;
+    observingDetach?.disconnect();
+    observingDetach = undefined;
   };
   // Shadow-root observers can only be added once a target is connected, so watch its enclosing roots then.
   const watchRoots = (target: Element): void => {
@@ -123,7 +126,7 @@ function create(doc: Document): DocumentServices {
       root && "host" in root;
       root = (root as ShadowRoot).host.getRootNode()
     ) {
-      detachObserver?.observe(root, detachOptions);
+      observingDetach?.observe(root, detachOptions);
     }
   };
   // Insertion into an already-connected shadow tree reaches no document record, so unresolved targets are polled.
@@ -135,7 +138,7 @@ function create(doc: Document): DocumentServices {
         if ((r.seen = r.target.isConnected)) watchRoots(r.target);
         else pending = true;
       }
-    if (pending && detachObserver) probe = setTimeout(checkUnseen, 100);
+    if (pending && observingDetach) probe = setTimeout(checkUnseen, 100);
   };
   const flushFirst = (): void => run(firsts);
   const flushLater = (): void => {
@@ -154,34 +157,61 @@ function create(doc: Document): DocumentServices {
     });
   };
 
+  // Cached observers outlive subscriptions, so their callbacks must not close over registration scopes.
+  const onResize = (entries: ResizeObserverEntry[]): void => {
+    // A chart observing both the stage and host samples the same client box for either entry.
+    const notified = new Set();
+    for (const entry of entries)
+      for (const l of [...(sizeTargets.get(entry.target) ?? [])]) {
+        if (notified.has(l)) continue;
+        notified.add(l);
+        try {
+          l(entry.contentRect);
+        } catch (error) {
+          report(error);
+        }
+      }
+  };
+  const onDetach = (records: MutationRecord[]): void => {
+    // A figure appended and replaced before delivery is never seen connected, so its removal record counts too.
+    const removed = new Set<Node>();
+    for (const m of records ?? []) for (const n of m.removedNodes) removed.add(n);
+    for (const r of [...detaches]) {
+      const connected = r.figure.isConnected;
+      const gone = removed.has(r.figure);
+      r.mounted ||= connected;
+      if (r.target.isConnected && (connected || !(r.mounted || gone))) {
+        if (!r.seen) {
+          r.seen = true;
+          watchRoots(r.target);
+        }
+      }
+      // A chart mounted detached may attach later; only one that was attached (or whose figure was explicitly removed) is released.
+      else if (r.seen || gone) {
+        detaches.delete(r);
+        try {
+          r.listener();
+        } catch (error) {
+          report(error);
+        }
+      }
+    }
+    stopDetach();
+  };
+
   return {
     observeSize(target, listener) {
       const Observer = view?.ResizeObserver;
       if (!Observer) return () => {};
       let set = sizeTargets.get(target);
       if (!set) {
-        // Record the target only once observe() succeeded, and drop an observer nobody else holds.
-        const observer = (resizeObserver ??= new Observer((entries) => {
-          // A chart observing both the stage and host samples the same client box for either entry.
-          const notified = new Set();
-          for (const entry of entries)
-            for (const l of [...(sizeTargets.get(entry.target) ?? [])]) {
-              if (notified.has(l)) continue;
-              notified.add(l);
-              try {
-                l(entry.contentRect);
-              } catch (error) {
-                report(error);
-              }
-            }
-        }));
+        // A constructor change can replace the cached observer once it has no targets.
+        if (!sizeTargets.size && resizeObserverCtor !== Observer) resizeObserver = null;
+        const observer = (resizeObserver ??= new (resizeObserverCtor = Observer)(onResize));
         try {
           observer.observe(target);
         } catch (error) {
-          if (!sizeTargets.size) {
-            resizeObserver = null;
-            observer.disconnect();
-          }
+          if (!sizeTargets.size) observer.disconnect();
           throw error;
         }
         sizeTargets.set(target, (set = new Set()));
@@ -191,11 +221,8 @@ function create(doc: Document): DocumentServices {
       return () => {
         if (!own.delete(listener) || own.size) return;
         sizeTargets.delete(target);
-        resizeObserver?.unobserve(target);
-        if (!sizeTargets.size) {
-          resizeObserver?.disconnect();
-          resizeObserver = null;
-        }
+        resizeObserver!.unobserve(target);
+        if (!sizeTargets.size) resizeObserver!.disconnect();
       };
     },
     watchDetach(target, figure, listener) {
@@ -210,43 +237,14 @@ function create(doc: Document): DocumentServices {
       const Observer = view?.MutationObserver ?? globalThis.MutationObserver;
       if (!Observer) return () => {};
       const record = { target, figure, seen: !!target.isConnected, mounted: false, listener };
-      if (!detachObserver) {
-        const observer = new Observer((records) => {
-          // A figure appended and replaced before delivery is never seen connected, so its removal record counts too.
-          const removed = new Set<Node>();
-          for (const m of records ?? []) for (const n of m.removedNodes) removed.add(n);
-          for (const r of [...detaches]) {
-            const connected = r.figure.isConnected;
-            const gone = removed.has(r.figure);
-            r.mounted ||= connected;
-            if (r.target.isConnected && (connected || !(r.mounted || gone))) {
-              if (!r.seen) {
-                r.seen = true;
-                watchRoots(r.target);
-              }
-            }
-            // A chart mounted detached may attach later; only one that was attached (or whose figure was explicitly removed) is released.
-            else if (r.seen || gone) {
-              detaches.delete(r);
-              try {
-                r.listener();
-              } catch (error) {
-                report(error);
-              }
-            }
-          }
-          stopDetach();
-        });
-        try {
-          observer.observe(doc, detachOptions);
-        } catch (error) {
-          observer.disconnect();
-          throw error;
-        }
-        detachObserver = observer;
-      }
-      // Document subtree records skip shadow trees, so each enclosing shadow root (nested too) is watched as well.
       try {
+        if (!observingDetach) {
+          observingDetach = detachObserver =
+            (detachObserverCtor === Observer && detachObserver) || new Observer(onDetach);
+          detachObserverCtor = Observer;
+          observingDetach.observe(doc, detachOptions);
+        }
+        // Document subtree records skip enclosing shadow trees.
         watchRoots(target);
       } catch (error) {
         stopDetach();
