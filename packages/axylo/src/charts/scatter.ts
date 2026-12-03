@@ -80,18 +80,22 @@ function pointOf(s: ScatterState, rank: number): ScatterPoint {
   return { seriesIndex, seriesName: name, pointIndex: i, x: x[i]!, y: y[i]! };
 }
 
-// Two signed coordinates fit in a double. Limit probes so crowded tables cannot stall rendering.
-function cellIndex(cells: Float64Array, x: number, y: number): number {
-  if (!(Math.abs(x) < 1 << 25 && Math.abs(y) < 1 << 25)) return -1;
+// Within these bounds the packed coordinates are exact, including negative clip neighbors.
+function cellKey(x: number, y: number): number {
+  return Math.abs(x) < 1 << 25 && Math.abs(y) < 1 << 25 ? x * 67108864 + y : NaN;
+}
+
+function cellIndex(cells: Float64Array, key: number): number {
+  if (Number.isNaN(key)) return -1;
   const mask = cells.length - 2,
-    key = x * 67108864 + y,
-    hash = Math.imul(x, 2654435761) ^ Math.imul(y, 2246822519);
+    x = Math.round(key / 67108864),
+    hash = Math.imul(x, 2654435761) ^ Math.imul(key, 2246822519);
   let i = (hash << 1) & mask;
   for (let n = 0; n < 64; n++, i = (i + 2) & mask) {
-    if (cells[i] === key) return i;
+    if (cells[i] === key) return i + 1;
     if (!cells[i + 1]) {
       cells[i] = key;
-      return i;
+      return i + 1;
     }
   }
   return -1;
@@ -109,6 +113,66 @@ function literalAlpha(paint: string, opacity: number): number | null {
         ? parseInt(hex.slice(7), 16) / 255
         : 1)
   );
+}
+
+const skipPoint = -1,
+  markerLayer = -2;
+
+function scatterLayers(
+  width: number,
+  height: number,
+  size: number,
+  length: number,
+  opaque: boolean,
+  bounded: boolean,
+  maxDepth: number,
+) {
+  const capCopies = maxDepth < length,
+    capacity = 1 << Math.min(18, 2 + Math.ceil(Math.log2(Math.max(2, length)))),
+    cellStride = Math.floor(width / size) + 1,
+    cellHeight = Math.floor(height / size) + 1,
+    gridSize = cellStride * cellHeight,
+    countLimit = bounded ? (capCopies ? Math.max(8, maxDepth) : 8) : length,
+    Counts = countLimit <= 255 ? Uint8Array : countLimit <= 65535 ? Uint16Array : Uint32Array,
+    grid = !opaque && gridSize <= 1 << 18 ? new Counts(gridSize) : null,
+    firstKey = grid && capCopies ? new Float64Array(gridSize) : null;
+  let cells: Float64Array | null = null,
+    copies: Float64Array | null = null;
+  return (px: number, py: number, x: number, y: number) => {
+    const cell =
+      grid && px >= 0 && py >= 0 && px < cellStride && py < cellHeight ? py * cellStride + px : -1;
+    const counts = cell >= 0 ? grid! : (cells ??= new Float64Array(capacity * 2));
+    // Hash slots interleave keys and counts. A missing slot must still paint its point.
+    const index = cell >= 0 ? cell : cellIndex(cells!, cellKey(px, py));
+    const depth = index >= 0 ? counts[index]! : 0;
+    if (opaque && depth) return skipPoint;
+    if (capCopies) {
+      // A whole coarse cell can share a counter only while its rendered centers coincide.
+      const key = cellKey(Math.round(x * 100), Math.round(y * 100));
+      if (firstKey && cell >= 0 && (!depth || firstKey[cell] === key)) {
+        if (depth >= maxDepth) return skipPoint;
+        if (!depth) firstKey[cell] = key;
+      } else {
+        copies ??= new Float64Array(capacity);
+        if (firstKey && cell >= 0 && !Number.isNaN(firstKey[cell]!)) {
+          const previous = cellIndex(copies, firstKey[cell]!);
+          if (previous >= 0) copies[previous] = depth;
+          firstKey[cell] = NaN;
+        }
+        const slot = cellIndex(copies, key);
+        if (slot >= 0) {
+          if (copies[slot]! >= maxDepth) return skipPoint;
+          copies[slot]!++;
+        }
+      }
+    }
+    if (index >= 0 && depth < countLimit) counts[index] = depth + 1;
+    if (!opaque && (index < 0 || (bounded && depth >= 8))) {
+      return markerLayer;
+    }
+    // One slot per cell on each layer keeps same-band fills disjoint.
+    return index >= 0 ? 4 * depth + (px & 1) + 2 * (py & 1) : 4;
+  };
 }
 
 const circleLimit = 2_000;
@@ -185,8 +249,7 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
         alpha = bounded ? literalAlpha(fill, opacity) : null,
         maxDepth =
           alpha && alpha < 1 ? Math.ceil(Math.log(1 / 255) / Math.log1p(-alpha)) : Infinity,
-        live = bounded && !alpha && (xs.length > circleLimit + 1 || fill.trim() === "none"),
-        capacity = 1 << Math.min(19, 3 + Math.ceil(Math.log2(Math.max(2, xs.length))));
+        hollow = bounded && fill.trim() === "none";
       if (pixels) {
         if ((s.bits?.length ?? 0) < bytes) s.bits = new Uint8Array(bytes);
         else s.bits!.fill(0, 0, bytes);
@@ -198,9 +261,11 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
         tail = `${arc}${diameter},0${arc}${-diameter},0Z`,
         wholePixels = opaque && ratio === 1 && Number.isInteger(radius),
         size = diameter + 0.02,
-        paths: string[] = [],
-        copies = maxDepth < xs.length ? new Float64Array(capacity) : null;
-      let cells: Float64Array | null = null,
+        layerFor = hollow
+          ? null
+          : scatterLayers(env.width, env.height, size, xs.length, opaque, bounded, maxDepth),
+        paths: string[] = [];
+      let solid = "",
         overflow = "",
         overflowSize = 0;
       for (let i = 0; i < xs.length; i++) {
@@ -210,55 +275,52 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
         let x = projectX(ax),
           y = projectY(ay);
         if (!inPlot(plot, x, y, r)) continue;
-        if (live) {
-          overflow += `${overflowSize++ ? "L" : "M"}${round(x)},${round(y)}`;
-          continue;
-        }
-        const px = opaque ? Math.round(x * ratio) : Math.floor(x / size),
-          py = opaque ? Math.round(y * ratio) : Math.floor(y / size);
-        if (!opaque) {
+        let layer = 0,
+          left: number;
+        if (opaque) {
+          const px = Math.round(x * ratio),
+            py = Math.round(y * ratio);
+          if (bits && px >= 0 && px < stride && py >= 0 && py < height) {
+            const pixel = py * stride + px,
+              byte = pixel >> 3,
+              bit = 1 << (pixel & 7);
+            if (bits[byte]! & bit) continue;
+            bits[byte]! |= bit;
+          } else {
+            layer = layerFor!(px, py, x, y);
+            if (layer < 0) continue;
+          }
+          if (wholePixels) {
+            if (layer === 0) {
+              solid += `M${px - radius},${py}${tail}`;
+              continue;
+            }
+            left = px - radius;
+            y = py;
+          } else {
+            if (fin(px + py)) {
+              x = px / ratio;
+              y = py / ratio;
+            }
+            left = round(round(x) - radius);
+            y = round(y);
+          }
+        } else {
           x = round(x);
           y = round(y);
-          if (copies) {
-            // Only coincident rendered disks can saturate each other across their whole area.
-            const cell = cellIndex(copies, Math.round(x * 100), Math.round(y * 100));
-            if (cell >= 0) {
-              const depth = copies[cell + 1]!;
-              if (depth >= maxDepth) continue;
-              copies[cell + 1] = depth + 1;
-            }
-          }
-        }
-        let layer = 0;
-        if (bits && px >= 0 && px < stride && py >= 0 && py < height) {
-          const pixel = py * stride + px,
-            idx = pixel >> 3,
-            bit = 1 << (pixel & 7);
-          if (bits[idx]! & bit) continue;
-          bits[idx]! |= bit;
-        } else {
-          const idx = cellIndex((cells ??= new Float64Array(capacity)), px, py),
-            depth = idx < 0 ? 0 : cells[idx + 1]!;
-          if (opaque && depth) continue;
-          if (!opaque && (idx < 0 || (bounded && depth >= 8))) {
+          layer = layerFor
+            ? layerFor(Math.floor(x / size), Math.floor(y / size), x, y)
+            : markerLayer;
+          if (layer === skipPoint) continue;
+          if (layer === markerLayer) {
             overflow += `${overflowSize++ ? "L" : "M"}${x},${y}`;
             continue;
           }
-          // One slot per cell on each layer keeps same-band fills disjoint.
-          layer = idx < 0 ? 4 : 4 * depth + (px & 1) + 2 * (py & 1);
-          if (idx >= 0) cells[idx + 1] = depth + 1;
-        }
-        let left: number;
-        if (wholePixels) {
-          left = px - radius;
-          y = py;
-        } else {
-          if (opaque && fin(px + py)) ((x = px / ratio), (y = py / ratio));
-          left = round(round(x) - radius);
-          y = round(y);
+          left = round(x - radius);
         }
         paths[layer] = (paths[layer] ?? "") + `M${left},${y}${tail}`;
       }
+      if (solid) paths[0] = solid;
       const attrs = {
         class: "axylo-point",
         "data-series": series,

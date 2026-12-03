@@ -172,17 +172,27 @@ it("shares one overflow path after the projected-cell table fills", () => {
   expect(inkCount(paths)).toBe(total);
 });
 
-it.each(["var(--host-paint)", "none"])("preserves live or hollow paint %s in one path", (color) => {
+it.each([
+  ["var(--host-paint)", 50_000],
+  ["var(--host-paint)", count],
+  ["none", count],
+] as const)("preserves every layer of %s for %i points", (color, count) => {
   const x = new Float64Array(count).fill(100);
   const y = new Float64Array(count).fill(100);
   const { node, paths } = scatterRender({ x, y, color, opacity: 0.5 });
   const marker = node.find((element) => element.tagName === "marker")!;
   const ref = `url(#${marker.getAttribute("id")})`;
-  expect(paths).toHaveLength(1);
-  expect(paths[0]!.getAttribute("marker-start")).toBe(ref);
-  expect(paths[0]!.getAttribute("marker-mid")).toBe(ref);
-  expect(paths[0]!.getAttribute("fill")).toBe("none");
-  expect(paths[0]!.getAttribute("stroke")).toBe("none");
+  const overflow = paths.filter((path) => path.hasAttribute("marker-mid"));
+  expect(overflow).toHaveLength(1);
+  if (color === "none") expect(paths).toHaveLength(1);
+  else {
+    expect(paths.length).toBeLessThanOrEqual(12);
+    expect(inkCount(overflow)).toBe(count - 8);
+  }
+  expect(overflow[0]!.getAttribute("marker-start")).toBe(ref);
+  expect(overflow[0]!.getAttribute("marker-mid")).toBe(ref);
+  expect(overflow[0]!.getAttribute("fill")).toBe("none");
+  expect(overflow[0]!.getAttribute("stroke")).toBe("none");
   expect(marker.children[0]!.getAttribute("fill")).toBe(color);
   expect(marker.children[0]!.getAttribute("fill-opacity")).toBe("0.5");
   expect(inkCount(paths)).toBe(count);

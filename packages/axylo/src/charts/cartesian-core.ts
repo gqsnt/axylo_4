@@ -76,30 +76,54 @@ export function scanColumn(
     superGaps = 0;
   let lastX = -Infinity,
     sorted = true;
+  function checkX(xv: number) {
+    if (!(xv > lastX)) sorted = false;
+    lastX = xv;
+  }
   const size = index ? 32 : n;
   for (let start = 0; start < n; start += size) {
     const end = Math.min(start + size, n),
       before = gaps;
-    let low = 0,
-      high = 0,
-      lo = Infinity,
+    // Seed from the first sample, retaining its zero sign and its index on ties.
+    let low = start,
+      high = start,
+      lo = values[start]!,
+      hi = lo;
+    if (!Number.isFinite(lo)) {
+      gaps++;
+      lo = Infinity;
       hi = -Infinity;
-    for (let i = start; i < end; i++) {
-      if (x) {
-        const value = x[i]!;
-        if (!Number.isFinite(value) || value <= lastX) sorted = false;
-        lastX = value;
-      }
-      const v = values[i]!;
-      if (!Number.isFinite(v)) gaps++;
-      else {
-        if (v < lo) {
-          lo = v;
-          low = i;
+    }
+    if (x) {
+      checkX(x[start]!);
+      for (let i = start + 1; i < end; i++) {
+        checkX(x[i]!);
+        const v = values[i]!;
+        if (!Number.isFinite(v)) gaps++;
+        else {
+          if (v < lo) {
+            lo = v;
+            low = i;
+          }
+          if (v > hi) {
+            hi = v;
+            high = i;
+          }
         }
-        if (v > hi) {
-          hi = v;
-          high = i;
+      }
+    } else {
+      for (let i = start + 1; i < end; i++) {
+        const v = values[i]!;
+        if (!Number.isFinite(v)) gaps++;
+        else {
+          if (v < lo) {
+            lo = v;
+            low = i;
+          }
+          if (v > hi) {
+            hi = v;
+            high = i;
+          }
         }
       }
     }
@@ -127,7 +151,7 @@ export function scanColumn(
   out.max = max;
   out.count = gaps;
   out.blocks = index;
-  if (x) out.sorted = sorted;
+  if (x) out.sorted = sorted && lastX < Infinity;
   return out;
 }
 
@@ -433,9 +457,9 @@ function encodePath(
         }
       }
       const limit = cache ? Math.min(stop, k - (k & 31) + 32) : stop;
-      for (; k < limit; k++) {
-        const v = readY(k);
-        if (noGaps || Number.isFinite(v)) {
+      if (noGaps) {
+        for (; k < limit; k++) {
+          const v = y[k]!;
           if (v < min) {
             min = v;
             low = k;
@@ -444,12 +468,26 @@ function encodePath(
             max = v;
             high = k;
           }
-        } else {
-          flush(k - 1);
-          first = k + 1;
-          min = Infinity;
-          max = -Infinity;
-          pen = "M";
+        }
+      } else {
+        for (; k < limit; k++) {
+          const v = readY(k);
+          if (Number.isFinite(v)) {
+            if (v < min) {
+              min = v;
+              low = k;
+            }
+            if (v > max) {
+              max = v;
+              high = k;
+            }
+          } else {
+            flush(k - 1);
+            first = k + 1;
+            min = Infinity;
+            max = -Infinity;
+            pen = "M";
+          }
         }
       }
     }
