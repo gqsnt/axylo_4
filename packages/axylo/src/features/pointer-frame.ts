@@ -1,10 +1,9 @@
-import { svgAttr, svgNode } from "../shell/runtime.js";
+import { svgNode } from "../shell/runtime.js";
 
 /** A tooltip dispatches the free guide after its lookup, in the same local coordinates. */
 export interface PointerReadout {
   bounds?: () => { width: number; height: number };
   guide?: (x: number, y: number) => void;
-  scrubbing?: boolean;
 }
 export const readouts = new WeakMap<object, PointerReadout>();
 
@@ -43,14 +42,6 @@ export function pointerFrame(
   };
 }
 
-export function attributeWriter(el: Element) {
-  const values: Record<string, string | number> = {};
-  return (name: string, value: string | number): void => {
-    if (values[name] === value) return;
-    svgAttr(el, name, (values[name] = value));
-  };
-}
-
 export function guideLine(
   doc: Document,
   cls: string,
@@ -63,20 +54,4 @@ export function guideLine(
     "stroke-width": 1,
     ...attrs,
   });
-}
-
-export function positionGuide(node: SVGLineElement, vertical: boolean) {
-  const set = attributeWriter(node);
-  const along = vertical ? "x" : "y",
-    across = vertical ? "y" : "x";
-  const a1 = along + "1",
-    a2 = along + "2",
-    b1 = across + "1",
-    b2 = across + "2";
-  return (position: number, lo: number, hi: number): void => {
-    set(a1, position);
-    set(a2, position);
-    set(b1, lo);
-    set(b2, hi);
-  };
 }
