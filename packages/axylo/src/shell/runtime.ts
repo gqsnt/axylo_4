@@ -32,6 +32,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const FOCUS_PAINT = "var(--axylo-focus, var(--axylo-default-focus, #1f5fcc))";
 const SKELETON_CHILDREN = 3;
 const SUMMARY_INTERVAL = 1000;
+const MAX_DIAGNOSTICS = 128;
 const BASE_KEYS = [
   "ready",
   "update",
@@ -324,7 +325,13 @@ export function mountChart<Options, State, Point, Delta>(
 ): ShellChartBase<Options, Point> {
   const driver = chartDriver as TableDriver<Options, State, Point, Delta>;
   const features = mountOptions.features ?? [];
-  const log: Diagnostic[] = [];
+  // Allocated on the first report and capped, so a healthy chart holds nothing and a live one cannot grow per render.
+  let log: Diagnostic[] | undefined;
+  // Render-time conditions the last render reported: a render repeating one is not logged again until a render
+  // without it re-arms it. Only the latest render's keys are held, never every key ever seen. `reported` is null
+  // outside measureAndRender, so input rejections and feature reports are always logged.
+  let shown: Set<string> | null | undefined,
+    reported: Set<string> | null | undefined = null;
   const listeners = new Map<ShellEvent, Set<(detail: unknown) => void>>();
   const emit = (event: ShellEvent, detail: unknown): void => {
     const set = listeners.get(event);
@@ -333,7 +340,9 @@ export function mountChart<Options, State, Point, Delta>(
   let upstream = mountOptions.sink;
   const sink: DiagnosticSink = {
     report(d) {
-      log.push(d);
+      const key = reported !== null && `${d.code}|${d.field}|${d.index}|${d.message}`;
+      if (key && (reported ??= new Set()).size < MAX_DIAGNOSTICS) reported.add(key);
+      if (!key || !shown?.has(key)) (log ??= []).push(d) > MAX_DIAGNOSTICS && log.shift();
       upstream?.report(d);
       emit("diagnostic", d);
     },
@@ -503,18 +512,24 @@ export function mountChart<Options, State, Point, Delta>(
         if (mask & ~DIRTY_FOCUS) lookup = null;
         const keepOverlay = painted && preservesOverlay;
         if (!keepOverlay && overlayEl && overlayEl.parentNode === svg) overlayEl.remove();
-        driver.measureAndRender(
-          state,
-          {
-            width,
-            height,
-            theme: tokens,
-            locale: doc.documentElement.lang || "en",
-            dpr: doc.defaultView?.devicePixelRatio || 1,
-          },
-          svg,
-          mask,
-        );
+        reported = undefined;
+        try {
+          driver.measureAndRender(
+            state,
+            {
+              width,
+              height,
+              theme: tokens,
+              locale: doc.documentElement.lang || "en",
+              dpr: doc.defaultView?.devicePixelRatio || 1,
+            },
+            svg,
+            mask,
+          );
+        } finally {
+          shown = reported;
+          reported = null;
+        }
         if (destroyed) return;
         syncFocusRing();
         if (
@@ -594,8 +609,12 @@ export function mountChart<Options, State, Point, Delta>(
     dirty |= mask;
     services.schedule(job, !painted);
   };
+  // Rewriting the one Text node in place keeps aria-describedby live without a childList mutation per update.
   const setSummary = (text: string): void => {
-    if (summary.textContent !== text) summary.textContent = text;
+    const node = summary.firstChild;
+    if (summary.textContent === text) return;
+    if (node?.nodeType === 3) (node as Text).data = text;
+    else summary.textContent = text;
   };
   // Streams update the summary at most once a second, with a trailing update so the last frame is described.
   const throttleSummary = (): void => {
@@ -753,7 +772,7 @@ export function mountChart<Options, State, Point, Delta>(
       destroyed
         ? lastReading
         : (lastReading = focusIndex < 0 ? null : driver.readPoint(state, focusIndex)),
-    diagnostics: () => log.slice(),
+    diagnostics: () => [...(log ?? [])],
     on(event, listener) {
       if (destroyed) return () => {};
       let set = listeners.get(event);

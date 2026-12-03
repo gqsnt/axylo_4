@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { expect, it } from "vitest";
 import { ensurePointOrder } from "../src/charts/basic-cartesian";
-import { bubbleDriver, type BubbleOptions } from "../src/charts/bubble";
+import { BUBBLE_RETAIN_CUTOFF, bubbleDriver, type BubbleOptions } from "../src/charts/bubble";
 import type { RenderEnv } from "../src/shell/contracts";
 import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
 
@@ -97,10 +97,10 @@ const paint = ["#369", "var(--bubble-paint)"];
 const alpha = [0.75 * (8 / 15), 0.25];
 const maxRadius = 9;
 
-function fixture(hollow: boolean) {
+function fixture(hollow: boolean, perSeries = 100) {
   return ["#3698", paint[1]!].map((color, series) => {
     const x = Float64Array.from(
-      { length: 500 },
+      { length: perSeries },
       (_, i) => (((i * 29 + series * 13) % 197) - 98) / 4,
     );
     const y = Float64Array.from(x, (value) => 2 - value / 2);
@@ -135,7 +135,7 @@ it.each([
   function render(width: number, height: number) {
     bubbleDriver.measureAndRender(state, { ...env, width, height }, svg, 31);
     const marks = node.all((element) => element.tagName === "circle");
-    expect(marks).toHaveLength(1_000);
+    expect(marks).toHaveLength(200);
     for (let rank = 0; rank < marks.length; rank++) {
       const { x, y, size, series } = expected[rank]!;
       expect(Object.fromEntries(marks[rank]!.attributes)).toEqual({
@@ -157,8 +157,8 @@ it.each([
   if (doc instanceof BatchDocument) {
     expect(doc).toMatchObject({
       circlesCreated: 2,
-      circleWrites: 4 * 1_000 + 5 * 2,
-      shallowClones: 1_000,
+      circleWrites: 4 * 200 + 5 * 2,
+      shallowClones: 200,
       fragmentsCreated: 1,
       fragmentInserts: 1,
       directInserts: 0,
@@ -167,9 +167,141 @@ it.each([
   const resized = render(430, 325);
   expect(resized.every((circle, index) => circle === cold[index])).toBe(true);
   if (doc instanceof BatchDocument) {
-    expect(doc).toMatchObject({ shallowClones: 1_000, fragmentsCreated: 1, fragmentInserts: 1 });
+    expect(doc).toMatchObject({ shallowClones: 200, fragmentsCreated: 1, fragmentInserts: 1 });
   }
 });
+
+function expectedMarks(series: ReturnType<typeof fixture>) {
+  return series
+    .flatMap(({ x, y, size }, index) =>
+      Array.from(x, (value, row) => ({
+        x: value,
+        y: y[row]!,
+        size: size[row]!,
+        series: index,
+        row,
+      })),
+    )
+    .sort((a, b) => a.x - b.x);
+}
+
+const pointMarks = (node: FakeElement) =>
+  node.all((element) => element.getAttribute("class") === "axylo-point");
+
+// Every subpath is `M{left},{y}a{r},{r} 0 1 0 {2r},0a{r},{r} 0 1 0 {-2r},0Z`, so its centre is left + r.
+function disks(d: string): [number, number, number][] {
+  return Array.from(d.matchAll(/M(-?[\d.]+),(-?[\d.]+)a([\d.]+),/g), (m) => {
+    const r = Number(m[3]);
+    return [Number(m[1]) + r, Number(m[2]), r];
+  });
+}
+
+it("keeps 200 bubbles retained and draws 201 as compound paths", () => {
+  expect(BUBBLE_RETAIN_CUTOFF).toBe(200);
+  for (const count of [200, 201]) {
+    const node = new MinimalDocument().createElementNS(svgNS, "svg");
+    const x = Float64Array.from({ length: count }, (_, i) => i - count / 2);
+    const state = prepare({ series: [{ x, y: x, size: x.map(() => 1) }] });
+    bubbleDriver.measureAndRender(state, env, node as unknown as SVGSVGElement, 31);
+    const tags = pointMarks(node).map((mark) => mark.tagName);
+    expect(tags).toEqual(count > 200 ? ["path"] : Array<string>(count).fill("circle"));
+  }
+});
+
+it.each([false, true])(
+  "draws 1,000 bubbles as compound paths with exact geometry, hits and regime changes (hollow=%s)",
+  (hollow) => {
+    const doc = new BatchDocument();
+    const node = doc.createElementNS(svgNS, "svg");
+    const svg = node as unknown as SVGSVGElement;
+    const domain = { maxRadius, xDomain: [-64, 64] as const, yDomain: [-64, 64] as const };
+    const big = fixture(hollow, 500);
+    const small = fixture(hollow, 75);
+    const bigState = prepare({ series: big, ...domain });
+    const smallState = prepare({ series: small, ...domain });
+    expect(bigState.count).toBe(1_000);
+
+    function renderDense(width: number, height: number) {
+      bubbleDriver.measureAndRender(bigState, { ...env, width, height }, svg, 31);
+      const marks = pointMarks(node);
+      expect(marks.length).toBeGreaterThan(0);
+      expect(marks.length).toBeLessThan(bigState.count);
+      expect(marks.every((mark) => mark.tagName === "path")).toBe(true);
+      expect(node.all((element) => element.tagName === "circle")).toHaveLength(0);
+      expect(marks[0]!.parentNode!.hasAttribute("data-axylo-dense")).toBe(false);
+      const expected = expectedMarks(big);
+      for (const series of [0, 1]) {
+        const own = marks.filter((mark) => mark.getAttribute("data-series") === String(series));
+        expect(own.length).toBeGreaterThan(0);
+        for (const mark of own) {
+          expect(mark.getAttribute(hollow ? "stroke" : "fill")).toBe(paint[series]);
+          expect(mark.getAttribute(hollow ? "fill" : "stroke")).toBe("none");
+          expect(mark.hasAttribute(hollow ? "fill-opacity" : "stroke-opacity")).toBe(false);
+          const opacity = Number(mark.getAttribute(hollow ? "stroke-opacity" : "fill-opacity"));
+          // Coincident translucent disks may be merged into one path at their composite alpha.
+          expect(opacity).toBeGreaterThanOrEqual(alpha[series]! - 1e-12);
+          expect(opacity).toBeLessThanOrEqual(1);
+        }
+        const drawn = own.flatMap((mark) => disks(mark.getAttribute("d")!));
+        const want = expected
+          .filter((point) => point.series === series)
+          .map((point) => [
+            48 + ((point.x + 64) / 128) * (width - 60),
+            height - 28 - ((point.y + 64) / 128) * (height - 40),
+            hollow ? 2 : Math.round(maxRadius * Math.sqrt(point.size / 64) * 100) / 100,
+          ]);
+        expect(drawn).toHaveLength(500);
+        // Each expected disk claims one drawn disk at the same radius within path rounding (0.02 px).
+        const unclaimed = drawn.slice();
+        for (const [cx, cy, r] of want) {
+          const at = unclaimed.findIndex(
+            (disk) =>
+              disk[2] === r && Math.abs(disk[0] - cx!) <= 0.02 && Math.abs(disk[1] - cy!) <= 0.02,
+          );
+          expect(at, `disk ${cx},${cy} r=${r}`).toBeGreaterThanOrEqual(0);
+          unclaimed.splice(at, 1);
+        }
+        expect(unclaimed).toHaveLength(0);
+      }
+      const lookup = bubbleDriver.createLookup!(bigState);
+      for (const rank of [0, 499, 999]) {
+        const point = expected[rank]!;
+        const hit = lookup.hit(
+          48 + ((point.x + 64) / 128) * (width - 60),
+          height - 28 - ((point.y + 64) / 128) * (height - 40),
+        );
+        expect(hit?.distance).toBeCloseTo(0, 9);
+        expect(bubbleDriver.readPoint(bigState, hit!.index)?.point).toMatchObject({
+          x: point.x,
+          y: point.y,
+        });
+      }
+      const last = bubbleDriver.readPoint(bigState, 999)!.point;
+      expect(last).toMatchObject({ x: expected[999]!.x, y: expected[999]!.y });
+      return marks;
+    }
+
+    function renderRetained() {
+      bubbleDriver.measureAndRender(smallState, env, svg, 31);
+      const marks = pointMarks(node);
+      expect(marks).toHaveLength(150);
+      expect(marks.every((mark) => mark.tagName === "circle")).toBe(true);
+      expect(marks.map((mark) => mark.getAttribute("data-index"))).toEqual(
+        Array.from({ length: 150 }, (_, rank) => String(rank)),
+      );
+      return marks;
+    }
+
+    const dense = renderDense(env.width, env.height);
+    renderDense(430, 325);
+    expect(dense.every((mark) => mark.parentNode === null)).toBe(true);
+    const retained = renderRetained();
+    const redrawn = renderDense(env.width, env.height);
+    expect(retained.every((mark) => mark.parentNode === null)).toBe(true);
+    renderRetained();
+    expect(redrawn.every((mark) => mark.parentNode === null)).toBe(true);
+  },
+);
 
 it.each([1, 3])("sorts equal coordinates by source index across %i series", (count) => {
   const xs = fc.array(fc.integer({ min: -10, max: 10 }), { minLength: 4, maxLength: 60 });

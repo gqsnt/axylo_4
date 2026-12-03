@@ -13,6 +13,12 @@ export function pointerFrame(
   viewOf: () => Window | null | undefined,
 ) {
   let frame: number | undefined, pending: PointerEvent | undefined;
+  const flush = (): void => {
+    frame = undefined;
+    const event = pending;
+    pending = undefined;
+    if (event) apply(event.clientX, event.clientY);
+  };
   return {
     move(event: PointerEvent): void {
       if (frame !== undefined) {
@@ -20,24 +26,17 @@ export function pointerFrame(
         return;
       }
       const view = viewOf();
-      if (typeof view?.requestAnimationFrame === "function") {
+      if (view?.requestAnimationFrame) {
         frame = 0;
-        const id = view.requestAnimationFrame(() => {
-          frame = undefined;
-          const event = pending;
-          pending = undefined;
-          if (event) apply(event.clientX, event.clientY);
-        });
+        const id = view.requestAnimationFrame(flush);
         if (frame !== undefined) frame = id;
       }
       apply(event.clientX, event.clientY);
     },
     cancel(): void {
       pending = undefined;
-      if (frame !== undefined) {
-        viewOf()?.cancelAnimationFrame?.(frame);
-        frame = undefined;
-      }
+      if (frame !== undefined) viewOf()?.cancelAnimationFrame?.(frame);
+      frame = undefined;
     },
   };
 }

@@ -137,8 +137,7 @@ describe("C5 feel sheet", () => {
       "padding:8px 10px",
       "border-radius:10px",
       "#20232b",
-      "backdrop-filter:blur(8px)",
-      "color-mix(in srgb,var(--axylo-tip-bg) 96%,transparent)",
+      "color-mix(in srgb,var(--axylo-tip-bg) 98%,transparent)",
       ".axylo-tip-glide{transition:transform 100ms cubic-bezier(.16,1,.3,1)}",
       ".axylo-tip-head{font-weight:600}",
       ".axylo-tip-row{display:grid",
@@ -146,6 +145,7 @@ describe("C5 feel sheet", () => {
       '[data-axylo-emphasis="1"] [data-series="1"]',
     ])
       expect(AXYLO_FEEL_READOUT_CSS).toContain(needle);
+    expect(AXYLO_FEEL_READOUT_CSS).not.toContain("backdrop-filter");
     // Glide never runs under reduced motion: the guard strips every transition on the readout.
     expect(AXYLO_FEEL_READOUT_CSS).toMatch(
       /prefers-reduced-motion: reduce\)\{[^}]*\.axylo-tooltip[^}]*transition:none!important/,

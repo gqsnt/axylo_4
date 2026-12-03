@@ -1,7 +1,7 @@
 // Campaign 5 core UX on a live mount: the structured column readout, scrub marks, emphasis, bar caps and fades.
 // The fake DOM is the C4 inspection fixture: a 640×300 host whose line plot spans x 48..628 and y 12..272
 // (lineDriver: left 48, top 12, width w - 60, height h - 40).
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { line } from "../src/charts/line";
 import { area } from "../src/charts/area";
 import { bar } from "../src/charts/bar";
@@ -390,18 +390,24 @@ describe("C5 structured column readout", () => {
     c.destroy();
   });
 
-  it("a short same-side move glides; the first show does not", async () => {
+  it("a short same-side move glides after a pause", async () => {
     const doc = new FakeDoc();
     const e = doc.createElement("div");
     const c = line(asEl(e), { data: one, yDomain: [0, 10] }, { features: interactive() });
     await c.ready;
-    svgOf(e).dispatch("pointermove", { clientX: 330, clientY: 140 });
-    doc.flushRaf();
-    expect(tipOf(e)!.className).toBe("axylo-tooltip");
-    svgOf(e).dispatch("pointermove", { clientX: 338, clientY: 140 });
-    doc.flushRaf();
-    expect(tipOf(e)!.className).toBe("axylo-tooltip axylo-tip-glide");
-    c.destroy();
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      svgOf(e).dispatch("pointermove", { clientX: 330, clientY: 140 });
+      doc.flushRaf();
+      expect(tipOf(e)!.className).toBe("axylo-tooltip");
+      now.mockReturnValue(100);
+      svgOf(e).dispatch("pointermove", { clientX: 350, clientY: 140 });
+      doc.flushRaf();
+      expect(tipOf(e)!.className).toBe("axylo-tooltip axylo-tip-glide");
+    } finally {
+      now.mockRestore();
+      c.destroy();
+    }
   });
 });
 

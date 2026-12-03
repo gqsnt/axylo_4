@@ -427,8 +427,9 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     const prev = accepted.get(svg),
       frame = prev?.spec;
     accepted.set(svg, state);
-    state.dpr = env.dpr ?? 1;
-    if (!(dirty & 3) && state.plot) return;
+    const dpr = env.dpr ?? 1;
+    if (!(dirty & 3) && state.plot && state.dpr === dpr) return;
+    state.dpr = dpr;
     const w = env.width,
       h = env.height,
       width = w - 60,

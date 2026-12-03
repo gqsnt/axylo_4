@@ -106,6 +106,8 @@ export function renderToString<O, S, P, D = never>(
   svg.setAttribute('tabindex', '0');
   svg.setAttribute('role', 'application');
   svg.setAttribute('aria-roledescription', 'chart');
+  // Same accessible name as the client skeleton (shell/dom.ts), so hydration does not change what screen readers announce.
+  svg.setAttribute('aria-label', label || 'Interactive chart');
   svg.clientWidth = width;
   svg.clientHeight = height;
 

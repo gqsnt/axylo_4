@@ -110,7 +110,8 @@ function paintChunks(
     yDomain: [y0, y1],
   } = state;
   const n = delta.count;
-  // Dense windows need the canonical encoder's per-pixel envelope.
+  // Bucketed windows need the canonical envelope and its Retina stroke width.
+  // Translated chunks are always sparse, even at the encoder's minimum DPR of one.
   if (!plot || !colors.length || state.options.xDomain || appended >= n || n > 2 * plot.width)
     return false;
   const span = x1 - x0;

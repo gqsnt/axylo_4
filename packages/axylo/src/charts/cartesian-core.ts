@@ -252,13 +252,15 @@ interface LineCache {
   indices?: ReturnType<typeof indexLine>[] | null;
 }
 
-let tenths: string[] | undefined, lineXs: string[] | undefined;
+const tenths: (string[] | undefined)[] = [];
+const lineXs: string[] = [];
 
 export function coordinate(v: number): string {
   const t = Math.round(v * 10),
-    a = t < 0 ? -t : t;
+    a = Math.abs(t);
   if (!(a < 16384)) return "" + t / 10;
-  const s = ((tenths ??= Array<string>(16384))[a] ??= "" + a / 10);
+  const page = (tenths[a >>> 10] ??= new Array<string>(1024));
+  const s = (page[a & 1023] ??= "" + a / 10);
   return t < 0 ? "-" + s : s;
 }
 
@@ -268,10 +270,26 @@ function lineWindow(
   n: number,
   x0: number,
   x1: number,
+  { width, left }: Plot,
+  dpr = 1,
 ) {
   const readX = columnAt(x, order);
   const lo = lowerBound(n, x0, readX);
-  return { lo, hi: lowerBound(n, x1, readX, true, lo), readX };
+  const hi = lowerBound(n, x1, readX, true, lo);
+  const start = lo > 0 && lo < n ? lo - 1 : lo;
+  const end = hi > 0 && hi < n ? hi + 1 : hi;
+  const scale = dpr > 1 && Number.isFinite(dpr) ? dpr : 1;
+  const kx = width / (x1 - x0);
+  const projectedX = (k: number) => left + (readX(k) - x0) * kx;
+  // Zero selects the sparse encoder; a bucketed view carries its device columns per CSS pixel.
+  return {
+    lo,
+    hi,
+    projectedX,
+    start,
+    end,
+    bucketScale: end - start > 2 * width * scale ? scale : 0,
+  };
 }
 
 function columnAt(x: ArrayLike<number> | RegularX, order: Uint32Array | null) {
@@ -282,9 +300,8 @@ function columnAt(x: ArrayLike<number> | RegularX, order: Uint32Array | null) {
 }
 
 /**
- * Encodes one series as path data in pixel space. Non-finite y starts a new `M` subpath. When a gap-free run
- * has more points than twice the plot width, each pixel column keeps its first, min, max and last point in
- * source order, so every extremum survives. Segments leaving the plot are kept; the clip path trims them.
+ * When the window exceeds two samples per device pixel, each column keeps the first,
+ * min, max and last of each finite run in source order. The clip path trims exterior segments.
  */
 export function encodeLinePath(
   x: ArrayLike<number> | RegularX,
@@ -300,21 +317,20 @@ export function encodeLinePath(
   series = 0,
   dpr = 1,
   noGaps = false,
+  snap = false,
 ): string {
   return encodePath(
     y,
     order,
     n,
-    x0,
-    x1,
     y0,
     y1,
     plot,
     cache,
     series,
-    dpr,
     noGaps,
-    lineWindow(x, order, n, x0, x1),
+    snap,
+    lineWindow(x, order, n, x0, x1, plot, dpr),
   );
 }
 
@@ -322,74 +338,71 @@ function encodePath(
   y: ArrayLike<number>,
   order: Uint32Array | null,
   n: number,
-  x0: number,
-  x1: number,
   y0: number,
   y1: number,
   plot: Plot,
   cache: LineCache | undefined,
   series: number,
-  dpr: number,
   noGaps: boolean,
-  { lo, hi, readX }: ReturnType<typeof lineWindow>,
+  snap: boolean,
+  { lo, hi, projectedX, start, end, bucketScale }: ReturnType<typeof lineWindow>,
 ): string {
-  if (!hi || lo === n) return "";
-  const start = Math.max(0, lo - 1),
-    end = Math.min(n, hi + 1);
-  const left = plot.left,
-    bottom = plot.top + plot.height;
-  const kx = plot.width / (x1 - x0),
-    ky = plot.height / (y1 - y0);
-  const scale = dpr > 1 && Number.isFinite(dpr) ? dpr : 1;
+  const bottom = plot.top + plot.height;
+  const ky = plot.height / (y1 - y0);
   let d = "";
-  const sparse = end - start <= 2 * plot.width * scale;
   const readY = (k: number) => y[order ? order[k]! : k]!;
   noGaps = noGaps && !order;
   let pen = "M";
-  const prefixes = (lineXs ??= []);
-  function put(xv: number, v: number) {
-    // Subtract the origin first to keep epoch precision. Cache the whole repeated SVG x token.
-    const t = Math.round((left + (xv - x0) * kx) * 10);
-    const prefix =
-      pen === "L" && t >= 0 && t < 16384
-        ? (prefixes[t] ??= "L" + t / 10 + ",")
-        : pen + t / 10 + ",";
+  function put(rank: number, v: number, center?: string) {
+    let prefix: string;
+    if (center) prefix = pen + center;
+    else {
+      const t = Math.round(projectedX(rank) * 10);
+      prefix =
+        pen === "L" && t >= 0 && t < 16384
+          ? (lineXs[t] ??= "L" + t / 10 + ",")
+          : pen + t / 10 + ",";
+    }
     d += prefix + coordinate(bottom - (v - y0) * ky);
     pen = "L";
   }
-  if (sparse) {
+  if (!bucketScale) {
     for (let k = start; k < end; k++) {
       const v = readY(k);
-      if (noGaps || Number.isFinite(v)) put(readX(k), v);
+      if (noGaps || Number.isFinite(v)) put(k, v);
       else pen = "M";
     }
     return d;
   }
 
-  const column = (rank: number) => Math.floor((left + (readX(rank) - x0) * kx) * scale);
-  const emit = (rank: number) => put(readX(rank), readY(rank));
+  const column = (rank: number) => Math.floor(projectedX(rank) * bucketScale);
+  let center: string;
+  if (order || n < 4096) cache = undefined;
   let blocks = cache?.indices?.[series];
-  let first = start,
-    low = start,
-    high = start;
+  let first: number, low: number, high: number;
   function flush(last: number) {
-    if (last < first) return;
-    emit(first);
     const a = Math.min(low, high),
       b = Math.max(low, high);
-    if (a > first) emit(a);
-    if (b > a) emit(b);
-    if (last > b) emit(last);
+    let previous = first - 1;
+    for (let rank = first; rank <= last;) {
+      const next = rank < a ? a : rank < b ? b : Math.max(last, rank + 1);
+      // When a clip neighbor shares a bucket, keep the other end of its segment exact too.
+      // Only qualified Retina hairlines snap; every other caller keeps exact 0.1 px x.
+      put(rank, readY(rank), snap && previous >= lo && next < hi ? center : undefined);
+      previous = rank;
+      rank = next;
+    }
   }
   for (let k = start; k < end;) {
     const col = column(k);
+    center = (col + 0.5) / bucketScale + ",";
     // Forward projection also resolves exact ties at floating-point pixel boundaries.
     const stop = lowerBound(end, col, column, true, k + 1);
     first = low = high = k;
     let min = Infinity,
       max = -Infinity;
     while (k < stop) {
-      if (!order && cache && n >= 4096 && !(k & 31) && k + 32 <= stop) {
+      if (cache && !(k & 31) && k + 32 <= stop) {
         blocks ??= (cache.indices ??= [])[series] = indexLine(y, n);
         const superBlock = blocks[(n >>> 5) + (k >>> 10)]!;
         const large = !(k & 1023) && k + 1024 <= stop && superBlock >= 0;
@@ -411,10 +424,10 @@ function encodePath(
           continue;
         }
       }
-      const limit = cache && !order ? Math.min(stop, k - (k & 31) + 32) : stop;
-      if (noGaps) {
-        for (; k < limit; k++) {
-          const v = y[k]!;
+      const limit = cache ? Math.min(stop, k - (k & 31) + 32) : stop;
+      for (; k < limit; k++) {
+        const v = readY(k);
+        if (noGaps || Number.isFinite(v)) {
           if (v < min) {
             min = v;
             low = k;
@@ -423,27 +436,14 @@ function encodePath(
             max = v;
             high = k;
           }
+        } else {
+          flush(k - 1);
+          first = k + 1;
+          min = Infinity;
+          max = -Infinity;
+          pen = "M";
         }
-      } else
-        for (; k < limit; k++) {
-          const v = readY(k);
-          if (!Number.isFinite(v)) {
-            flush(k - 1);
-            first = k + 1;
-            min = Infinity;
-            max = -Infinity;
-            pen = "M";
-          } else {
-            if (v < min) {
-              min = v;
-              low = k;
-            }
-            if (v > max) {
-              max = v;
-              high = k;
-            }
-          }
-        }
+      }
     }
     flush(stop - 1);
   }
@@ -604,10 +604,11 @@ export function renderXTicks(
 
 export function renderLinePaths(state: LineState, group: Element, plot: Plot): void {
   const { x, ys, order, n, xDomain, yDomain, gaps, options, colors, dpr } = state;
-  const view = lineWindow(x, order, n, ...xDomain);
+  const view = lineWindow(x, order, n, ...xDomain, plot, dpr);
   const visible = view.hi - view.lo;
   const dense = visible > plot.width;
   const noGaps = !gaps;
+  const hairline = view.bucketScale >= 2 && visible >= 2000 && noGaps;
   const cache = state.indices !== null && (state.spec || state.indices) ? state : undefined;
   updateSvg(group, { "stroke-linecap": dense && noGaps && n > 1 ? "butt" : "round" });
   // child inserts canonical paths ahead of any chunk groups; trim then removes those groups.
@@ -620,7 +621,8 @@ export function renderLinePaths(state: LineState, group: Element, plot: Plot): v
       for (let k = view.lo; k < view.hi && count <= plot.width; k++)
         if (Number.isFinite(y[order?.[k] ?? k])) count++;
     }
-    let d = encodePath(y, order, n, ...xDomain, ...yDomain, plot, cache, i, dpr ?? 1, noGaps, view);
+    const dash = options.data.series[i]!.dash;
+    let d = encodePath(y, order, n, ...yDomain, plot, cache, i, noGaps, hairline && !dash, view);
     // A round cap paints a dot only when the isolated sample has a zero-length segment.
     if (!noGaps || n === 1) d = d.replace(/M([^ML]+)(?=M|$)/g, "$&L$1");
     updateSvg(frameChild(group, "path", i, "axylo-line"), {
@@ -628,8 +630,8 @@ export function renderLinePaths(state: LineState, group: Element, plot: Plot): v
       d,
       fill: "none",
       stroke: colors[i]!,
-      "stroke-dasharray": options.data.series[i]!.dash || null,
-      "stroke-width": 2,
+      "stroke-dasharray": dash || null,
+      "stroke-width": hairline && !dash ? 1 : 2,
       "stroke-linejoin": count > plot.width ? "bevel" : "round",
     });
   }

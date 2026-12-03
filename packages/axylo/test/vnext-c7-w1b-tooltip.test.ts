@@ -1,0 +1,402 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { line, lineDriver, type LineOptions } from "../src/charts/line";
+import { tooltip, type TooltipOptions } from "../src/features/tooltip";
+import { setSeriesVisible } from "../src/inspection/visibility";
+import type { LookupIndex } from "../src/shell/contracts";
+import { internalsOf, lookupOf, type ColumnReading } from "../src/shell/runtime";
+import { adoptFeelCss, AXYLO_FEEL_CHROME_CSS, AXYLO_FEEL_READOUT_CSS } from "../src/theme/feel-css";
+import { FakeDocument, FakeElement, FakeStyle } from "./hierarchy/fake-dom";
+
+class Box extends FakeElement {
+  override readonly style = Object.assign(new FakeStyle(), { transform: "" });
+  override get id() {
+    return super.id;
+  }
+  override set id(value: string) {
+    this.setAttribute("id", value);
+  }
+  get className() {
+    return this.getAttribute("class") ?? "";
+  }
+  set className(value: string) {
+    this.setAttribute("class", value);
+  }
+  get parentElement() {
+    return this.parentNode;
+  }
+  get lastElementChild() {
+    return this.children.at(-1) ?? null;
+  }
+  override get clientWidth() {
+    return 640;
+  }
+  override get clientHeight() {
+    return 300;
+  }
+  override get offsetWidth() {
+    return 80;
+  }
+  override get offsetHeight() {
+    return 24;
+  }
+}
+
+class Doc extends FakeDocument {
+  private frame = 0;
+  private readonly queue = new Map<number, () => void>();
+  private resized?: (entries: readonly { borderBoxSize: readonly ResizeObserverSize[] }[]) => void;
+
+  constructor() {
+    super();
+    const doc = this;
+    Object.defineProperty(this, "defaultView", {
+      value: {
+        getComputedStyle: () => ({ getPropertyValue: () => "" }),
+        requestAnimationFrame: (cb: () => void) => {
+          this.queue.set(++this.frame, cb);
+          return this.frame;
+        },
+        cancelAnimationFrame: (id: number) => this.queue.delete(id),
+        ResizeObserver: class {
+          constructor(cb: Doc["resized"]) {
+            doc.resized = cb;
+          }
+          observe() {}
+          disconnect() {
+            doc.resized = undefined;
+          }
+        },
+      },
+    });
+  }
+
+  override createElement(name: string) {
+    return new Box(this, name);
+  }
+  override createElementNS(ns: string, name: string) {
+    return new Box(this, name, ns);
+  }
+
+  flush() {
+    const ready = [...this.queue.values()];
+    this.queue.clear();
+    for (const cb of ready) cb();
+  }
+
+  borderBox(inlineSize: number, blockSize: number) {
+    this.resized!([{ borderBoxSize: [{ inlineSize, blockSize }] }]);
+  }
+}
+
+const size = { width: 640, height: 300 };
+const motion: LineOptions = {
+  // The plot starts at x=48 and the domain has one unit per CSS pixel.
+  data: {
+    x: [0, 20, 40, 70, 480, 500, 520, 540, 560, 580],
+    series: [{ name: "A", values: Array<number>(10).fill(5) }],
+  },
+  yDomain: [0, 10],
+};
+const multi: LineOptions = {
+  data: {
+    x: [0, 1, 2],
+    series: [
+      { name: "A", values: [2, 2, 2] },
+      { name: "B", values: [5, 5, 5] },
+      { name: "C", values: [8, 8, 8] },
+    ],
+  },
+  yDomain: [0, 10],
+};
+
+async function mount(options: LineOptions, tooltipOptions?: TooltipOptions) {
+  const doc = new Doc();
+  const host = doc.createElement("div");
+  doc.body.append(host);
+  const chart = line(host as unknown as HTMLElement, options, {
+    size,
+    features: [tooltip(tooltipOptions)],
+  });
+  await chart.ready;
+  const byClass = (name: string) =>
+    host.find((node) => (node.getAttribute("class") ?? "").split(" ").includes(name)) as Box;
+  const svg = byClass("axylo-svg");
+  const move = (clientX: number, clientY = 140) => {
+    svg.dispatch("pointermove", { clientX, clientY, pointerType: "mouse" });
+    doc.flush();
+  };
+  const lookup = () =>
+    lookupOf(internalsOf(chart)!.host) as LookupIndex & {
+      describe(index: number): ColumnReading | null;
+    };
+  return { chart, doc, svg, move, lookup, byClass, tip: () => byClass("axylo-tooltip") };
+}
+
+const glide = "axylo-tooltip axylo-tip-glide";
+const snap = "axylo-tooltip";
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("Wave 1B tooltip", () => {
+  it("uses the 98% surface and preserves the elevation and media rules", () => {
+    const css = AXYLO_FEEL_READOUT_CSS;
+    expect(css).not.toContain("backdrop-filter");
+    expect(css).toContain("background:color-mix(in srgb,var(--axylo-tip-bg) 98%,transparent)");
+    expect(css).toContain("border:1px solid #8884");
+    expect(css).toContain("box-shadow:0 1px 2px #0002,0 8px 24px -6px #0003");
+    expect(css).toContain(".axylo-pinned>.axylo-tooltip{box-shadow:inset");
+    expect(css).toContain(".axylo-tip-glide{transition:transform 100ms cubic-bezier(.16,1,.3,1)}");
+    expect(css).toMatch(
+      /prefers-reduced-motion: reduce\)\{[^}]*\.axylo-tooltip[^}]*transition:none!important/,
+    );
+    expect(css).toMatch(
+      /forced-colors: active\)\{[^}]*--axylo-readout-bg:Canvas!important;--axylo-readout-fg:CanvasText!important/,
+    );
+  });
+
+  it("glides at 100 ms of rest and snaps on first show, rapid scrub, jumps, flips and pins", async () => {
+    const { chart, move, svg, tip } = await mount(motion);
+    const now = vi.spyOn(performance, "now");
+    const at = (ms: number, x: number) => {
+      now.mockReturnValue(ms);
+      move(x);
+      return tip().className;
+    };
+    try {
+      expect(at(0, 48)).toBe(snap);
+      expect(at(20, 68)).toBe(snap);
+      expect(at(119, 88)).toBe(snap);
+      expect(at(219, 108)).toBe(glide);
+      expect(at(220, 118)).toBe(snap);
+      expect(at(320, 540)).toBe(snap);
+      expect(tip().style.transform).toBe("translate(552px,152px)");
+      // The flip moves the box only 4px because it crosses the anchor from far away.
+      expect(at(420, 640)).toBe(snap);
+      expect(tip().style.transform).toBe("translate(548px,152px)");
+      expect(at(520, 620)).toBe(glide);
+      svg.dispatch("click", {});
+      expect(tip().className).toBe(snap);
+      expect(at(620, 600)).toBe(snap);
+      expect(tip().style.transform).toBe("translate(528px,152px)");
+    } finally {
+      chart.destroy();
+    }
+  });
+
+  it("snaps on resize, repaint and touch while spaced keyboard steps can glide", async () => {
+    const { chart, doc, svg, move, tip } = await mount(motion);
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      chart.focus(0);
+      doc.flush();
+      expect(tip().className).toBe(snap);
+      now.mockReturnValue(100);
+      svg.dispatch("keydown", { type: "keydown", key: "ArrowRight" });
+      doc.flush();
+      expect(chart.readout()).toMatchObject({ index: 1, text: "A, 20: 5" });
+      expect(tip().className).toBe(glide);
+
+      chart.resize(640, 300);
+      doc.flush();
+      expect(tip().className).toBe(snap);
+      now.mockReturnValue(200);
+      move(88);
+      expect(tip().className).toBe(snap);
+      now.mockReturnValue(300);
+      move(108);
+      expect(tip().className).toBe(glide);
+
+      chart.update(motion);
+      doc.flush();
+      expect(tip().className).toBe(snap);
+      now.mockReturnValue(400);
+      move(540);
+      now.mockReturnValue(500);
+      move(520);
+      expect(tip().className).toBe(glide);
+      now.mockReturnValue(600);
+      svg.dispatch("pointerdown", {
+        type: "pointerdown",
+        pointerType: "touch",
+        clientX: 500,
+        clientY: 140,
+      });
+      expect(tip().className).toBe(snap);
+    } finally {
+      chart.destroy();
+    }
+  });
+
+  it("keeps the anchor, rows and column dots while the active point changes 21 times", async () => {
+    const { chart, lookup, move, tip, byClass } = await mount(multi);
+    try {
+      const describeColumn = vi.spyOn(lookup(), "describe");
+      const dots = vi.spyOn(lineDriver, "hoverColumn");
+      const hover = vi.fn();
+      chart.on("hover", hover);
+      // At rank 1, the three y values project to y=220, 142 and 64.
+      move(338, 220);
+      const anchor = tip().style.transform;
+      const readHeader = vi.spyOn(tip().children[0]!, "textContent", "get");
+      expect(tip().children.map((node) => node.textContent)).toEqual(["1", "A2", "B5", "C8"]);
+      readHeader.mockClear();
+      const last = ["A", "B", "C"];
+      for (let i = 1; i <= 21; i++) {
+        const s = i % 3;
+        const y = 220 - 78 * s;
+        move(338, y);
+        expect(tip().style.transform).toBe(anchor);
+        expect(hover.mock.lastCall?.[0]).toMatchObject({
+          index: 3 * s + 1,
+          point: { seriesIndex: s, x: 1 },
+          reading: { text: `${last[s]}, 1: ${2 + 3 * s}` },
+          px: 338,
+          py: y,
+          fx: 338,
+          fy: y,
+        });
+      }
+      expect(hover).toHaveBeenCalledTimes(22);
+      expect(readHeader).not.toHaveBeenCalled();
+      expect(describeColumn).toHaveBeenCalledTimes(1);
+      expect(dots).toHaveBeenCalledTimes(1);
+      expect(byClass("axylo-scrub-guide").getAttribute("x1")).toBe("338");
+      expect(byClass("axylo-stage").getAttribute("data-axylo-emphasis")).toBe("");
+
+      // Both masks hide one series. The changed membership must invalidate the rows and dots.
+      setSeriesVisible(chart, 1, false);
+      move(338, 64);
+      expect(
+        tip()
+          .children.filter((node) => !node.hidden)
+          .map((node) => node.textContent),
+      ).toEqual(["1", "A2", "C8"]);
+      setSeriesVisible(chart, 0, false);
+      setSeriesVisible(chart, 1, true);
+      move(338, 142);
+      expect(
+        tip()
+          .children.filter((node) => !node.hidden)
+          .map((node) => node.textContent),
+      ).toEqual(["1", "B5", "C8"]);
+      expect(describeColumn).toHaveBeenCalledTimes(1);
+      expect(dots).toHaveBeenCalledTimes(3);
+    } finally {
+      chart.destroy();
+    }
+  });
+
+  it("refreshes the same rank for a new render and plot geometry", async () => {
+    const { chart, lookup, move, doc, tip, byClass } = await mount(multi);
+    try {
+      const before = vi.spyOn(lookup(), "describe");
+      move(338, 220);
+      chart.update({ ...multi, yFormat: (value) => `v${value}` });
+      chart.resize(500, 300);
+      doc.flush();
+      const after = vi.spyOn(lookup(), "describe");
+      // The resized plot has width 440, so rank 1 moves from x=338 to x=268.
+      move(268, 220);
+      expect(tip().children.map((row) => row.textContent)).toEqual(["1", "Av2", "Bv5", "Cv8"]);
+      expect(byClass("axylo-scrub-guide").getAttribute("x1")).toBe("268");
+      expect(before).toHaveBeenCalledTimes(1);
+      expect(after).toHaveBeenCalledTimes(1);
+    } finally {
+      chart.destroy();
+    }
+  });
+
+  it("uses the built-in point reading directly on a single-series line", async () => {
+    const { chart, lookup, move, tip } = await mount(motion);
+    try {
+      const describeColumn = vi.spyOn(lookup(), "describe");
+      move(48);
+      expect(tip().textContent).toBe("A, 0: 5");
+      expect(tip().children).toHaveLength(0);
+      expect(describeColumn).not.toHaveBeenCalled();
+    } finally {
+      chart.destroy();
+    }
+  });
+
+  it("keeps nearest-mode emphasis and the active reading in step", async () => {
+    const { chart, lookup, move, tip, byClass } = await mount(multi, { mode: "nearest" });
+    try {
+      const describeColumn = vi.spyOn(lookup(), "describe");
+      const hover = vi.fn();
+      chart.on("hover", hover);
+      move(338, 220);
+      expect(tip().textContent).toBe("A, 1: 2");
+      expect(byClass("axylo-stage").getAttribute("data-axylo-emphasis")).toBe("0");
+      move(338, 64);
+      expect(tip().textContent).toBe("C, 1: 8");
+      expect(byClass("axylo-stage").getAttribute("data-axylo-emphasis")).toBe("2");
+      expect(hover.mock.lastCall?.[0]).toMatchObject({ index: 7, fx: 338, fy: 64 });
+      expect(describeColumn).not.toHaveBeenCalled();
+    } finally {
+      chart.destroy();
+    }
+  });
+
+  it("uses observed border-box sizes without a synchronous measure", async () => {
+    const { chart, doc, move, tip } = await mount(motion);
+    try {
+      move(588);
+      const w = vi.spyOn(tip(), "offsetWidth", "get");
+      const h = vi.spyOn(tip(), "offsetHeight", "get");
+      const clock = vi.spyOn(performance, "now");
+      doc.borderBox(80.49, 24.49);
+      expect(clock).not.toHaveBeenCalled();
+      expect(tip().style.transform).toBe("translate(496px,152px)");
+      doc.borderBox(100, 24);
+      expect(tip().style.transform).toBe("translate(476px,152px)");
+      expect(tip().className).toBe(snap);
+      expect(w).not.toHaveBeenCalled();
+      expect(h).not.toHaveBeenCalled();
+    } finally {
+      chart.destroy();
+    }
+  });
+
+  it("shares the negative link probe across 24 setups and rechecks sheet changes", async () => {
+    class Sheet {
+      replaceSync(_text: string) {}
+    }
+    const root = {
+      documentElement: {},
+      styleSheets: [] as Sheet[],
+      adoptedStyleSheets: [] as Sheet[],
+      defaultView: {
+        CSSStyleSheet: Sheet,
+        getComputedStyle: vi.fn(() => ({
+          getPropertyValue: () => (root.styleSheets.length ? "1" : ""),
+        })),
+      },
+      createElement: vi.fn(),
+    };
+    const document = root as unknown as Document;
+    const plugin = tooltip();
+    const ready = Promise.resolve();
+    for (let i = 0; i < 24; i++) {
+      const cleanup = plugin.setup({
+        chart: { ready },
+        options: () => ({}),
+        element: { ownerDocument: document } as HTMLElement,
+      });
+      expect(root.adoptedStyleSheets).toHaveLength(1);
+      root.adoptedStyleSheets.pop();
+      if (typeof cleanup === "function") cleanup();
+    }
+    await ready;
+    expect(root.defaultView.getComputedStyle).toHaveBeenCalledTimes(1);
+
+    expect(adoptFeelCss(document, AXYLO_FEEL_READOUT_CSS)).toBe(true);
+    root.styleSheets.push(new Sheet());
+    expect(adoptFeelCss(document, AXYLO_FEEL_CHROME_CSS)).toBe(false);
+    expect(root.adoptedStyleSheets).toHaveLength(1);
+    root.styleSheets.pop();
+    expect(adoptFeelCss(document, AXYLO_FEEL_CHROME_CSS)).toBe(true);
+    expect(root.adoptedStyleSheets).toHaveLength(2);
+    expect(root.createElement).not.toHaveBeenCalled();
+  });
+});

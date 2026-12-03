@@ -188,7 +188,9 @@ describe.each([1, 2])("painted geometry at DPR %i", (dpr) => {
           sumLow = i + 40;
         for (const k of [highest, lowest]) {
           const point = [48 + k / 100, 112 - 10 * a[k]!].join(",");
-          expect(points.has(point)).toBe(true);
+          // A dense solid gap-free Retina line draws each extremum at its physical column center.
+          const lineX = dpr === 1 ? 48 + k / 100 : (Math.floor((48 + k / 100) * dpr) + 0.5) / dpr;
+          expect(points.has([lineX, 112 - 10 * a[k]!].join(","))).toBe(true);
           expect(boundaries.has(point)).toBe(true);
           expect(bandD).toContain(`${48 + (k / 10_000) * 100},${112 - (a[k]! / 10) * 100}`);
         }

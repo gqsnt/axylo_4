@@ -250,7 +250,7 @@ function denseFixture(count: number, xs: number[], y = 100) {
   return { x, y: new Float64Array(count).fill(y), size: new Float64Array(count).fill(1) };
 }
 
-it.each([999, 1_000, 1_001])("preserves bubble paint and animation at %i points", async (count) => {
+it.each([199, 200, 201])("preserves bubble paint and animation at %i points", async (count) => {
   for (const hollow of [false, true]) {
     const { doc, host, target } = fakeTarget();
     const x = Float64Array.from({ length: count - 1 }, (_, i) =>
@@ -273,7 +273,7 @@ it.each([999, 1_000, 1_001])("preserves bubble paint and animation at %i points"
     try {
       await chart.ready;
       const points = marks(host),
-        dense = count > 1_000;
+        dense = count > 200;
       if (dense) {
         expect(points.map((p) => p.tagName)).toEqual(["path", "path", "path"]);
         expect(points.map((p) => p.getAttribute("data-series"))).toEqual(["0", "0", "1"]);
@@ -289,7 +289,9 @@ it.each([999, 1_000, 1_001])("preserves bubble paint and animation at %i points"
         expect(points.map((p) => p.getAttribute("data-index"))).toEqual(
           Array.from({ length: count }, (_, rank) => String(rank)),
         );
-        expect(doc.animations).toHaveLength(0);
+        // At or below the cutoff every circle is within animate()'s 200-mark entry budget.
+        expect(doc.animations.map((a) => a.target)).toEqual(points);
+        expect(doc.animations[0]!.options).toMatchObject({ fill: "backwards", duration: 420 });
       }
       for (const p of points) {
         const series = Number(p.getAttribute("data-series"));
@@ -319,7 +321,7 @@ it.each([999, 1_000, 1_001])("preserves bubble paint and animation at %i points"
       });
 
       await renderAfter(chart, () => chart.resize(430, 325));
-      expect(doc.animations).toHaveLength(dense ? 3 : 0);
+      expect(doc.animations).toHaveLength(points.length);
       expect(doc.animations.every((a) => a.cancelled)).toBe(true);
       if (!dense) {
         const resized = marks(host);
@@ -340,7 +342,7 @@ it("reuses bubbles in paint order, updates their attributes, and clears marks on
   const { doc, host, target } = fakeTarget();
   const chart = bubble(
     target,
-    { ...domains, series: [denseFixture(1_000, [100, 100, 103])] },
+    { ...domains, series: [denseFixture(200, [100, 100, 103])] },
     { size: env, sink: { report() {} }, features: [animate()] },
   );
   try {
@@ -353,7 +355,7 @@ it("reuses bubbles in paint order, updates their attributes, and clears marks on
       "scale(1)",
     ]);
 
-    const expanded = denseFixture(999, [105, 103, 103, 102]);
+    const expanded = denseFixture(199, [105, 103, 103, 102]);
     expanded.size.fill(0);
     await renderAfter(chart, () =>
       chart.update({
@@ -378,7 +380,7 @@ it("reuses bubbles in paint order, updates their attributes, and clears marks on
 
     const redraw = (count: number) =>
       renderAfter(chart, () => chart.update({ ...domains, series: [denseFixture(count, [100])] }));
-    await redraw(1_000);
+    await redraw(200);
     const filled = marks(host);
     expect(filled).toHaveLength(1);
     expect(filled[0]).toBe(initial[0]);
@@ -388,11 +390,11 @@ it("reuses bubbles in paint order, updates their attributes, and clears marks on
     expect(filled[0]!.hasAttribute("stroke-opacity")).toBe(false);
     expect(rings.slice(1).every((p) => p.parentNode === null)).toBe(true);
 
-    await redraw(1_001);
+    await redraw(201);
     const batched = marks(host);
     expect(batched.map((p) => p.tagName)).toEqual(["path"]);
     expect(filled[0]!.parentNode).toBeNull();
-    await redraw(1_000);
+    await redraw(200);
     expect(marks(host).map((p) => p.tagName)).toEqual(["circle"]);
     expect(batched[0]!.parentNode).toBeNull();
     expect(doc.animations).toHaveLength(3);

@@ -288,6 +288,12 @@ function circles(s: BubbleState, plot: Plot, group: Element): void {
   for (let i = existing; i > used; i--) group.lastElementChild!.remove();
 }
 
+/**
+ * Largest bubble count drawn as individual retained circles. Above it one compound path per
+ * paint run keeps the DOM small; the owner chose 200 to trade per-mark DOM identity for that.
+ */
+export const BUBBLE_RETAIN_CUTOFF = 200;
+
 export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> = {
   cssTheme: true,
   preservesOverlay: true,
@@ -301,7 +307,7 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env, s.sink));
     if (!plot) return;
-    const retain = s.count <= 1_000;
+    const retain = s.count <= BUBBLE_RETAIN_CUTOFF;
     const group = axes(
       svg,
       env,
