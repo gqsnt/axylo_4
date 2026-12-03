@@ -158,11 +158,21 @@ export function densityOnGrid(
     // `angle` is π times a value's fraction of [a, b], at most π: the difference to a is exact (Sterbenz) for values
     // close to a, so a narrow support far from 0 keeps its fractions.
     const angle = (p: number) => Math.PI * ((p * q - a * q) / span), terms = doubles(49);
+    // The Chebyshev recurrence needs only one cosine per sample, even at the full series length.
+    for (let i = 0; i < n; i++) {
+      const first = Math.cos(angle(sample[i]!)), twice = 2 * first;
+      terms[1]! += first;
+      let previous = 1, current = first;
+      for (let m = 2; m < 49; m++) {
+        const next = twice * current - previous;
+        terms[m]! += next;
+        previous = current;
+        current = next;
+      }
+    }
+    // Half of each term, and f starts at n / 2 below: a common factor that the normalization removes.
     for (let m = 1; m < 49; m++) {
-      let sum = 0;
-      for (const x of sample) sum += Math.cos(m * angle(x));
-      // Half of each term, and f starts at n / 2 below: a common factor that the normalization removes.
-      terms[m] = sum * bell(m * c / 2);
+      terms[m]! *= bell(m * c / 2);
     }
     for (let k = 0; k < points; k++) {
       const u = angle(edge[k]!), v = angle(edge[k + 1]!);

@@ -42,14 +42,14 @@ export function tightenCss(css) {
 
 /**
  * Replaces src/theme/css.ts with the given stylesheet text as a literal. In a minifying build it also minifies
- * the two feel literals of src/theme/feel-css.ts (minifyCss then tightenCss, the text dist/axylo.css carries): a
+ * the feel literals of src/theme/feel-css.ts (minifyCss then tightenCss, the text dist/axylo.css carries): a
  * JavaScript minifier leaves the inside of a string alone, and the features would ship the layout whitespace.
  * Keyed on the build's own `minify` so every rebuild with the release settings (scripts/size.mjs) gets the same bytes.
  */
 export function stylesheetPlugin(text) {
   const module = path.join(pkg, 'src/theme/css.ts');
   const feel = path.join(pkg, 'src/theme/feel-css.ts');
-  const literal = /^(export const AXYLO_FEEL_\w+_CSS = )`([^`]*)`;$/gm;
+  const literal = /^(  (?:Readout|Legend|Layout|Title) = )`([^`]*)`,$/gm;
   return {
     name: 'axylo-stylesheet',
     setup(b) {
@@ -64,9 +64,9 @@ export function stylesheetPlugin(text) {
           // The literal is read as text, not evaluated: an escape or a substitution would not survive that.
           if (/[\\$]/.test(css)) throw new Error('stylesheetPlugin: feel literal must be plain text');
           found++;
-          return `${head}${JSON.stringify(tightenCss(minifyCss(css)))};`;
+          return `${head}${JSON.stringify(tightenCss(minifyCss(css)))},`;
         });
-        if (found !== 2) throw new Error(`stylesheetPlugin: expected 2 feel literals, found ${found}`);
+        if (found !== 4) throw new Error(`stylesheetPlugin: expected 4 feel literals, found ${found}`);
         return { contents, loader: 'ts' };
       });
     },

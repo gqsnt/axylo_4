@@ -90,8 +90,38 @@ export function svgChild(
 }
 
 export function clearSvg(node: Element): void {
-  while (node.lastElementChild) node.lastElementChild.remove();
+  // One bulk detach instead of N removals; minimal fake DOMs without replaceChildren keep the old loop.
+  if (typeof node.replaceChildren === "function") node.replaceChildren();
+  else while (node.lastElementChild) node.lastElementChild.remove();
 }
+
+let keyMaps: WeakMap<object, Map<string, number>> | undefined;
+
+/**
+ * First-match index of string keys, built on the first string lookup and cached per `owner`. Pass the
+ * prepared state (or another object replaced on every data change) so new data never reads an old index.
+ * Non-string entries are skipped, so numeric keys keep their own resolution path.
+ */
+export function resolveKeyMap(
+  owner: object,
+  count: number,
+  keyAt: (index: number) => string | null | undefined,
+): Map<string, number> {
+  const maps = (keyMaps ??= new WeakMap());
+  let map = maps.get(owner);
+  if (!map) {
+    maps.set(owner, (map = new Map()));
+    for (let i = 0; i < count; i++) {
+      const key = keyAt(i);
+      if (typeof key === "string" && !map.has(key)) map.set(key, i);
+    }
+  }
+  return map;
+}
+
+/** First index of `key` among `owner`'s labels, or -1; numeric keys never match a label. */
+export const indexKeys = (owner: object, labels: readonly (string | null | undefined)[], key: SyncKey): number =>
+  typeof key === "string" ? (resolveKeyMap(owner, labels.length, (i) => labels[i]).get(key) ?? -1) : -1;
 
 export const noHit = (): null => null;
 

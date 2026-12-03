@@ -30,6 +30,11 @@ export interface SharedTheme extends ThemeRoot {
 
 export interface DocumentServices {
   observeSize(target: Element, listener: (rect?: DOMRectReadOnly) => void): () => void;
+  observeChartSize(
+    target: Element,
+    stage: Element,
+    listener: (rect?: DOMRectReadOnly) => void,
+  ): () => void;
   /** The shared theme for an element, or a shared cache and invalidation fan-out over a supplied root. */
   theme(root: Element | ThemeRoot): SharedTheme;
   /** Releases a mounted figure when it leaves the document. */
@@ -108,7 +113,6 @@ function create(doc: Document): DocumentServices {
     listener: () => void;
   }>();
   let detachObserver: MutationObserver | undefined;
-  let detachObserverCtor: typeof MutationObserver | undefined;
   let observingDetach: MutationObserver | undefined;
   let probe: ReturnType<typeof setTimeout> | 0 = 0;
   const detachOptions = { childList: true, subtree: true };
@@ -199,7 +203,7 @@ function create(doc: Document): DocumentServices {
     stopDetach();
   };
 
-  return {
+  const services: DocumentServices = {
     observeSize(target, listener) {
       const Observer = view?.ResizeObserver;
       if (!Observer) return () => {};
@@ -225,6 +229,22 @@ function create(doc: Document): DocumentServices {
         if (!sizeTargets.size) resizeObserver!.disconnect();
       };
     },
+    observeChartSize(target, stage, listener) {
+      const stopHost = services.observeSize(target, listener);
+      try {
+        const stopStage = services.observeSize(stage, listener);
+        return () => {
+          try {
+            stopHost();
+          } finally {
+            stopStage();
+          }
+        };
+      } catch (error) {
+        stopHost();
+        throw error;
+      }
+    },
     watchDetach(target, figure, listener) {
       const clearSentinel = attachDetachSentinel(doc, figure, listener);
       if (clearSentinel) {
@@ -240,8 +260,7 @@ function create(doc: Document): DocumentServices {
       try {
         if (!observingDetach) {
           observingDetach = detachObserver =
-            (detachObserverCtor === Observer && detachObserver) || new Observer(onDetach);
-          detachObserverCtor = Observer;
+            (detachObserver?.constructor === Observer && detachObserver) || new Observer(onDetach);
           observingDetach.observe(doc, detachOptions);
         }
         // Document subtree records skip enclosing shadow trees.
@@ -361,4 +380,5 @@ function create(doc: Document): DocumentServices {
       pending: firsts.size + laters.size + (frame === null ? 0 : 1),
     }),
   };
+  return services;
 }

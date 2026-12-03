@@ -142,7 +142,7 @@ describe("C5 feel sheet", () => {
       ".axylo-tip-head{font-weight:600}",
       ".axylo-tip-row{display:grid",
       ".axylo-hover{fill:var(--axylo-hover-fill,#ffffff3d);",
-      '[data-axylo-emphasis="1"] [data-series="1"]',
+      '[data-series]:not([data-axylo-emphasized])',
     ])
       expect(AXYLO_FEEL_READOUT_CSS).toContain(needle);
     expect(AXYLO_FEEL_READOUT_CSS).not.toContain("backdrop-filter");

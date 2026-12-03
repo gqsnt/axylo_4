@@ -1,5 +1,6 @@
 // The root chart functions mount interactive features by default.
 import * as defaults from './defaults/index.js';
+import { line as defaultLine } from './defaults/line.js';
 export { mount } from './shell/index.js';
 export type * from './shell/contracts.js';
 export { lineDriver } from './charts/line.js';
@@ -58,7 +59,7 @@ export type { RowColumns, RowFields } from './features/rows.js';
 export { installStyles, styles } from './features/styles.js';
 
 // Refer to public chart declarations so the internal wrappers need no declaration entry.
-export const line: typeof import('./charts/line.js').line = defaults.line;
+export const line: typeof import('./charts/line.js').line = defaultLine;
 export const area: typeof import('./charts/area.js').area = defaults.area;
 export const themeRiver: typeof import('./charts/area.js').themeRiver = defaults.themeRiver;
 export const bar: typeof import('./charts/bar.js').bar = defaults.bar;

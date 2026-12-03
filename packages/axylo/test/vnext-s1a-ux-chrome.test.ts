@@ -1330,7 +1330,7 @@ describe("root chart legend defaults", () => {
       ]);
       const svg = stage.querySelectorAll("svg.axylo-svg")[0]!;
       expect(svg.listeners.get("pointermove")?.size).toBe(1);
-      expect(svg.listeners.get("pointerleave")?.size).toBe(2);
+      expect(svg.listeners.get("pointerleave")?.size).toBe(1);
       for (let y = 10; y < 300 && !stage.querySelectorAll(".axylo-tooltip").length; y += 10) {
         for (let x = 10; x < 640 && !stage.querySelectorAll(".axylo-tooltip").length; x += 10)
           svg.dispatch("pointermove", { clientX: x, clientY: y });

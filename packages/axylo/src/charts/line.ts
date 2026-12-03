@@ -16,7 +16,7 @@ import type {
   TablePage,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
-import { DIRTY_DATA } from "../shell/runtime.js";
+import { DIRTY_DATA, setAttr } from "../shell/runtime.js";
 import type { ColumnReading, TableDriver } from "../shell/runtime.js";
 import {
   createAlignedLookup,
@@ -26,7 +26,7 @@ import {
   linearTicks,
   niceDomain,
   project,
-  renderFrame,
+  renderLineFrame,
   renderLinePaths,
   renderXTicks,
   resolveNumericX,
@@ -141,41 +141,20 @@ function scanSeries(
   let dataYMin = Infinity,
     dataYMax = -Infinity,
     gaps = 0;
-  let sorted = !!indices;
-  let ext: Extent | undefined;
+  const ext: Extent = { min: 0, max: 0, count: 0, sorted: isRegularX(x) };
   for (let i = 0; i < ys.length; i++) {
-    const y = ys[i]!;
-    if (
-      !i &&
-      !indices &&
-      x instanceof Float64Array &&
-      y instanceof Float64Array &&
-      !isRegularX(x)
-    ) {
-      let last = -Infinity;
-      sorted = true;
-      for (let k = 0; k < n; k++) {
-        const xv = x[k]!,
-          v = y[k]!;
-        if (!(xv > last)) sorted = false;
-        last = xv;
-        dataYMin = Math.min(dataYMin, v);
-        dataYMax = Math.max(dataYMax, v);
-      }
-      sorted &&= last < Infinity;
-      // A gap poisons an extremum. The exact scan also keeps the first zero's sign on ties.
-      if (Number.isFinite(dataYMax - dataYMin) && dataYMin !== 0 && dataYMax !== 0) continue;
-      dataYMin = Infinity;
-      dataYMax = -Infinity;
+    scanColumn(ys[i]!, n, !!indices, ext, !i && !ext.sorted ? x : undefined);
+    // Shuffled data is drawn in rank order, so source-order blocks cannot be reused.
+    if (ext.blocks) {
+      if (ext.sorted) indices!.push(ext.blocks);
+      else indices = undefined;
     }
-    ext = scanColumn(y, n, !!indices, ext);
-    if (ext.blocks) indices!.push(ext.blocks);
     gaps += ext.count;
     dataYMin = Math.min(dataYMin, ext.min);
     dataYMax = Math.max(dataYMax, ext.max);
   }
-  const order = sorted ? null : xOrder(x, sink, n);
-  return { dataYMin, dataYMax, gaps, order };
+  const order = ext.sorted ? null : xOrder(x, sink, n);
+  return { dataYMin, dataYMax, gaps, order, indices };
 }
 
 function prepare(
@@ -206,41 +185,46 @@ function prepare(
     prev.n === n &&
     prev.ys.length === series.length &&
     series.every((s, i) => s.values === prev.ys[i]);
-  const ys = sameData ? prev.ys : [];
-  const names: string[] = [],
-    colors: string[] = [];
-  for (let i = 0; i < series.length; i++) {
-    const { values, name, color: ink } = series[i]!;
-    names.push(nameOf(name, i));
-    colors.push(ink ?? color(i));
-    if (!sameData) {
-      ys.push(values);
-      if (values.length !== n) {
-        report(
-          sink,
-          { code: "AX100", severity: "error", field: `series[${i}].values`, count: values.length },
-          __DEV__ ? `x has ${n} values but series[${i}] has ${values.length}.` : "",
-        );
-        failed = true;
-      }
-    }
-  }
+  const ys = sameData
+    ? prev.ys
+    : series.map(({ values }, i) => {
+        if (values.length !== n) {
+          report(
+            sink,
+            {
+              code: "AX100",
+              severity: "error",
+              field: `series[${i}].values`,
+              count: values.length,
+            },
+            __DEV__ ? `x has ${n} values but series[${i}] has ${values.length}.` : "",
+          );
+          failed = true;
+        }
+        return values;
+      });
   if (failed) return { ok: false };
   // Never reuse block offsets across views, even when both views borrow the same buffer.
-  let indices = prev?.indices;
-  if (!sameData) {
-    const buffer = indices === null && (x as Float64Array).buffer;
-    indices = buffer && buffer === (prev!.x as Float64Array).buffer ? null : undefined;
-    // At most 264 KiB across all eager series. Smaller columns keep their lazy redraw index.
-    if (indices !== null && n >= 65536 && n * ys.length <= 2 ** 21 && xOrder(x) === null)
-      indices = [];
-  }
+  const streamBuffer = prev?.indices === null && (prev.x as Float64Array).buffer;
   const {
     dataYMin: ymin,
     dataYMax: ymax,
     gaps,
     order,
-  } = sameData ? prev : scanSeries(ys, n, x, sink, indices);
+    indices,
+  } = sameData
+    ? prev
+    : scanSeries(
+        ys,
+        n,
+        x,
+        sink,
+        streamBuffer && streamBuffer === (x as Float64Array).buffer
+          ? null
+          : n >= 65536 && n * ys.length <= 2 ** 21
+            ? []
+            : undefined,
+      );
   if (order === false) return { ok: false };
   if (gaps) {
     reportGaps(sink, gaps);
@@ -266,8 +250,8 @@ function prepare(
       ys,
       order,
       n,
-      names,
-      colors,
+      names: series.map((s, i) => nameOf(s.name, i)),
+      colors: series.map((s, i) => s.color ?? color(i)),
       xDomain,
       yDomain,
       dataYMin: ymin,
@@ -277,22 +261,24 @@ function prepare(
       plot: prev?.plot ?? null,
       // Fast patches use this only after data is painted. Repaints diff the last frame in accepted.
       spec: sameData ? prev.spec : null,
+      delta: undefined,
+      dpr: undefined,
+      formats: undefined,
       locale: prev?.locale,
       indices,
     },
   };
 }
 
-function frameX(state: LineState, plot: Plot, domain = state.xDomain): FrameAxis {
-  const [lo, hi] = domain,
-    count = Math.max(2, Math.floor(plot.width / 80));
+function viewSpec<T extends { plot: Plot }>(state: LineState, frame: T, domain = state.xDomain) {
+  const count = Math.max(2, Math.floor(frame.plot.width / 80));
   const axis = state.options.xAxis,
     custom = axis?.ticks;
-  let ticks: readonly number[] | undefined;
-  if (custom)
+  const ticks =
+    custom &&
     lineCallback(state.sink, () => {
       try {
-        ticks = custom(lo, hi, count);
+        return custom(...domain, count);
       } catch {
         report(
           state.sink,
@@ -302,9 +288,14 @@ function frameX(state: LineState, plot: Plot, domain = state.xDomain): FrameAxis
       }
     });
   return {
-    ticks: ticks ?? linearTicks(lo, hi, count),
-    format: formats(state)[0],
-    label: axis?.label,
+    ...frame,
+    dpr: state.dpr,
+    xDomain: domain,
+    x: {
+      ticks: ticks ?? linearTicks(...domain, count),
+      format: formats(state)[0],
+      label: axis?.label,
+    },
   };
 }
 
@@ -349,11 +340,7 @@ function formats(state: LineState, prev?: LineState) {
   return (state.formats ??= [axisFormat(state, "x", prev), axisFormat(state, "y", prev)]);
 }
 
-function viewSpec(state: LineState, spec: LineFrame, xDomain: FrameSpec["xDomain"]): LineFrame {
-  return { ...spec, xDomain, x: frameX(state, spec.plot, xDomain) };
-}
-
-const at = (state: LineState, k: number): number => (state.order ? state.order[k]! : k);
+const at = (state: LineState, k: number): number => state.order?.[k] ?? k;
 const text = (v: number, locale?: string): string =>
   Number.isFinite(v) ? formatNumber(v, locale) : "No data";
 
@@ -400,7 +387,7 @@ export function acceptedData(svg: Element | null): LineOptions["data"] | null {
 }
 
 function paintView(state: LineState, frame: LineFrame) {
-  const next = viewSpec(state, frame, state.xDomain);
+  const next = viewSpec(state, frame);
   renderLinePaths(state, frame.series, frame.plot);
   renderXTicks(frame.xGroup, next);
   state.spec = next;
@@ -443,7 +430,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       state.locale = env.locale;
       state.formats = undefined;
     }
-    const { xDomain, yDomain, options } = state;
+    const { yDomain, options } = state;
     const [, formatY] = formats(state, prev);
     const sameY =
       frame &&
@@ -463,10 +450,9 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       format: formatY,
       label: options.yAxis?.label,
     });
-    const spec = { plot, xDomain, yDomain, y, x: frameX(state, plot) };
-    const vb = `0 0 ${w} ${h}`;
-    if (svg.getAttribute("viewBox") !== vb) svg.setAttribute("viewBox", vb);
-    const series = renderFrame(svg, spec);
+    const spec = viewSpec(state, { plot, yDomain, y });
+    setAttr(svg, "viewBox", `0 0 ${w} ${h}`);
+    const series = renderLineFrame(svg, spec);
     renderLinePaths(state, series, plot);
     state.spec = { ...spec, series, xGroup: svg.children[2]! };
   },
@@ -556,7 +542,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
   viewFast(state, domain, svg) {
     const frame = mountedFrame(state, svg);
     if (!isFinitePair(domain) || !frame) return false;
-    state.xDomain = [domain[0], domain[1]];
+    state.xDomain = [...domain];
     paintView(state, frame);
     return true;
   },

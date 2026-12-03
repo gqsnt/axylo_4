@@ -102,6 +102,7 @@ function bake(svg: SVGSVGElement, view: (Window & typeof globalThis) | null, pag
     }
     if ((out as SVGElement).style?.length === 0) out.removeAttribute('style');
     out.removeAttribute('class');
+    out.removeAttribute('data-axylo-emphasized');
     out.removeAttribute('tabindex');
   }
   const box = svg.getBoundingClientRect();

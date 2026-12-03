@@ -3,7 +3,7 @@
 import { report } from "./basic-core.js";
 import type { AlignedState } from "./aligned-core.js";
 import type { LineState } from "./line.js";
-import { updateSvg } from "../shell/runtime.js";
+import { setAttr, updateSvg } from "../shell/runtime.js";
 import type { ColumnReading } from "../shell/runtime.js";
 import { formatSig6 } from "../format/fast.js";
 import { isRegularX, type RegularX } from "../features/regular-x.js";
@@ -62,6 +62,7 @@ export function scanColumn(
   n: number,
   blocks = false,
   out: Extent = { min: 0, max: 0, count: 0 },
+  x?: ArrayLike<number>,
 ): Extent {
   const small = n >>> 5;
   const index = blocks ? new Int32Array(small + (n >>> 10)) : undefined;
@@ -73,6 +74,8 @@ export function scanColumn(
     superLow = 0,
     superHigh = 0,
     superGaps = 0;
+  let lastX = -Infinity,
+    sorted = true;
   const size = index ? 32 : n;
   for (let start = 0; start < n; start += size) {
     const end = Math.min(start + size, n),
@@ -82,6 +85,11 @@ export function scanColumn(
       lo = Infinity,
       hi = -Infinity;
     for (let i = start; i < end; i++) {
+      if (x) {
+        const value = x[i]!;
+        if (!Number.isFinite(value) || value <= lastX) sorted = false;
+        lastX = value;
+      }
       const v = values[i]!;
       if (!Number.isFinite(v)) gaps++;
       else {
@@ -119,6 +127,7 @@ export function scanColumn(
   out.max = max;
   out.count = gaps;
   out.blocks = index;
+  if (x) out.sorted = sorted;
   return out;
 }
 
@@ -253,7 +262,6 @@ interface LineCache {
 }
 
 const tenths: (string[] | undefined)[] = [];
-const lineXs: string[] = [];
 
 export function coordinate(v: number): string {
   const t = Math.round(v * 10),
@@ -354,28 +362,13 @@ function encodePath(
   noGaps = noGaps && !order;
   let pen = "M";
   function put(rank: number, v: number, center?: string) {
-    let prefix: string;
-    if (center) prefix = pen + center;
-    else {
-      const t = Math.round(projectedX(rank) * 10);
-      prefix =
-        pen === "L" && t >= 0 && t < 16384
-          ? (lineXs[t] ??= "L" + t / 10 + ",")
-          : pen + t / 10 + ",";
-    }
-    d += prefix + coordinate(bottom - (v - y0) * ky);
+    d += pen + (center ?? Math.round(projectedX(rank) * 10) / 10 + ",") + coordinate(bottom - (v - y0) * ky);
     pen = "L";
   }
-  if (!bucketScale) {
-    for (let k = start; k < end; k++) {
-      const v = readY(k);
-      if (noGaps || Number.isFinite(v)) put(k, v);
-      else pen = "M";
-    }
-    return d;
-  }
-
-  const column = (rank: number) => Math.floor(projectedX(rank) * bucketScale);
+  // A sparse view gives every sample its own bucket, so each one is emitted once.
+  const column = bucketScale
+    ? (rank: number) => Math.floor(projectedX(rank) * bucketScale)
+    : (rank: number) => rank;
   let center: string;
   if (order || n < 4096) cache = undefined;
   let blocks = cache?.indices?.[series];
@@ -475,6 +468,7 @@ export interface FrameSpec {
   readonly xDomain: readonly [number, number];
   readonly yDomain: readonly [number, number];
   readonly yDescending?: boolean;
+  readonly dpr?: number;
 }
 
 let clipCounter = 0;
@@ -493,13 +487,21 @@ function frameChild(parent: Element, tag: string, index: number, cls?: string): 
   }
   return el;
 }
-function trimFrame(parent: Element, keep: number, preserveOverlay = false): void {
+function trimFrame(parent: Element, keep: number, preserveClass?: string): void {
   while (parent.children.length > keep) {
     const el = parent.children[keep]!;
-    if (preserveOverlay && el.getAttribute("class") === "axylo-overlay") keep++;
+    if (preserveClass && el.getAttribute("class") === preserveClass) keep++;
     else el.remove();
   }
 }
+const gridInk = { stroke: "var(--axylo-grid, var(--axylo-default-grid, #8884))", fill: "none" };
+
+function gridPath(group: Element, plot: Plot, positions: string[]) {
+  let d = "";
+  for (const pos of positions) d += `M${plot.left},${pos}h${plot.width}`;
+  updateSvg(frameChild(group, "path", 0), { d, ...gridInk });
+}
+
 type GridLine = (grid: Element, index: number, plot: Plot, pos: string) => void;
 
 function drawGridLine(grid: Element, index: number, plot: Plot, pos: string) {
@@ -511,95 +513,153 @@ function drawGridLine(grid: Element, index: number, plot: Plot, pos: string) {
   });
 }
 
+function axisText(
+  group: Element,
+  index: number,
+  x: number | string,
+  y: number | string,
+  text: string,
+  anchor: string,
+  title?: string,
+) {
+  return updateSvg(frameChild(group, "text", index, title), { x, y, "text-anchor": anchor }, text);
+}
+
+function axisTitle(group: Element, n: number, axis: FrameAxis, plot: Plot, vertical: boolean) {
+  const cls = "axylo-axis-title";
+  trimFrame(group, n, axis.label ? cls : undefined);
+  if (axis.label) {
+    const pos = coordinate(vertical ? plot.top + plot.height / 2 : plot.left + plot.width / 2);
+    const title = axisText(
+      group,
+      n,
+      vertical ? 12 : pos,
+      vertical ? pos : plot.top + plot.height + 25,
+      axis.label,
+      "middle",
+      cls,
+    );
+    if (vertical) setAttr(title, "transform", `rotate(-90 12 ${pos})`);
+  }
+}
+
+type TickMap = Map<number | "-0", string>;
+interface TickBase {
+  labels: TickMap;
+  format: FrameAxis["format"];
+  layout: string;
+  origin: number;
+  clamped: boolean;
+}
+let xLabels: WeakMap<Element, TickBase> | undefined;
+
+// A binary subpixel grid lets a shared translation reproduce a fresh SVG coordinate exactly.
+function subpixel(px: number): number {
+  return Math.round(px * 65536) / 65536;
+}
+
+export function renderXTicks(
+  group: Element,
+  { x, xDomain, plot, dpr }: Pick<FrameSpec, "plot" | "x" | "xDomain" | "dpr">,
+): void {
+  writeAxis(group, x, xDomain, plot, dpr);
+}
+
 function writeAxis(
   group: Element,
   axis: FrameAxis,
   domain: Domain,
   plot: Plot,
-  horizontal: boolean,
-  yDescending?: boolean,
-  format = axis.format,
-  grid?: Element,
-  gridLine?: GridLine,
-): void {
+  dpr?: number,
+  grid?: string[],
+  descending?: boolean,
+) {
+  const base = xLabels?.get(group);
+  const previous = base?.format === axis.format ? base.labels : undefined;
+  const labels: TickMap = new Map(),
+    positions: number[] = [],
+    texts: string[] = [];
+  const [lo, hi] = domain,
+    span = hi - lo;
   const { left, top, width, height } = plot;
-  const bottom = top + height;
-  const last = group.children[group.children.length - 1];
-  const oldTitle = last?.getAttribute("class") === "axylo-axis-title" ? last : undefined;
-  let n = 0,
-    edge = 0,
-    rules = 0,
-    path = "";
-  const start = horizontal ? left : yDescending ? top : bottom;
-  const size = horizontal ? width : yDescending ? height : -height;
-  for (let i = 0; i <= axis.ticks.length; i++) {
-    const title = i === axis.ticks.length;
+  const layout = [left, top, width, height, span, dpr, axis.label].join();
+  const first = axis.ticks[0]!;
+  // An empty tick list compares false, as does a non-finite span.
+  const relative =
+    !grid && !axis.label && dpr !== undefined && span > 0 && span < Infinity && first >= lo && first <= hi;
+  const origin = relative ? subpixel(project(first, domain, left, width)) : 0;
+  let complete = relative;
+  let clamped = false;
+  let same = base?.layout === layout && previous?.size === axis.ticks.length;
+  let edge = 0;
+  for (let i = 0; i < axis.ticks.length; i++) {
     const t = axis.ticks[i]!;
-    if (title ? !axis.label : t < domain[0] || t > domain[1]) continue;
-    let p = title
-      ? horizontal
-        ? left + width / 2
-        : top + height / 2
-      : project(t, domain, start, size);
-    let label = title ? axis.label! : (axis.labels?.[i] ?? format(t));
-    if (!title && horizontal) {
-      const half = label.length * 3.5;
-      p = Math.min(p, left + width + 10 - half);
-      if (p - half < edge) continue;
-      edge = p + half + 4;
-    } else if (!title) label = fitTick(label, left - (axis.label ? 26 : 12));
-    const pos = coordinate(p);
-    if (grid && !title) {
-      if (gridLine) gridLine(grid, rules++, plot, pos);
-      else path += `M${left},${pos}h${width}`;
+    if (t < lo || t > hi) {
+      complete = false;
+      continue;
     }
-    // Shrinking the tick list must leave the existing title in the last slot.
-    if (title && oldTitle) while (group.children[n] !== oldTitle) group.children[n]!.remove();
-    const cls = title ? "axylo-axis-title" : undefined;
-    updateSvg(
-      frameChild(group, "text", n++, cls),
-      {
-        class: cls ?? null,
-        transform: !horizontal && title ? `rotate(-90 12 ${pos})` : null,
-        x: horizontal ? pos : title ? 12 : left - 6,
-        y: horizontal ? bottom + (title ? 25 : 16) : title ? pos : coordinate(p + 4),
-        "text-anchor": horizontal || title ? "middle" : "end",
-      },
-      label,
+    const key = Object.is(t, -0) ? "-0" : t;
+    const cached = previous?.get(key);
+    let label = axis.labels?.[i] ?? cached ?? labels.get(key) ?? axis.format(t);
+    let p: number;
+    if (grid) {
+      p = project(t, domain, descending ? top : top + height, descending ? height : -height);
+      grid.push(coordinate(p));
+      label = fitTick(label, left - (axis.label ? 26 : 12));
+    } else {
+      if (!axis.labels) labels.set(key, label);
+      if (cached !== label) same = false;
+      const half = label.length * 3.5;
+      const limit = left + width + 10 - half;
+      p = Math.min(project(t, domain, left, width), limit);
+      if (p - half < edge) {
+        complete = false;
+        continue;
+      }
+      edge = p + half + 4;
+      if (relative) {
+        const projected = origin + subpixel(((t - first) / span) * width);
+        clamped ||= projected > limit;
+        p = Math.min(projected, limit);
+      }
+    }
+    positions.push(p);
+    texts.push(label);
+  }
+
+  // With no culls the map identifies the same strictly ordered set. Keep pixel-aligned
+  // labels in absolute SVG coordinates for consumers that read the individual ticks.
+  const dx = same && complete && !clamped ? origin - base!.origin : 0;
+  const slide = dx !== 0 && !positions.every(Number.isInteger);
+  if (!grid) setAttr(group, "transform", slide ? `translate(${dx},0)` : null);
+  if (slide) {
+    if (base!.clamped) {
+      // The clamp ends at the right gutter, so no later tick could have survived culling.
+      const last = positions.length - 1;
+      setAttr(group.children[last]!, "x", positions[last]! - dx);
+      base!.clamped = false;
+    }
+    return;
+  }
+  positions.forEach((p, i) => {
+    axisText(
+      group,
+      i,
+      grid ? left - 6 : relative ? p : coordinate(p),
+      grid ? coordinate(p + 4) : top + height + 16,
+      texts[i]!,
+      grid ? "end" : "middle",
     );
-  }
-  trimFrame(group, n);
-  if (grid) {
-    const ink = { stroke: "var(--axylo-grid, var(--axylo-default-grid, #8884))", fill: "none" };
-    if (gridLine) {
-      updateSvg(grid, ink);
-      trimFrame(grid, rules);
-    } else updateSvg(frameChild(grid, "path", 0), { d: path, ...ink });
-  }
-}
-
-type TickMap = Map<number | "-0", string>;
-type TickLabels = [FrameAxis["format"], TickMap];
-let xLabels: WeakMap<Element, TickLabels> | undefined;
-
-/** Writes x tick labels (and optional title) into the x axis group, reusing text nodes. */
-export function renderXTicks(
-  group: Element,
-  spec: Pick<FrameSpec, "plot" | "x" | "xDomain">,
-): void {
-  const { format } = spec.x;
-  const groups = (xLabels ??= new WeakMap());
-  const last = groups.get(group);
-  const previous = last?.[0] === format ? last[1] : undefined;
-  const current: TickMap = new Map();
-  writeAxis(group, spec.x, spec.xDomain, spec.plot, true, undefined, (v) => {
-    const key = Object.is(v, -0) ? "-0" : v;
-    const label = previous?.get(key) ?? current.get(key) ?? format(v);
-    current.set(key, label);
-    return label;
   });
-  // Only values encountered during this paint survive, including ticks culled for overlap.
-  groups.set(group, [format, current]);
+  if (!grid)
+    (xLabels ??= new WeakMap()).set(group, {
+      labels,
+      format: axis.format,
+      layout: complete && (!clamped || base?.layout === layout) ? layout : "",
+      origin,
+      clamped,
+    });
+  axisTitle(group, positions.length, axis, plot, !!grid);
 }
 
 export function renderLinePaths(state: LineState, group: Element, plot: Plot): void {
@@ -610,7 +670,7 @@ export function renderLinePaths(state: LineState, group: Element, plot: Plot): v
   const noGaps = !gaps;
   const hairline = view.bucketScale >= 2 && visible >= 2000 && noGaps;
   const cache = state.indices !== null && (state.spec || state.indices) ? state : undefined;
-  updateSvg(group, { "stroke-linecap": dense && noGaps && n > 1 ? "butt" : "round" });
+  setAttr(group, "stroke-linecap", dense && noGaps && n > 1 ? "butt" : "round");
   // child inserts canonical paths ahead of any chunk groups; trim then removes those groups.
   for (let i = 0; i < ys.length; i++) {
     const y = ys[i]!;
@@ -638,27 +698,47 @@ export function renderLinePaths(state: LineState, group: Element, plot: Plot): v
   trimFrame(group, ys.length);
 }
 
-/**
- * The clip, grid, axes and marks keep fixed slots across redraws. The shell can append its overlay above them.
- */
+function nextClipId() {
+  return `axylo-clip-${++clipCounter}`;
+}
+
 export function renderCartesianFrame(
   svg: SVGSVGElement,
   spec: FrameSpec,
-  gridLines = false,
+  separateLines = false,
 ): Element {
-  return renderFrame(svg, spec, gridLines ? drawGridLine : undefined);
+  return renderFrame(svg, spec, separateLines ? drawGridLine : undefined);
 }
 
 export function renderFrame(svg: SVGSVGElement, spec: FrameSpec, gridLine?: GridLine): Element {
-  const { plot, y, yDomain } = spec;
+  if (!gridLine) return renderLineFrame(svg, spec);
+  return renderLineFrame(
+    svg,
+    spec,
+    (grid, plot, positions) => {
+      positions.forEach((pos, i) => gridLine(grid, i, plot, pos));
+      updateSvg(grid, gridInk);
+      trimFrame(grid, positions.length);
+    },
+    (clip) => {
+      const id = clip.getAttribute("id") || nextClipId();
+      setAttr(clip, "id", id);
+      return id;
+    },
+  );
+}
+
+/** The clip, grid, axes and marks keep fixed slots across redraws; the overlay stays above them. */
+export function renderLineFrame(
+  svg: SVGSVGElement,
+  spec: FrameSpec,
+  drawGrid = gridPath,
+  clipId = (clip: Element) => (clip.id ||= nextClipId()),
+): Element {
+  const { plot } = spec;
   const defs = frameChild(svg, "defs", 0);
   const clip = frameChild(defs, "clipPath", 0);
-  let id = gridLine ? clip.getAttribute("id") : clip.id;
-  if (!id) {
-    id = `axylo-clip-${++clipCounter}`;
-    if (gridLine) clip.setAttribute("id", id);
-    else clip.id = id;
-  }
+  const id = clipId(clip);
   updateSvg(frameChild(clip, "rect", 0), {
     x: plot.left,
     y: plot.top,
@@ -669,10 +749,12 @@ export function renderFrame(svg: SVGSVGElement, spec: FrameSpec, gridLine?: Grid
   const xg = frameChild(svg, "g", 2, "axylo-axis axylo-x");
   const yg = frameChild(svg, "g", 3, "axylo-axis axylo-y");
   const sg = frameChild(svg, "g", 4, "axylo-series");
-  updateSvg(sg, { "clip-path": `url(#${id})` });
-  writeAxis(yg, y, yDomain, plot, false, spec.yDescending, y.format, grid, gridLine);
+  setAttr(sg, "clip-path", `url(#${id})`);
+  const positions: string[] = [];
+  writeAxis(yg, spec.y, spec.yDomain, plot, undefined, positions, spec.yDescending);
+  drawGrid(grid, plot, positions);
   renderXTicks(xg, spec);
-  trimFrame(svg, 5, true);
+  trimFrame(svg, 5, "axylo-overlay");
   return sg;
 }
 

@@ -1,5 +1,5 @@
+export { line } from "./line.js";
 export {
-  line,
   area,
   themeRiver,
   bar,

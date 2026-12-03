@@ -46,6 +46,19 @@ describe('catalog', () => {
       expect(s.dx.trim().length).toBeGreaterThan(20);
     }
   });
+  // The snippets are copied by readers, so each is self-contained; tests/dist/c7-gallery-snippets.test.ts compiles them.
+  it('every DX snippet imports what it calls from axylo and draws only charts its row lists', () => {
+    for (const s of CATALOG) {
+      const imported = new Set([...s.dx.matchAll(/^import \{ ([^}]+) \} from 'axylo(?:\/[a-z/-]+)?';$/gm)].flatMap(m => m[1]!.split(', ')));
+      const drawn = [...s.dx.matchAll(/\b([a-zA-Z]+)\(host,/g)].map(m => m[1]!);
+      expect(s.dx, s.id).toMatch(/^const host = /m);
+      expect(drawn.length, s.id).toBeGreaterThan(0);
+      for (const name of drawn) {
+        expect(imported.has(name), `${s.id} imports ${name}`).toBe(true);
+        expect(s.charts as readonly string[], `${s.id} lists ${name}`).toContain(name);
+      }
+    }
+  });
   it('only names known charts and features', () => {
     for (const s of CATALOG) {
       expect(s.charts.length).toBeGreaterThan(0);

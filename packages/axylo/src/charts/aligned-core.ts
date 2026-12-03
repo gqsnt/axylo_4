@@ -8,7 +8,7 @@ import type {
   TablePage,
 } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
-import { color, nameOf, navigateIndex, pageOf, report } from "./basic-core.js";
+import { color, nameOf, navigateIndex, pageOf, report, resolveKeyMap } from "./basic-core.js";
 import { numberText, xReadout, validDomains, zeroDomain, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, project, resolveNumericX, xOrder, xValueText, type Domain, type Plot } from "./cartesian-core.js";
 
@@ -328,11 +328,11 @@ export function alignedResolveKey(s: AlignedState, key: SyncKey, seriesIndex = 0
   if (!n || !count) return -1;
   const series = Math.min(count - 1, Math.max(0, seriesIndex));
   if (typeof key === "string") {
-    if (!s.categories) return -1;
-    for (let rank = 0; rank < n; rank++) {
-      if (s.categories[sourceIndex(s, rank)] === key) return rank * count + series;
-    }
-    return -1;
+    const { categories } = s;
+    if (!categories) return -1;
+    // Ranks, not source rows: the first duplicate in x order wins, as the linear scan did.
+    const rank = resolveKeyMap(s, n, (r) => categories[sourceIndex(s, r)]).get(key);
+    return rank === undefined ? -1 : rank * count + series;
   }
   const lo = resolveNumericX(s.x, s.order, n, key);
   return lo < 0 ? -1 : lo * count + series;

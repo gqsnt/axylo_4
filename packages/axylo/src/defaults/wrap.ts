@@ -1,4 +1,4 @@
-import { line as leanLine } from "../charts/line.js";
+export { line } from "./line.js";
 import { area as leanArea, themeRiver as leanThemeRiver } from "../charts/area.js";
 import { bar as leanBar } from "../charts/bar.js";
 import { histogram as leanHistogram } from "../charts/histogram.js";
@@ -62,10 +62,6 @@ function withMultiLegendDefaults<Extras extends { readonly features?: unknown }>
 
 // Keep the original overloads, including feature IDs and capabilities for fixed tuples.
 // Creating arrows here instead of calling a factory keeps unused exports removable even without annotations.
-export const line = ((element, options, extras) =>
-  leanLine(element, options, withMultiLegendDefaults(extras))) satisfies ChartCall<
-  typeof leanLine
-> as typeof leanLine;
 export const area = ((element, options, extras) =>
   leanArea(element, options, withMultiLegendDefaults(extras))) satisfies ChartCall<
   typeof leanArea

@@ -1,40 +1,25 @@
-// axylo/features/crosshair: transient SVG crosshair lines in the shell overlay, synced to hover or pointermove.
+// axylo/features/crosshair: transient SVG guides for standalone and paired pointer input.
 import type { FeaturePlugin } from "../shell/contracts.js";
-import { guideLayer, internalsOf, setAttr, setAttrs } from "../shell/runtime.js";
+import { guideLayer, internalsOf, setAttr } from "../shell/runtime.js";
 import type { PointerHost } from "./tooltip.js";
-import { guideLine, pointerFrame, readouts, type PointerReadout } from "./pointer-frame.js";
+import {
+  drawGuide,
+  makeGuide,
+  pointerFrame,
+  readouts,
+  watchPosition,
+  type PointerReadout,
+  listen,
+} from "./pointer-frame.js";
 
-// Radial, hierarchy, flow, network and geo charts have no x/y axis a guide could read against.
 const NON_CARTESIAN =
   /^(donut|pie|treemap|sunburst|icicle|radar|polarBar|gauge|sankey|chord|graph|funnel|choropleth|tree)$/;
 
 export interface CrosshairOptions {
   /** Which guideline(s) to draw: 'x' (vertical, default), 'y' (horizontal), or 'both'. */
   readonly axis?: "x" | "y" | "both";
-  /**
-   * Anchor the guide to the hovered datum's own position instead of the pointer (default false, the behaviour
-   * of earlier releases; `interactive()` turns it on). Synced peers always follow the datum.
-   */
+  /** Follow the datum's coordinates instead of the pointer when the reading supplies both. */
   readonly snap?: boolean;
-}
-
-type Rect = {
-  readonly left: number;
-  readonly top: number;
-  readonly width: number;
-  readonly height: number;
-};
-
-function positionLine(line: SVGLineElement, x1: number, x2: number, y1: number, y2: number): void {
-  setAttrs(line, { x1, x2, y1, y2, display: null });
-}
-
-function makeLine(doc: Document): SVGLineElement {
-  return guideLine(doc, "axylo-crosshair", {
-    "stroke-dasharray": "3 3",
-    "pointer-events": "none",
-    display: "none",
-  });
 }
 
 export function crosshair(
@@ -44,147 +29,106 @@ export function crosshair(
     id: "crosshair",
     setup(host) {
       const inner = internalsOf(host.chart);
-      const cartesian = !NON_CARTESIAN.test(inner?.kind ?? "");
-      let readout: PointerReadout | undefined;
-      const axis = opts.axis ?? "x";
-      let svg: SVGSVGElement | null = null,
-        view: Window | null = null,
-        vLine: SVGLineElement | null = null,
-        hLine: SVGLineElement | null = null,
-        rect: Rect | null = null,
-        hoverActive = false,
+      if (NON_CARTESIAN.test(inner?.kind ?? "")) return;
+      let svg = host.svg ?? inner?.svg;
+      let vertical: SVGLineElement | undefined, horizontal: SVGLineElement | undefined;
+      let rect: DOMRect | undefined, readout: PointerReadout | undefined;
+      let off: (() => void) | undefined, unwatch: (() => void) | undefined;
+      let pointer: ReturnType<typeof pointerFrame> | undefined;
+      let hovered = false,
         gone = false;
-
-      const invalidateRect = (): void => {
-        rect = null;
+      const expire = () => {
+        rect = undefined;
       };
-
-      const bounds = (): Rect => {
-        if (rect) return rect;
-        const box = svg!.getBoundingClientRect();
-        if (box.width > 0 || box.height > 0) rect = box;
-        return box;
+      const bounds = () => (rect ??= svg!.getBoundingClientRect());
+      const hide = () => {
+        if (vertical) setAttr(vertical, "display", "none");
+        if (horizontal) setAttr(horizontal, "display", "none");
       };
-
-      const hide = (): void => {
-        if (vLine) setAttr(vLine, "display", "none");
-        if (hLine) setAttr(hLine, "display", "none");
-      };
-
-      const place = (px: number, py: number, clampToPlot: boolean): void => {
-        if (gone || !cartesian) return;
+      const place = (x: number, y: number, snap: boolean) => {
         const plot = host.geometry?.()?.plot;
-        const box = plot ?? (svg && (readout?.bounds?.() ?? bounds()));
-        if (!box || !(box.width > 0 && box.height > 0)) return hide();
-        const { left = 0, top = 0 } = plot ?? {};
-        const { width, height } = box;
-        const right = left + width,
-          bottom = top + height;
-        if (!clampToPlot && (px < left || px > right || py < top || py > bottom)) {
-          if (!hoverActive) hide();
+        const box = plot ?? (svg && bounds());
+        if (!box || !(box.width > 0 && box.height > 0)) {
+          hide();
           return;
         }
-        if (!vLine && !hLine) {
-          const overlay = inner ? guideLayer(inner)() : host.overlay?.();
-          if (!overlay) return;
-          if (axis !== "y") overlay.append((vLine = makeLine(overlay.ownerDocument)));
-          if (axis !== "x") overlay.append((hLine = makeLine(overlay.ownerDocument)));
+        const left = plot?.left ?? 0,
+          top = plot?.top ?? 0;
+        const right = left + box.width,
+          bottom = top + box.height;
+        if (!snap && (x < left || x > right || y < top || y > bottom)) {
+          hide();
+          return;
         }
-        const x = Math.min(right, Math.max(left, px));
-        const y = Math.min(bottom, Math.max(top, py));
-        // The tooltip's column scrub already draws one solid guide; a second dashed line on it reads as noise.
-        const scrub = vLine?.parentElement?.querySelector?.(".axylo-scrub");
-        if (vLine) {
-          if (scrub && scrub.getAttribute("display") !== "none") setAttr(vLine, "display", "none");
-          else positionLine(vLine, x, x, top, bottom);
+        if (!vertical && !horizontal) {
+          const layer = inner ? guideLayer(inner)() : host.overlay?.();
+          if (!layer) return;
+          if (opts.axis !== "y") vertical = makeGuide(layer);
+          if (opts.axis === "y" || opts.axis === "both") horizontal = makeGuide(layer);
         }
-        if (hLine) positionLine(hLine, left, right, y, y);
+        x = Math.max(left, Math.min(right, x));
+        y = Math.max(top, Math.min(bottom, y));
+        if (vertical) drawGuide(vertical, x, x, top, bottom, true);
+        if (horizontal) drawGuide(horizontal, left, right, y, y);
       };
-
-      const applyPointer = (clientX: number, clientY: number): void => {
-        // While a hover carries datum coordinates the guide stays snapped there; the cursor is the fallback.
-        if (gone || !svg || hoverActive) return;
-        const box = bounds();
-        place(clientX - box.left, clientY - box.top, false);
+      const free = (x: number, y: number) => {
+        if (!hovered) place(x, y, false);
       };
-
-      let pointer: ReturnType<typeof pointerFrame> | undefined;
-      const freeGuide = (x: number, y: number): void => {
-        if (!hoverActive) place(x, y, false);
-      };
-
-      const leave = (): void => {
+      const leave = () => {
         pointer?.cancel();
-        hoverActive = false;
+        hovered = false;
         hide();
       };
-
-      const offResize = host.chart.on?.("resize", invalidateRect);
-      // Only resize and scroll expire the rect: a render repaints inside the same box, and re-reading it there
-      // would force a layout in the write phase.
+      const offResize = host.chart.on?.("resize", expire);
       const offHover = host.chart.on?.("hover", (detail) => {
-        if (gone) return;
-        const d = detail as
-          | {
-              readonly px?: number;
-              readonly py?: number;
-              readonly fx?: number;
-              readonly fy?: number;
-            }
-          | null
-          | undefined;
-        // With `snap` the guide sits on the datum (fx/fy); otherwise on px/py, which is the pointer for a local
-        // hover and already the datum for a synced peer.
-        const x = (opts.snap ? d?.fx : undefined) ?? d?.px,
-          y = (opts.snap ? d?.fy : undefined) ?? d?.py;
-        if (typeof x === "number" && typeof y === "number" && Number.isFinite(x + y)) {
-          hoverActive = true;
-          place(x, y, true);
-        } else {
-          hoverActive = false;
-          hide();
-        }
+        const d = detail as { px?: number; py?: number; fx?: number; fy?: number } | null;
+        const x = (opts.snap ? d?.fx : undefined) ?? d?.px;
+        const y = (opts.snap ? d?.fy : undefined) ?? d?.py;
+        hovered = Number.isFinite(x! + y!);
+        if (hovered) place(x!, y!, true);
+        else hide();
       });
-
       host.chart.ready.then(
         () => {
           if (gone) return;
-          svg = host.svg ?? inner?.svg ?? null;
-          if (!svg) return;
-          svg.addEventListener("pointerleave", leave);
           readout = readouts.get(host);
           if (readout) {
-            readout.guide = freeGuide;
+            readout.guide = free;
+            readout.leave = leave;
             return;
           }
-          pointer = pointerFrame(applyPointer, () => svg?.ownerDocument.defaultView);
-          svg.addEventListener("pointermove", pointer.move);
-          const v = svg.ownerDocument.defaultView;
-          if (v && typeof v.addEventListener === "function") {
-            view = v;
-            view.addEventListener("scroll", invalidateRect, { passive: true, capture: true });
-            view.addEventListener("resize", invalidateRect, { passive: true });
-          }
+          svg ??= host.svg;
+          if (!svg) return;
+          const view = svg.ownerDocument.defaultView;
+          off = listen(svg, {
+            pointermove(e) {
+              if (!pointer) {
+                unwatch = watchPosition(view, expire);
+                pointer = pointerFrame(
+                  (x, y) => {
+                    const b = bounds();
+                    free(x - b.left, y - b.top);
+                  },
+                  () => view,
+                );
+              }
+              pointer.move(e);
+            },
+            pointerleave: leave,
+          });
         },
         () => {},
       );
-
       return () => {
         gone = true;
-        pointer?.cancel();
+        leave();
+        unwatch?.();
+        off?.();
         offResize?.();
         offHover?.();
-        if (view) {
-          view.removeEventListener("scroll", invalidateRect, { capture: true });
-          view.removeEventListener("resize", invalidateRect);
-          view = null;
-        }
-        if (readout) delete readout.guide;
-        if (pointer) svg?.removeEventListener("pointermove", pointer.move);
-        svg?.removeEventListener("pointerleave", leave);
-        vLine?.remove();
-        hLine?.remove();
-        vLine = hLine = svg = rect = null;
+        if (readout) readout.guide = readout.leave = undefined;
+        vertical?.remove();
+        horizontal?.remove();
       };
     },
   };

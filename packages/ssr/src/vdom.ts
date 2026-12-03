@@ -208,6 +208,10 @@ export class VirtualElement {
     this._attrs.delete(name);
   }
 
+  getAttributeNames(): string[] {
+    return [...this._attrs.keys()];
+  }
+
   attrEntries(): IterableIterator<[string, string]> {
     return this._attrs.entries();
   }
