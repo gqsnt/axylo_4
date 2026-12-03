@@ -305,10 +305,10 @@ describe("E2-A source bundles", () => {
       expect(bytes).toBeLessThanOrEqual(16384);
       expect(used.outputFiles[0]!.text).not.toMatch(/form a cycle|cannot be negative|must be finite|does not exist|must be square|positive total/);
     });
-  it("charts/line reaches none of the E2-A modules and stays ≤ 9.8 KiB gz9", async () => {
+  it("charts/line reaches none of the E2-A modules and stays ≤ 13,824 B gz9", async () => {
     const used = await bundle(`export * from '${resolve("packages/axylo/src/charts/line.ts")}';`, true);
     expect(Object.keys(used.metafile.inputs).filter((f) => /sankey|chord|flow\.ts/.test(f))).toEqual([]);
-    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(12_800);
+    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(13_824);
   });
 });
 

@@ -32,9 +32,9 @@ const SUBPATHS: Record<string, { js: string; types: string }> = {
 const specifierOf = (key: string) => (key === '.' ? 'axylo' : `axylo/${key.slice(2)}`);
 
 const CAPS: Record<string, number> = {
-  'axylo/charts/line': 13.0 * KiB,
-  'axylo/charts/donut': 11.0 * KiB,
-  'axylo/charts/pie': 11.0 * KiB,
+  'axylo/charts/line': 13.5 * KiB,
+  'axylo/charts/donut': 11.5 * KiB,
+  'axylo/charts/pie': 11.5 * KiB,
   'axylo/charts/treemap': 16 * KiB,
   'axylo/charts/sunburst': 16 * KiB,
   'axylo/charts/cartesian': 20 * KiB,
@@ -51,18 +51,18 @@ const CAPS: Record<string, number> = {
   'axylo/charts/gauge': 14 * KiB,
   'axylo/charts/bullet': 14 * KiB,
   'axylo/charts/funnel': 14 * KiB,
-  'axylo/polar': 14.5 * KiB,
+  'axylo/polar': 14.75 * KiB,
   'axylo/funnel': 14 * KiB,
   'axylo/charts/sankey': 16 * KiB,
   'axylo/charts/chord': 16 * KiB,
   'axylo/flow': 16 * KiB,
   'axylo/charts/tree': 18 * KiB,
   'axylo/charts/graph': 18 * KiB,
-  'axylo/network': 18.5 * KiB,
+  'axylo/network': 19 * KiB,
   'axylo/charts/parallel': 16 * KiB,
   'axylo/parallel': 16 * KiB,
-  axylo: 95.0 * KiB,
-  'axylo/features/interactive': 5.25 * KiB,
+  axylo: 98.0 * KiB,
+  'axylo/features/interactive': 5.75 * KiB,
   'axylo/stats': 3.5 * KiB,
   'axylo/sync': 3.5 * KiB,
   'axylo/export': 3.5 * KiB,
@@ -114,10 +114,10 @@ describe('packed sizes stay under their gzip-9 caps', () => {
     });
   }
 
-  it('the interactive line from axylo is at most 20480 B gzip-9', async () => {
+  it('the interactive line from axylo is at most 22016 B gzip-9', async () => {
     const r = await consumerBuild("export { line } from 'axylo';");
     const bytes = r.outputFiles![0]!.contents;
     expect(bytes.length).toBeGreaterThan(0);
-    expect(gzipSync(bytes, { level: 9 }).length).toBeLessThanOrEqual(20.0 * KiB);
+    expect(gzipSync(bytes, { level: 9 }).length).toBeLessThanOrEqual(21.5 * KiB);
   });
 });

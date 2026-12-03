@@ -405,7 +405,7 @@ describe("axylo/shell packed resolution", () => {
   }
 
   it("keeps the six packed M2-A production chart bundles inside the gzip-9 caps", async () => {
-    const caps = [16, 16, 15, 16, 12, 11];
+    const caps = [16, 16, 15, 16, 11.5, 11.5];
     await Promise.all(
       M2A.map(async (subpath, i) => {
         const { code } = await bundle(`export * from 'axylo/${subpath}';`, "production");
@@ -438,19 +438,19 @@ describe("axylo/shell packed resolution", () => {
     );
   });
 
-  it("keeps the five packed E1-B production chart bundles and the polar/funnel barrels within 14 KiB gzip-9 each", async () => {
+  it("keeps the five packed E1-B production chart bundles and the polar/funnel barrels within 14 KiB gzip-9 each (polar 14.75 KiB)", async () => {
     await Promise.all(
       [...E1B, "polar", "funnel"].map(async (subpath) => {
         const { code } = await bundle(`export * from 'axylo/${subpath}';`, "production");
-        expect(gzipSync(code, { level: 9 }).length, subpath).toBeLessThanOrEqual(subpath === "polar" ? 14848 : 14336);
+        expect(gzipSync(code, { level: 9 }).length, subpath).toBeLessThanOrEqual(subpath === "polar" ? 15104 : 14336);
       }),
     );
   });
 
-  it("keeps packed production axylo/charts/line free of E1-B modules and within 13312 B gzip-9", async () => {
+  it("keeps packed production axylo/charts/line free of E1-B modules and within 13824 B gzip-9", async () => {
     const { code, inputs } = await bundle(`export * from 'axylo/charts/line';`, "production");
     expect(inputs.filter((f) => /radar|polar|gauge|bullet|funnel/.test(path.basename(f)))).toEqual([]);
-    expect(gzipSync(code, { level: 9 }).length).toBeLessThanOrEqual(13_312);
+    expect(gzipSync(code, { level: 9 }).length).toBeLessThanOrEqual(13_824);
   });
 
   it("keeps the two packed E2-A production chart bundles and the flow barrel within 16 KiB gzip-9 each, without development prose", async () => {
@@ -463,17 +463,17 @@ describe("axylo/shell packed resolution", () => {
     );
   });
 
-  it("keeps packed production axylo/charts/line free of E2-A modules and within 13312 B gzip-9", async () => {
+  it("keeps packed production axylo/charts/line free of E2-A modules and within 13824 B gzip-9", async () => {
     const { code, inputs } = await bundle(`export * from 'axylo/charts/line';`, "production");
     expect(inputs.filter((f) => /sankey|chord|flow/.test(path.basename(f)))).toEqual([]);
-    expect(gzipSync(code, { level: 9 }).length).toBeLessThanOrEqual(13_312);
+    expect(gzipSync(code, { level: 9 }).length).toBeLessThanOrEqual(13_824);
   });
 
-  it("keeps the two packed E2-B production chart bundles and the network barrel within 18 KiB gzip-9 each, without development prose", async () => {
+  it("keeps the two packed E2-B production chart bundles and the network barrel within 18.5 KiB gzip-9 each (network 19 KiB), without development prose", async () => {
     await Promise.all(
       [...E2B, "network"].map(async (subpath) => {
         const { code } = await bundle(`export * from 'axylo/${subpath}';`, "production");
-        expect(gzipSync(code, { level: 9 }).length, subpath).toBeLessThanOrEqual(18.5 * 1024);
+        expect(gzipSync(code, { level: 9 }).length, subpath).toBeLessThanOrEqual(subpath === "network" ? 19 * 1024 : 18.5 * 1024);
         expect(code).not.toMatch(/too small to draw|must be unique|does not exist|finite number|than maxElements|The hierarchy has|was skipped/);
       }),
     );

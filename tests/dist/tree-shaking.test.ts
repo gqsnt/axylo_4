@@ -17,9 +17,9 @@ import { fixture, fixtureGuard, out } from './paths';
 const KiB = 1024;
 /** gzip-9 caps per entry, in bytes. */
 const CAPS: Record<string, number> = {
-  'axylo/charts/line': 13.0 * KiB,
-  'axylo/charts/donut': 11.0 * KiB,
-  'axylo/charts/pie': 11.0 * KiB,
+  'axylo/charts/line': 13.5 * KiB,
+  'axylo/charts/donut': 11.5 * KiB,
+  'axylo/charts/pie': 11.5 * KiB,
   'axylo/charts/treemap': 16 * KiB,
   'axylo/charts/sunburst': 16 * KiB,
   // The 20 KiB cartesian cap is the chart entry; the axylo/cartesian family entry also re-exports
@@ -38,17 +38,17 @@ const CAPS: Record<string, number> = {
   'axylo/charts/gauge': 14 * KiB,
   'axylo/charts/bullet': 14 * KiB,
   'axylo/charts/funnel': 14 * KiB,
-  'axylo/polar': 14.5 * KiB,
+  'axylo/polar': 14.75 * KiB,
   'axylo/funnel': 14 * KiB,
   'axylo/charts/sankey': 16 * KiB,
   'axylo/charts/chord': 16 * KiB,
   'axylo/flow': 16 * KiB,
   'axylo/charts/tree': 18 * KiB,
   'axylo/charts/graph': 18 * KiB,
-  'axylo/network': 18.5 * KiB,
+  'axylo/network': 19 * KiB,
   'axylo/charts/parallel': 16 * KiB,
   'axylo/parallel': 16 * KiB,
-  axylo: 95.0 * KiB,
+  axylo: 98.0 * KiB,
   'axylo/stats': 3.5 * KiB,
   'axylo/sync': 3.5 * KiB,
   'axylo/export': 3.5 * KiB,

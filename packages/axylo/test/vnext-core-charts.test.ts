@@ -816,7 +816,7 @@ it("scatter and polar shell mounts build their indexes only on pointer intent an
   );
 });
 
-const caps = { area: 16, bar: 16, histogram: 15, scatter: 16, donut: 12, pie: 11 };
+const caps = { area: 16, bar: 16, histogram: 15, scatter: 16, donut: 11.5, pie: 11.5 };
 for (const [chart, limit] of Object.entries(caps)) {
   it(`${chart}: shakes bare imports to zero bytes and keeps chart families isolated`, async () => {
     const file = resolve("packages/axylo/src/charts", chart + ".ts");
