@@ -109,28 +109,51 @@ export function logScale(min, max, x0, x1) {
   return (r) => x0 + ((Math.log(Math.min(Math.max(r, min), max)) - a) / (b - a)) * (x1 - x0);
 }
 
+// A CI is only drawable as a whisker when it is a finite, positive [lo, hi] pair.
+export const validCi = (ci) =>
+  Array.isArray(ci) &&
+  ci.length === 2 &&
+  ci.every((v) => Number.isFinite(v) && v > 0) &&
+  ci[0] <= ci[1];
+
+// Every inline SVG gets a root <title> and an aria-label so none is unnamed to assistive tech.
+export function svgOpen(attrs, label) {
+  const name = esc(label || "chart");
+  return `<svg ${attrs} role="img" aria-label="${name}"><title>${name}</title>`;
+}
+
 const ratioColor = (r) =>
   r < 1 - 0.05 ? "var(--win)" : r > 1 + 0.05 ? "var(--lag)" : "var(--par)";
 
-export function diffStrip(cmp, width = 120) {
-  if (!cmp || !Number.isFinite(cmp.ratio)) return "";
+export function diffStrip(cmp, width = 120, label) {
+  if (!cmp || !Number.isFinite(cmp.ratio) || cmp.ratio <= 0) return "";
   const s = logScale(0.1, 4, 2, width - 2);
   const x = s(cmp.ratio),
     one = s(1);
   let whisk = "";
-  if (cmp.ci95)
+  if (validCi(cmp.ci95))
     whisk = `<line x1="${s(cmp.ci95[0]).toFixed(1)}" x2="${s(cmp.ci95[1]).toFixed(1)}" y1="7" y2="7" stroke="${ratioColor(cmp.ratio)}" stroke-width="1.5"/>`;
   const shape =
     cmp.source === "paired"
       ? `<circle cx="${x.toFixed(1)}" cy="7" r="3.5" fill="${ratioColor(cmp.ratio)}"/>`
       : `<circle cx="${x.toFixed(1)}" cy="7" r="3" fill="none" stroke="${ratioColor(cmp.ratio)}" stroke-width="1.5"/>`;
-  return `<svg width="${width}" height="14" viewBox="0 0 ${width} 14" role="img" aria-label="ratio ${esc(fmtNumber(cmp.ratio, 3))}"><line x1="${one.toFixed(1)}" x2="${one.toFixed(1)}" y1="0" y2="14" stroke="var(--line)"/><line x1="2" x2="${width - 2}" y1="7" y2="7" stroke="var(--line)" stroke-dasharray="1 3"/>${whisk}${shape}</svg>`;
+  const name =
+    (label ? label + ": " : "") +
+    "ratio " +
+    fmtNumber(cmp.ratio, 3) +
+    (validCi(cmp.ci95)
+      ? " [" + fmtNumber(cmp.ci95[0], 3) + ", " + fmtNumber(cmp.ci95[1], 3) + "]"
+      : " (no paired CI)");
+  return `${svgOpen(`width="${width}" height="14" viewBox="0 0 ${width} 14"`, name)}<line x1="${one.toFixed(1)}" x2="${one.toFixed(1)}" y1="0" y2="14" stroke="var(--line)"/><line x1="2" x2="${width - 2}" y1="7" y2="7" stroke="var(--line)" stroke-dasharray="1 3"/>${whisk}${shape}</svg>`;
 }
 
 // rows: [{label, group, points:[{tier, ratio, ci95, source, peer}]}]
-export function forest(rows, { width = 1200 } = {}) {
+// The right gutter holds two "R 10.00×↓ ECharts Canvas" notes per row; at 10.5px system
+// fonts that is ~300 units, so it is sized for the longest peer label, not the average.
+export const FOREST_GUTTER = 340;
+export function forest(rows, { width = 1380 } = {}) {
   const left = 230,
-    right = width - 150,
+    right = width - FOREST_GUTTER,
     rowH = 18,
     top = 34;
   let y = top,
@@ -161,12 +184,13 @@ export function forest(rows, { width = 1200 } = {}) {
         return;
       }
       const c = ratioColor(p.ratio);
-      if (p.ci95)
+      const ci = validCi(p.ci95) ? p.ci95 : null;
+      if (ci)
         lines.push(
-          `<line x1="${s(p.ci95[0]).toFixed(1)}" x2="${s(p.ci95[1]).toFixed(1)}" y1="${cy}" y2="${cy}" stroke="${c}" stroke-width="1.4"/>`,
+          `<line x1="${s(ci[0]).toFixed(1)}" x2="${s(ci[1]).toFixed(1)}" y1="${cy}" y2="${cy}" stroke="${c}" stroke-width="1.4"/>`,
         );
       const x = s(p.ratio).toFixed(1);
-      const title = `<title>${esc(row.label + " " + p.tier + " vs " + p.peer + ": " + fmtNumber(p.ratio, 3) + (p.ci95 ? " [" + fmtNumber(p.ci95[0], 3) + ", " + fmtNumber(p.ci95[1], 3) + "]" : " (derived, no paired CI)"))}</title>`;
+      const title = `<title>${esc(row.label + " " + p.tier + " vs " + p.peer + ": " + fmtNumber(p.ratio, 3) + (ci ? " [" + fmtNumber(ci[0], 3) + ", " + fmtNumber(ci[1], 3) + "]" : " (no paired CI)"))}</title>`;
       lines.push(
         p.tier === "raw"
           ? `<circle cx="${x}" cy="${cy}" r="3.6" fill="${c}"${p.source === "paired" ? "" : ' fill-opacity=".35"'}>${title}</circle>`
@@ -195,11 +219,11 @@ export function forest(rows, { width = 1200 } = {}) {
     )
     .join("");
   body += `<text x="${left}" y="${h - 8}" font-size="11" class="f">← Axylo faster (log scale)</text><text x="${right}" y="${h - 8}" font-size="11" class="f" text-anchor="end">peer faster →</text>`;
-  return `<svg viewBox="0 0 ${width} ${h}" width="${width}" role="img" aria-label="Axylo versus best eligible peer, all workloads">${body}${lines.join("")}</svg>`;
+  return `${svgOpen(`viewBox="0 0 ${width} ${h}" width="${width}"`, "Axylo versus best eligible peer, all workloads (Raw and Polished)")}${body}${lines.join("")}</svg>`;
 }
 
 // bars: [{label, segments:[{value, color, name}], tail?}] — horizontal stacked bars on a shared axis.
-export function stackedBars(bars, { width = 560, max } = {}) {
+export function stackedBars(bars, { width = 560, max, label = "Stacked CPU phase medians" } = {}) {
   const left = 120,
     right = width - 90,
     h = 16;
@@ -230,11 +254,14 @@ export function stackedBars(bars, { width = 560, max } = {}) {
       );
     y += h + 4;
   }
-  return `<svg viewBox="0 0 ${width} ${y + 2}" width="${width}" role="img">${out.join("")}</svg>`;
+  return `${svgOpen(`viewBox="0 0 ${width} ${y + 2}" width="${width}"`, label)}${out.join("")}</svg>`;
 }
 
 // Cap usage bar: value against cap, with the cap drawn as a rule.
-export function capBar(value, cap, { width = 260 } = {}) {
+export function capBar(value, cap, { width = 260, label = "Bundle cap usage" } = {}) {
+  if (!Number.isFinite(value) || value < 0)
+    return `${svgOpen(`width="${width}" height="14" viewBox="0 0 ${width} 14"`, label + ": no byte count")}<rect x="2" y="3" width="${width - 4}" height="8" fill="var(--soft)"/></svg>`;
+  if (!Number.isFinite(cap) || cap <= 0) cap = null;
   const scaleMax = Math.max(value, cap ?? 0) * 1.08 || 1;
   const w = width - 4;
   const vx = (value / scaleMax) * w;
@@ -243,11 +270,11 @@ export function capBar(value, cap, { width = 260 } = {}) {
   const capLine = cap
     ? `<line x1="${((cap / scaleMax) * w + 2).toFixed(1)}" x2="${((cap / scaleMax) * w + 2).toFixed(1)}" y1="0" y2="14" stroke="var(--fg)" stroke-width="1.2"/>`
     : "";
-  return `<svg width="${width}" height="14" viewBox="0 0 ${width} 14" role="img"><rect x="2" y="3" width="${w}" height="8" fill="var(--soft)"/><rect x="2" y="3" width="${vx.toFixed(1)}" height="8" fill="${color}"/>${capLine}</svg>`;
+  return `${svgOpen(`width="${width}" height="14" viewBox="0 0 ${width} 14"`, label)}<rect x="2" y="3" width="${w}" height="8" fill="var(--soft)"/><rect x="2" y="3" width="${vx.toFixed(1)}" height="8" fill="${color}"/>${capLine}</svg>`;
 }
 
 // Simple grouped horizontal bars for comparing arms on one metric (handles negatives around 0).
-export function armBars(items, { width = 420, metric } = {}) {
+export function armBars(items, { width = 420, metric, label } = {}) {
   const vals = items.map((i) => i.value).filter(Number.isFinite);
   const lo = Math.min(0, ...vals),
     hi = Math.max(0, ...vals, 1e-9);
@@ -275,5 +302,5 @@ export function armBars(items, { width = 420, metric } = {}) {
       );
     y += 18;
   }
-  return `<svg viewBox="0 0 ${width} ${y}" width="${width}" role="img">${out.join("")}</svg>`;
+  return `${svgOpen(`viewBox="0 0 ${width} ${y}" width="${width}"`, label ?? (metric ? metric + " by arm" : "Arm comparison"))}${out.join("")}</svg>`;
 }

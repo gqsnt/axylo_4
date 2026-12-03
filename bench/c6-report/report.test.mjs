@@ -10,9 +10,27 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { Script } from "node:vm";
 import { canonicalHash, validateRun } from "../ref/schema/canonical.mjs";
-import { metricReading, verdictFor, pctDiff, buildReport, loadReceipt, loadSize } from "./data.mjs";
+import {
+  metricReading,
+  verdictFor,
+  pctDiff,
+  buildReport,
+  loadReceipt,
+  loadSize,
+  validateSize,
+} from "./data.mjs";
 import { renderHtml, generate, parseArgs } from "./generate.mjs";
-import { esc, fmtPct, fmtTimes, fmtValue } from "./visuals.mjs";
+import {
+  esc,
+  fmtPct,
+  fmtTimes,
+  fmtValue,
+  diffStrip,
+  forest,
+  capBar,
+  stackedBars,
+  FOREST_GUTTER,
+} from "./visuals.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const HOSTILE = "</script><img onerror=alert(1)>";
@@ -84,7 +102,15 @@ const ratio = (caseId, tier, peer, r, ci95, m = "mainThreadCpuMs") => ({
   n: 3,
 });
 
-function fixture({ hostileEnv = false, commit = "a".repeat(40) } = {}) {
+function fixture({
+  hostileEnv = false,
+  commit = "a".repeat(40),
+  profile = PROFILE,
+  dpr = 1,
+  defaultLead = false,
+  wall = false,
+  mutate = null,
+} = {}) {
   const env = {
     os: "linux",
     arch: "x64",
@@ -97,8 +123,8 @@ function fixture({ hostileEnv = false, commit = "a".repeat(40) } = {}) {
     packages: { uplot: "1.6.32", "chart.js": "4.6.1", echarts: "6.1.0" },
     governor: "performance",
     profiles: {
-      [PROFILE]: {
-        dpr: 1,
+      [profile]: {
+        dpr,
         cpuRate: 1,
         args: ["--x"],
         viewport: { width: 1440, height: 1440 },
@@ -189,9 +215,34 @@ function fixture({ hostileEnv = false, commit = "a".repeat(40) } = {}) {
       key: key("leak-100x-line-3x120", "polished", "axylo", "memory"),
       status: "ok",
       reason: null,
-      metrics: { leakSlopeBytesPerCycle: metric(1, "bytes/cycle") },
+      metrics: {
+        leakSlopeBytesPerCycle: metric(1, "bytes/cycle"),
+        nullControlSlopeBytesPerCycle: metric(-7, "bytes/cycle"),
+        domNodeDelta: metric(0, "count"),
+      },
+    },
+    // Signed trailing gap: Axylo +1 B/c against Chart.js −2 B/c, i.e. Axylo trails by +3 B/c
+    // and no ratio exists because the peer value is ≤ 0.
+    {
+      key: key("leak-100x-line-3x120", "polished", "chartjs", "memory"),
+      status: "ok",
+      reason: null,
+      metrics: { leakSlopeBytesPerCycle: metric(-2, "bytes/cycle") },
     },
   ];
+  if (defaultLead)
+    // Axylo halves every eligible peer with paired CI highs < 1 in every tier, so Raw and
+    // Polished are Certified #1 and Default (non-ranking) must not be.
+    for (const [tier, peer] of [
+      ["raw", "uplot"],
+      ["default", "uplot"],
+      ["polished", "chartjs"],
+    ])
+      cases.push(speedRow("line-b", tier, "axylo", 5), speedRow("line-b", tier, peer, 10));
+  if (wall) {
+    cases[0].metrics.wallFirstVisibleMs = metric(123);
+    cases[0].reason = "Evidence unavailable for criticalPathMs";
+  }
   const run = {
     schema: "axylo-ref/run",
     specVersion: 2,
@@ -212,7 +263,13 @@ function fixture({ hostileEnv = false, commit = "a".repeat(40) } = {}) {
     selection: {
       profiles: [PROFILE],
       tiers: ["raw", "default", "polished"],
-      caseIds: ["line-a", XSS_ID, "memory-24x-line", "leak-100x-line-3x120"],
+      caseIds: [
+        "line-a",
+        XSS_ID,
+        "memory-24x-line",
+        "leak-100x-line-3x120",
+        ...(defaultLead ? ["line-b"] : []),
+      ],
     },
     sizes: [
       {
@@ -241,8 +298,18 @@ function fixture({ hostileEnv = false, commit = "a".repeat(40) } = {}) {
       ratio("line-a", "polished", "chartjs", 2 / 3, [0.5, 1.02]),
       ratio("line-a", "polished", "echarts-canvas", 0.5, [0.4, 0.6]),
       ratio(XSS_ID, "raw", "uplot", 1.5, [1.3, 1.7]),
+      ...(defaultLead
+        ? [
+            ratio("line-b", "raw", "uplot", 0.5, [0.4, 0.6]),
+            ratio("line-b", "default", "uplot", 0.5, [0.4, 0.6]),
+            ratio("line-b", "polished", "chartjs", 0.5, [0.4, 0.6]),
+          ]
+        : []),
     ],
   };
+  run.selection.profiles = [profile];
+  for (const row of [...run.cases, ...run.ratios]) row.key.profile = profile;
+  if (mutate) mutate(run);
   return validateRun(run);
 }
 
@@ -253,7 +320,7 @@ function writeFixtures() {
   return {
     desktop: p("desktop.json", fixture({ hostileEnv: true })),
     baseline: p("base.json", fixture({ commit: "d".repeat(40) })),
-    retina: p("retina.json", fixture()),
+    retina: p("retina.json", fixture({ profile: "retina-gpu", dpr: 2 })),
   };
 }
 const desktopReceipt = () => ({
@@ -421,7 +488,7 @@ test("self-contained, valid inline script, deterministic output", () => {
     assert.match(a, /7 runs \/ 2 warmups \/ 3 traces/);
     assert.match(a, /RTX 2060 SUPER/);
     assert.match(a, /97\.02 KiB/);
-    assert.match(a, /Retina 2× \(DPR 1\)/);
+    assert.match(a, /Retina 2× \(DPR 2\) — retina-gpu/);
     assert.match(a, /spec hash <b>matches<\/b>, env hash <b class="s-error">differs<\/b>/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -452,6 +519,236 @@ test("CLI writes a report and fails loudly without --desktop", () => {
     });
     assert.equal(bad.status, 1);
     assert.match(bad.stderr, /--desktop/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const receipt = (run, path = "r.json") => ({ run, path, sha256: "e".repeat(64), bytes: 1 });
+const section = (html, id) => {
+  const start = html.indexOf(`<section id="${id}">`);
+  assert.ok(start >= 0, "no section " + id);
+  return html.slice(start, html.indexOf("</section>", start));
+};
+const workloadBody = (html, id) => {
+  const at = html.indexOf(`id="w-${id}"`);
+  const start = html.lastIndexOf('<tbody class="wl">', at);
+  return html.slice(start, html.indexOf("</tbody>", at));
+};
+
+test("fix 1: Default (non-ranking) cells never earn Certified #1 or enter the headline", () => {
+  const m = buildReport({ desktop: receipt(fixture({ defaultLead: true })) });
+  assert.equal(tierOf(m, "line-b", "raw").verdict, "certified");
+  assert.equal(tierOf(m, "line-b", "polished").verdict, "certified");
+  const def = tierOf(m, "line-b", "default");
+  assert.equal(def.nonRanking, true);
+  assert.equal(def.verdict, "median-1");
+  // Ranked cells (Raw + Polished with a peer): line-a R/P, XSS R, memory R, leak R/P, line-b R/P.
+  // Certified: line-a R, line-b R, line-b P. Median wins: line-a R/P, memory R, leak R, line-b R/P.
+  assert.equal(m.kpis.ranked, 8);
+  assert.equal(m.kpis.certified, 3);
+  assert.equal(m.kpis.wins, 6);
+  assert.equal(m.kpis.byTier.default.certified, 0);
+  // Default cells with a peer: line-a D (trailing), line-b D (lowest median).
+  assert.deepEqual(m.kpis.descriptive, { wins: 1, ranked: 2 });
+  const html = renderHtml(m);
+  assert.match(html, /Certified #1<\/div><div class="v">3 \/ 8</);
+  assert.match(html, /Default \(non-ranking, descriptive only\): 1\/2 lowest median/);
+  const body = workloadBody(html, "line-b");
+  assert.equal(body.split("t-certified").length - 1, 2);
+  const rows = body.split("<tr>").slice(1);
+  assert.match(rows[1], /<td class="l">D<\/td>/);
+  assert.doesNotMatch(rows[1], /Certified #1/);
+  assert.match(rows[1], /non-ranking/);
+});
+
+test("fix 1: real Phase 3 dataset reports Certified #1 as 45 / 60 when available", (t) => {
+  const p = "/home/canarit/projects/axylo/bench/ref/results/c6-phase3-cert/desktop-gpu-full.json";
+  if (!existsSync(p)) return t.skip("Phase 3 receipt not present on this machine");
+  const m = buildReport({ desktop: loadReceipt(p, "desktop") });
+  assert.equal(m.kpis.certified, 45);
+  assert.equal(m.kpis.ranked, 60);
+});
+
+test("fix 2: signed trailing gap listed with absolute delta; drift and secondary metrics render", () => {
+  const m = buildReport({
+    desktop: receipt(fixture({ wall: true })),
+    size: {
+      size: validateSize(JSON.parse(readFileSync(join(here, "..", "size-latest.json")))),
+      path: "s",
+      sha256: "f".repeat(64),
+      bytes: 1,
+    },
+  });
+  const leak = tierOf(m, "leak-100x-line-3x120", "polished");
+  assert.equal(leak.verdict, "trailing");
+  const gap = m.summary.gaps.find(
+    (g) => g.caseId === "leak-100x-line-3x120" && g.tier === "polished",
+  );
+  assert.ok(gap, "signed trailing leak gap dropped");
+  assert.equal(gap.delta, 3);
+  assert.equal(gap.ratio, null);
+  assert.equal(gap.peer, "chartjs");
+  const html = renderHtml(m);
+  assert.match(html, /<b>Δ \+3\.0 B\/c<\/b> vs Chart\.js/);
+  // size-latest.json records breakdown.driftBytes = 0.
+  assert.equal(m.size.driftBytes, 0);
+  assert.match(section(html, "size"), /0 B drift/);
+  const mem = section(html, "memory");
+  for (const s of [
+    "rendererPssBytes",
+    "gpuPssBytes",
+    "canvasBackingBytes",
+    "domNodes",
+    "eventListeners",
+    "domNodeDelta",
+    "nullControlSlopeBytesPerCycle",
+    "-2.0 KiB", // gpuPssBytes −2048 B
+    "7.00 MiB", // rendererPssBytes 7340032 B
+    "26.88 MiB", // uPlot canvasBackingBytes 28185722 B
+    "-7.0 B/c", // null control slope
+  ])
+    assert.ok(mem.includes(s), "memory section missing " + s);
+  assert.ok(!mem.includes("NaN"));
+  assert.match(workloadBody(html, "line-a"), /wall 123 ms/);
+});
+
+test("fix 3: malformed ci95 and missing byte counts never emit NaN geometry", () => {
+  for (const ci of [[0.4], [0.4, NaN], [-1, 0.5], "x", [0.6, 0.4]]) {
+    assert.doesNotMatch(diffStrip({ source: "paired", ratio: 0.5, ci95: ci }), /NaN/);
+    assert.doesNotMatch(
+      forest([
+        {
+          group: "g",
+          label: "l",
+          metric: "mainThreadCpuMs",
+          points: [{ tier: "raw", ratio: 0.5, ci95: ci, source: "paired", peer: "p" }],
+        },
+      ]),
+      /NaN/,
+    );
+  }
+  assert.doesNotMatch(capBar(undefined, 100), /NaN/);
+  assert.doesNotMatch(capBar(50, undefined), /NaN/);
+  const run = fixture({ mutate: (r) => (r.ratios[0].ci95 = [0.4]) });
+  const m = buildReport({ desktop: receipt(run) });
+  const raw = tierOf(m, "line-a", "raw");
+  assert.equal(raw.cells.uplot.cmp.ci95, null);
+  // A paired ratio without a usable CI cannot certify.
+  assert.equal(raw.verdict, "median-1");
+  assert.doesNotMatch(renderHtml(m), /NaN/);
+  assert.throws(
+    () => validateSize({ rows: [{ entry: "everything (x)", totalKiB: 1 }] }),
+    /totalGzipBytes/,
+  );
+  const f = writeFixtures();
+  try {
+    const sz = JSON.parse(readFileSync(join(here, "..", "size-latest.json"), "utf8"));
+    delete sz.rows[0].totalGzipBytes;
+    writeFileSync(join(dir, "size.json"), JSON.stringify(sz));
+    assert.throws(
+      () => generate({ desktop: f.desktop, size: join(dir, "size.json") }),
+      /size input invalid.*totalGzipBytes/,
+    );
+    const bad = JSON.parse(readFileSync(f.desktop, "utf8"));
+    bad.ratios[0].ci95 = [0.4];
+    writeFileSync(join(dir, "ci.json"), JSON.stringify(bad));
+    assert.doesNotMatch(generate({ desktop: join(dir, "ci.json") }), /NaN/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fix 3: swapped desktop / retina receipts are rejected", () => {
+  const desk = receipt(fixture());
+  const ret = receipt(fixture({ profile: "retina-gpu", dpr: 2 }));
+  assert.doesNotThrow(() => buildReport({ desktop: desk, retina: ret }));
+  assert.throws(
+    () => buildReport({ desktop: ret }),
+    /--desktop receipt.*retina-gpu, expected desktop-gpu/,
+  );
+  assert.throws(
+    () => buildReport({ desktop: desk, retina: desk }),
+    /--retina receipt.*desktop-gpu, expected retina-gpu/,
+  );
+  assert.throws(
+    () =>
+      buildReport({ desktop: desk, retina: receipt(fixture({ profile: "retina-gpu", dpr: 1 })) }),
+    /DPR 1, expected 2/,
+  );
+  assert.throws(() => buildReport({ desktop: desk, baseline: ret }), /--baseline receipt/);
+  const f = writeFixtures();
+  try {
+    assert.throws(() => generate({ desktop: f.retina }), /expected desktop-gpu/);
+    assert.throws(
+      () => generate({ desktop: f.desktop, retina: f.baseline }),
+      /expected retina-gpu/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fix 4: cohort-mismatched progression keeps medians but suppresses deltas and colour", () => {
+  // hostileEnv changes env, so envHash differs between desktop and baseline.
+  const desk = receipt(fixture({ hostileEnv: true }));
+  const base = receipt(fixture({ commit: "d".repeat(40) }));
+  const m = buildReport({ desktop: desk, baseline: base });
+  assert.equal(m.progression.comparable, false);
+  const row = m.progression.rows.find((r) => r.caseId === "line-a" && r.tier === "raw");
+  assert.equal(row.before, 10);
+  assert.equal(row.after, 10);
+  assert.equal(row.ratio, null);
+  assert.equal(row.delta, null);
+  const prog = section(renderHtml(m), "progression");
+  assert.match(prog, /cohort mismatch/);
+  // fmtMs uses one decimal at >= 10 ms.
+  assert.match(prog, /<td class="num">10\.0 ms<\/td><td class="num">10\.0 ms<\/td>/);
+  assert.doesNotMatch(prog, /class="num (win|lag)"/);
+  assert.doesNotMatch(prog, /[±+−]\d+(\.\d)?%/);
+  // Same spec and env: deltas return (equal medians → ±0.0%, one decimal below 10%).
+  const ok = buildReport({ desktop: receipt(fixture()), baseline: base });
+  assert.equal(ok.progression.comparable, true);
+  const okProg = section(renderHtml(ok), "progression");
+  assert.doesNotMatch(okProg, /cohort mismatch/);
+  assert.match(okProg, /<td class="num ">±0\.0%<\/td>/);
+});
+
+test("fix 5: every inline SVG is named and the overview gutter fits its annotations", () => {
+  const f = writeFixtures();
+  try {
+    const html = generate({
+      desktop: f.desktop,
+      retina: f.retina,
+      baseline: f.baseline,
+      size: join(here, "..", "size-latest.json"),
+    });
+    const opens = [...html.matchAll(/<svg\b[^>]*>/g)];
+    assert.ok(opens.length > 10, "expected many SVGs, saw " + opens.length);
+    for (const o of opens) {
+      assert.match(o[0], /role="img"/, o[0]);
+      assert.match(o[0], /aria-label="[^"]+"/, o[0]);
+      const after = html.slice(o.index + o[0].length, o.index + o[0].length + 400);
+      assert.match(after, /^<title>[^<]+<\/title>/, o[0]);
+    }
+    // The fixture has no PHASE_WORKLOADS id, so the phase bars are checked directly below.
+    for (const id of ["overview", "matrix", "retina", "size"])
+      assert.ok(section(html, id).includes("<svg "), "no SVG in " + id);
+    assert.match(
+      stackedBars([{ label: "a", segments: [{ value: 1, color: "x", name: "n", text: "t" }] }]),
+      /^<svg [^>]*role="img" aria-label="[^"]+"><title>[^<]+<\/title>/,
+    );
+    assert.ok(FOREST_GUTTER >= 235);
+    const ov = section(html, "overview");
+    const width = Number(/<svg viewBox="0 0 (\d+) /.exec(ov)[1]);
+    const right = width - FOREST_GUTTER;
+    // 0.6 em per character at 10.5px is a generous upper bound for system-ui glyphs.
+    for (const t of ov.matchAll(/<text x="([\d.]+)"[^>]*font-size="10.5"[^>]*>([^<]*)<\/text>/g)) {
+      const x = Number(t[1]);
+      assert.ok(x >= right, "annotation left of gutter");
+      const chars = [...t[2].replace(/&[a-z#0-9]+;/g, "x")].length;
+      assert.ok(x + chars * 10.5 * 0.6 <= width, "annotation clipped: " + t[2]);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

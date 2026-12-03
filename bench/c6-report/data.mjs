@@ -2,6 +2,7 @@
 // Everything here is pure except the two loaders, so tests can feed synthetic runs.
 import { existsSync, readFileSync } from "node:fs";
 import { parseStrict, validateRun, sha256 } from "../ref/schema/canonical.mjs";
+import { validCi } from "./visuals.mjs";
 
 export const TIERS = ["raw", "default", "polished"];
 export const ARMS = ["axylo", "uplot", "chartjs", "echarts-canvas", "echarts-svg", "null"];
@@ -69,12 +70,53 @@ export function loadReceipt(path, label = "receipt") {
   return { run, path, sha256: hash, bytes: bytes.length };
 }
 
+export function validateSize(size, path = "size") {
+  const fail = (why) => {
+    throw new Error("size input invalid (" + path + "): " + why);
+  };
+  if (!size || !Array.isArray(size.rows)) fail("rows[] required");
+  const bytes = (v) => Number.isFinite(v) && v >= 0;
+  for (const r of size.rows) {
+    if (typeof r?.entry !== "string") fail("rows[] with entry strings required");
+    if (!bytes(r.totalGzipBytes)) fail(r.entry + " has no finite totalGzipBytes");
+    if (r.targetBytes != null && !bytes(r.targetBytes))
+      fail(r.entry + " has a non-finite targetBytes");
+  }
+  const drift = size.breakdown?.driftBytes;
+  if (drift !== undefined && drift !== null && !Number.isFinite(drift))
+    fail("breakdown.driftBytes is not a finite number");
+  return size;
+}
+
 export function loadSize(path) {
   const { text, sha256: hash, bytes } = readInput(path, "size");
-  const size = parseStrict(text);
-  if (!size || !Array.isArray(size.rows) || !size.rows.every((r) => typeof r.entry === "string"))
-    throw new Error("size input invalid (" + path + "): rows[] with entry strings required");
+  const size = validateSize(parseStrict(text), path);
   return { size, path, sha256: hash, bytes: bytes.length };
+}
+
+// Swapped receipts must fail loudly: a desktop-gpu run passed as --retina would otherwise
+// render as "Retina 2x (DPR 1)".
+export const ROLE_PROFILE = {
+  desktop: "desktop-gpu",
+  baseline: "desktop-gpu",
+  retina: "retina-gpu",
+};
+export function checkRole(receipt, role) {
+  const run = receipt.run;
+  const want = ROLE_PROFILE[role];
+  const profile = run.selection?.profiles?.[0];
+  const where = receipt.path ? " (" + receipt.path + ")" : "";
+  if (profile !== want)
+    throw new Error(
+      "--" + role + " receipt" + where + " has profile " + profile + ", expected " + want,
+    );
+  if (!run.cases.some((c) => c.key.profile === want))
+    throw new Error("--" + role + " receipt" + where + " has no " + want + " cases");
+  if (role === "retina") {
+    const dpr = run.env?.profiles?.[want]?.dpr;
+    if (dpr !== 2) throw new Error("--retina receipt" + where + " has DPR " + dpr + ", expected 2");
+  }
+  return receipt;
 }
 
 export function primaryMetric(caseId, family) {
@@ -106,8 +148,9 @@ function indexRun(run) {
   for (const row of run.cases)
     rows.set([row.key.profile, row.key.tier, row.key.caseId, row.key.arm].join("|"), row);
   const ratios = new Map();
+  // Malformed published ratios are dropped here so no consumer draws NaN geometry from them.
   for (const r of run.ratios ?? [])
-    if (r?.key?.arm === "axylo")
+    if (r?.key?.arm === "axylo" && Number.isFinite(r.ratio) && r.ratio > 0)
       ratios.set([r.key.profile, r.key.tier, r.key.caseId, r.peer, r.metric].join("|"), r);
   return { rows, ratios, profile: run.selection.profiles[0] };
 }
@@ -139,7 +182,7 @@ export function compare(index, caseId, tier, peer, metric, axyloMedian, peerMedi
     return {
       source: "paired",
       ratio: published.ratio,
-      ci95: Array.isArray(published.ci95) ? published.ci95 : null,
+      ci95: validCi(published.ci95) ? published.ci95 : null,
       n: published.n ?? null,
     };
   if (!Number.isFinite(axyloMedian) || !Number.isFinite(peerMedian)) return null;
@@ -157,7 +200,7 @@ export function verdictFor(axylo, peers, floor) {
   let verdict;
   if (fastest) {
     const certified = eligible.every(
-      (p) => p.cmp?.source === "paired" && p.cmp.ci95 && p.cmp.ci95[1] < 1,
+      (p) => p.cmp?.source === "paired" && validCi(p.cmp.ci95) && p.cmp.ci95[1] < 1,
     );
     verdict = certified ? "certified" : "median-1";
   } else {
@@ -174,6 +217,8 @@ export function verdictFor(axylo, peers, floor) {
 function workloadSpec(run, caseId) {
   return run.spec?.workloads?.find((w) => w.id === caseId);
 }
+
+const WALL_METRICS = ["wallFirstVisibleMs", "opWallMs"];
 
 export function buildMatrix(run) {
   const index = indexRun(run);
@@ -209,10 +254,25 @@ export function buildMatrix(run) {
       );
       const offMain = cells.axylo.row ? metricReading(cells.axylo.row, "offMainCpuMs") : null;
       const nonRanking = tier === "default" || Boolean(cells.axylo.row?.nonRanking);
+      if (family === "speed")
+        for (const arm of ARMS) {
+          const row = cells[arm].row;
+          if (!row) continue;
+          for (const wm of WALL_METRICS) {
+            const r = metricReading(row, wm);
+            if (r) {
+              cells[arm].wall = { metric: wm, median: r.median };
+              break;
+            }
+          }
+        }
+      // Non-ranking cells keep their descriptive median comparison but never earn a
+      // Certified #1, whatever their paired intervals say.
+      const verdict = nonRanking && v.verdict === "certified" ? "median-1" : v.verdict;
       return {
         tier,
         cells,
-        verdict: v.verdict,
+        verdict,
         best: v.best ?? null,
         floorBound: v.floorBound ?? false,
         offMain,
@@ -233,18 +293,37 @@ const median = (values) => {
 
 function kpis(matrix, run, size) {
   const byTier = {};
+  // Headline counts cover ranking cells only; non-ranking (Default) cells are tallied
+  // separately as descriptive results and never enter the Certified #1 total.
   let wins = 0,
     certified = 0,
     ranked = 0;
+  const descriptive = { wins: 0, ranked: 0 };
   for (const w of matrix.workloads)
     for (const t of w.tiers) {
-      const b = (byTier[t.tier] ??= { wins: 0, certified: 0, ranked: 0, trailing: 0, parity: 0 });
+      const b = (byTier[t.tier] ??= {
+        wins: 0,
+        certified: 0,
+        ranked: 0,
+        trailing: 0,
+        parity: 0,
+        nonRanking: t.nonRanking,
+      });
       if (!["certified", "median-1", "parity", "trailing"].includes(t.verdict)) continue;
-      (b.ranked++, ranked++);
-      if (t.verdict === "certified") (b.certified++, certified++);
-      if (t.verdict === "certified" || t.verdict === "median-1") (b.wins++, wins++);
+      const win = t.verdict === "certified" || t.verdict === "median-1";
+      b.ranked++;
+      if (win) b.wins++;
       if (t.verdict === "trailing") b.trailing++;
       if (t.verdict === "parity") b.parity++;
+      if (t.nonRanking) {
+        b.nonRanking = true;
+        descriptive.ranked++;
+        if (win) descriptive.wins++;
+        continue;
+      }
+      ranked++;
+      if (win) wins++;
+      if (t.verdict === "certified") (b.certified++, certified++);
     }
   const speedup = (peer, tier) => {
     const rs = [];
@@ -278,6 +357,7 @@ function kpis(matrix, run, size) {
     wins,
     certified,
     ranked,
+    descriptive,
     byTier,
     speedups: [
       speedup("chartjs", "polished"),
@@ -304,24 +384,37 @@ function summaryLists(matrix) {
     gaps = [];
   for (const w of matrix.workloads)
     for (const t of w.tiers) {
-      const r = t.best?.cmp?.ratio;
-      if (!Number.isFinite(r) || !t.best) continue;
+      const cmp = t.best?.cmp;
+      if (!cmp) continue;
+      const r = cmp.ratio;
+      const signed = cmp.source === "delta" && Number.isFinite(cmp.delta);
+      if (!Number.isFinite(r) && !signed) continue;
       const item = {
         caseId: w.caseId,
         tier: t.tier,
         peer: t.best.arm,
-        ratio: r,
-        ci95: t.best.cmp.ci95,
-        source: t.best.cmp.source,
+        ratio: Number.isFinite(r) ? r : null,
+        delta: signed ? cmp.delta : null,
+        ci95: cmp.ci95,
+        source: cmp.source,
         floorBound: t.floorBound,
         nonRanking: t.nonRanking,
         metric: w.metric,
       };
-      if (["certified", "median-1"].includes(t.verdict)) wins.push(item);
-      if (t.verdict === "trailing" && r > 1 + PARITY_BAND) gaps.push(item);
+      if (["certified", "median-1"].includes(t.verdict) && item.ratio !== null) wins.push(item);
+      // A signed metric (leak slope, GPU PSS) has no meaningful ratio once the peer is <= 0,
+      // so a trailing cell is listed by its absolute difference instead of being dropped.
+      if (t.verdict === "trailing" && (signed ? cmp.delta > 0 : r > 1 + PARITY_BAND))
+        gaps.push(item);
     }
   wins.sort((a, b) => a.ratio - b.ratio || a.caseId.localeCompare(b.caseId));
-  gaps.sort((a, b) => b.ratio - a.ratio || a.caseId.localeCompare(b.caseId));
+  gaps.sort(
+    (a, b) =>
+      (a.ratio === null) - (b.ratio === null) ||
+      (b.ratio ?? 0) - (a.ratio ?? 0) ||
+      (b.delta ?? 0) - (a.delta ?? 0) ||
+      a.caseId.localeCompare(b.caseId),
+  );
   return { wins: wins.filter((x) => !x.nonRanking).slice(0, 10), gaps };
 }
 
@@ -349,6 +442,46 @@ function phases(matrix) {
     out.push({ caseId: id, tier: t.tier, arms });
   }
   return out;
+}
+
+export const MEMORY_METRICS = [
+  "jsHeapRetainedBytes",
+  "rendererPssBytes",
+  "gpuPssBytes",
+  "canvasBackingBytes",
+  "domNodes",
+  "eventListeners",
+];
+export const LEAK_METRICS = [
+  "leakSlopeBytesPerCycle",
+  "nullControlSlopeBytesPerCycle",
+  "domNodeDelta",
+];
+function memoryDetail(matrix) {
+  return matrix.workloads
+    .filter((w) => w.family === "memory")
+    .map((w) => {
+      const metrics = w.caseId.startsWith("leak-") ? LEAK_METRICS : MEMORY_METRICS;
+      return {
+        caseId: w.caseId,
+        metrics,
+        tiers: w.tiers.map((t) => ({
+          tier: t.tier,
+          nonRanking: t.nonRanking,
+          arms: ARMS.filter((arm) => t.cells[arm].state !== "excluded").map((arm) => {
+            const c = t.cells[arm];
+            return {
+              arm,
+              state: c.state,
+              reason: c.reason,
+              values: Object.fromEntries(
+                metrics.map((m) => [m, c.row ? (metricReading(c.row, m)?.median ?? null) : null]),
+              ),
+            };
+          }),
+        })),
+      };
+    });
 }
 
 const RETINA_METRICS = {
@@ -390,6 +523,7 @@ function progression(desktop, baseline, current) {
   const a = baseline.run,
     b = desktop.run;
   const cohort = { spec: a.specHash === b.specHash, env: a.envHash === b.envHash };
+  const comparable = cohort.spec && cohort.env;
   const base = buildMatrix(a);
   const rows = [];
   for (const w of current.workloads)
@@ -400,7 +534,8 @@ function progression(desktop, baseline, current) {
       const after = t.cells.axylo.reading?.median ?? null;
       let ratio = null,
         delta = null;
-      if (Number.isFinite(before) && Number.isFinite(after)) {
+      // Across a spec or env change the medians are still shown, but no delta or direction.
+      if (comparable && Number.isFinite(before) && Number.isFinite(after)) {
         if (before > 0 && after >= 0) ratio = after / before;
         else delta = after - before;
       }
@@ -420,6 +555,7 @@ function progression(desktop, baseline, current) {
     baseCommit: a.axylo.commit,
     headCommit: b.axylo.commit,
     cohort,
+    comparable,
     governor: { base: a.env.governor ?? null, head: b.env.governor ?? null },
     noTurbo: { base: a.env.noTurbo ?? null, head: b.env.noTurbo ?? null },
     rows,
@@ -447,6 +583,10 @@ export function buildReport({
   size = null,
 }) {
   if (!desktop) throw new Error("desktop receipt is required");
+  checkRole(desktop, "desktop");
+  if (retinaReceipt) checkRole(retinaReceipt, "retina");
+  if (baseline) checkRole(baseline, "baseline");
+  if (size) validateSize(size.size, size.path);
   const run = desktop.run;
   const matrix = buildMatrix(run);
   const profile = run.env.profiles[run.selection.profiles[0]] ?? {};
@@ -488,12 +628,16 @@ export function buildReport({
     kpis: kpis(matrix, run, size),
     summary: summaryLists(matrix),
     phases: phases(matrix),
+    memory: memoryDetail(matrix),
     retina: retina(retinaReceipt),
     size: size
       ? {
           date: size.size.date,
           method: size.size.method,
           packed: size.size.packed ?? null,
+          driftBytes: Number.isFinite(size.size.breakdown?.driftBytes)
+            ? size.size.breakdown.driftBytes
+            : null,
           rows: SIZE_KEYS.map(([k]) => ({ key: k, row: sizeRow(size.size, k) })),
           bare: size.size.rows.filter((r) => r.totalGzipBytes === 0),
           over: size.size.rows.filter((r) => r.over),

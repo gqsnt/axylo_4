@@ -61,7 +61,10 @@ function cellHtml(cell, metric) {
   const r = cell.reading;
   const partial =
     cell.state === "partial" ? `<span class="s-partial" title="${esc(cell.reason)}">ᵖ</span>` : "";
-  return `${esc(fmtValue(r.median, metric))}${partial}<span class="sub">IQR ${esc(fmtValue(r.iqr, metric))}</span>`;
+  const wall = cell.wall
+    ? `<span class="sub" title="${esc(cell.wall.metric)}">wall ${esc(fmtMs(cell.wall.median))}</span>`
+    : "";
+  return `${esc(fmtValue(r.median, metric))}${partial}<span class="sub">IQR ${esc(fmtValue(r.iqr, metric))}</span>${wall}`;
 }
 
 function tint(cmp) {
@@ -113,7 +116,7 @@ function matrixSection(model) {
             }).join("");
             const best = t.best;
             const diff = best
-              ? `${diffStrip(best.cmp)}<span class="mono">${esc(cmpText(best.cmp, w.metric))}</span> <span class="sub">vs ${esc(ARM_LABEL[best.arm])}</span>`
+              ? `${diffStrip(best.cmp, 120, w.caseId + " " + t.tier + " Axylo vs " + ARM_LABEL[best.arm])}<span class="mono">${esc(cmpText(best.cmp, w.metric))}</span> <span class="sub">vs ${esc(ARM_LABEL[best.arm])}</span>`
               : "—";
             const first =
               i === 0
@@ -160,13 +163,17 @@ function forestSection(model) {
 
 function kpiSection(model) {
   const k = model.kpis;
-  const tierLine = ["raw", "default", "polished"]
-    .map((t) => {
-      const b = k.byTier[t];
-      return b ? `${TIER_LETTER[t]} ${b.wins}/${b.ranked}` : null;
-    })
-    .filter(Boolean)
+  const ranking = Object.entries(k.byTier).filter(([, b]) => !b.nonRanking);
+  const tierLine = ranking
+    .map(([t, b]) => `${TIER_LETTER[t] ?? t} ${b.wins}/${b.ranked}`)
     .join(" · ");
+  const certLine = ranking
+    .map(([t, b]) => `${TIER_LETTER[t] ?? t} ${b.certified}/${b.ranked}`)
+    .join(" · ");
+  const rankingNames = ranking.map(([t]) => t[0].toUpperCase() + t.slice(1)).join(" + ");
+  const desc = k.descriptive.ranked
+    ? `<div class="d">Default (non-ranking, descriptive only): ${k.descriptive.wins}/${k.descriptive.ranked} lowest median — never certified</div>`
+    : "";
   const sp = k.speedups
     .map(
       (s) =>
@@ -183,8 +190,8 @@ function kpiSection(model) {
     ? `<div class="v">${esc(b.everything ? fmtNumber(b.everything.totalKiB, 2) + " KiB" : "—")}</div><div class="d">full · lean <code>charts/line</code> ${esc(b["charts/line"] ? fmtNumber(b["charts/line"].totalKiB, 2) + " KiB" : "—")} · <code>line</code> only ${esc(b["line only"] ? fmtNumber(b["line only"].totalKiB, 2) + " KiB" : "—")}</div><div class="d">${model.size.over.length ? `<b class="s-error">${model.size.over.length} over cap</b>` : "0 entries over cap"}</div>`
     : `<div class="v">—</div><div class="d">no <code>--size</code> input</div>`;
   return `<div class="kpis">
-<div class="kpi"><div class="k">#1 win rate</div><div class="v">${k.wins} / ${k.ranked}</div><div class="d">${esc(tierLine)}</div><div class="d">Default is non-ranking (shown, not certified)</div></div>
-<div class="kpi"><div class="k">Certified #1</div><div class="v">${k.certified} / ${k.ranked}</div><div class="d">paired CI95 upper bound &lt; 1.0 vs every eligible peer</div></div>
+<div class="kpi"><div class="k">Median #1 (ranked)</div><div class="v">${k.wins} / ${k.ranked}</div><div class="d">${esc(rankingNames)} cells · ${esc(tierLine)}</div>${desc}</div>
+<div class="kpi"><div class="k">Certified #1</div><div class="v">${k.certified} / ${k.ranked}</div><div class="d">${esc(rankingNames)} ranked cells · ${esc(certLine)}</div><div class="d">paired CI95 upper bound &lt; 1.0 vs every eligible peer; Default excluded</div></div>
 <div class="kpi"><div class="k">Median speedup</div>${sp}</div>
 <div class="kpi"><div class="k">24-chart memory</div><div class="v">${esc(ax ? fmtValue(ax.heap, "jsHeapRetainedBytes") : "—")}</div><div class="d">Axylo heap · canvas backing ${esc(ax ? fmtValue(ax.canvas, "canvasBackingBytes") : "—")}</div><div class="d">${esc(memD)}</div></div>
 <div class="kpi"><div class="k">Packed bundle (gzip)</div>${bundle}</div></div>`;
@@ -192,12 +199,14 @@ function kpiSection(model) {
 
 function summarySection(model) {
   const item = (x) =>
-    `<li><a href="#w-${esc(x.caseId)}"><code>${esc(x.caseId)}</code></a> ${esc(TIER_LETTER[x.tier])} — <b>${esc(fmtTimes(x.ratio, x.metric))}</b> than ${esc(ARM_LABEL[x.peer])} <span class="f mono">(${esc(fmtPct(pctDiff(x.ratio)))}${x.ci95 ? ", CI " + esc(fmtNumber(x.ci95[0], 2) + "–" + fmtNumber(x.ci95[1], 2)) : ", derived"})</span>${x.floorBound ? ' <span class="tag t-floor">floor-bound</span>' : ""}${x.nonRanking ? ' <span class="tag t-nr">non-ranking</span>' : ""}</li>`;
+    x.ratio === null
+      ? `<li><a href="#w-${esc(x.caseId)}"><code>${esc(x.caseId)}</code></a> ${esc(TIER_LETTER[x.tier])} — <b>Δ ${esc((x.delta > 0 ? "+" : "") + fmtValue(x.delta, x.metric))}</b> vs ${esc(ARM_LABEL[x.peer])} <span class="f mono">(absolute Axylo − peer; signed metric, no ratio)</span>${x.nonRanking ? ' <span class="tag t-nr">non-ranking</span>' : ""}</li>`
+      : `<li><a href="#w-${esc(x.caseId)}"><code>${esc(x.caseId)}</code></a> ${esc(TIER_LETTER[x.tier])} — <b>${esc(fmtTimes(x.ratio, x.metric))}</b> than ${esc(ARM_LABEL[x.peer])} <span class="f mono">(${esc(fmtPct(pctDiff(x.ratio)))}${x.ci95 ? ", CI " + esc(fmtNumber(x.ci95[0], 2) + "–" + fmtNumber(x.ci95[1], 2)) : ", derived"})</span>${x.floorBound ? ' <span class="tag t-floor">floor-bound</span>' : ""}${x.nonRanking ? ' <span class="tag t-nr">non-ranking</span>' : ""}</li>`;
   const gaps = model.summary.gaps.length
     ? model.summary.gaps.map(item).join("")
     : "<li>No trailing cell beyond the ±5% band.</li>";
   return `<div class="cols"><div class="callout win"><h3>Where Axylo dominates</h3><ul>${model.summary.wins.map(item).join("") || "<li>None.</li>"}</ul></div>
-<div class="callout gap"><h3>Honest gaps &amp; physical floors</h3><ul>${gaps}</ul><p class="note">Every trailing cell more than ${PARITY_BAND * 100}% behind the best peer is listed, including Default tier. Floor-bound cells are where the null control (page + harness, no chart) takes most of the measured CPU.</p></div></div>`;
+<div class="callout gap"><h3>Honest gaps &amp; physical floors</h3><ul>${gaps}</ul><p class="note">Every trailing cell more than ${PARITY_BAND * 100}% behind the best peer is listed, including Default tier; signed metrics whose peer value is ≤ 0 are listed by absolute difference. Floor-bound cells are where the null control (page + harness, no chart) takes most of the measured CPU.</p></div></div>`;
 }
 
 function phaseSection(model) {
@@ -237,12 +246,40 @@ function phaseSection(model) {
           tail: fmtMs(a.main) + " + " + fmtMs(a.off) + " off",
         };
       });
-      return `<figure><h3 style="margin:0 0 6px"><code>${esc(p.caseId)}</code> <span class="note">${esc(p.tier)}</span></h3>${stackedBars(bars)}</figure>`;
+      return `<figure><h3 style="margin:0 0 6px"><code>${esc(p.caseId)}</code> <span class="note">${esc(p.tier)}</span></h3>${stackedBars(bars, { label: p.caseId + " " + p.tier + ": main-thread CPU phases and off-main CPU by arm" })}</figure>`;
     })
     .join("");
   return `<section id="phases"><h2><a class="anchor" href="#phases">CPU phases &amp; off-main GPU</a></h2>
 <p class="lede">Stacked medians: <span style="color:var(--s1)">■ JS</span> <span style="color:var(--s4)">■ Style+Layout</span> <span style="color:var(--s2)">■ Paint+Composite</span> <span style="color:var(--s3)">■ Off-main</span>. Interactive workloads only publish total main-thread CPU, drawn as one segment. Phase medians are independent and need not sum exactly to the main-thread median.</p>
 <div class="cols">${figs}</div></section>`;
+}
+
+function memorySection(model) {
+  if (!model.memory.length) return "";
+  const blocks = model.memory
+    .map((w) => {
+      const head = `<thead><tr><th class="l">Tier</th><th class="l">Arm</th>${w.metrics.map((m) => `<th><code>${esc(m)}</code></th>`).join("")}</tr></thead>`;
+      const body = w.tiers
+        .map((t) =>
+          t.arms
+            .map(
+              (a) =>
+                `<tr><td class="l">${esc(TIER_LETTER[t.tier] ?? t.tier)}</td><td class="l">${esc(ARM_LABEL[a.arm])}</td>${w.metrics
+                  .map((m) =>
+                    Number.isFinite(a.values[m])
+                      ? `<td class="num">${esc(fmtValue(a.values[m], m))}</td>`
+                      : `<td class="num"><span class="s-${esc(a.state === "ok" || a.state === "partial" ? "unavailable" : a.state)}" title="${esc(a.reason ?? m + " unavailable")}">—</span></td>`,
+                  )
+                  .join("")}</tr>`,
+            )
+            .join(""),
+        )
+        .join("");
+      return `<h3><code>${esc(w.caseId)}</code></h3><div class="tablewrap"><table>${head}<tbody>${body}</tbody></table></div>`;
+    })
+    .join("");
+  return `<section id="memory"><h2><a class="anchor" href="#memory">Desktop memory &amp; leak detail</a></h2>
+<p class="lede">Receipt medians per arm. Negative GPU PSS means the process released GPU memory relative to the fixture-only baseline; signed leak slopes are bytes per mount/unmount cycle, beside the null control's slope and the DOM node delta.</p>${blocks}</section>`;
 }
 
 function retinaSection(model) {
@@ -269,7 +306,10 @@ function retinaSection(model) {
                             ? "n/s"
                             : a.state,
                     })),
-                    { metric: m.metric },
+                    {
+                      metric: m.metric,
+                      label: "Retina " + w.caseId + " " + t.tier + ": " + m.metric + " by arm",
+                    },
                   )}`,
               )
               .join("")}</div>`,
@@ -288,7 +328,7 @@ function sizeSection(model) {
     const rows = model.size.rows
       .map(({ key, row }) =>
         row
-          ? `<tr><td class="l"><code>${esc(key)}</code></td><td class="num">${esc(fmtNumber(row.totalKiB, 2))} KiB</td><td class="num">${esc(row.targetKiB == null ? "no cap" : fmtNumber(row.targetKiB, 2) + " KiB")}</td><td class="l">${capBar(row.totalGzipBytes, row.targetBytes)}</td><td class="num">${esc(row.targetBytes ? fmtBytes(row.targetBytes - row.totalGzipBytes) + " headroom" : "—")}</td></tr>`
+          ? `<tr><td class="l"><code>${esc(key)}</code></td><td class="num">${esc(fmtNumber(row.totalKiB, 2))} KiB</td><td class="num">${esc(row.targetKiB == null ? "no cap" : fmtNumber(row.targetKiB, 2) + " KiB")}</td><td class="l">${capBar(row.totalGzipBytes, row.targetBytes, { label: key + " gzip " + fmtBytes(row.totalGzipBytes) + (row.targetBytes ? " of cap " + fmtBytes(row.targetBytes) : ", no cap") })}</td><td class="num">${esc(row.targetBytes ? fmtBytes(row.targetBytes - row.totalGzipBytes) + " headroom" : "—")}</td></tr>`
           : `<tr><td class="l"><code>${esc(key)}</code></td><td colspan="4" class="l s-missing">not in size-latest.json</td></tr>`,
       )
       .join("");
@@ -296,7 +336,7 @@ function sizeSection(model) {
       .map((r) => `<code>${esc(r.entry.split(" (")[0])}</code>`)
       .join(", ");
     const p = model.size.packed;
-    a = `<p class="note">${esc(model.size.method)} · measured ${esc(model.size.date)}${p ? ` · packed from <code>${short(p.commit)}</code>${p.dirty ? " (dirty tree)" : ""}` : ""}. Packed drift against a second packing is not recorded in this input, so it is not shown.</p>
+    a = `<p class="note">${esc(model.size.method)} · measured ${esc(model.size.date)}${p ? ` · packed from <code>${short(p.commit)}</code>${p.dirty ? " (dirty tree)" : ""}` : ""}. ${model.size.driftBytes === null ? "Packed-vs-rebuilt drift is not recorded in this input, so it is not shown." : `Packed vs rebuilt minified drift: <b class="mono">${esc(fmtBytes(model.size.driftBytes))} drift</b> (<code>breakdown.driftBytes</code>).`}</p>
 <div class="tablewrap"><table><thead><tr><th class="l">Entry</th><th>gzip</th><th>C6 cap</th><th class="l">cap usage</th><th>headroom</th></tr></thead><tbody>${rows}</tbody></table></div>
 <p class="note">0 B bare imports (${model.size.bare.length}): ${bare || "none"}.</p>`;
   }
@@ -320,14 +360,15 @@ function progressionSection(model) {
   const gated = p.cohort.spec && p.cohort.env;
   const rows = p.rows
     .map((r) => {
-      const change =
-        r.ratio !== null
+      const change = !p.comparable
+        ? "cohort mismatch"
+        : r.ratio !== null
           ? fmtPct(pctDiff(r.ratio))
           : r.delta !== null
             ? "Δ " + fmtValue(r.delta, r.metric)
             : "—";
       const cls =
-        r.ratio !== null
+        p.comparable && r.ratio !== null
           ? r.ratio < 1 - PARITY_BAND
             ? "win"
             : r.ratio > 1 + PARITY_BAND
@@ -338,7 +379,7 @@ function progressionSection(model) {
     })
     .join("");
   return `<section id="progression"><h2><a class="anchor" href="#progression">Campaign 6 progression — <code>${short(p.baseCommit)}</code> → <code>${short(p.headCommit)}</code></a></h2>
-<p class="lede">Cohort gate: spec hash ${p.cohort.spec ? "<b>matches</b>" : '<b class="s-error">differs</b>'}, env hash ${p.cohort.env ? "<b>matches</b>" : '<b class="s-error">differs</b>'}. ${gated ? "Deltas compare a compatible cohort." : "Deltas are shown for context only; the cohorts are not directly comparable."} Governor: base ${esc(p.governor.base ?? "unrecorded")}, head ${esc(p.governor.head ?? "unrecorded")}; no_turbo base ${esc(p.noTurbo.base ?? "unrecorded")}, head ${esc(p.noTurbo.head ?? "unrecorded")}. Boot/reboot provenance is not recorded in the receipts.</p>
+<p class="lede">Cohort gate: spec hash ${p.cohort.spec ? "<b>matches</b>" : '<b class="s-error">differs</b>'}, env hash ${p.cohort.env ? "<b>matches</b>" : '<b class="s-error">differs</b>'}. ${gated ? "Deltas compare a compatible cohort." : "The cohorts are not comparable, so both medians are shown but deltas and direction are suppressed."} Governor: base ${esc(p.governor.base ?? "unrecorded")}, head ${esc(p.governor.head ?? "unrecorded")}; no_turbo base ${esc(p.noTurbo.base ?? "unrecorded")}, head ${esc(p.noTurbo.head ?? "unrecorded")}. Boot/reboot provenance is not recorded in the receipts.</p>
 <div class="tablewrap"><table><thead><tr><th class="l">Workload</th><th class="l">Tier</th><th>Baseline</th><th>Head</th><th>Change</th><th class="l">Verdict</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 
@@ -360,7 +401,7 @@ function footer(model) {
   return `<footer id="method"><h2><a class="anchor" href="#method">Methodology &amp; provenance</a></h2>
 <p>Ratios are <code>axylo / peer</code>: below 1.0 means Axylo is lower (faster or smaller). Signed % diff = (ratio − 1) × 100. Published paired ratios and their bootstrap CI95 from <code>run.ratios[]</code> are used verbatim. Where none is published (memory, leak, null control) the median ratio is derived and labelled; no pairwise interval is built from two single-arm intervals. When the denominator is ≤ 0 the absolute delta is shown.</p>
 <p><b>Verdicts.</b> Certified #1: lowest median and every eligible peer's paired CI upper bound &lt; 1.0. Median #1: lowest median without that certainty. Parity: within ${PARITY_BAND * 100}% of the best peer. Trailing: more than ${PARITY_BAND * 100}% behind. Floor-bound (Raw speed only): Axylo within 15% of the null control or null &gt; 70% of Axylo's CPU.</p>
-<p><b>Default tier is non-ranking.</b> Chart.js and ECharts animate their entrance by default while Axylo and uPlot render a settled frame immediately, so Default gaps measure animation policy as much as rendering cost. It is shown beside Raw and Polished and counted in the win-rate breakdown, but it is not a ranking claim.</p>
+<p><b>Default tier is non-ranking.</b> Chart.js and ECharts animate their entrance by default while Axylo and uPlot render a settled frame immediately, so Default gaps measure animation policy as much as rendering cost. It is shown beside Raw and Polished as a descriptive median comparison, but it never earns Certified #1 and is excluded from the ranked headline counts.</p>
 <p><b>Partial rows.</b> Most speed rows are <code>partial</code> because secondary metrics (critical path, dropped frames) were unavailable; their primary metrics are valid and are used.</p>
 <p>Status counts: ${st}. Issues recorded: ${m.issues}. Spec <code>${esc(m.specHash)}</code> · env <code>${esc(m.envHash)}</code> · runner <code>${esc(m.runnerCommit)}</code> · ${esc(m.hardware.chromeFull)} · ${esc(m.hardware.os)} · Node ${esc(m.hardware.node)}.</p>
 <p>Peer versions: ${pk}</p>
@@ -382,9 +423,9 @@ export function renderHtml(model) {
 <header class="mast"><h1>Axylo benchmark report</h1>
 <p class="lede">Campaign 6 Phase 3 · candidate <code>${esc(m.commit)}</code> — ${esc(m.subject)}</p>
 <div class="badges">${badge("schedule", sched)}${badge("profile", m.profile)}${badge("CPU", h.cpu)}${badge("GPU", h.gpu)}${badge("Chrome", h.chrome)}${badge("governor", h.governor)}${badge("no_turbo", h.noTurbo)}${badge("window", m.startedAt + " → " + m.finishedAt)}</div></header>
-<nav class="toc"><a href="#verdict">Verdict</a><a href="#overview">Overview</a><a href="#matrix">Matrix</a><a href="#phases">Phases</a><a href="#retina">Retina</a><a href="#size">Size</a><a href="#progression">Progression</a><a href="#method">Method</a><button id="theme" type="button" hidden>Theme: auto</button></nav>
+<nav class="toc"><a href="#verdict">Verdict</a><a href="#overview">Overview</a><a href="#matrix">Matrix</a><a href="#phases">Phases</a><a href="#memory">Memory</a><a href="#retina">Retina</a><a href="#size">Size</a><a href="#progression">Progression</a><a href="#method">Method</a><button id="theme" type="button" hidden>Theme: auto</button></nav>
 <section id="verdict"><h2><a class="anchor" href="#verdict">Executive verdict</a></h2>${kpiSection(model)}${summarySection(model)}</section>
-${forestSection(model)}${matrixSection(model)}${phaseSection(model)}${retinaSection(model)}${sizeSection(model)}${progressionSection(model)}${footer(model)}
+${forestSection(model)}${matrixSection(model)}${phaseSection(model)}${memorySection(model)}${retinaSection(model)}${sizeSection(model)}${progressionSection(model)}${footer(model)}
 </main><script>${THEME_SCRIPT}</script></body></html>
 `;
 }
