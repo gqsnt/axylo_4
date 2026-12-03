@@ -10,15 +10,24 @@ import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
 import { color, nameOf, navigateIndex, pageOf, report, svgChild } from "./basic-core.js";
 import { clampIndex, xReadout, validDomains, type CartesianOptions } from "./basic-cartesian.js";
-import { domainOf, project, resolveNumericX, xOrder, type Domain } from "./cartesian-core.js";
+import {
+  domainOf,
+  lowerBound,
+  project,
+  resolveNumericX,
+  xOrder,
+  type Domain,
+} from "./cartesian-core.js";
 import {
   boxLookup,
   categoryFrame,
   categoryGeometry,
+  denseMarkLimit,
   extensionFocusCoords,
   inRange,
   nanArray,
   numberText,
+  pointMarks,
   reportGaps,
   resolveLabel,
   round,
@@ -61,6 +70,8 @@ interface LollipopState extends ExtensionState {
   readonly order: Uint32Array | null;
   readonly rank: Uint32Array | null;
   readonly bounds: Float64Array;
+  first: number;
+  end: number;
 }
 
 const pointOf = (s: LollipopState, index: number): LollipopPoint => {
@@ -140,12 +151,25 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
         cx: nanArray(count),
         cy: nanArray(count),
         bounds: nanArray(count * 4),
+        first: 0,
+        end: 0,
       },
     };
   },
   measureAndRender(s, env, svg, dirty) {
     const horizontal = s.options.orientation === "horizontal",
-      frame = categoryFrame(s, env, svg, dirty, s.options, s.categories, s.positionDomain, s.valueDomain, horizontal);
+      frame = categoryFrame(
+        s,
+        env,
+        svg,
+        dirty,
+        s.options,
+        s.categories,
+        s.positionDomain,
+        s.valueDomain,
+        horizontal,
+        false,
+      );
     if (!frame) return;
     const [group, , along, catStart, vp] = frame,
       [plo, phi] = s.positionDomain,
@@ -154,15 +178,42 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
       n = s.x.length,
       slot = (0.7 * along * s.band) / (phi - plo),
       r = Math.max(2, Math.min(6, slot / k / 3));
+    // Unsorted input draws in source order. The rank permutation is only for navigation on that route.
+    const at = (i: number): number => s.x[i]!;
+    const slice = !s.order && !s.categories;
+    const first = slice ? lowerBound(n, plo, at) : 0;
+    const end = slice ? lowerBound(n, phi, at, true, first) : n;
+    if (s.end > s.first) {
+      for (let base = 0; base < s.cx.length; base += n) {
+        const from = base + s.first,
+          to = base + s.end;
+        s.cx.fill(NaN, from, to);
+        s.cy.fill(NaN, from, to);
+        s.bounds.fill(NaN, from * 4, to * 4);
+      }
+    }
+    s.first = first;
+    s.end = end;
+    let visible = 0;
+    if (k * (end - first) > denseMarkLimit) {
+      count: for (const { values } of s.series)
+        for (let i = first; i < end; i++) {
+          if (s.order && (at(i) < plo || at(i) > phi)) continue;
+          if (Number.isFinite(values[i]) && ++visible > denseMarkLimit) break count;
+        }
+    }
     s.series.forEach((one, si) => {
       const g = svgChild(group, "g", { class: "axylo-series", "data-series": si }),
-        paint = one.color ?? color(si);
+        paint = one.color ?? color(si),
+        dots = pointMarks(g, paint, round(r), visible > denseMarkLimit);
       let stems = "";
-      for (let i = 0; i < n; i++) {
+      for (let i = first; i < end; i++) {
         const xv = s.x[i]!,
           v = one.values[i]!;
         if (!Number.isFinite(v) || xv < plo || xv > phi) continue;
-        const c = project(xv, s.positionDomain, catStart, along) + (k > 1 ? ((si + 0.5) / k - 0.5) * slot : 0),
+        const c =
+            project(xv, s.positionDomain, catStart, along) +
+            (k > 1 ? ((si + 0.5) / k - 0.5) * slot : 0),
           p = vp(v),
           at = si * n + i,
           cx = (s.cx[at] = horizontal ? p : c),
@@ -175,10 +226,23 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
           (horizontal ? Math.max(base, p) : c) + r,
           (horizontal ? c : Math.max(base, p)) + r,
         );
-        stems += horizontal ? `M${round(base)},${round(c)}H${round(p)}` : `M${round(c)},${round(base)}V${round(p)}`;
-        svgChild(g, "circle", { class: "axylo-point", "data-index": at, cx: round(cx), cy: round(cy), r: round(r), fill: paint });
+        stems += horizontal
+          ? `M${round(base)},${round(c)}H${round(p)}`
+          : `M${round(c)},${round(base)}V${round(p)}`;
+        dots.add(at, round(cx), round(cy));
       }
-      if (stems) g.insertBefore(svgChild(g, "path", { class: "axylo-stem", d: stems, fill: "none", stroke: paint, "stroke-width": 2 }), g.firstChild);
+      if (stems)
+        g.insertBefore(
+          svgChild(g, "path", {
+            class: "axylo-stem",
+            d: stems,
+            fill: "none",
+            stroke: paint,
+            "stroke-width": 2,
+          }),
+          g.firstChild,
+        );
+      dots.finish();
     });
   },
   summary: (s) =>
@@ -215,7 +279,12 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
     ]),
   createLookup: (s) => boxLookup(s, 8),
   geometry: (s) =>
-    categoryGeometry(s.plot, s.positionDomain, s.valueDomain, s.options.orientation === "horizontal"),
+    categoryGeometry(
+      s.plot,
+      s.positionDomain,
+      s.valueDomain,
+      s.options.orientation === "horizontal",
+    ),
   focusCoords: extensionFocusCoords,
   keyOf(s, i) {
     const n = s.x.length;

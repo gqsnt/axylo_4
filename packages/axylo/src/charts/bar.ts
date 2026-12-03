@@ -123,12 +123,13 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
       project(Math.min(yDomain[1], Math.max(yDomain[0], v)), yDomain, valStart, valSpan);
     const ratio = env.dpr ?? (svg.ownerDocument.defaultView?.devicePixelRatio || 1);
     const columns = Math.ceil(along * ratio);
-    const visible = Math.max(
-      0,
-      lowerBound(s.x.length, categoryDomain[1], (i) => s.x[sourceIndex(s, i)]!) -
-        lowerBound(s.x.length, categoryDomain[0], (i) => s.x[sourceIndex(s, i)]!) +
-        1,
-    );
+    const position = (rank: number): number => s.x[sourceIndex(s, rank)]!;
+    const first = lowerBound(s.x.length, categoryDomain[0], position);
+    const last = lowerBound(s.x.length, categoryDomain[1], position, false, first);
+    const visible = last - first + 1;
+    // At most one neighbouring band can cross either edge, since width is below the minimum spacing.
+    const from = Math.max(0, first - 1);
+    const to = Math.min(s.x.length, last + 1);
     const dense = s.x.length > 0 && visible * (s.positive ? 1 : s.ys.length) > columns;
     if (dense && !s.dense)
       report(
@@ -202,7 +203,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         : null;
     };
     const center = (rank: number): number =>
-      project(s.x[sourceIndex(s, rank)]!, categoryDomain, catStart, along);
+      project(position(rank), categoryDomain, catStart, along);
     s.hit = (x, y) => {
       if (!s.x.length || !inPlot(plot, x, y)) return null;
       const cat = horizontal ? y : x;
@@ -244,7 +245,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
       let d = "";
       low?.fill(Infinity);
       high?.fill(-Infinity);
-      for (let rank = 0; rank < s.x.length; rank++) {
+      for (let rank = from; rank < to; rank++) {
         const i = sourceIndex(s, rank);
         const value = end[i]!;
         if (!Number.isFinite(value)) continue;

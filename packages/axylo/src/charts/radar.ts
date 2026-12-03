@@ -13,6 +13,7 @@ import type {
   TablePage,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
+import { beginCursor, type SvgCursor } from "./cursor.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import {
   color,
@@ -24,7 +25,6 @@ import {
   pageOf,
   report,
   resolveLabel,
-  svgChild,
   type BasicOptions,
 } from "./basic-core.js";
 import { fitTick } from "./cartesian-core.js";
@@ -32,7 +32,6 @@ import {
   DASHES,
   GRID_INK,
   TURN,
-  beginSvg,
   circleGeom,
   clamp,
   clampSeries,
@@ -183,7 +182,23 @@ function pointOf(s: RadarState, index: number): RadarPoint {
 const pointText = (s: RadarState, p: RadarPoint): string =>
   `${p.seriesName}, ${p.axisName}: ${p.value === null ? "No data" : s.values.format(p.value)}`;
 
-export function radarRender(
+let cur: SvgCursor | null = null;
+const open = (svg: SVGSVGElement, w: number, h: number): boolean => {
+  cur = beginCursor(svg);
+  const ok = w > 0 && h > 0 && Number.isFinite(w + h);
+  // Positional reuse: stale marks go in finish(), and a zero-size pass must not keep the old viewBox either.
+  if (ok) svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  else svg.removeAttribute("viewBox");
+  return ok;
+};
+
+export const radarRender: typeof radarDraw = (s, env, svg, dirty) => {
+  cur = null;
+  radarDraw(s, env, svg, dirty);
+  (cur as SvgCursor | null)?.finish();
+};
+
+function radarDraw(
   s: RadarState,
   { width, height }: RenderEnv,
   svg: SVGSVGElement,
@@ -191,7 +206,7 @@ export function radarRender(
 ): void {
   if (!(dirty & 3) && s.geometry) return;
   s.geometry = null;
-  if (!beginSvg(svg, width, height)) return;
+  if (!open(svg, width, height)) return;
   // Reserve room for the longest axis label at 3 and 9 o'clock, capped so the web stays readable.
   let longest = 0;
   for (const name of s.names) longest = Math.max(longest, name.length);
@@ -207,7 +222,7 @@ export function radarRender(
     if (!circle)
       for (let a = 0; a < n; a++)
         points += `${a ? " " : ""}${pointX(s, c, a, r)},${pointY(s, c, a, r)}`;
-    svgChild(svg, circle ? "circle" : "polygon", {
+    cur!.write(circle ? "circle" : "polygon", {
       ...(circle ? { cx: c.x, cy: c.y, r } : { points }),
       class: "axylo-grid",
       fill: "none",
@@ -219,7 +234,7 @@ export function radarRender(
       y = pointY(s, c, a, radius);
     const lx = pointX(s, c, a, radius + 14),
       ly = pointY(s, c, a, radius + 14);
-    svgChild(svg, "line", {
+    cur!.write("line", {
       x1: c.x,
       y1: c.y,
       x2: x,
@@ -229,9 +244,7 @@ export function radarRender(
     });
     const mid = Math.abs(lx - c.x) < 1,
       room = mid ? width - 4 : lx > c.x ? width - lx - 4 : lx - 4;
-    svgChild(
-      svg,
-      "text",
+    cur!.write("text",
       {
         x: lx,
         y: Math.min(height - 8, Math.max(8, ly)),
@@ -264,7 +277,7 @@ export function radarRender(
       pen = true;
     }
     if (complete)
-      svgChild(svg, "polygon", {
+      cur!.write("polygon", {
         points: pts,
         class: "axylo-area",
         "data-series": k,
@@ -274,7 +287,7 @@ export function radarRender(
         "stroke-dasharray": dash,
       });
     else if (d)
-      svgChild(svg, "path", {
+      cur!.write("path", {
         d,
         class: "axylo-area",
         "data-series": k,
@@ -288,7 +301,7 @@ export function radarRender(
       const r = fraction(s, a, v) * radius,
         x = pointX(s, c, a, r),
         y = pointY(s, c, a, r);
-      svgChild(svg, "circle", {
+      cur!.write("circle", {
         cx: x,
         cy: y,
         r: 3,

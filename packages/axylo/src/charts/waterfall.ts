@@ -8,13 +8,14 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
-import { navigateIndex, pageOf, report, svgChild, SERIES_PAINT } from "./basic-core.js";
+import { boxPath, navigateIndex, pageOf, report, svgChild, SERIES_PAINT } from "./basic-core.js";
 import { validDomains, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, project, type Domain } from "./cartesian-core.js";
 import {
   boxLookup,
   categoryFrame,
   categoryGeometry,
+  denseMarkLimit,
   extensionFocusCoords,
   inRange,
   labelKeyOf,
@@ -62,6 +63,7 @@ interface WaterfallState extends ExtensionState {
   readonly total: Float64Array;
   readonly valueDomain: Domain;
   readonly bounds: Float64Array;
+  readonly dense: boolean;
 }
 
 const pointOf = (s: WaterfallState, index: number): WaterfallPoint => ({
@@ -91,10 +93,12 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
       given = new Float64Array(n),
       labels: string[] = [],
       kinds: WaterfallKind[] = [],
-      colors: (string | undefined)[] = [];
+      colors: (string | undefined)[] = [],
+      [vlo, vhi] = options.yDomain ?? [-Infinity, Infinity];
     let running = 0,
       low = 0,
       high = 0,
+      visible = 0,
       mismatch = -1,
       mismatches = 0;
     for (let i = 0; i < n; i++) {
@@ -123,6 +127,12 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
       total[i] = running;
       low = Math.min(low, start[i]!, running);
       high = Math.max(high, start[i]!, running);
+      if (
+        Number.isFinite(given[i]) &&
+        Math.max(start[i]!, running) >= vlo &&
+        Math.min(start[i]!, running) <= vhi
+      )
+        visible++;
     }
     reportGaps(sink, "values", given, n);
     if (mismatches)
@@ -151,6 +161,7 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
         cx: nanArray(n),
         cy: nanArray(n),
         bounds: nanArray(n * 4),
+        dense: visible > denseMarkLimit,
       },
     };
   },
@@ -158,12 +169,23 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
     const n = s.labels.length,
       horizontal = s.options.orientation === "horizontal",
       categoryDomain = slotDomain(n),
-      frame = categoryFrame(s, env, svg, dirty, s.options, s.labels, categoryDomain, s.valueDomain, horizontal);
+      frame = categoryFrame(
+        s,
+        env,
+        svg,
+        dirty,
+        s.options,
+        s.labels,
+        categoryDomain,
+        s.valueDomain,
+        horizontal,
+      );
     if (!frame) return;
     const [group, , along, catStart, vp] = frame,
       [vlo, vhi] = s.valueDomain,
       band = (0.7 * along) / Math.max(1, n),
-      series = svgChild(group, "g", { class: "axylo-series", "data-series": 0 });
+      series = svgChild(group, "g", { class: "axylo-series", "data-series": 0 }),
+      paths = s.dense ? new Map<string, string>() : null;
     let connectors = "";
     for (let i = 0; i < n; i++) {
       const c = project(i, categoryDomain, catStart, along),
@@ -176,7 +198,11 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
           ? `M${round(t)},${round(c + band / 2)}V${round(next - band / 2)}`
           : `M${round(c + band / 2)},${round(t)}H${round(next - band / 2)}`;
       }
-      if ((s.kinds[i] === "delta" && !Number.isFinite(s.delta[i])) || Math.max(v0, v1) < vlo || Math.min(v0, v1) > vhi)
+      if (
+        (s.kinds[i] === "delta" && !Number.isFinite(s.delta[i])) ||
+        Math.max(v0, v1) < vlo ||
+        Math.min(v0, v1) > vhi
+      )
         continue;
       const a = vp(v0),
         b = vp(v1),
@@ -190,16 +216,26 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
       s.cx[i] = horizontal ? mid : c;
       s.cy[i] = horizontal ? c : mid;
       setBox(s.bounds, i, rx, ry, rx + rw, ry + rh);
-      svgChild(series, "rect", {
-        class: "axylo-bar",
-        "data-index": i,
-        x: round(rx),
-        y: round(ry),
-        width: round(rw),
-        height: round(rh),
-        fill: s.colors[i] ?? SERIES_PAINT[s.kinds[i] !== "delta" ? 2 : s.delta[i]! < 0 ? 1 : 0],
-      });
+      const fill =
+          s.colors[i] ?? SERIES_PAINT[s.kinds[i] !== "delta" ? 2 : s.delta[i]! < 0 ? 1 : 0],
+        x = round(rx),
+        y = round(ry),
+        width = round(rw),
+        height = round(rh);
+      if (paths) paths.set(fill, (paths.get(fill) ?? "") + boxPath(x, y, width, height));
+      else
+        svgChild(series, "rect", {
+          class: "axylo-bar",
+          "data-index": i,
+          x,
+          y,
+          width,
+          height,
+          fill,
+        });
     }
+    if (paths)
+      for (const [fill, d] of paths) svgChild(series, "path", { class: "axylo-bar", d, fill });
     if (connectors)
       svgChild(series, "path", {
         class: "axylo-connector",

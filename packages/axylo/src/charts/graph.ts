@@ -1,12 +1,47 @@
 // axylo/charts/graph: deterministic node-link graph on axylo/shell. No randomness anywhere: same input, same pixels.
 import type {
-  AnyFeature, CapabilitiesOf, DiagnosticSink, FeatureIdCheck, KeyboardReading, LookupIndex, MountOptions,
-  NavigationKey, NavigationResult, PlotRect, RenderEnv, ShellChart, ShellHost, TablePage,
+  AnyFeature,
+  CapabilitiesOf,
+  DiagnosticSink,
+  FeatureIdCheck,
+  KeyboardReading,
+  LookupIndex,
+  MountOptions,
+  NavigationKey,
+  NavigationResult,
+  PlotRect,
+  RenderEnv,
+  ShellChart,
+  ShellHost,
+  TablePage,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { clearSvg, color, inRange, navigateIndex, pageOf, report, round, svgChild, type BasicOptions } from "./basic-core.js";
-import { INK, MUTED_INK, SURFACE_INK, TURN, clamp, dotFocus, edgeKeyOf, edgeResolveKey, finite, numberFormat, plotOf, wrapPrepared } from "./polar-core.js";
+import {
+  clearSvg,
+  color,
+  inRange,
+  navigateIndex,
+  pageOf,
+  report,
+  round,
+  svgChild,
+  type BasicOptions,
+} from "./basic-core.js";
+import {
+  INK,
+  MUTED_INK,
+  SURFACE_INK,
+  TURN,
+  clamp,
+  dotFocus,
+  edgeKeyOf,
+  edgeResolveKey,
+  finite,
+  numberFormat,
+  plotOf,
+  wrapPrepared,
+} from "./polar-core.js";
 
 export interface GraphNode {
   readonly id: string;
@@ -93,7 +128,8 @@ const DUAL_THETA2 = 2.56;
 const LEAF_MAX = 4;
 
 function extent(values: Float64Array): [number, number] {
-  let lo = Infinity, hi = -Infinity;
+  let lo = Infinity,
+    hi = -Infinity;
   for (let i = 0; i < values.length; i++) {
     const v = values[i]!;
     if (v < lo) lo = v;
@@ -370,23 +406,46 @@ function force(
 
 function norm(x: number, y: number): number {
   const d2 = x * x + y * y;
-  return d2 === Infinity || (d2 < 1e-300 && (x !== 0 || y !== 0)) ? Math.hypot(x, y) : Math.sqrt(d2);
+  return d2 === Infinity || (d2 < 1e-300 && (x !== 0 || y !== 0))
+    ? Math.hypot(x, y)
+    : Math.sqrt(d2);
 }
 
 function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState | null {
-  const nodes = Array.isArray(options.nodes) ? options.nodes : [], edges = Array.isArray(options.edges) ? options.edges : [];
-  const byId = new Map<string, number>(), fromRow = new Int32Array(nodes.length).fill(-1);
-  const ids: string[] = [], labels: string[] = [], groups: string[] = [], paints: string[] = [], values: number[] = [];
-  const fixedX: number[] = [], fixedY: number[] = [], groupSlot = new Map<string, number>();
+  const nodes = Array.isArray(options.nodes) ? options.nodes : [],
+    edges = Array.isArray(options.edges) ? options.edges : [];
+  const byId = new Map<string, number>(),
+    fromRow = new Int32Array(nodes.length).fill(-1);
+  const ids: string[] = [],
+    labels: string[] = [],
+    groups: string[] = [],
+    paints: string[] = [],
+    values: number[] = [];
+  const fixedX: number[] = [],
+    fixedY: number[] = [],
+    groupSlot = new Map<string, number>();
   let errors = 0;
-  const rep = (code: "AX108" | "AX103" | "AX199", severity: "error" | "warning", field: string, index: number, msg: string): void => {
+  const rep = (
+    code: "AX108" | "AX103" | "AX199",
+    severity: "error" | "warning",
+    field: string,
+    index: number,
+    msg: string,
+  ): void => {
     if (severity === "error") errors++;
     report(sink, { code, severity, field, index }, msg);
   };
   for (let r = 0; r < nodes.length; r++) {
-    const node = nodes[r]!, id = node && typeof node.id === "string" ? node.id : null;
+    const node = nodes[r]!,
+      id = node && typeof node.id === "string" ? node.id : null;
     if (id === null || byId.has(id)) {
-      rep("AX108", "error", "nodes", r, __DEV__ ? "Graph node ids must be unique strings; this node was skipped." : "");
+      rep(
+        "AX108",
+        "error",
+        "nodes",
+        r,
+        __DEV__ ? "Graph node ids must be unique strings; this node was skipped." : "",
+      );
       continue;
     }
     const i = ids.length;
@@ -401,27 +460,64 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
     paints.push(typeof node.color === "string" && node.color ? node.color : color(slot));
     const okVal = finite(node.value);
     if (node.value !== undefined && !okVal)
-      rep("AX103", "warning", "nodes.value", r, __DEV__ ? "A graph node value is not a finite number; it is shown as missing." : "");
+      rep(
+        "AX103",
+        "warning",
+        "nodes.value",
+        r,
+        __DEV__ ? "A graph node value is not a finite number; it is shown as missing." : "",
+      );
     values.push(okVal ? node.value : NaN);
-    const fx = finite(node.x), placed = fx && finite(node.y);
+    const fx = finite(node.x),
+      placed = fx && finite(node.y);
     if ((node.x !== undefined || node.y !== undefined) && !placed)
-      rep("AX103", options.strict ? "error" : "warning", fx ? "nodes.y" : "nodes.x", r, __DEV__ ? "Graph node coordinates must both be finite numbers; this node is placed automatically." : "");
+      rep(
+        "AX103",
+        options.strict ? "error" : "warning",
+        fx ? "nodes.y" : "nodes.x",
+        r,
+        __DEV__
+          ? "Graph node coordinates must both be finite numbers; this node is placed automatically."
+          : "",
+      );
     fixedX.push(placed ? node.x! : NaN);
     fixedY.push(placed ? node.y! : NaN);
   }
   const n = ids.length;
   const resolve = (ref: unknown): number =>
-    typeof ref === "string" ? (byId.get(ref) ?? -1) : typeof ref === "number" && inRange(ref, nodes.length) ? fromRow[ref]! : -1;
-  const src: number[] = [], tgt: number[] = [], dir: number[] = [], wts: number[] = [], edgeLabels: string[] = [];
+    typeof ref === "string"
+      ? (byId.get(ref) ?? -1)
+      : typeof ref === "number" && inRange(ref, nodes.length)
+        ? fromRow[ref]!
+        : -1;
+  const src: number[] = [],
+    tgt: number[] = [],
+    dir: number[] = [],
+    wts: number[] = [],
+    edgeLabels: string[] = [];
   let anyDirected = false;
   for (let e = 0; e < edges.length; e++) {
-    const edge = edges[e]!, s = edge ? resolve(edge.source) : -1, t = edge ? resolve(edge.target) : -1;
+    const edge = edges[e]!,
+      s = edge ? resolve(edge.source) : -1,
+      t = edge ? resolve(edge.target) : -1;
     if (s < 0 || t < 0) {
-      rep("AX199", "error", "edges", e, __DEV__ ? "A graph edge names a node that does not exist; the edge was skipped." : "");
+      rep(
+        "AX199",
+        "error",
+        "edges",
+        e,
+        __DEV__ ? "A graph edge names a node that does not exist; the edge was skipped." : "",
+      );
       continue;
     }
     if (edge.weight !== undefined && !finite(edge.weight)) {
-      rep("AX103", "error", "edges.weight", e, __DEV__ ? "Graph edge weights must be finite numbers; the edge was skipped." : "");
+      rep(
+        "AX103",
+        "error",
+        "edges.weight",
+        e,
+        __DEV__ ? "Graph edge weights must be finite numbers; the edge was skipped." : "",
+      );
       continue;
     }
     const d = !!(edge.directed ?? options.directed);
@@ -433,15 +529,24 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
     edgeLabels.push(typeof edge.label === "string" ? edge.label : "");
   }
   if (options.strict && errors) return null;
-  const source = Int32Array.from(src), target = Int32Array.from(tgt), directedEdge = Uint8Array.from(dir), weight = Float64Array.from(wts), m = source.length;
-  const degree = new Int32Array(n), inDegree = new Int32Array(n), outDegree = new Int32Array(n), parent = new Int32Array(n), rawDeg = new Int32Array(n);
+  const source = Int32Array.from(src),
+    target = Int32Array.from(tgt),
+    directedEdge = Uint8Array.from(dir),
+    weight = Float64Array.from(wts),
+    m = source.length;
+  const degree = new Int32Array(n),
+    inDegree = new Int32Array(n),
+    outDegree = new Int32Array(n),
+    parent = new Int32Array(n),
+    rawDeg = new Int32Array(n);
   for (let i = 0; i < n; i++) parent[i] = i;
   const find = (i: number): number => {
     while (parent[i] !== i) i = parent[i] = parent[parent[i]!]!;
     return i;
   };
   for (let e = 0; e < m; e++) {
-    const s = source[e]!, t = target[e]!;
+    const s = source[e]!,
+      t = target[e]!;
     degree[s]!++;
     degree[t]!++;
     if (directedEdge[e]) (outDegree[s]!++, inDegree[t]!++);
@@ -452,24 +557,31 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
   for (let i = 0; i < n; i++) if (find(i) === i) components++;
   const rawStart = new Int32Array(n + 1);
   for (let i = 0; i < n; i++) rawStart[i + 1] = rawStart[i]! + rawDeg[i]!;
-  const cursor = rawStart.slice(0, n), rawAdj = new Int32Array(rawStart[n]!);
+  const cursor = rawStart.slice(0, n),
+    rawAdj = new Int32Array(rawStart[n]!);
   for (let e = 0; e < m; e++) {
-    const s = source[e]!, t = target[e]!;
+    const s = source[e]!,
+      t = target[e]!;
     if (s !== t) ((rawAdj[cursor[s]!++] = t), (rawAdj[cursor[t]!++] = s));
   }
   const adjStart = new Int32Array(n + 1);
   let write = 0;
   for (let i = 0; i < n; i++) {
-    const s0 = rawStart[i]!, s1 = rawStart[i + 1]!;
+    const s0 = rawStart[i]!,
+      s1 = rawStart[i + 1]!;
     if (s1 === s0 + 1) rawAdj[write++] = rawAdj[s0]!;
     else if (s1 > s0) {
       const slice = rawAdj.subarray(s0, s1).sort();
-      for (let k = 0, prev = -1; k < slice.length; k++) if (slice[k]! !== prev) rawAdj[write++] = prev = slice[k]!;
+      for (let k = 0, prev = -1; k < slice.length; k++)
+        if (slice[k]! !== prev) rawAdj[write++] = prev = slice[k]!;
     }
     adjStart[i + 1] = write;
   }
-  const adj = rawAdj.subarray(0, write), px = new Float64Array(n), py = new Float64Array(n);
-  const layout = options.layout ?? "force", cols = Math.ceil(Math.sqrt(n));
+  const adj = rawAdj.subarray(0, write),
+    px = new Float64Array(n),
+    py = new Float64Array(n);
+  const layout = options.layout ?? "force",
+    cols = Math.ceil(Math.sqrt(n));
   for (let i = 0; i < n; i++) {
     if (layout === "circular") {
       const a = (i / n) * TURN - Math.PI / 2;
@@ -478,18 +590,23 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
     } else if (layout === "grid") ((px[i] = i % cols), (py[i] = (i / cols) | 0));
     else if (fixedX[i] === fixedX[i]) ((px[i] = fixedX[i]!), (py[i] = fixedY[i]!));
     else {
-      const r = Math.sqrt(i + 0.5), a = i * GOLDEN;
+      const r = Math.sqrt(i + 0.5),
+        a = i * GOLDEN;
       px[i] = r * Math.cos(a);
       py[i] = r * Math.sin(a);
     }
   }
   if (layout === "force" && n > 1) {
-    const iterations = finite(options.iterations) ? clamp(Math.floor(options.iterations), 0, 1000) : 80;
+    const iterations = finite(options.iterations)
+      ? clamp(Math.floor(options.iterations), 0, 1000)
+      : 80;
     if (iterations) force(px, py, source, target, weight, iterations);
   }
   const cap = finite(options.maxElements) ? Math.max(1, Math.floor(options.maxElements)) : 2000;
-  const shownNode = new Uint8Array(n), shownEdge = new Uint8Array(m);
-  let shownNodes = n, shownEdges = m;
+  const shownNode = new Uint8Array(n),
+    shownEdge = new Uint8Array(m);
+  let shownNodes = n,
+    shownEdges = m;
   if (n + m > cap) {
     shownNodes = Math.min(n, Math.max(cap - m, Math.ceil(cap / 2)));
     const order = new Int32Array(n);
@@ -500,58 +617,141 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
     shownEdges = 0;
     for (let e = 0; e < m && shownEdges < budget; e++)
       if (shownNode[source[e]!] && shownNode[target[e]!]) ((shownEdge[e] = 1), shownEdges++);
-    report(sink, { code: "AX132", severity: "hint", count: n + m - shownNodes - shownEdges }, __DEV__ ? "The graph has more nodes and edges than maxElements; the busiest are drawn and the table lists every node." : "");
+    report(
+      sink,
+      { code: "AX132", severity: "hint", count: n + m - shownNodes - shownEdges },
+      __DEV__
+        ? "The graph has more nodes and edges than maxElements; the busiest are drawn and the table lists every node."
+        : "",
+    );
   } else (shownNode.fill(1), shownEdge.fill(1));
   return {
-    options, sink, ids, labels, groups, paints, value: Float64Array.from(values), source, target, weight, edgeLabels,
-    directedEdge, maxElements: cap, degree, inDegree, outDegree, adjStart, adj, px, py, shownNode, shownEdge,
-    shownNodes, shownEdges, components, anyDirected, sx: null, sy: null, plot: null, anchor: -1,
+    options,
+    sink,
+    ids,
+    labels,
+    groups,
+    paints,
+    value: Float64Array.from(values),
+    source,
+    target,
+    weight,
+    edgeLabels,
+    directedEdge,
+    maxElements: cap,
+    degree,
+    inDegree,
+    outDegree,
+    adjStart,
+    adj,
+    px,
+    py,
+    shownNode,
+    shownEdge,
+    shownNodes,
+    shownEdges,
+    components,
+    anyDirected,
+    sx: null,
+    sy: null,
+    plot: null,
+    anchor: -1,
   };
 }
 
+const boxCache = new WeakMap<SVGSVGElement, Map<string, number[]>>();
+
 function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMask: number): void {
   if (!(dirtyMask & 3) && s.sx) return;
-  const n = s.ids.length, w = env.width - 2 * PAD, h = env.height - 2 * PAD;
+  const n = s.ids.length,
+    w = env.width - 2 * PAD,
+    h = env.height - 2 * PAD;
   svg.setAttribute("width", String(env.width));
   svg.setAttribute("height", String(env.height));
   svg.setAttribute("viewBox", `0 0 ${env.width} ${env.height}`);
   clearSvg(svg);
-  const sx = (s.sx = new Float64Array(n).fill(NaN)), sy = (s.sy = new Float64Array(n).fill(NaN));
+  const sx = (s.sx = new Float64Array(n).fill(NaN)),
+    sy = (s.sy = new Float64Array(n).fill(NaN));
   s.plot = null;
   if (!n) return;
   if (!(w > 0 && h > 0 && finite(env.width + env.height)))
-    return report(s.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw the graph." : "");
+    return report(
+      s.sink,
+      { code: "AX142", severity: "hint" },
+      __DEV__ ? "The plot is too small to draw the graph." : "",
+    );
   s.plot = { left: PAD, top: PAD, width: w, height: h };
-  const [minX, maxX] = extent(s.px), [minY, maxY] = extent(s.py), spanX = maxX / 2 - minX / 2, spanY = maxY / 2 - minY / 2;
+  const [minX, maxX] = extent(s.px),
+    [minY, maxY] = extent(s.py),
+    spanX = maxX / 2 - minX / 2,
+    spanY = maxY / 2 - minY / 2;
   const map = (v: number, lo: number, span: number, size: number): number =>
     round(PAD + (span > 0 ? ((v / 2 - lo / 2) / span) * size : size / 2));
   for (let i = 0; i < n; i++)
-    if (s.shownNode[i]) ((sx[i] = map(s.px[i]!, minX, spanX, w)), (sy[i] = map(s.py[i]!, minY, spanY, h)));
-  let plain = "", arrows = "", arrowHeads = "";
+    if (s.shownNode[i])
+      ((sx[i] = map(s.px[i]!, minX, spanX, w)), (sy[i] = map(s.py[i]!, minY, spanY, h)));
+  let plain = "",
+    arrows = "",
+    arrowHeads = "";
   for (let e = 0; e < s.source.length; e++) {
     if (!s.shownEdge[e]) continue;
-    const a = s.source[e]!, b = s.target[e]!, x1 = sx[a]!, y1 = sy[a]!, x2 = sx[b]!, y2 = sy[b]!, directed = s.directedEdge[e] === 1;
+    const a = s.source[e]!,
+      b = s.target[e]!,
+      x1 = sx[a]!,
+      y1 = sy[a]!,
+      x2 = sx[b]!,
+      y2 = sy[b]!,
+      directed = s.directedEdge[e] === 1;
     if (a === b) {
       const loop = `M${x1},${y1 - RADIUS}c-12,-18 12,-18 0,0`;
-      if (directed) ((arrows += loop), (arrowHeads += `M${x1},${y1 - RADIUS}l6.24,-3.05l-5.82,-3.88Z`));
+      if (directed)
+        ((arrows += loop), (arrowHeads += `M${x1},${y1 - RADIUS}l6.24,-3.05l-5.82,-3.88Z`));
       else plain += loop;
       continue;
     }
-    if (!directed) { plain += `M${x1},${y1}L${x2},${y2}`; continue; }
-    const dx = x2 - x1, dy = y2 - y1, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
-    const tx = round(x2 - ux * RADIUS), ty = round(y2 - uy * RADIUS), bx = tx - ux * 7, by = ty - uy * 7;
+    if (!directed) {
+      plain += `M${x1},${y1}L${x2},${y2}`;
+      continue;
+    }
+    const dx = x2 - x1,
+      dy = y2 - y1,
+      d = Math.hypot(dx, dy) || 1,
+      ux = dx / d,
+      uy = dy / d;
+    const tx = round(x2 - ux * RADIUS),
+      ty = round(y2 - uy * RADIUS),
+      bx = tx - ux * 7,
+      by = ty - uy * 7;
     arrows += `M${x1},${y1}L${tx},${ty}`;
     arrowHeads += `M${tx},${ty}L${round(bx - uy * 3.5)},${round(by + ux * 3.5)}L${round(bx + uy * 3.5)},${round(by - ux * 3.5)}Z`;
   }
-  const cap = s.maxElements, edgeBudget = cap - s.shownNodes;
+  const cap = s.maxElements,
+    edgeBudget = cap - s.shownNodes;
   let emitted = 0;
   for (const d of [plain, arrows])
-    if (d && emitted < edgeBudget) (svgChild(svg, "path", { d, fill: "none", stroke: MUTED_INK, "stroke-width": 1, class: "axylo-edge axylo-line" }), emitted++);
+    if (d && emitted < edgeBudget)
+      (svgChild(svg, "path", {
+        d,
+        fill: "none",
+        stroke: MUTED_INK,
+        "stroke-width": 1,
+        class: "axylo-edge axylo-line",
+      }),
+        emitted++);
   if (arrowHeads && emitted < edgeBudget)
-    (svgChild(svg, "path", { d: arrowHeads, fill: MUTED_INK, class: "axylo-edge axylo-arrow" }), emitted++);
+    (svgChild(svg, "path", { d: arrowHeads, fill: MUTED_INK, class: "axylo-edge axylo-arrow" }),
+      emitted++);
   for (let i = 0; i < n && emitted < cap; i++)
     if (s.shownNode[i]) {
-      svgChild(svg, "circle", { cx: sx[i]!, cy: sy[i]!, r: RADIUS, fill: s.paints[i]!, stroke: SURFACE_INK, "data-index": i, class: "axylo-node axylo-point" });
+      svgChild(svg, "circle", {
+        cx: sx[i]!,
+        cy: sy[i]!,
+        r: RADIUS,
+        fill: s.paints[i]!,
+        stroke: SURFACE_INK,
+        "data-index": i,
+        class: "axylo-node axylo-point",
+      });
       emitted++;
     }
   if (emitted === cap) return;
@@ -560,25 +760,36 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
   order.sort((a, b) => s.degree[b]! - s.degree[a]! || a - b);
 
   const maxLabels = Math.min(cap - emitted, 200),
-    cellW = Math.max(48, env.width / 128), cellH = Math.max(16, env.height / 128),
-    gCols = Math.max(1, Math.ceil(env.width / cellW)), gRows = Math.max(1, Math.ceil(env.height / cellH)),
+    cellW = Math.max(48, env.width / 128),
+    cellH = Math.max(16, env.height / 128),
+    gCols = Math.max(1, Math.ceil(env.width / cellW)),
+    gRows = Math.max(1, Math.ceil(env.height / cellH)),
     heads = new Int32Array(gCols * gRows).fill(-1),
     box = new Float32Array(maxLabels * 4),
-    entryBox: number[] = [], entryNext: number[] = [];
+    entryBox: number[] = [],
+    entryNext: number[] = [];
   let accepted = 0;
 
   const tryPlace = (bx: number, by: number, right: number, bottom: number): boolean => {
-    if (accepted >= maxLabels || bx < 0 || by < 0 || right > env.width || bottom > env.height) return false;
-    const gx0 = Math.max(0, Math.floor(bx / cellW)), gx1 = Math.min(gCols - 1, Math.floor(right / cellW)),
-      gy0 = Math.max(0, Math.floor(by / cellH)), gy1 = Math.min(gRows - 1, Math.floor(bottom / cellH));
+    if (accepted >= maxLabels || bx < 0 || by < 0 || right > env.width || bottom > env.height)
+      return false;
+    const gx0 = Math.max(0, Math.floor(bx / cellW)),
+      gx1 = Math.min(gCols - 1, Math.floor(right / cellW)),
+      gy0 = Math.max(0, Math.floor(by / cellH)),
+      gy1 = Math.min(gRows - 1, Math.floor(bottom / cellH));
     for (let gy = gy0; gy <= gy1; gy++)
       for (let gx = gx0; gx <= gx1; gx++)
         for (let e = heads[gy * gCols + gx]!; e >= 0; e = entryNext[e]!) {
           const bi = entryBox[e]! * 4;
-          if (bx < box[bi + 2]! && right > box[bi]! && by < box[bi + 3]! && bottom > box[bi + 1]!) return false;
+          if (bx < box[bi + 2]! && right > box[bi]! && by < box[bi + 3]! && bottom > box[bi + 1]!)
+            return false;
         }
-    const id = accepted++, bi = id * 4;
-    box[bi] = bx; box[bi + 1] = by; box[bi + 2] = right; box[bi + 3] = bottom;
+    const id = accepted++,
+      bi = id * 4;
+    box[bi] = bx;
+    box[bi + 1] = by;
+    box[bi + 2] = right;
+    box[bi + 3] = bottom;
     for (let gy = gy0; gy <= gy1; gy++)
       for (let gx = gx0; gx <= gx1; gx++) {
         const cell = gy * gCols + gx;
@@ -588,12 +799,28 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
     return true;
   };
 
-  const preCull = s.shownNodes > 64, texts: SVGTextElement[] = [];
+  const preCull = s.shownNodes > 64,
+    texts: SVGTextElement[] = [];
   const labelAt = (text: string, x: number, y: number, cls: string): void => {
     if (!text || (preCull && !tryPlace(x, y, x + Math.max(8, text.length * 6.8), y + 12))) return;
     // Keep the anchor inside the viewBox; near the right edge the label grows leftwards instead.
-    const flip = x + text.length * 6.8 > env.width - 6, ax = Math.min(env.width - 6, Math.max(6, x));
-    texts.push(svgChild(svg, "text", { x: ax, y: Math.min(env.height - 6, Math.max(12, y + 10)), fill: INK, "font-size": 11, class: `${cls} axylo-text-halo`, "text-anchor": flip ? "end" : "start" }, text) as SVGTextElement);
+    const flip = x + text.length * 6.8 > env.width - 6,
+      ax = Math.min(env.width - 6, Math.max(6, x));
+    texts.push(
+      svgChild(
+        svg,
+        "text",
+        {
+          x: ax,
+          y: Math.min(env.height - 6, Math.max(12, y + 10)),
+          fill: INK,
+          "font-size": 11,
+          class: `${cls} axylo-text-halo`,
+          "text-anchor": flip ? "end" : "start",
+        },
+        text,
+      ) as SVGTextElement,
+    );
   };
   for (let k = 0; k < order.length && (!preCull || accepted < maxLabels); k++) {
     const i = order[k]!;
@@ -602,8 +829,14 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
   for (let e = 0; e < s.source.length && (!preCull || accepted < maxLabels); e++) {
     const label = s.edgeLabels[e]!;
     if (!label || !s.shownEdge[e]) continue;
-    const a = s.source[e]!, b = s.target[e]!;
-    labelAt(label, a === b ? sx[a]! : round((sx[a]! + sx[b]!) / 2), a === b ? sy[a]! - RADIUS - 24 : round((sy[a]! + sy[b]!) / 2) - 12, "axylo-edge-label axylo-label");
+    const a = s.source[e]!,
+      b = s.target[e]!;
+    labelAt(
+      label,
+      a === b ? sx[a]! : round((sx[a]! + sx[b]!) / 2),
+      a === b ? sy[a]! - RADIUS - 24 : round((sy[a]! + sy[b]!) / 2) - 12,
+      "axylo-edge-label axylo-label",
+    );
   }
   if (!texts.length) return;
   const hasBBox = typeof texts[0]!.getBBox === "function";
@@ -611,29 +844,60 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
   heads.fill(-1);
   entryBox.length = entryNext.length = accepted = 0;
   const rejected: SVGTextElement[] = [];
+  // getBBox forces a synchronous layout per label; a box is translation-invariant relative to its anchor, so it is
+  // cached by text, anchor side and resolved font, and a pure resize measures nothing. A font change misses the key.
+  let cache = boxCache.get(svg);
+  if (!cache || cache.size > 4096) boxCache.set(svg, (cache = new Map()));
+  const view = svg.ownerDocument.defaultView,
+    fonts: Record<string, string> = {};
   for (const node of texts) {
-    if (accepted >= maxLabels) { rejected.push(node); continue; }
-    let bx = Number(node.getAttribute("x")), by = Number(node.getAttribute("y")) - 10, bw = node.textContent!.length * 7.2, bh = 12;
-    if (hasBBox) {
-      try {
-        const bb = node.getBBox();
-        if (bb.width > 0 && bb.height > 0) ((bx = bb.x), (by = bb.y), (bw = bb.width), (bh = bb.height));
-      } catch {}
+    if (accepted >= maxLabels) {
+      rejected.push(node);
+      continue;
     }
-    if (!tryPlace(bx, by, bx + bw, by + bh)) rejected.push(node);
+    const ax = Number(node.getAttribute("x")),
+      ay = Number(node.getAttribute("y")),
+      cls = node.getAttribute("class")!;
+    let hit: number[] | undefined, c;
+    if (hasBBox) {
+      if (fonts[cls] == null)
+        fonts[cls] = (c =
+          typeof view?.getComputedStyle === "function" ? view.getComputedStyle(node) : null)
+          ? c.fontFamily + c.fontSize + c.fontWeight
+          : "";
+      const key = node.textContent + "\0" + node.getAttribute("text-anchor") + fonts[cls];
+      if (!(hit = cache.get(key)))
+        try {
+          const bb = node.getBBox(),
+            x = bb.x - ax,
+            y = bb.y - ay;
+          if (bb.width > 0 && bb.height > 0)
+            cache.set(key, (hit = [x, y, x + bb.width, y + bb.height]));
+        } catch {}
+    }
+    hit ??= [0, -10, node.textContent!.length * 7.2, 2];
+    if (!tryPlace(ax + hit[0]!, ay + hit[1]!, ax + hit[2]!, ay + hit[3]!)) rejected.push(node);
   }
   for (const node of rejected) node.remove();
 }
 
 function readGraph(s: GraphState, i: number): KeyboardReading<GraphPoint> | null {
   if (!inRange(i, s.ids.length)) return null;
-  const v = s.value[i]!, group = s.groups[i]!;
+  const v = s.value[i]!,
+    group = s.groups[i]!;
   const point: GraphPoint = {
-    index: i, id: s.ids[i]!, label: s.labels[i]!, group, value: v,
-    degree: s.degree[i]!, inDegree: s.inDegree[i]!, outDegree: s.outDegree[i]!,
+    index: i,
+    id: s.ids[i]!,
+    label: s.labels[i]!,
+    group,
+    value: v,
+    degree: s.degree[i]!,
+    inDegree: s.inDegree[i]!,
+    outDegree: s.outDegree[i]!,
   };
   return {
-    index: i, point,
+    index: i,
+    point,
     text: `${point.label}: degree ${point.degree}${s.anyDirected ? ` (${point.inDegree} in, ${point.outDegree} out)` : ""}${group ? `, group ${group}` : ""}${finite(v) ? `, value ${numberFormat(s.options.locale).format(v)}` : ""}.`,
   };
 }
@@ -645,11 +909,14 @@ function navigateGraph(s: GraphState, current: number, key: NavigationKey): Navi
   const nb = (v: number) => s.adj.subarray(s.adjStart[v]!, s.adjStart[v + 1]!);
   if (key === "ArrowDown" || key === "ArrowUp") {
     const a = inRange(s.anchor, n) && i !== s.anchor && nb(s.anchor).includes(i) ? s.anchor : i;
-    const list = nb(a), count = list.length;
+    const list = nb(a),
+      count = list.length;
     if (!count) return i;
     s.anchor = a;
     const down = key === "ArrowDown";
-    return list[a === i ? (down ? 0 : count - 1) : (list.indexOf(i) + (down ? 1 : count - 1)) % count]!;
+    return list[
+      a === i ? (down ? 0 : count - 1) : (list.indexOf(i) + (down ? 1 : count - 1)) % count
+    ]!;
   }
   if (key === "Escape") return inRange(s.anchor, n) ? s.anchor : i;
   s.anchor = -1;
@@ -660,16 +927,23 @@ function graphTable(s: GraphState, page: number, pageSize: number, format?: Numb
   const f = numberFormat(s.options.locale);
   return pageOf(["Node", "Group", "Degree", "Value"], s.ids.length, page, pageSize, (i) => {
     const v = s.value[i]!;
-    return [s.labels[i]!, s.groups[i]!, format ? format(s.degree[i]!) : String(s.degree[i]!), format ? format(v) : finite(v) ? f.format(v) : "—"];
+    return [
+      s.labels[i]!,
+      s.groups[i]!,
+      format ? format(s.degree[i]!) : String(s.degree[i]!),
+      format ? format(v) : finite(v) ? f.format(v) : "—",
+    ];
   });
 }
 
 function graphLookup(s: GraphState): LookupIndex {
   return {
     hit(x, y) {
-      const sx = s.sx, sy = s.sy;
+      const sx = s.sx,
+        sy = s.sy;
       if (!sx || !sy) return null;
-      let found = -1, best = RADIUS + TOLERANCE;
+      let found = -1,
+        best = RADIUS + TOLERANCE;
       for (let i = 0; i < sx.length; i++) {
         if (sx[i] !== sx[i]) continue;
         const d = Math.hypot(x - sx[i]!, y - sy[i]!);
@@ -681,7 +955,9 @@ function graphLookup(s: GraphState): LookupIndex {
 }
 
 function graphSummary(s: GraphState): string {
-  const n = s.ids.length, m = s.source.length, pl = (k: number, w: string) => `${k} ${w}${k === 1 ? "" : "s"}`;
+  const n = s.ids.length,
+    m = s.source.length,
+    pl = (k: number, w: string) => `${k} ${w}${k === 1 ? "" : "s"}`;
   return `Graph: ${pl(n, "node")}, ${pl(m, "edge")}, ${pl(s.components, "component")}.${s.shownNodes < n || s.shownEdges < m ? ` Showing ${s.shownNodes} nodes and ${s.shownEdges} edges; the table lists every node.` : ""}`;
 }
 
@@ -698,13 +974,19 @@ export const graphDriver: TableDriver<GraphOptions, GraphState, GraphPoint> = {
   createLookup: graphLookup,
   geometry: plotOf,
   focusCoords(s, index) {
-    const sx = s.sx, sy = s.sy, n = s.ids.length;
+    const sx = s.sx,
+      sy = s.sy,
+      n = s.ids.length;
     if (!s.plot || !sx || !sy || !inRange(index, n + s.source.length)) return null;
     if (index < n) return s.shownNode[index] ? dotFocus(sx[index]!, sy[index]!, RADIUS + 3) : null;
     const e = index - n;
     if (!s.shownEdge[e]) return null;
-    const a = s.source[e]!, b = s.target[e]!;
-    return dotFocus(a === b ? sx[a]! : (sx[a]! + sx[b]!) / 2, a === b ? sy[a]! - RADIUS - 13.5 : (sy[a]! + sy[b]!) / 2);
+    const a = s.source[e]!,
+      b = s.target[e]!;
+    return dotFocus(
+      a === b ? sx[a]! : (sx[a]! + sx[b]!) / 2,
+      a === b ? sy[a]! - RADIUS - 13.5 : (sy[a]! + sy[b]!) / 2,
+    );
   },
   keyOf: edgeKeyOf,
   resolveKey: edgeResolveKey,
@@ -717,12 +999,17 @@ type GraphFeature = AnyFeature<GraphHost>;
 export function graph<const Features extends readonly GraphFeature[]>(
   element: HTMLElement,
   options: GraphOptions,
-  extra: Omit<MountOptions<GraphOptions, Features & FeatureIdCheck<Features>>, "options"> & { readonly features: Features & FeatureIdCheck<Features> },
+  extra: Omit<MountOptions<GraphOptions, Features & FeatureIdCheck<Features>>, "options"> & {
+    readonly features: Features & FeatureIdCheck<Features>;
+  },
 ): ShellChart<GraphOptions, GraphPoint, CapabilitiesOf<Features>>;
 export function graph<const Features extends readonly GraphFeature[] | undefined = undefined>(
   element: HTMLElement,
   options: GraphOptions,
-  extra?: Omit<MountOptions<GraphOptions, Features & FeatureIdCheck<NonNullable<Features>>>, "options">,
+  extra?: Omit<
+    MountOptions<GraphOptions, Features & FeatureIdCheck<NonNullable<Features>>>,
+    "options"
+  >,
 ): ShellChart<GraphOptions, GraphPoint>;
 export function graph(
   element: HTMLElement,

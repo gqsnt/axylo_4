@@ -14,6 +14,7 @@ import type {
   TablePage,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
+import { beginCursor, type SvgCursor } from "./cursor.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { formatExact, formatPercent1 } from "../format/fast.js";
 import {
@@ -21,10 +22,9 @@ import {
   inRange,
   navigateIndex,
   pageOf,
-  svgChild,
   type BasicOptions,
 } from "./basic-core.js";
-import { BG_INK, INK, beginSvg, inkOn } from "./polar-core.js";
+import { BG_INK, INK, inkOn } from "./polar-core.js";
 
 export interface FunnelStage {
   readonly name: string;
@@ -181,7 +181,23 @@ function gutterText(label: string, max: number): string {
   return label;
 }
 
-export function funnelRender(
+let cur: SvgCursor | null = null;
+const open = (svg: SVGSVGElement, w: number, h: number): boolean => {
+  cur = beginCursor(svg);
+  const ok = w > 0 && h > 0 && Number.isFinite(w + h);
+  // Positional reuse: stale marks go in finish(), and a zero-size pass must not keep the old viewBox either.
+  if (ok) svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  else svg.removeAttribute("viewBox");
+  return ok;
+};
+
+export const funnelRender: typeof funnelDraw = (s, env, svg, dirty) => {
+  cur = null;
+  funnelDraw(s, env, svg, dirty);
+  (cur as SvgCursor | null)?.finish();
+};
+
+function funnelDraw(
   s: FunnelState,
   { width, height }: RenderEnv,
   svg: SVGSVGElement,
@@ -189,7 +205,7 @@ export function funnelRender(
 ): void {
   if (!(dirty & 3) && s.geometry) return;
   s.geometry = s.plot = null;
-  if (!beginSvg(svg, width, height) || !s.stages.length) return;
+  if (!open(svg, width, height) || !s.stages.length) return;
   const { stages } = s,
     { labelMode = "side" } = s.options,
     side = labelMode === "side",
@@ -228,7 +244,7 @@ export function funnelRender(
     geometry[offset + 4] = hb;
     const stage = stages[i]!,
       fill = stage.color ?? color(i);
-    svgChild(svg, "polygon", {
+    cur!.write("polygon", {
       points: `${cx - ht},${a} ${cx + ht},${a} ${cx + hb},${b} ${cx - hb},${b}`,
       class: "axylo-slice",
       "data-index": i,
@@ -249,7 +265,7 @@ export function funnelRender(
     const y = (a + b) / 2;
     if (side) {
       const x = cx + (ht + hb) / 2 + 2;
-      svgChild(svg, "line", {
+      cur!.write("line", {
         class: "axylo-funnel-leader",
         "data-series": i,
         x1: x,
@@ -260,13 +276,11 @@ export function funnelRender(
         "stroke-opacity": 0.7,
         "stroke-width": 1.25,
       });
-      svgChild(svg, "circle", { cx: x, cy: y, r: 2, fill, "data-series": i });
+      cur!.write("circle", { cx: x, cy: y, r: 2, fill, "data-series": i });
     }
     const liveInk = side ? "" : `contrast-color(${fill})`;
     const ink = side ? null : globalThis.CSS?.supports("color", liveInk) ? liveInk : inkOn(fill);
-    svgChild(
-      svg,
-      "text",
+    cur!.write("text",
       {
         x: side ? labelX : cx,
         y,

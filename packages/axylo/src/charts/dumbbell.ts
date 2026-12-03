@@ -15,11 +15,13 @@ import {
   boxLookup,
   categoryFrame,
   categoryGeometry,
+  denseMarkLimit,
   extensionFocusCoords,
   inRange,
   labelKeyOf,
   nanArray,
   numberText,
+  pointMarks,
   reportGaps,
   resolveLabel,
   round,
@@ -55,6 +57,7 @@ interface DumbbellState extends ExtensionState {
   readonly startLabel: string;
   readonly endLabel: string;
   readonly bounds: Float64Array;
+  readonly dense: boolean;
 }
 
 const finite = (v: number): number | null => (Number.isFinite(v) ? v : null);
@@ -81,8 +84,8 @@ export const dumbbellDriver: TableDriver<DumbbellOptions, DumbbellState, Dumbbel
       return { ok: false };
     }
     const ext: [number, number] = [Infinity, -Infinity];
-    reportGaps(sink, "start", data.start, n, ext);
-    reportGaps(sink, "end", data.end, n, ext);
+    const gaps =
+      reportGaps(sink, "start", data.start, n, ext) + reportGaps(sink, "end", data.end, n, ext);
     return {
       ok: true,
       dirty: 31,
@@ -97,6 +100,7 @@ export const dumbbellDriver: TableDriver<DumbbellOptions, DumbbellState, Dumbbel
         cx: nanArray(n),
         cy: nanArray(n),
         bounds: nanArray(n * 4),
+        dense: 2 * n - gaps > denseMarkLimit,
       },
     };
   },
@@ -104,31 +108,73 @@ export const dumbbellDriver: TableDriver<DumbbellOptions, DumbbellState, Dumbbel
     const n = s.data.categories.length,
       horizontal = s.options.orientation !== "vertical",
       categoryDomain = slotDomain(n),
-      frame = categoryFrame(s, env, svg, dirty, s.options, s.data.categories, categoryDomain, s.valueDomain, horizontal);
+      frame = categoryFrame(
+        s,
+        env,
+        svg,
+        dirty,
+        s.options,
+        s.data.categories,
+        categoryDomain,
+        s.valueDomain,
+        horizontal,
+      );
     if (!frame) return;
     const [group, , along, catStart, vp] = frame,
-      xy = (c: number, v: number): readonly [number, number] => (horizontal ? [round(vp(v)), round(c)] : [round(c), round(vp(v))]),
       stems = svgChild(group, "g", { class: "axylo-series" }),
-      starts = svgChild(group, "g", { class: "axylo-series" }),
-      ends = svgChild(group, "g", { class: "axylo-series" });
+      starts = pointMarks(
+        svgChild(group, "g", { class: "axylo-series" }),
+        SERIES_PAINT[0],
+        5,
+        s.dense,
+      ),
+      ends = pointMarks(
+        svgChild(group, "g", { class: "axylo-series" }),
+        SERIES_PAINT[1],
+        5,
+        s.dense,
+        "currentColor",
+      );
     group.setAttribute("data-series", "0");
     let d = "";
     for (let i = 0; i < n; i++) {
-      const c = project(i, categoryDomain, catStart, along),
-        p = pointOf(s, i),
-        a = p.start === null ? null : xy(c, p.start),
-        b = p.end === null ? null : xy(c, p.end);
-      if (!a && !b) continue;
-      const [x0, y0] = (a ?? b)!,
-        [x1, y1] = (b ?? a)!;
+      const a = s.data.start[i]!,
+        b = s.data.end[i]!,
+        hasStart = Number.isFinite(a),
+        hasEnd = Number.isFinite(b);
+      if (!hasStart && !hasEnd) continue;
+      const c = round(project(i, categoryDomain, catStart, along)),
+        p = round(vp(hasStart ? a : b)),
+        q = hasStart && hasEnd ? round(vp(b)) : p,
+        x0 = horizontal ? p : c,
+        y0 = horizontal ? c : p,
+        x1 = horizontal ? q : c,
+        y1 = horizontal ? c : q;
       s.cx[i] = (x0 + x1) / 2;
       s.cy[i] = (y0 + y1) / 2;
-      setBox(s.bounds, i, Math.min(x0, x1) - 5, Math.min(y0, y1) - 5, Math.max(x0, x1) + 5, Math.max(y0, y1) + 5);
-      if (a && b) d += `M${x0},${y0}L${x1},${y1}`;
-      if (a) svgChild(starts, "circle", { class: "axylo-point", "data-index": i, cx: x0, cy: y0, r: 5, fill: SERIES_PAINT[0] });
-      if (b) svgChild(ends, "circle", { class: "axylo-point", "data-index": i, cx: x1, cy: y1, r: 5, fill: SERIES_PAINT[1], stroke: "currentColor", "stroke-width": 1 });
+      setBox(
+        s.bounds,
+        i,
+        Math.min(x0, x1) - 5,
+        Math.min(y0, y1) - 5,
+        Math.max(x0, x1) + 5,
+        Math.max(y0, y1) + 5,
+      );
+      if (hasStart && hasEnd) d += `M${x0},${y0}L${x1},${y1}`;
+      if (hasStart) starts.add(i, x0, y0);
+      if (hasEnd) ends.add(i, x1, y1);
     }
-    if (d) svgChild(stems, "path", { class: "axylo-stem", d, fill: "none", stroke: "currentColor", "stroke-opacity": 0.5, "stroke-width": 2 });
+    if (d)
+      svgChild(stems, "path", {
+        class: "axylo-stem",
+        d,
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-opacity": 0.5,
+        "stroke-width": 2,
+      });
+    starts.finish();
+    ends.finish();
   },
   summary(s) {
     let up = 0,

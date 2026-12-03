@@ -5,7 +5,15 @@ import type {
   LookupIndex,
   RenderEnv,
 } from "../shell/contracts.js";
-import { dotFocus, labelKeyOf, noHit, report, resolveLabel } from "./basic-core.js";
+import {
+  diskPath,
+  dotFocus,
+  labelKeyOf,
+  noHit,
+  report,
+  resolveLabel,
+  svgChild,
+} from "./basic-core.js";
 import {
   axes,
   inPlot,
@@ -33,6 +41,36 @@ export interface ExtensionState {
 
 export const nanArray = (n: number): Float64Array => new Float64Array(n).fill(NaN);
 
+export const denseMarkLimit = 500;
+
+export function pointMarks(
+  parent: Element,
+  fill: string,
+  r: number,
+  dense: boolean,
+  stroke?: string,
+) {
+  const paint: Record<string, string | number> = stroke ? { fill, stroke, "stroke-width": 1 } : { fill };
+  let d = "";
+  return {
+    add(index: number, cx: number, cy: number) {
+      if (dense) d += diskPath(round(cx - r), cy, r);
+      else
+        svgChild(parent, "circle", {
+          class: "axylo-point",
+          "data-index": index,
+          cx,
+          cy,
+          r,
+          ...paint,
+        });
+    },
+    finish() {
+      if (d) svgChild(parent, "path", { class: "axylo-point", d, ...paint });
+    },
+  };
+}
+
 export const signedText = (v: number): string =>
   Number.isFinite(v) ? (v > 0 ? "+" : "") + numberText(v) : "No data";
 
@@ -47,11 +85,14 @@ export function categoryFrame(
   categoryDomain: Domain,
   valueDomain: Domain,
   horizontal: boolean,
+  reset = true,
 ): readonly [Element, Plot, number, number, (v: number) => number] | null {
   if (!(dirty & 3) && s.plot) return null;
-  s.cx.fill(NaN);
-  s.cy.fill(NaN);
-  s.bounds?.fill(NaN);
+  if (reset) {
+    s.cx.fill(NaN);
+    s.cy.fill(NaN);
+    s.bounds?.fill(NaN);
+  }
   const plot = (s.plot = plotFor(svg, env, s.sink));
   if (!plot) return null;
   const group = axes(
@@ -102,28 +143,34 @@ export function nearestLookup(s: ExtensionState, radius = 24): LookupIndex {
 }
 
 /** Geometry-aware hit-test against rendered mark boxes [x0, y0, x1, y1] within `radius` px; skips NaN gaps. */
-export function boxLookup(s: ExtensionState, radius = 8): LookupIndex {
+export function boxLookup(
+  s: ExtensionState,
+  radius = 8,
+  range?: readonly [first: number, end: number, stride: number],
+): LookupIndex {
   const { bounds, plot } = s;
   if (!plot || !bounds?.length) return { hit: noHit };
   const n = bounds.length >>> 2,
+    [first, end, stride] = range ?? [0, n, n],
     maxD2 = radius * radius;
   return {
     hit(x, y) {
       if (!inPlot(plot, x, y, radius)) return null;
       let best = -1,
         bestD2 = maxD2;
-      for (let i = 0; i < n; i++) {
-        const o = i << 2,
-          x0 = bounds[o]!;
-        if (!Number.isFinite(x0)) continue;
-        const y0 = bounds[o + 1]!,
-          x1 = bounds[o + 2]!,
-          y1 = bounds[o + 3]!,
-          dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0,
-          dy = y < y0 ? y0 - y : y > y1 ? y - y1 : 0,
-          d2 = dx * dx + dy * dy;
-        if (d2 <= bestD2) (bestD2 = d2), (best = i);
-      }
+      for (let base = 0; base < n; base += stride)
+        for (let i = base + first; i < base + end; i++) {
+          const o = i << 2,
+            x0 = bounds[o]!;
+          if (!Number.isFinite(x0)) continue;
+          const y0 = bounds[o + 1]!,
+            x1 = bounds[o + 2]!,
+            y1 = bounds[o + 3]!,
+            dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0,
+            dy = y < y0 ? y0 - y : y > y1 ? y - y1 : 0,
+            d2 = dx * dx + dy * dy;
+          if (d2 <= bestD2) ((bestD2 = d2), (best = i));
+        }
       return best < 0 ? null : { index: best, distance: Math.sqrt(bestD2) };
     },
   };

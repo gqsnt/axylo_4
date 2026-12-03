@@ -11,7 +11,7 @@ import type {
 import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
 import { internalsOf, type TableDriver } from "../shell/runtime.js";
-import { clearSvg, navigateIndex, pageOf, svgChild, wrapPrepared } from "./basic-core.js";
+import { navigateIndex, pageOf, svgChild, wrapPrepared } from "./basic-core.js";
 import {
   axes,
   cloudLookup,
@@ -33,6 +33,7 @@ import {
   type CartesianOptions,
 } from "./basic-cartesian.js";
 import type { Domain, Plot } from "./cartesian-core.js";
+import { retainCircles } from "./cloud-retain.js";
 
 export interface BubbleSeries {
   readonly name?: string;
@@ -212,21 +213,8 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
   return heavy;
 }
 
-function circleAttribute(
-  circle: Element,
-  old: Element | undefined,
-  name: string,
-  value: string,
-): void {
-  if (old?.getAttribute(name) !== value) circle.setAttribute(name, value);
-}
-
 function circles(s: BubbleState, plot: Plot, group: Element): void {
-  const children = group.children;
-  if (children[0] && children[0].localName !== "circle") clearSvg(group);
-  const existing = children.length,
-    { count, maxSize, maxRadius } = s,
-    doc = group.ownerDocument,
+  const { count, maxSize, maxRadius } = s,
     projectX = cloudProjection(s.xDomain, plot.left, plot.width, false),
     projectY = cloudProjection(s.yDomain, plot.top + plot.height, -plot.height, false),
     order = ensurePointOrder(s),
@@ -237,9 +225,7 @@ function circles(s: BubbleState, plot: Plot, group: Element): void {
       stroke: ring ? paint : "none",
       [ring ? "stroke-opacity" : "fill-opacity"]: String(alpha),
     })),
-    templates: Element[] = [];
-  let used = 0,
-    target: Element | DocumentFragment = group;
+    marks = retainCircles(group, styles, ring ? "fill-opacity" : "stroke-opacity");
   for (let rank = 0; rank < count; rank++) {
     const at = order?.[rank] ?? rank,
       series = s.seriesAt?.[at] ?? 0,
@@ -251,41 +237,9 @@ function circles(s: BubbleState, plot: Plot, group: Element): void {
       y = projectY(item.y[i]!);
     if (!inPlot(plot, x, y, r || 2.5)) continue;
 
-    // Visible ranks are written in paint order, even when clipping leaves gaps.
-    const old = used < existing ? children[used] : undefined;
-    let circle = old ?? templates[series];
-    if (old || !circle) {
-      circle ??= doc.createElementNS("http://www.w3.org/2000/svg", "circle");
-      const style = styles[series]!;
-      for (const name in style) {
-        const value = style[name]!;
-        if (old?.getAttribute(name) === value) continue;
-        // A recycled circle can move to a series with no matching legend item.
-        if (old && name === "data-series") old.removeAttribute("display");
-        circle.setAttribute(name, value);
-      }
-      if (old) circle.removeAttribute(ring ? "fill-opacity" : "stroke-opacity");
-      else {
-        circle.setAttribute("class", "axylo-point");
-        if (typeof circle.cloneNode === "function") templates[series] = circle;
-      }
-    }
-    // Keep rank and geometry off the detached template so clones share only the series attributes.
-    if (circle === templates[series]) circle = circle.cloneNode(false) as Element;
-    circle.setAttribute("cx", String(x));
-    circle.setAttribute("cy", String(y));
-    circleAttribute(circle, old, "r", String(r || 2));
-    circleAttribute(circle, old, "data-index", String(rank));
-    if (!old) {
-      if (used === existing && typeof doc.createDocumentFragment === "function") {
-        target = doc.createDocumentFragment();
-      }
-      target.appendChild(circle);
-    }
-    used++;
+    marks.add(series, rank, x, y, r || 2);
   }
-  if (target !== group) group.appendChild(target);
-  for (let i = existing; i > used; i--) group.lastElementChild!.remove();
+  marks.finish();
 }
 
 /**

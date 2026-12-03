@@ -7,6 +7,8 @@ import {
   clampIndex as clampSeries,
   dotFocus,
   inRange,
+  indexKeys,
+  resolveKeyMap,
   plotOf,
   rectFocus,
   wrapPrepared,
@@ -14,6 +16,8 @@ import {
 export { beginSvg, clampSeries, dotFocus, inRange, plotOf, rectFocus, wrapPrepared };
 
 export const TURN = 6.283185307179586;
+
+export const isFullTurn = (from: number, to: number): boolean => to - from >= TURN - 1e-9;
 
 export interface Centre {
   readonly x: number;
@@ -57,14 +61,14 @@ const ring = (c: Centre, r: number, from: number, s = 1): string =>
   `M${polarXY(c, r, from)}${arcSeg(c, r, from + Math.PI, 0, s)}${arcSeg(c, r, from, 0, s)}`;
 
 export function sectorPath(c: Centre, inner: number, outer: number, from: number, to: number): string {
-  if (to - from >= TURN - 1e-9) return `${ring(c, outer, from)}Z${inner > 0 ? `${ring(c, inner, from, 0)}Z` : ""}`;
+  if (isFullTurn(from, to)) return `${ring(c, outer, from)}Z${inner > 0 ? `${ring(c, inner, from, 0)}Z` : ""}`;
   const large = to - from > Math.PI;
   return `M${polarXY(c, outer, from)}${arcSeg(c, outer, to, large)}${inner > 0 ? `L${polarXY(c, inner, to)}${arcSeg(c, inner, from, large, 0)}` : `L${c.x},${c.y}`}Z`;
 }
 
 /** An open arc stroke (gauge track and zones) along radius `r`. */
 export const arcPath = (c: Centre, r: number, from: number, to: number): string =>
-  to - from >= TURN - 1e-9 ? ring(c, r, from) : `M${polarXY(c, r, from)}${arcSeg(c, r, to, to - from > Math.PI)}`;
+  isFullTurn(from, to) ? ring(c, r, from) : `M${polarXY(c, r, from)}${arcSeg(c, r, to, to - from > Math.PI)}`;
 
 /** Closed polygon through `count` spokes; `radius(i)` gives each vertex distance. */
 export function polygonPoints(c: Centre, count: number, start: number, radius: (i: number) => number): string {
@@ -79,7 +83,7 @@ export function toPolar(c: Centre, x: number, y: number, start: number): [number
 
 /** Whether a relative angle in [0, TURN) lies inside the sweep [from, to) also measured from the start. */
 export function angleWithin(angle: number, from: number, to: number): boolean {
-  if (to - from >= TURN - 1e-9) return true;
+  if (isFullTurn(from, to)) return true;
   const a = normalizeAngle(angle - from);
   return a < to - from || (!a && to > from);
 }
@@ -160,17 +164,21 @@ export const edgeKeyOf = (s: LinkGraph, index: number): SyncKey | null => {
 export function edgeResolveKey(s: LinkGraph, key: SyncKey): number {
   if (typeof key !== "string") return -1;
   const { ids, labels } = s;
-  let i = ids.indexOf(key);
-  if (i < 0) i = labels.indexOf(key);
-  if (i >= 0) return i;
-  const sep = key.indexOf("->");
-  if (sep < 0) return -1;
-  const a = key.slice(0, sep), b = key.slice(sep + 2);
-  for (let e = 0, m = edgeLen(s); e < m; e++) {
-    const u = edgeEnd(s, e, 0), v = edgeEnd(s, e, 1);
-    if ((ids[u] === a || labels[u] === a) && (ids[v] === b || labels[v] === b)) return ids.length + e;
-  }
-  return -1;
+  const id = indexKeys(ids, ids, key);
+  if (id >= 0) return id;
+  const label = indexKeys(labels, labels, key);
+  if (label >= 0 || !key.includes("->")) return label;
+
+  // Index all id/label combinations in edge order so a duplicate alias still selects the first edge.
+  const aliases = resolveKeyMap(s, edgeLen(s) * 4, (index) => {
+    const e = Math.floor(index / 4), u = edgeEnd(s, e, 0), v = edgeEnd(s, e, 1);
+    if (((index & 2) && labels[u] === ids[u]) || ((index & 1) && labels[v] === ids[v])) return null;
+    const source = (index & 2 ? labels : ids)[u]!, target = (index & 1 ? labels : ids)[v]!;
+    // Edge keys split at their first arrow. Only target names may themselves contain an arrow.
+    return source.includes("->") ? null : `${source}->${target}`;
+  });
+  const match = aliases.get(key);
+  return match === undefined ? -1 : ids.length + Math.floor(match / 4);
 }
 
 export function indexNodes(

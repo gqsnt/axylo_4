@@ -56,11 +56,15 @@ interface CandlestickState {
   /** Source rows in x order (null when already sorted); drawable flags which are valid candles. */
   readonly order: Uint32Array | null;
   readonly drawable: Uint8Array;
+  readonly finiteX: number;
+  readonly shown: number;
   readonly xDomain: Domain;
   readonly yDomain: Domain;
   readonly maxVolume: number;
   plot: Plot | null;
   pricePlot: Plot | null;
+  first: number;
+  end: number;
   /** Ranks of drawn candles in x order, built on the first hit test. */
   hits: Uint32Array | null;
 }
@@ -115,6 +119,7 @@ export const candlestickDriver: TableDriver<
       ymin = Infinity,
       ymax = -Infinity,
       maxVolume = 0,
+      finiteX = 0,
       bad = 0,
       firstBad = -1,
       ohlc = 0,
@@ -129,8 +134,10 @@ export const candlestickDriver: TableDriver<
         h = high[i]!,
         l = low[i]!,
         c = close[i]!;
+      const hasX = fin(t);
+      if (hasX) finiteX++;
       // Checked one by one: a sum of finite values can overflow, and Infinity - Infinity hides which column failed.
-      if (!(fin(t) && fin(o) && fin(h) && fin(l) && fin(c))) {
+      if (!(hasX && fin(o) && fin(h) && fin(l) && fin(c))) {
         if (!bad++) firstBad = i;
         continue;
       }
@@ -177,9 +184,13 @@ export const candlestickDriver: TableDriver<
         sink,
         order: sortFiniteX(x),
         drawable,
+        finiteX,
+        shown: n - bad - ohlc,
         maxVolume,
         plot: null,
         pricePlot: null,
+        first: 0,
+        end: 0,
         hits: null,
         xDomain: options.xDomain ?? domainOf(xmin, xmax),
         yDomain: options.yDomain ?? domainOf(ymin, ymax),
@@ -215,13 +226,24 @@ export const candlestickDriver: TableDriver<
       [x0, x1] = s.xDomain,
       dense = n > full.width,
       body = Math.max(1, (n > 1 ? full.width / n : full.width) * 0.7),
+      right = full.left + full.width,
       base = full.top + full.height,
+      at = (rank: number): number => o.x[rowOf(s, rank)]!,
+      px = (rank: number): number => project(at(rank), s.xDomain, full.left, full.width),
       py = (v: number): number => project(v, s.yDomain, price.top + price.height, -price.height),
       vol = o.volume,
       volumeAt = (i: number): number => {
         const v = vol ? vol[i]! : -1;
         return fin(v) && v >= 0 ? v : -1;
       };
+    // Sparse glyphs can cross an edge even with their centre outside. Dense bars are already
+    // confined to plot columns, so their envelopes only take samples whose centres are in view.
+    const first = (s.first = dense
+      ? lowerBound(s.finiteX, x0, at)
+      : lowerBound(s.finiteX, full.left - body / 2, px, true));
+    const end = (s.end = dense
+      ? lowerBound(s.finiteX, x1, at, true, first)
+      : lowerBound(s.finiteX, right + body / 2, px, false, first));
     let wicks = "",
       up = "",
       down = "",
@@ -247,23 +269,26 @@ export const candlestickDriver: TableDriver<
       if (rising) up += rect;
       else down += rect;
       if (vh >= 0) {
-        const bar = `M${round(left)},${round(base - vh)}h${rw}V${base}h${-rw}Z`;
+        // The volume layer sits outside the price clip. Trim the visible tip of an entering bar there.
+        const entering = !dense && (cx < full.left || cx > right),
+          vl = entering ? Math.max(full.left, left) : left,
+          vw = entering ? round(Math.min(right, left + bw) - vl) : rw,
+          bar = `M${round(vl)},${round(base - vh)}h${vw}V${base}h${-vw}Z`;
         if (rising) volUp += bar;
         else volDown += bar;
       }
     };
     if (!dense) {
       let maxVol = 0;
-      for (let rank = 0; rank < n; rank++) {
-        const i = rowOf(s, rank),
-          t = o.x[i]!;
-        if (s.drawable[i] && t >= x0 && t <= x1) maxVol = Math.max(maxVol, volumeAt(i));
-      }
-      for (let rank = 0; rank < n; rank++) {
-        const i = rowOf(s, rank),
-          t = o.x[i]!;
-        if (!s.drawable[i] || t < x0 || t > x1) continue;
-        const cx = project(t, s.xDomain, full.left, full.width),
+      if (pane)
+        for (let rank = first; rank < end; rank++) {
+          const i = rowOf(s, rank);
+          if (s.drawable[i]) maxVol = Math.max(maxVol, volumeAt(i));
+        }
+      for (let rank = first; rank < end; rank++) {
+        const i = rowOf(s, rank);
+        if (!s.drawable[i]) continue;
+        const cx = px(rank),
           v = volumeAt(i);
         draw(
           cx,
@@ -276,49 +301,59 @@ export const candlestickDriver: TableDriver<
           v >= 0 && pane && maxVol > 0 ? (v / maxVol) * pane : -1,
         );
       }
-    } else {
-      // One envelope per pixel column: open is the column's first candle, close its last, high/low the extremes.
+    } else if (first < end) {
+      // Ranks arrive in column order. Store only occupied columns so a sparse window in a dense
+      // chart doesn't allocate and traverse arrays proportional to plot width.
       const w = Math.ceil(full.width),
-        firstOf = new Int32Array(w).fill(-1),
-        lastOf = new Int32Array(w),
-        hiOf = new Float64Array(w).fill(-Infinity),
-        loOf = new Float64Array(w).fill(Infinity),
-        volOf = new Float64Array(w),
-        hasVol = new Uint8Array(w);
-      for (let rank = 0; rank < n; rank++) {
-        const i = rowOf(s, rank),
-          t = o.x[i]!;
-        if (!s.drawable[i] || t < x0 || t > x1) continue;
-        const c = Math.min(w - 1, Math.max(0, Math.floor(project(t, s.xDomain, 0, full.width))));
-        if (firstOf[c]! < 0) firstOf[c] = i;
-        lastOf[c] = i;
-        if (o.high[i]! > hiOf[c]!) hiOf[c] = o.high[i]!;
-        if (o.low[i]! < loOf[c]!) loOf[c] = o.low[i]!;
-        const v = volumeAt(i);
-        if (v >= 0) {
-          volOf[c]! += v;
-          hasVol[c] = 1;
+        capacity = Math.min(w, end - first),
+        columns = new Uint32Array(capacity),
+        firstOf = new Uint32Array(capacity),
+        lastOf = new Uint32Array(capacity),
+        hiOf = new Float64Array(capacity),
+        loOf = new Float64Array(capacity),
+        volOf = new Float64Array(capacity);
+      let k = -1;
+      for (let rank = first; rank < end; rank++) {
+        const i = rowOf(s, rank);
+        if (!s.drawable[i]) continue;
+        const c = Math.min(
+            w - 1,
+            Math.max(0, Math.floor(project(o.x[i]!, s.xDomain, 0, full.width))),
+          ),
+          v = volumeAt(i),
+          h = o.high[i]!,
+          l = o.low[i]!;
+        if (columns[k] !== c) {
+          columns[++k] = c;
+          firstOf[k] = i;
+          hiOf[k] = h;
+          loOf[k] = l;
+          volOf[k] = v;
+        } else {
+          hiOf[k] = Math.max(hiOf[k]!, h);
+          loOf[k] = Math.min(loOf[k]!, l);
+          if (v >= 0) volOf[k] = Math.max(0, volOf[k]!) + v;
         }
+        lastOf[k] = i;
       }
       let maxVol = 0;
-      for (let c = 0; c < w; c++) {
-        const v = volOf[c]!;
+      for (let j = 0; j <= k; j++) {
+        const v = volOf[j]!;
         if (!fin(v)) saturated++;
         else if (v > maxVol) maxVol = v;
       }
-      for (let c = 0; c < w; c++) {
-        const first = firstOf[c]!;
-        if (first < 0) continue;
-        const v = volOf[c]!;
+      for (let j = 0; j <= k; j++) {
+        const left = full.left + columns[j]!,
+          v = volOf[j]!;
         draw(
-          full.left + c + 0.5,
-          full.left + c,
+          left + 0.5,
+          left,
           1,
-          o.open[first]!,
-          o.close[lastOf[c]!]!,
-          hiOf[c]!,
-          loOf[c]!,
-          pane && hasVol[c] ? (fin(v) ? (maxVol > 0 ? (v / maxVol) * pane : 0) : pane) : -1,
+          o.open[firstOf[j]!]!,
+          o.close[lastOf[j]!]!,
+          hiOf[j]!,
+          loOf[j]!,
+          pane && v >= 0 ? (fin(v) ? (maxVol > 0 ? (v / maxVol) * pane : 0) : pane) : -1,
         );
       }
     }
@@ -341,8 +376,7 @@ export const candlestickDriver: TableDriver<
     }
   },
   summary(s) {
-    let shown = 0;
-    for (let i = 0; i < s.drawable.length; i++) shown += s.drawable[i]!;
+    const { shown } = s;
     const n = s.options.x.length;
     return `${s.options.label ?? "Candlestick chart"}: ${n} candles${shown < n ? `, ${shown} drawn` : ""}, x from ${numberText(s.xDomain[0])} to ${numberText(s.xDomain[1])}, prices from ${numberText(s.yDomain[0])} to ${numberText(s.yDomain[1])}${s.options.volume ? `, volume up to ${numberText(s.maxVolume)}` : ""}.`;
   },
@@ -365,16 +399,13 @@ export const candlestickDriver: TableDriver<
     const plot = s.plot;
     if (!plot) return { hit: noHit };
     const x = s.options.x,
-      n = x.length,
       [x0, x1] = s.xDomain;
     const drawn = (): Uint32Array => {
       if (s.hits) return s.hits;
-      const ranks = new Uint32Array(n);
+      const ranks = new Uint32Array(s.end - s.first);
       let k = 0;
-      for (let rank = 0; rank < n; rank++) {
-        const i = rowOf(s, rank);
-        if (s.drawable[i] && x[i]! >= x0 && x[i]! <= x1) ranks[k++] = rank;
-      }
+      for (let rank = s.first; rank < s.end; rank++)
+        if (s.drawable[rowOf(s, rank)]) ranks[k++] = rank;
       return (s.hits = ranks.subarray(0, k));
     };
     return {
@@ -406,7 +437,7 @@ export const candlestickDriver: TableDriver<
     const xv = s.options.x[rowOf(s, index)]!;
     return Number.isFinite(xv) ? xv : null;
   },
-  resolveKey: (s, key) => resolveOrderedX(s.options.x, s.order, s.options.x.length, key),
+  resolveKey: (s, key) => resolveOrderedX(s.options.x, s.order, s.finiteX, key),
 };
 
 export type CandlestickHost = ShellHost<CandlestickOptions, CandlestickPoint>;

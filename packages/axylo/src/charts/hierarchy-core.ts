@@ -81,6 +81,10 @@ export interface HierarchyState<O extends HierarchyOptions = HierarchyOptions> {
   hoverAt?: (index: number) => string | null;
   /** Scratch for the active subtree only. A drill changes which families own the palette slots. */
   drawCache?: { readonly root: number; readonly slots: Uint8Array; readonly drawn: Uint8Array };
+  /** First-match key index for the active subtree, built on the first resolveKey after a drill or new model. */
+  keyMap?: { readonly root: number; readonly map: Map<string, number> };
+  /** This chart's clip-path id prefix, kept across repaints so ids stay stable for the life of the chart. */
+  clipPrefix?: string;
 }
 
 const DIRTY_DATA = 1;
@@ -268,13 +272,22 @@ export function hierarchyResolveKey(state: HierarchyState, key: SyncKey): number
   const m = state.model,
     root = state.rootIndex;
   if (typeof key !== "string" || !m.count) return -1;
-  let fb = -1;
-  for (let i = root, end = subtreeEnd(m, root); i < end; i++) {
-    if (m.ids[i] === key) return i;
-    if (fb < 0 && m.labels[i] === key) fb = i;
+  let k = state.keyMap;
+  // A data update builds a new state without a map, so only a drill can leave a stale one behind.
+  if (k?.root !== root) {
+    // Ids win over labels, each on first match in preorder: ids fill the map first, labels only fill gaps.
+    const map = new Map<string, number>(),
+      end = subtreeEnd(m, root);
+    for (const names of [m.ids, m.labels])
+      for (let i = root; i < end; i++) if (!map.has(names[i]!)) map.set(names[i]!, i);
+    k = state.keyMap = { root, map };
   }
-  return fb;
+  return k.map.get(key) ?? -1;
 }
+
+let clipSeq = 0;
+/** This chart's clip-path id prefix: drawn once from the module counter, then fixed for the life of the state. */
+export const clipPrefixFor = (state: HierarchyState): string => (state.clipPrefix ??= `axylo-ic-${++clipSeq}`);
 
 /** Preorder color slots indexed relative to `root`: 0 for root, 1..PALETTE.length for each top-level family. */
 export function colorSlots(m: HierarchyModel, root: number, end: number): Uint8Array {

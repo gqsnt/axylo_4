@@ -14,10 +14,11 @@ import type {
   TablePage,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
+import { beginCursor, type SvgCursor } from "./cursor.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { fitTick } from "./cartesian-core.js";
-import { color, inRange, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
-import { beginSvg, clamp, dotFocus, finite, numberFormat, plotOf, readOf, wrapPrepared } from "./polar-core.js";
+import { color, inRange, navigateIndex, noHit, pageOf, report, type BasicOptions } from "./basic-core.js";
+import { clamp, dotFocus, finite, numberFormat, plotOf, readOf, wrapPrepared } from "./polar-core.js";
 
 export interface BulletItem {
   readonly label: string;
@@ -104,10 +105,26 @@ function text(s: BulletState, p: BulletPoint): string {
   return `${p.label}: ${show(s, p.value, unit)}${p.target === null ? "" : `, target ${show(s, p.target, unit)}`} of ${show(s, p.max, unit)}`;
 }
 
-export function bulletRender(s: BulletState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
+let cur: SvgCursor | null = null;
+const open = (svg: SVGSVGElement, w: number, h: number): boolean => {
+  cur = beginCursor(svg);
+  const ok = w > 0 && h > 0 && Number.isFinite(w + h);
+  // Positional reuse: stale marks go in finish(), and a zero-size pass must not keep the old viewBox either.
+  if (ok) svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  else svg.removeAttribute("viewBox");
+  return ok;
+};
+
+export const bulletRender: typeof bulletDraw = (s, env, svg, dirty) => {
+  cur = null;
+  bulletDraw(s, env, svg, dirty);
+  (cur as SvgCursor | null)?.finish();
+};
+
+function bulletDraw(s: BulletState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
   if (!(dirty & 3) && s.geometry) return;
   s.geometry = s.plot = null;
-  if (!beginSvg(svg, width, height) || !s.items.length) return;
+  if (!open(svg, width, height) || !s.items.length) return;
   const n = s.items.length,
     vert = s.vertical,
     geometry = new Float64Array(n * 4);
@@ -128,7 +145,7 @@ export function bulletRender(s: BulletState, { width, height }: RenderEnv, svg: 
     const along = (v: number): number => (Math.min(v, p.max) / p.max) * (vert ? h : w);
     const rect = (t: number, inset: number, cls: string, attrs: Record<string, string | number>): void => {
       const l = along(t);
-      svgChild(svg, "rect", {
+      cur!.write("rect", {
         x: vert ? x + inset : x, y: vert ? y + h - l : y + inset,
         width: vert ? w - 2 * inset : l, height: vert ? l : h - 2 * inset, class: cls, ...attrs,
       });
@@ -138,22 +155,22 @@ export function bulletRender(s: BulletState, { width, height }: RenderEnv, svg: 
     rect(p.item.value, band / 3, "axylo-bar", { fill: p.item.color ?? color(0), "data-index": i });
     if (p.item.target !== undefined) {
       const t = along(p.item.target);
-      svgChild(svg, "line", {
+      cur!.write("line", {
         x1: vert ? x + 2 : x + t, x2: vert ? x + w - 2 : x + t, y1: vert ? y + h - t : y + 2, y2: vert ? y + h - t : y + h - 2,
         class: "axylo-target", stroke: "currentColor", "stroke-width": 3,
       });
     }
-    svgChild(svg, "text", vert
+    cur!.write("text", vert
       ? { x: x + w / 2, y: height - 8, "text-anchor": "middle", "font-size": 12, class: "axylo-axis-label" }
       : { x: gutter - 8, y: y + h / 2, "text-anchor": "end", "dominant-baseline": "middle", "font-size": 12, class: "axylo-axis-label" }, fitTick(p.label, vert ? slot - 8 : gutter - 16));
     for (let t = 0; t <= 4; t++) {
       const val = (p.max * t) / 4, pos = along(val), ty = y + h - pos, tx = x + pos;
-      svgChild(svg, "line", {
+      cur!.write("line", {
         x1: vert ? x - 4 : tx, x2: vert ? x : tx, y1: vert ? ty : y + h, y2: vert ? ty : y + h + 4,
         class: "axylo-axis", stroke: "currentColor", "stroke-opacity": 0.4,
       });
       if (vert ? !i && x >= 24 : y + h + 14 <= height)
-        svgChild(svg, "text", vert
+        cur!.write("text", vert
           ? { x: x - 6, y: ty, "text-anchor": "end", "dominant-baseline": "middle", class: "axylo-tick" }
           : { x: tx, y: y + h + 14, "text-anchor": t ? (t === 4 ? "end" : "middle") : "start", class: "axylo-tick" }, s.values.format(val));
     }

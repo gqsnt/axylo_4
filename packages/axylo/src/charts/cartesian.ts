@@ -1,5 +1,6 @@
 import { cachedNumberFormat, formatReadout } from "../format/fast.js";
 import { mount } from "../shell/index.js";
+import { beginCursor, type SvgCursor } from "./cursor.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -708,7 +709,7 @@ function layerPaths(
   layer: Layer,
   plot: Plot,
   ratio: number,
-  group: Element,
+  group: SvgCursor,
   env: RenderEnv,
 ): void {
   const kind = layer.k,
@@ -724,25 +725,32 @@ function layerPaths(
     stroke: string,
     opacity = 1,
     cls = `axylo-${kind}`,
-  ): SVGElement | undefined =>
-    d
-      ? svgChild(group, "path", {
-          class: cls,
-          d,
-          fill,
-          stroke,
-          "stroke-width": 1.5,
-          "fill-opacity": opacity,
-        })
-      : undefined;
+    dash: string | null = null,
+  ): void => {
+    // The dash rides in the same write so a retained path loses it when the next pass no longer dashes.
+    if (d)
+      group.write("path", {
+        class: cls,
+        d,
+        fill,
+        stroke,
+        "stroke-width": 1.5,
+        "fill-opacity": opacity,
+        "stroke-dasharray": dash,
+      });
+  };
   if (kind === "line" || kind === "area" || kind === "band") {
     const [d, markers] = envelope(state, layer, plot, ratio);
-    const ink = path(d, kind === "line" ? "none" : paint, paint, 0.19);
-    if (env.theme.forcedColors || layer.i >= 8)
-      ink?.setAttribute(
-        "stroke-dasharray",
-        `${2 + 2 * (layer.i % 8)} ${2 + ((layer.i >> 3) & 3)}`,
-      );
+    path(
+      d,
+      kind === "line" ? "none" : paint,
+      paint,
+      0.19,
+      undefined,
+      env.theme.forcedColors || layer.i >= 8
+        ? `${2 + 2 * (layer.i % 8)} ${2 + ((layer.i >> 3) & 3)}`
+        : null,
+    );
     path(markers, paint, "none", 1, "axylo-cartesian-marker");
     return;
   }
@@ -992,24 +1000,23 @@ function measureAndRender(
     x,
     y,
   });
-  clearSvg(root);
+  const marks = beginCursor(root);
   const dpr = svg.ownerDocument.defaultView?.devicePixelRatio ?? 1,
     ratio = finite(dpr) && dpr > 0 ? dpr : 1;
   for (const l of state.layers)
-    if (l.u)
-      layerPaths(
-        state,
-        l,
-        plot,
-        ratio,
-        svgChild(root, "g", {
+    if (l.u) {
+      const layer = beginCursor(
+        marks.write("g", {
           class: "axylo-cartesian-layer",
           "data-kind": l.k,
           "data-series": l.i,
           "data-y-axis": l.s,
         }),
-        env,
       );
+      layerPaths(state, l, plot, ratio, layer, env);
+      layer.finish();
+    }
+  marks.finish();
   const axisLine = (parent: Element, at: number): void => {
     svgChild(parent, "path", {
       d: `M${at},${plot.top}v${plot.height}`,

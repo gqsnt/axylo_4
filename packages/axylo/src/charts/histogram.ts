@@ -10,13 +10,13 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
+import { beginCursor } from "./cursor.js";
 import {
   color,
   navigateIndex,
   noHit,
   pageOf,
   report,
-  svgChild,
   type BasicOptions,
 } from "./basic-core.js";
 import {
@@ -252,13 +252,18 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
         undefined,
         undefined,
         "y",
+        undefined,
+        true,
       ),
       base = plot.top + plot.height;
     let d = "";
     for (let i = 0; i < s.counts.length; i++)
       if (s.counts[i])
         d += `M${binX(s, plot, i)},${base}V${binY(s, plot, i)}H${binX(s, plot, i + 1)}V${base}Z`;
-    if (d) svgChild(group, "path", { class: "axylo-bin", d, fill: s.options.color ?? color(0) });
+    // The frame keeps its series group, so the bin path is reused in place instead of cleared and rebuilt.
+    const marks = beginCursor(group);
+    if (d) marks.write("path", { class: "axylo-bin", d, fill: s.options.color ?? color(0) });
+    marks.finish();
   },
   summary: (s) =>
     `${s.options.label ?? "Histogram"}: ${s.total} finite samples in ${s.counts.length} bins${s.total ? ` from ${s.edgeText(0)} to ${s.edgeText(s.counts.length)}` : ""}.`,

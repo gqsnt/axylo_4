@@ -9,9 +9,25 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
-import { navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
-import { boxPath, clampIndex, inRange, numberText, plotFor, plotGeometry, reuseLayer, round } from "./basic-cartesian.js";
+import {
+  navigateIndex,
+  noHit,
+  pageOf,
+  report,
+  resolveKeyMap,
+  type BasicOptions,
+} from "./basic-core.js";
+import {
+  clampIndex,
+  inRange,
+  numberText,
+  plotFor,
+  plotGeometry,
+  reuseLayer,
+  round,
+} from "./basic-cartesian.js";
 import { fitLeft, fitTick, type Plot } from "./cartesian-core.js";
+import { beginCursor } from "./cursor.js";
 
 export interface HeatmapColor {
   /** `sequential` (default) runs low → high; `diverging` is centred on `mid`. */
@@ -91,7 +107,9 @@ function paint(bucket: number, stops: readonly (readonly number[])[]): string {
   // End buckets take the end stops exactly; piecewise about the neutral bucket so it samples the middle stop.
   const half = BUCKETS >> 1,
     t =
-      (bucket <= half ? (0.5 * bucket) / half : 0.5 + (0.5 * (bucket - half)) / (BUCKETS - 1 - half)) *
+      (bucket <= half
+        ? (0.5 * bucket) / half
+        : 0.5 + (0.5 * (bucket - half)) / (BUCKETS - 1 - half)) *
       (stops.length - 1),
     k = Math.min(stops.length - 2, Math.floor(t)),
     f = t - k,
@@ -99,7 +117,9 @@ function paint(bucket: number, stops: readonly (readonly number[])[]): string {
     b = stops[k + 1]!;
   let out = "#";
   for (let i = 0; i < 3; i++)
-    out += Math.round(a[i]! + (b[i]! - a[i]!) * f).toString(16).padStart(2, "0");
+    out += Math.round(a[i]! + (b[i]! - a[i]!) * f)
+      .toString(16)
+      .padStart(2, "0");
   return out;
 }
 
@@ -137,12 +157,18 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
     const { values } = options,
       fin = Number.isFinite,
       cols = options.xLabels?.length ?? options.cols ?? 0,
-      rows = options.yLabels?.length ?? options.rows ?? (cols ? Math.ceil(values.length / cols) : 0);
-    if (!(Number.isInteger(cols) && Number.isInteger(rows) && cols > 0 && rows > 0) || cols * rows !== values.length) {
+      rows =
+        options.yLabels?.length ?? options.rows ?? (cols ? Math.ceil(values.length / cols) : 0);
+    if (
+      !(Number.isInteger(cols) && Number.isInteger(rows) && cols > 0 && rows > 0) ||
+      cols * rows !== values.length
+    ) {
       report(
         sink,
         { code: "AX100", severity: "error", field: "values" },
-        __DEV__ ? `The values column has ${values.length} entries; the grid needs ${cols} × ${rows}.` : "",
+        __DEV__
+          ? `The values column has ${values.length} entries; the grid needs ${cols} × ${rows}.`
+          : "",
       );
       return { ok: false };
     }
@@ -170,7 +196,7 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
       diverging = color.scheme === "diverging";
     let colorBad = false,
       mid = color.mid ?? 0;
-    if (!fin(mid)) (colorBad = true), (mid = 0);
+    if (!fin(mid)) ((colorBad = true), (mid = 0));
     const d = color.domain;
     let accepted = false;
     if (d && fin(d[0]) && fin(d[1]) && d[0] < d[1] && (!diverging || (mid > d[0] && mid < d[1]))) {
@@ -194,7 +220,11 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
     const palette: string[] = [];
     for (let b = 0; b < BUCKETS; b++) palette.push(paint(b, stops));
     if (colorBad)
-      report(sink, { code: "AX184", severity: "warning", field: "color" }, __DEV__ ? "The heatmap color option cannot be used." : "");
+      report(
+        sink,
+        { code: "AX184", severity: "warning", field: "color" },
+        __DEV__ ? "The heatmap color option cannot be used." : "",
+      );
     if (values.length > 50_000)
       report(
         sink,
@@ -203,7 +233,23 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
       );
     return options.strict && (invalid || colorBad)
       ? { ok: false }
-      : { ok: true, dirty: 31, state: { options, sink, cols, rows, low, high, mid, diverging, palette, plot: null, group: null } };
+      : {
+          ok: true,
+          dirty: 31,
+          state: {
+            options,
+            sink,
+            cols,
+            rows,
+            low,
+            high,
+            mid,
+            diverging,
+            palette,
+            plot: null,
+            group: null,
+          },
+        };
   },
   measureAndRender(s, env, svg, dirty) {
     if (!(dirty & 3) && s.plot) return;
@@ -215,73 +261,131 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
       for (const label of rowLabels) chars = Math.max(chars, label.length);
       fitLeft(plot, env.width, chars);
     }
-    const group = (s.group = reuseLayer(svg, s.group, "axylo-heatmap")),
-      w = plot.width / s.cols,
-      h = plot.height / s.rows,
-      rw = round(w),
-      rh = round(h);
+    // One prepared state keeps its layer across resizes so the cursor can retain nodes; a new state starts from
+    // a cleared layer, so nothing the cursor did not write survives into it.
+    const group = (s.group =
+        s.group?.parentNode === svg ? s.group : reuseLayer(svg, s.group, "axylo-heatmap")),
+      out = beginCursor(group),
+      { cols, rows, low, high } = s,
+      w = plot.width / cols,
+      h = plot.height / rows,
+      mid = s.diverging ? s.mid : undefined,
+      fin = Number.isFinite,
+      // Shared rounded edges: neighbours meet on the same coordinate, so no hairline seam opens between them.
+      xs = new Float64Array(cols + 1),
+      ys = new Float64Array(rows + 1);
+    for (let c = 0; c <= cols; c++) xs[c] = round(plot.left + c * w);
+    for (let r = 0; r <= rows; r++) ys[r] = round(plot.top + r * h);
     if (w < 1 || h < 1)
-      report(s.sink, { code: "AX185", severity: "hint" }, __DEV__ ? "Heatmap cells are smaller than 1 CSS px and merge on screen." : "");
+      report(
+        s.sink,
+        { code: "AX185", severity: "hint" },
+        __DEV__ ? "Heatmap cells are smaller than 1 CSS px and merge on screen." : "",
+      );
     const values = s.options.values,
       dense = values.length > 500,
-      paths = new Array<string>(BUCKETS).fill(""),
-      texts: number[] = [];
-    let crossed = "";
-    for (let i = 0; i < values.length; i++) {
-      const v = values[i]!;
-      if (Number.isNaN(v)) continue;
-      const row = (i / s.cols) | 0,
-        col = i - row * s.cols,
-        x = round(plot.left + col * w),
-        y = round(plot.top + row * h);
-      if (!Number.isFinite(v)) {
-        crossed += `M${x},${y}l${rw},${rh}m0,${-rh}l${-rw},${rh}`;
-        continue;
+      paths = new Array<string>(BUCKETS).fill("");
+    let crossed = "",
+      batched = 0;
+    for (let r = 0, i = 0; r < rows; r++) {
+      const y0 = ys[r]!,
+        y1 = ys[r + 1]!,
+        ch = round(y1 - y0);
+      for (let c = 0; c < cols; c++, i++) {
+        const v = values[i]!;
+        if (Number.isNaN(v)) continue;
+        const x0 = xs[c]!,
+          cw = round(xs[c + 1]! - x0);
+        if (!fin(v)) {
+          crossed += `M${x0},${y0}l${cw},${ch}m0,${-ch}l${-cw},${ch}`;
+          continue;
+        }
+        const bucket = heatmapBucket(v, low, high, mid);
+        if (!dense) {
+          out.write("rect", {
+            class: "axylo-cell",
+            x: x0,
+            y: y0,
+            width: cw,
+            height: ch,
+            fill: s.palette[bucket]!,
+          });
+          continue;
+        }
+        // A same-colour run along the row is one subpath; missing, invalid or differently coloured cells end it.
+        let e = c + 1;
+        while (
+          e < cols &&
+          fin(values[i + 1]!) &&
+          heatmapBucket(values[i + 1]!, low, high, mid) === bucket
+        )
+          (e++, i++);
+        paths[bucket] += `M${x0},${y0}H${xs[e]}V${y1}H${x0}Z`;
+        batched += e - c;
+        c = e - 1;
       }
-      const bucket = heatmapBucket(v, s.low, s.high, s.diverging ? s.mid : undefined);
-      if (dense) paths[bucket] += boxPath(x, y, rw, rh);
-      else svgChild(group, "rect", { class: "axylo-cell", x, y, width: rw, height: rh, fill: s.palette[bucket]! });
-      if (s.options.showValues && w >= 28 && h >= 14) texts.push(i);
     }
-    let heavy = crossed.length >= 65_536;
+    // Run merging shortens the path text, but the layer still paints every cell; the dense hint follows the
+    // painted cell count (~16 path characters per unmerged cell put 4,096 cells at the old 65,536 mark).
+    let heavy = crossed.length >= 65_536 || batched >= 4_096;
     for (let b = 0; b < BUCKETS; b++) {
       const d = paths[b]!;
       if (!d) continue;
       heavy ||= d.length >= 65_536;
-      svgChild(group, "path", { class: "axylo-cell", d, fill: s.palette[b]! });
+      out.write("path", { class: "axylo-cell", d, fill: s.palette[b]! });
     }
-    if (crossed) svgChild(group, "path", { class: "axylo-cell-invalid", d: crossed, stroke: "currentColor", fill: "none" });
+    if (crossed)
+      out.write("path", {
+        class: "axylo-cell-invalid",
+        d: crossed,
+        stroke: "currentColor",
+        fill: "none",
+      });
     if (rowLabels) {
-      const labels = svgChild(group, "g", { class: "axylo-axis", "text-anchor": "end", "dominant-baseline": "central" });
-      for (let r = 0, step = Math.max(1, Math.ceil(16 / h)); r < rowLabels.length; r += step)
-        svgChild(labels, "text", {
-          x: plot.left - 6,
-          y: round(plot.top + (r + 0.5) * h),
-        }, fitTick(rowLabels[r]!, plot.left - 12));
-    }
-    const inks = texts.length ? s.palette.map(valueInk) : [];
-    for (const i of texts) {
-      const row = (i / s.cols) | 0,
-        col = i - row * s.cols,
-        v = values[i]!,
-        label = numberText(v);
-      // 12 px digits need about 7 px each across and 14 px down, or they spill into the neighbouring cells.
-      if (label.length * 7 + 4 > w || h < 14) continue;
-      svgChild(
-        group,
-        "text",
-        {
-          class: "axylo-cell-value",
-          fill: inks[heatmapBucket(v, s.low, s.high, s.diverging ? s.mid : undefined)]!,
-          "font-size": 12,
-          x: round(plot.left + (col + 0.5) * w),
-          y: round(plot.top + (row + 0.5) * h),
-          "text-anchor": "middle",
+      const labels = beginCursor(
+        out.write("g", {
+          class: "axylo-axis",
+          "text-anchor": "end",
           "dominant-baseline": "central",
-        },
-        label,
+        }),
       );
+      for (let r = 0, step = Math.max(1, Math.ceil(16 / h)); r < rowLabels.length; r += step)
+        labels.write(
+          "text",
+          {
+            x: plot.left - 6,
+            y: round(plot.top + (r + 0.5) * h),
+          },
+          fitTick(rowLabels[r]!, plot.left - 12),
+        );
+      labels.finish();
     }
+    if (s.options.showValues && w >= 28 && h >= 14) {
+      const inks = s.palette.map(valueInk);
+      for (let i = 0; i < values.length; i++) {
+        const v = values[i]!;
+        if (!fin(v)) continue;
+        const row = (i / cols) | 0,
+          col = i - row * cols,
+          label = numberText(v);
+        // 12 px digits need about 7 px each across and 14 px down, or they spill into the neighbouring cells.
+        if (label.length * 7 + 4 > w) continue;
+        out.write(
+          "text",
+          {
+            class: "axylo-cell-value",
+            fill: inks[heatmapBucket(v, low, high, mid)]!,
+            "font-size": 12,
+            x: round(plot.left + (col + 0.5) * w),
+            y: round(plot.top + (row + 0.5) * h),
+            "text-anchor": "middle",
+            "dominant-baseline": "central",
+          },
+          label,
+        );
+      }
+    }
+    out.finish();
     if (heavy) group.setAttribute("data-axylo-dense", "");
     else group.removeAttribute("data-axylo-dense");
   },
@@ -290,7 +394,11 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
   readPoint(s, index) {
     if (!inRange(index, s.options.values.length)) return null;
     const point = cellOf(s, index);
-    return { index, point, text: `${point.rowLabel}, ${point.colLabel}: ${valueText(point.value)}` };
+    return {
+      index,
+      point,
+      text: `${point.rowLabel}, ${point.colLabel}: ${valueText(point.value)}`,
+    };
   },
   navigate(s, index, key) {
     const count = s.options.values.length;
@@ -329,7 +437,12 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
     if (!p || !inRange(i, s.options.values.length)) return null;
     const width = p.width / s.cols,
       height = p.height / s.rows;
-    return { x: p.left + (i % s.cols) * width, y: p.top + ((i / s.cols) | 0) * height, width, height };
+    return {
+      x: p.left + (i % s.cols) * width,
+      y: p.top + ((i / s.cols) | 0) * height,
+      width,
+      height,
+    };
   },
   keyOf(s, i) {
     if (!inRange(i, s.options.values.length)) return null;
@@ -340,16 +453,22 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
   resolveKey(s, key, si = 0) {
     if (typeof key !== "string") return -1;
     const { xLabels: xl, yLabels: yl } = s.options,
-      k = key.indexOf(":"),
-      at = (t: string, ls: readonly string[] | undefined, lim: number) =>
-        ls?.includes(t) ? ls.indexOf(t) : /^\d+$/.test(t) && +t < lim ? +t : -1;
+      // Lazy first-match maps, one per axis: rows + cols entries, never one per cell. The palette is rebuilt by
+      // every prepare, so it can own the column map the way the state owns the row map.
+      find = (t: string, ls: readonly string[] | undefined, owner: object): number =>
+        ls ? (resolveKeyMap(owner, ls.length, (i) => ls[i]).get(t) ?? -1) : -1,
+      at = (t: string, ls: readonly string[] | undefined, owner: object, lim: number): number => {
+        const i = find(t, ls, owner);
+        return i >= 0 ? i : /^\d+$/.test(t) && +t < lim ? +t : -1;
+      },
+      k = key.indexOf(":");
     if (k >= 0) {
-      const r = at(key.slice(0, k), yl, s.rows),
-        c = at(key.slice(k + 1), xl, s.cols);
+      const r = at(key.slice(0, k), yl, s, s.rows),
+        c = at(key.slice(k + 1), xl, s.palette, s.cols);
       if (r >= 0 && c >= 0) return r * s.cols + c;
     }
-    const c = xl?.indexOf(key) ?? -1,
-      r = yl?.indexOf(key) ?? -1;
+    const c = find(key, xl, s.palette),
+      r = find(key, yl, s);
     return c >= 0 ? clampIndex(s.rows, si) * s.cols + c : r >= 0 ? r * s.cols : -1;
   },
 };
@@ -367,7 +486,10 @@ export function heatmap<const Features extends readonly HeatmapFeature[]>(
 export function heatmap<const Features extends readonly HeatmapFeature[] | undefined = undefined>(
   element: HTMLElement,
   options: HeatmapOptions,
-  extra?: Omit<MountOptions<HeatmapOptions, Features & FeatureIdCheck<NonNullable<Features>>>, "options">,
+  extra?: Omit<
+    MountOptions<HeatmapOptions, Features & FeatureIdCheck<NonNullable<Features>>>,
+    "options"
+  >,
 ): ShellChart<HeatmapOptions, HeatmapCell>;
 export function heatmap(
   element: HTMLElement,

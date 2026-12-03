@@ -11,7 +11,8 @@ import type {
 } from "../shell/contracts.js";
 import { internalsOf, type MountInternals, type NumberText, type TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
-import { clearSvg, color, inRange, navigateIndex, noHit, pageOf, plotOf, report, round, svgChild, type BasicOptions } from "./basic-core.js";
+import { clearSvg, color, inRange, navigateIndex, noHit, pageOf, plotOf, report, resolveKeyMap, round, type BasicOptions } from "./basic-core.js";
+import { beginCursor } from "./cursor.js";
 import { inPlot } from "./basic-cartesian.js";
 import { formatExact } from "../format/fast.js";
 import { lowerBound as searchBound, type Plot } from "./cartesian-core.js";
@@ -64,6 +65,11 @@ interface ParallelState {
   xs?: Float64Array;
   scales?: Float64Array;
   bases?: Float64Array;
+  /** Dense-mode [min, max, median] of each end of each axis pair, 6 per pair (NaN when no row is finite at both
+   * ends). It depends only on the columns, the active rows and the order, all fixed for this state, so resizes reuse it. */
+  stats?: Float64Array;
+  /** Dense-mode deterministic line sample; fixed per state for the same reason. */
+  sample?: Uint32Array;
   /** Set once a custom formatter has thrown, so AX160 is reported once per state. */
   warned?: boolean;
 }
@@ -127,10 +133,27 @@ function filter(dims: readonly ParallelDimension[], rows: number, brushes: Paral
   return out.subarray(0, n);
 }
 
-const statsOf = (values: Float64Array, count: number): [number, number, number] => {
+const statsOf = (out: Float64Array, at: number, values: Float64Array, count: number): void => {
   const s = values.subarray(0, count).sort(), m = count >> 1;
-  return [s[0]!, s[count - 1]!, count & 1 ? s[m]! : midOf(s[m - 1]!, s[m]!)];
+  out[at] = s[0]!;
+  out[at + 1] = s[count - 1]!;
+  out[at + 2] = count & 1 ? s[m]! : midOf(s[m - 1]!, s[m]!);
 };
+
+function pairStats(s: ParallelState): Float64Array {
+  const { active, order, dims } = s, m = dims.length, out = new Float64Array(6 * (m - 1)).fill(NaN);
+  const left = new Float64Array(active.length), right = new Float64Array(active.length);
+  for (let p = 0; p + 1 < m; p++) {
+    const a = dims[order[p]!]!.values, b = dims[order[p + 1]!]!.values;
+    let n = 0;
+    for (let i = 0; i < active.length; i++) {
+      const r = active[i]!, u = a[r]!, v = b[r]!;
+      if (Number.isFinite(u) && Number.isFinite(v)) ((left[n] = u), (right[n++] = v));
+    }
+    if (n) (statsOf(out, 6 * p, left, n), statsOf(out, 6 * p + 3, right, n));
+  }
+  return out;
+}
 
 const lineY = (s: ParallelState, plot: Plot, p: number, v: number, dense: boolean): number => {
   const d = s.order[p]!, sc = s.scales![p]!;
@@ -216,15 +239,19 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
   },
   measureAndRender(s, env, svg, dirty) {
     if (!(dirty & 3) && s.plot) return;
-    clearSvg(svg);
     const plot = (s.plot = { left: 32, top: 28, width: env.width - 64, height: env.height - 52 });
     if (!(plot.width > 1 && plot.height > 1) || !Number.isFinite(env.width + env.height)) {
+      clearSvg(svg);
       s.plot = null;
       s.drawn = new Uint32Array(0);
       return report(s.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
     }
     svg.setAttribute("viewBox", `0 0 ${env.width} ${env.height}`);
-    const m = s.dims.length, { active, order } = s, g = svgChild(svg, "g", { class: "axylo-parallel" });
+    // Resizes reuse the layer and its nodes positionally; the cursor rewrites every owned attribute, so nothing stale survives.
+    const top = beginCursor(svg), g = top.write("g", { class: "axylo-parallel" });
+    top.finish();
+    const c = beginCursor(g), put = c.write.bind(c);
+    const m = s.dims.length, { active, order } = s;
     const bottom = plot.top + plot.height, dense = active.length > s.maxLines;
     const values = mapOrder(s, (d) => s.dims[d]!.values);
     const screenX = new Float64Array(m), xs = (s.xs = new Float64Array(m)), prefixX: string[] = [];
@@ -232,20 +259,20 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
     for (let p = 0; p < m; p++) {
       const d = order[p]!, one = s.dims[d]!, x = (screenX[p] = axisX(plot, m, p)), px = (xs[p] = dense ? tenth(x) : x);
       prefixX.push(`${px},`);
-      svgChild(g, "line", { class: "axylo-axis", x1: x, y1: plot.top, x2: x, y2: bottom, stroke: "currentColor", "data-dimension": d });
+      put("line", { class: "axylo-axis", x1: x, y1: plot.top, x2: x, y2: bottom, stroke: "currentColor", "data-dimension": d });
       // Outer headers anchor inward so they are never half-clipped by the viewBox.
       const edge = m > 1 && p === 0 ? "start" : m > 1 && p === m - 1 ? "end" : "middle";
-      svgChild(g, "text", { class: "axylo-label axylo-header", x: edge === "start" ? Math.max(2, x - 4) : edge === "end" ? Math.min(env.width - 2, x + 4) : x, y: plot.top - 14, "text-anchor": edge }, one.label);
+      put("text", { class: "axylo-label axylo-header", x: edge === "start" ? Math.max(2, x - 4) : edge === "end" ? Math.min(env.width - 2, x + 4) : x, y: plot.top - 14, "text-anchor": edge }, one.label);
       const lo = s.domains[2 * d]!, hi = s.domains[2 * d + 1]!;
       scaleY[p] = (one.invert ? plot.height : -plot.height) / (hi - lo);
       baseY[p] = one.invert ? plot.top : bottom;
       const end = p === m - 1;
       for (const v of [lo, midOf(lo, hi), hi])
-        svgChild(g, "text", { class: "axylo-tick axylo-text-halo", x: end ? x - 4 : x + 4, y: axisY(s, plot, d, v), "text-anchor": end ? "end" : "start", "dominant-baseline": "central" }, valueText(s, one, v));
+        put("text", { class: "axylo-tick axylo-text-halo", x: end ? x - 4 : x + 4, y: axisY(s, plot, d, v), "text-anchor": end ? "end" : "start", "dominant-baseline": "central" }, valueText(s, one, v));
       const b = s.options.brushes?.[d];
       if (b) {
         const y0 = axisY(s, plot, d, b[0]), y1 = axisY(s, plot, d, b[1]);
-        svgChild(g, "rect", {
+        put("rect", {
           class: "axylo-brush", x: x - 8, y: Math.min(y0, y1), width: 16, height: Math.abs(y1 - y0),
           fill: "currentColor", "fill-opacity": 0.15, stroke: "currentColor",
         });
@@ -254,25 +281,21 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
     let drawn = active;
     if (dense) {
       let band = "", median = "";
-      const left = new Float64Array(active.length), right = new Float64Array(active.length);
+      const st = (s.stats ??= pairStats(s));
       for (let p = 0; p + 1 < m; p++) {
-        const a = values[p]!, b = values[p + 1]!;
-        let n = 0;
-        for (let i = 0; i < active.length; i++) {
-          const r = active[i]!, u = a[r]!, v = b[r]!;
-          if (Number.isFinite(u) && Number.isFinite(v)) ((left[n] = u), (right[n++] = v));
-        }
-        if (!n) continue;
-        const [minL, maxL, medL] = statsOf(left, n), [minR, maxR, medR] = statsOf(right, n);
+        const k = 6 * p;
+        if (st[k] !== st[k]) continue;
         const x0 = screenX[p]!, x1 = screenX[p + 1]!, dl = order[p]!, dr = order[p + 1]!;
-        const la = axisY(s, plot, dl, minL), lb = axisY(s, plot, dl, maxL), ra = axisY(s, plot, dr, minR), rb = axisY(s, plot, dr, maxR);
+        const la = axisY(s, plot, dl, st[k]!), lb = axisY(s, plot, dl, st[k + 1]!), ra = axisY(s, plot, dr, st[k + 3]!), rb = axisY(s, plot, dr, st[k + 4]!);
         band += `M${x0},${Math.max(la, lb)}L${x1},${Math.max(ra, rb)}L${x1},${Math.min(ra, rb)}L${x0},${Math.min(la, lb)}Z`;
-        median += `M${x0},${axisY(s, plot, dl, medL)}L${x1},${axisY(s, plot, dr, medR)}`;
+        median += `M${x0},${axisY(s, plot, dl, st[k + 2]!)}L${x1},${axisY(s, plot, dr, st[k + 5]!)}`;
       }
-      svgChild(g, "path", { class: "axylo-band axylo-area", d: band, fill: color(0), "fill-opacity": 0.2, stroke: "none" });
-      if (median) svgChild(g, "path", { class: "axylo-median", d: median, fill: "none", stroke: "currentColor", "stroke-width": 2 });
-      drawn = new Uint32Array(s.maxLines);
-      for (let i = 0; i < s.maxLines; i++) drawn[i] = active[Math.floor((i * active.length) / s.maxLines)]!;
+      put("path", { class: "axylo-band axylo-area", d: band, fill: color(0), "fill-opacity": 0.2, stroke: "none" });
+      if (median) put("path", { class: "axylo-median", d: median, fill: "none", stroke: "currentColor", "stroke-width": 2 });
+      if (!(drawn = s.sample!)) {
+        drawn = s.sample = new Uint32Array(s.maxLines);
+        for (let i = 0; i < s.maxLines; i++) drawn[i] = active[Math.floor((i * active.length) / s.maxLines)]!;
+      }
       report(s.sink, { code: "AX132", severity: "hint", count: active.length - drawn.length }, __DEV__ ? "More rows than maxLines: a min-max band and median per axis pair are drawn with a sample of lines; the table lists every row." : "");
     }
     s.drawn = drawn;
@@ -291,10 +314,11 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       dense ? (buckets[bucket] = d) : paths.set(key, d);
     }
     const stroke = (k: number, d: string): void => {
-      if (d) svgChild(g, "path", { class: "axylo-line", d, fill: "none", stroke: color(k), "stroke-opacity": dense ? 0.3 : 0.7, "stroke-width": 1.5, "data-group": k, "data-series": k });
+      if (d) put("path", { class: "axylo-line", d, fill: "none", stroke: color(k), "stroke-opacity": dense ? 0.3 : 0.7, "stroke-width": 1.5, "data-group": k, "data-series": k });
     };
     if (dense) for (const k of paintOrder) stroke(k, buckets[k]!);
     else for (const [k, d] of paths) stroke(k, d);
+    c.finish();
   },
   summary(s) {
     const brushed: string[] = [];
@@ -366,8 +390,9 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       const i = key >>> 0 === key ? lowerBound(a, key) : n;
       return i < n && a[i] === key ? i * m : -1;
     }
-    for (let i = 0; i < n; i++) if (rowName(s, a[i]!) === key) return i * m;
-    return -1;
+    // Built on the first string lookup and owned by this state, so new data or brushes never read an old index.
+    const i = resolveKeyMap(s, n, (j) => rowName(s, a[j]!)).get(key);
+    return i === undefined ? -1 : i * m;
   },
 };
 

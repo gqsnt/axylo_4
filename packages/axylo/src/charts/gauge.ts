@@ -13,6 +13,7 @@ import type {
   TablePage,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
+import { beginCursor, type SvgCursor } from "./cursor.js";
 import { cachedNumberFormat } from "../format/fast.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import {
@@ -21,7 +22,6 @@ import {
   noHit,
   pageOf,
   report,
-  svgChild,
   type BasicOptions,
 } from "./basic-core.js";
 import {
@@ -32,7 +32,6 @@ import {
   TURN,
   angleWithin,
   arcPath,
-  beginSvg,
   circleGeom,
   clamp,
   finite,
@@ -186,7 +185,23 @@ function text(s: GaugeState, p: GaugePoint): string {
   );
 }
 
-export function gaugeRender(
+let cur: SvgCursor | null = null;
+const open = (svg: SVGSVGElement, w: number, h: number): boolean => {
+  cur = beginCursor(svg);
+  const ok = w > 0 && h > 0 && Number.isFinite(w + h);
+  // Positional reuse: stale marks go in finish(), and a zero-size pass must not keep the old viewBox either.
+  if (ok) svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  else svg.removeAttribute("viewBox");
+  return ok;
+};
+
+export const gaugeRender: typeof gaugeDraw = (s, env, svg, dirty) => {
+  cur = null;
+  gaugeDraw(s, env, svg, dirty);
+  (cur as SvgCursor | null)?.finish();
+};
+
+function gaugeDraw(
   s: GaugeState,
   { width, height }: RenderEnv,
   svg: SVGSVGElement,
@@ -197,7 +212,7 @@ export function gaugeRender(
   const c = { x: width / 2, y: height / 2 },
     half = Math.min(c.x, c.y);
   // Below this the old 0.18R track would have swallowed the dial; nothing readable fits.
-  if (!(beginSvg(svg, width, height) && half > 16)) return;
+  if (!(open(svg, width, height) && half > 16)) return;
   const radius = Math.max(16, half - 14),
     thickness = clamp(radius * 0.14, 5, 18),
     innerR = radius - thickness,
@@ -209,7 +224,7 @@ export function gaugeRender(
     a = s.start + at;
   s.geometry = { ...c, radius, thickness };
   const stroke = (d: string, cls: string, paint: string, w: number, extra?: object): void => {
-    svgChild(svg, "path", {
+    cur!.write("path", {
       d,
       class: cls,
       fill: "none",
@@ -228,9 +243,7 @@ export function gaugeRender(
     t: string,
     weight = 400,
   ): void => {
-    svgChild(
-      svg,
-      "text",
+    cur!.write("text",
       {
         x,
         y,
@@ -290,7 +303,7 @@ export function gaugeRender(
     stroke(major, "axylo-gauge-ticks-major", MUTED_INK, 1.5);
   }
   const bw = Math.max(2.5, radius * 0.032);
-  svgChild(svg, "polygon", {
+  cur!.write("polygon", {
     points: [
       polarXY(c, innerR - 6, a),
       polarXY(c, bw, a + Math.PI / 2),
@@ -301,14 +314,14 @@ export function gaugeRender(
     "data-index": 0,
     fill: INK,
   });
-  svgChild(svg, "circle", {
+  cur!.write("circle", {
     cx: c.x,
     cy: c.y,
     r: Math.max(5, radius * 0.055),
     class: "axylo-gauge-hub",
     fill: INK,
   });
-  svgChild(svg, "circle", { cx: c.x, cy: c.y, r: Math.max(2.5, radius * 0.025), fill: BG_INK });
+  cur!.write("circle", { cx: c.x, cy: c.y, r: Math.max(2.5, radius * 0.025), fill: BG_INK });
   if (o.target !== undefined) {
     const t = s.start + gaugeAngle(s, o.target);
     stroke(`M${polarXY(c, innerR - 4, t)}L${polarXY(c, radius + 6, t)}`, "axylo-target", INK, 3, {

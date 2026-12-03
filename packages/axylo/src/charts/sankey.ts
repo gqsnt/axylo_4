@@ -244,7 +244,7 @@ export function sankeyRender(s: SankeyState, { width, height }: RenderEnv, svg: 
       fill: paint, "fill-opacity": 0.45, stroke: paint, "stroke-opacity": 0.6,
     });
   }
-  const placed: number[][] = [];
+  const placed: Map<number, number>[] = [];
   let hidden = false;
   for (let v = 0; v < s.labels.length; v++) {
     const o = v * 4, a = box[o]!, b = box[o + 1]!, c = box[o + 2]!, d = box[o + 3]!;
@@ -252,12 +252,22 @@ export function sankeyRender(s: SankeyState, { width, height }: RenderEnv, svg: 
       x: a, y: b, width: c - a, height: d - b, class: "axylo-node axylo-bar",
       "data-index": v, fill: s.colors[v] ?? color(v), stroke: BG_INK,
     });
-    const right = s.column[v] === s.columns - 1 && s.columns > 1, mid = (b + d) / 2, col = (placed[s.column[v]!] ??= []);
-    if (col.some((p) => Math.abs(p - mid) < LABEL_GAP)) {
+    const right = s.column[v] === s.columns - 1 && s.columns > 1, mid = (b + d) / 2, col = (placed[s.column[v]!] ??= new Map<number, number>());
+    // A gap-wide bucket holds at most one winner; keep visiting candidates in source order.
+    const bucket = Math.floor(mid / LABEL_GAP);
+    let overlaps = false;
+    for (let offset = -1; offset <= 1; offset++) {
+      const prior = col.get(bucket + offset);
+      if (prior !== undefined && Math.abs(prior - mid) < LABEL_GAP) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (overlaps) {
       if (!hidden) ((hidden = true), report(s.sink, { code: "AX143", severity: "hint" }, __DEV__ ? "Some Sankey node labels overlap and were hidden; the table lists every node." : ""));
       continue;
     }
-    col.push(mid);
+    col.set(bucket, mid);
     svgChild(svg, "text", {
       x: right ? c + 4 : a - 4, y: mid, "dominant-baseline": "middle", "font-size": 12,
       "text-anchor": right ? "start" : "end", class: "axylo-node-label axylo-text-halo",

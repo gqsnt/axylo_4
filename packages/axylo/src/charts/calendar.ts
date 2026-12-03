@@ -10,9 +10,10 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
-import { navigateIndex, noHit, pageOf, report, svgChild, SERIES_PAINT, type BasicOptions } from "./basic-core.js";
+import { navigateIndex, noHit, pageOf, report, SERIES_PAINT, type BasicOptions } from "./basic-core.js";
 import { inRange, numberText, plotFor, plotGeometry, reuseLayer, round } from "./basic-cartesian.js";
 import type { Plot } from "./cartesian-core.js";
+import { beginCursor } from "./cursor.js";
 
 type CalendarData =
   | { readonly dates: readonly string[]; readonly values: ArrayLike<number>; readonly entries?: never }
@@ -200,7 +201,10 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
       report(s.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
       return;
     }
-    const group = (s.group = reuseLayer(svg, s.group, "axylo-calendar")),
+    // One prepared state keeps its layer across resizes so the cursor can retain nodes; a new state starts from
+    // a cleared layer, so nothing the cursor did not write survives into it.
+    const group = (s.group = s.group?.parentNode === svg ? s.group : reuseLayer(svg, s.group, "axylo-calendar")),
+      out = beginCursor(group),
       cell = cellOf(size),
       inset = (size - cell) / 2,
       sz = round3(cell),
@@ -214,14 +218,13 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
       if (y - lastRowY < 12) continue;
       lastRowY = y;
       const w = (r + start) % 7;
-      svgChild(
-        group,
+      out.write(
         "text",
         { class: "axylo-tick", x: left - 4, y: round(y), "text-anchor": "end", "dominant-baseline": "central" },
         WEEKDAYS.slice(w * 3, w * 3 + 3),
       );
     }
-    const cells = svgChild(group, "g", { class: "axylo-series" }),
+    const cells = beginCursor(out.write("g", { class: "axylo-series" })),
       span = s.scaleHigh - s.scaleLow;
     let lastMonthX = -Infinity;
     for (let i = 0; i < s.values.length; i++) {
@@ -233,7 +236,7 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
         const mx = plot.left + col * size;
         if (mx - lastMonthX >= 28 && mx + 20 <= env.width) {
           lastMonthX = mx;
-          svgChild(group, "text", { class: "axylo-tick", x: round(mx), y: 12 }, MONTHS.slice(month * 3 - 3, month * 3));
+          out.write("text", { class: "axylo-tick", x: round(mx), y: 12 }, MONTHS.slice(month * 3 - 3, month * 3));
         }
       }
       const v = s.values[i]!,
@@ -250,8 +253,10 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
           fill: SERIES_PAINT[0],
           "fill-opacity": round(0.15 + 0.85 * (span > 0 ? Math.min(1, Math.max(0, (v - s.scaleLow) / span)) : 1)),
         });
-      svgChild(cells, "rect", attrs);
+      cells.write("rect", attrs);
     }
+    cells.finish();
+    out.finish();
   },
   summary: (s) =>
     `${s.options.label ?? "Calendar heatmap"}: ${civilText(s.first)} to ${civilText(s.first + s.values.length - 1)}, ${s.active} days with data` +

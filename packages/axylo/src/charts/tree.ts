@@ -7,7 +7,7 @@ import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { childAt, childCount, ratio } from "../hierarchy/tree.js";
 import {
-  SEPARATOR, colorSlots, fillForSlot, hierarchyGeometry, hierarchyKeyOf, hierarchyPoint,
+  COMPOUND_THRESHOLD, ROOT_FILL, SEPARATOR, clipPrefixFor, colorSlots, fillForSlot, hierarchyGeometry, hierarchyKeyOf, hierarchyPoint,
   hierarchyResolveKey, hierarchySummary, isEmptyView,
   prepareHierarchy, prepareSvg, renderEmpty, svgAdd, type HierarchyOptions, type HierarchyPoint, type HierarchyState,
 } from "./hierarchy-core.js";
@@ -30,8 +30,6 @@ export interface TreeState extends HierarchyState<TreeOptions> {
 
 const PAD = 24;
 const RADIUS = 4;
-const LABEL_LIMIT = 300;
-let clipSeq = 0;
 
 const layoutOf = (o: TreeOptions): TreeLayout => o.layout ?? "tree";
 const orientationOf = (o: TreeOptions): TreeOrientation => {
@@ -61,6 +59,11 @@ function breadthOf(m: TreeState["model"]): { pos: Float64Array; leaves: number }
   return { pos, leaves };
 }
 
+/** One compound path per paint, in first-use order, so a dense view adds at most one element per palette slot. */
+function emitBatched(svg: SVGSVGElement, paths: Record<string, string>, cls: string): void {
+  for (const fill in paths) svgAdd(svg, "path", { d: paths[fill]!, fill, stroke: SEPARATOR, class: cls });
+}
+
 function renderTree(state: TreeState, env: { readonly width: number; readonly height: number }, svg: SVGSVGElement, dirtyMask: number): void {
   if (!(dirtyMask & 3) && state.geometry) return;
   const m = state.model, n = m.count, layout = layoutOf(state.options), orient = orientationOf(state.options);
@@ -73,13 +76,19 @@ function renderTree(state: TreeState, env: { readonly width: number; readonly he
   if (!(w > 0 && h > 0 && finite(env.width + env.height)))
     return report(state.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw the tree." : "");
   state.plot = { left: PAD, top: PAD, width: w, height: h };
-  const slots = colorSlots(m, 0, n), labels = n <= LABEL_LIMIT;
+  // Dense trees batch marks per palette slot like treemap and sunburst; focus, hit-testing and the table read
+  // the typed geometry and the model, never the DOM, so they keep one entry per node.
+  // Dense views stay label-free like treemap and sunburst: their marks sit too close for labels not to collide.
+  const paths: Record<string, string> | null = n > COMPOUND_THRESHOLD ? {} : null, slots = colorSlots(m, 0, n);
   if (layout === "icicle") {
     const start = new Float64Array(n), size = new Float64Array(n);
     size[0] = 1;
     const vertical = orient === "vertical", breadthSpan = vertical ? w : h, depthSpan = (vertical ? h : w) / (m.maxDepth + 1);
-    const clipPrefix = `axylo-ic-${++clipSeq}-`;
-    let defs: SVGElement | null = null;
+    // Every tile paint is the same live-token form, so one feature check per render answers for all of them.
+    // Live tokens resolve the ink in CSS, so a palette change also changes it. The JS contrast fallback (inkOn)
+    // does not fit the network bundle budget, so older browsers keep the halo.
+    const live = globalThis.CSS?.supports("color", `contrast-color(${ROOT_FILL})`);
+    let defs: SVGElement | null = null, clip = "";
     for (let i = 0; i < n; i++) {
       let at = start[i]!;
       for (let j = 0, cc = childCount(m, i); j < cc; j++) {
@@ -90,34 +99,37 @@ function renderTree(state: TreeState, env: { readonly width: number; readonly he
       if (!(size[i]! > 0)) continue;
       const x0 = start[i]! * breadthSpan, len = size[i]! * breadthSpan, y0 = m.depth[i]! * depthSpan;
       const x = PAD + (vertical ? x0 : y0), y = PAD + (vertical ? y0 : x0);
-      const bw = vertical ? len : depthSpan, bh = vertical ? depthSpan : len;
+      const bw = vertical ? len : depthSpan, bh = vertical ? depthSpan : len, fill = fillForSlot(slots[i]!);
       a[i] = x; b[i] = y; c[i] = bw; d[i] = bh;
+      if (paths) {
+        paths[fill] = (paths[fill] ?? "") + `M${x},${y}h${bw}v${bh}h${-bw}Z`;
+        continue;
+      }
       svgAdd(svg, "rect", {
-        x, y, width: bw, height: bh, fill: fillForSlot(slots[i]!), stroke: SEPARATOR, "stroke-width": 1,
+        x, y, width: bw, height: bh, fill, stroke: SEPARATOR, "stroke-width": 1,
         "data-index": i, class: "axylo-tile axylo-bar",
       });
       const label = m.labels[i]!;
-      if (labels && bw > label.length * 7 + 8 && bh >= 16) {
-        if (!defs) defs = svgAdd(svg, "defs", {}, undefined, svg.firstChild);
-        const cid = `${clipPrefix}${i}`;
+      // Tiles never overlap and each label is clipped to its tile, so fitted labels never collide.
+      if (bw > label.length * 7 + 8 && bh >= 16) {
+        if (!defs) {
+          clip = clipPrefixFor(state);
+          defs = svgAdd(svg, "defs", {}, undefined, svg.firstChild);
+        }
+        const cid = `${clip}-${i}`;
         svgAdd(svgAdd(defs, "clipPath", { id: cid }), "rect", { x, y, width: bw, height: bh });
-        // A solid tile takes contour-free WCAG ink like donut slices; live CSS tokens resolve in CSS so a page
-        // palette change also changes the ink. Only a paint that cannot be resolved at all keeps the halo.
-        // Every tile paint is a live token, so CSS resolves the ink and a palette change also changes it. The
-        // JS contrast fallback (inkOn) does not fit the network bundle budget, so older browsers keep the halo.
-        const live = `contrast-color(${fillForSlot(slots[i]!)})`;
-        const ink = globalThis.CSS?.supports("color", live) && live;
         svgAdd(svg, "text", {
-          x: x + 4, y: y + 12, fill: ink || "var(--axylo-text, currentColor)", "font-size": 12,
-          "clip-path": `url(#${cid})`, class: "axylo-label axylo-tile-label" + (ink ? "" : " axylo-text-halo"),
+          x: x + 4, y: y + 12, fill: live ? `contrast-color(${fill})` : "var(--axylo-text, currentColor)", "font-size": 12,
+          "clip-path": `url(#${cid})`, class: "axylo-label axylo-tile-label" + (live ? "" : " axylo-text-halo"),
         }, label);
       }
     }
+    if (paths) emitBatched(svg, paths, "axylo-tile axylo-bar");
     return;
   }
   const { pos, leaves } = breadthOf(m), depthMax = Math.max(1, m.maxDepth), radial = orient === "radial";
   let leftPad = PAD, rightPad = PAD;
-  if (orient === "horizontal" && labels) {
+  if (orient === "horizontal" && !paths) {
     let maxLeaf = 0;
     for (let i = 0; i < n; i++) if (!childCount(m, i)) maxLeaf = Math.max(maxLeaf, m.labels[i]!.length);
     rightPad = Math.max(PAD, Math.min(Math.floor(env.width * 0.35), Math.ceil(maxLeaf * 6.5 + 14)));
@@ -158,12 +170,17 @@ function renderTree(state: TreeState, env: { readonly width: number; readonly he
   }
   if (path) svgAdd(svg, "path", { d: path, fill: "none", stroke: MUTED_INK, "stroke-width": 1, class: "axylo-edge axylo-line" });
   for (let i = 0; i < n; i++) {
+    const fill = i ? fillForSlot(slots[i]!) : color(0);
+    if (paths) {
+      paths[fill] = (paths[fill] ?? "") + `M${a[i]! - RADIUS},${b[i]!}a4,4 0 1 0 8,0a4,4 0 1 0-8,0Z`;
+      continue;
+    }
     svgAdd(svg, "circle", {
-      cx: a[i]!, cy: b[i]!, r: RADIUS, fill: i ? fillForSlot(slots[i]!) : color(0), stroke: SEPARATOR,
+      cx: a[i]!, cy: b[i]!, r: RADIUS, fill, stroke: SEPARATOR,
       "data-index": i, class: "axylo-node axylo-point",
     });
     const leaf = !childCount(m, i);
-    if (!labels || (layout === "dendrogram" && !leaf)) continue;
+    if (layout === "dendrogram" && !leaf) continue;
     svgAdd(svg, "text", {
       x: a[i]! + (orient === "horizontal" ? (leaf ? 7 : -7) : 0),
       y: b[i]! + (orient === "horizontal" ? 4 : leaf ? 16 : -8),
@@ -171,6 +188,7 @@ function renderTree(state: TreeState, env: { readonly width: number; readonly he
       fill: "var(--axylo-text, currentColor)", "font-size": 12, class: "axylo-label axylo-text-halo",
     }, m.labels[i]!);
   }
+  if (paths) emitBatched(svg, paths, "axylo-node axylo-point");
 }
 
 function readTree(state: TreeState, i: number): KeyboardReading<TreePoint> | null {
@@ -235,7 +253,10 @@ export const treeDriver: TableDriver<TreeOptions, TreeState, TreePoint> = {
   defaultLookupMode: "nearest",
   prepare: prepareTree,
   measureAndRender: renderTree,
-  summary: (state) => hierarchySummary(({ tree: "Tree", dendrogram: "Dendrogram", icicle: "Icicle" } as const)[layoutOf(state.options)], state),
+  summary: (state) => {
+    const l = layoutOf(state.options);
+    return hierarchySummary(l[0]!.toUpperCase() + l.slice(1), state);
+  },
   readPoint: readTree,
   navigate: navigateTreeNodes,
   table: treeTable,

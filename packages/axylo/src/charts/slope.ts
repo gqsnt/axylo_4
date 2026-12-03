@@ -3,6 +3,7 @@ import type {
   CapabilitiesOf,
   FeatureIdCheck,
   MountOptions,
+  RenderEnv,
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
@@ -14,11 +15,13 @@ import { domainOf, fitTick, project, type Domain } from "./cartesian-core.js";
 import {
   categoryFrame,
   categoryGeometry,
+  denseMarkLimit,
   extensionFocusCoords,
   inRange,
   nanArray,
   nearestLookup,
   numberText,
+  pointMarks,
   reportGaps,
   resolveLabel,
   round,
@@ -50,6 +53,7 @@ interface SlopeState extends ExtensionState {
   readonly valueDomain: Domain;
   /** Last column minus first column per series; NaN when either endpoint is missing. */
   readonly change: Float64Array;
+  readonly dense: boolean;
 }
 
 const DASHES = ["", "6 3", "2 2", "6 2 2 2"] as const;
@@ -67,6 +71,120 @@ const pointOf = (s: SlopeState, index: number): SlopePoint => {
   };
 };
 
+function slopeMarks(parent: Element, paint: string, dash: string, dense: boolean) {
+  const group = svgChild(parent, "g", { class: "axylo-series" });
+  return { group, paint, dash, series: "", d: "", dots: pointMarks(group, paint, 4, dense) };
+}
+
+function finishSlope(marks: ReturnType<typeof slopeMarks>): void {
+  const { group, series, d, dash, paint, dots } = marks;
+  group.setAttribute("data-series", series);
+  if (d) {
+    const attrs: Record<string, string | number> = {
+      class: "axylo-line",
+      d,
+      fill: "none",
+      stroke: paint,
+      "stroke-width": 2,
+    };
+    if (dash) attrs["stroke-dasharray"] = dash;
+    const before = group.children[0];
+    const line = svgChild(group, "path", attrs);
+    if (before) group.insertBefore(line, before);
+  }
+  dots.finish();
+}
+
+function renderSlope(
+  s: SlopeState,
+  env: RenderEnv,
+  svg: SVGSVGElement,
+  dirty: number,
+  separateSeries = false,
+): void {
+  const { columns, series } = s.data,
+    m = columns.length,
+    columnDomain = slotDomain(m),
+    frame = categoryFrame(
+      s,
+      env,
+      svg,
+      dirty,
+      s.options,
+      columns,
+      columnDomain,
+      s.valueDomain,
+      false,
+    );
+  if (!frame) return;
+  const [group, plot, , , vp] = frame,
+    px = (i: number): number => round(project(i, columnDomain, plot.left, plot.width)),
+    labelled: number[] = [],
+    right = px(m - 1),
+    availRight = env.width - right - 12;
+  let guides = "";
+  for (let i = 0; i < m; i++) guides += `M${px(i)},${plot.top}v${plot.height}`;
+  svgChild(group, "path", {
+    class: "axylo-guide",
+    d: guides,
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-opacity": 0.25,
+  });
+  const batches =
+    s.dense && !separateSeries ? new Map<string, ReturnType<typeof slopeMarks>>() : null;
+  const layer = batches ? svgChild(group, "g", {}) : group;
+  series.forEach((one, k) => {
+    const paint = one.color ?? color(k),
+      dash = DASHES[k & 3]!,
+      key = (k & 3) + paint;
+    let marks = batches?.get(key);
+    if (!marks) {
+      marks = slopeMarks(layer, paint, dash, s.dense);
+      batches?.set(key, marks);
+    }
+    marks.series += marks.series ? ` ${k}` : String(k);
+    let pen = false;
+    for (let i = 0; i < m; i++) {
+      const at = k * m + i,
+        v = one.values[i]!;
+      if (!Number.isFinite(v)) {
+        pen = false;
+        continue;
+      }
+      const x = px(i),
+        y = round(vp(v));
+      s.cx[at] = x;
+      s.cy[at] = y;
+      marks.d += `${pen ? "L" : "M"}${x},${y}`;
+      marks.dots.add(at, x, y);
+      pen = true;
+    }
+    if (!batches) finishSlope(marks);
+    const endY = s.cy[k * m + m - 1]!;
+    if (
+      Number.isFinite(endY) &&
+      availRight >= 28 &&
+      labelled.every((y) => Math.abs(y - endY) >= 14)
+    ) {
+      labelled.push(endY);
+      const label = svgChild(
+        batches ? group : marks.group,
+        "text",
+        {
+          class: "axylo-label axylo-text-halo",
+          x: right + 8,
+          y: endY,
+          "dominant-baseline": "central",
+        },
+        fitTick(nameOf(one.name, k), availRight),
+      );
+      if (batches) label.setAttribute("data-series", String(k));
+    }
+  });
+  if (batches) for (const marks of batches.values()) finishSlope(marks);
+}
+
 export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
   cssTheme: true,
   kind: "slope",
@@ -81,6 +199,7 @@ export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
     }
     const ext: [number, number] = [Infinity, -Infinity],
       change = new Float64Array(data.series.length);
+    let visible = 0;
     for (let k = 0; k < data.series.length; k++) {
       const values = data.series[k]!.values;
       if (values.length !== m) {
@@ -91,7 +210,7 @@ export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
         );
         return { ok: false };
       }
-      reportGaps(sink, "values", values, m, ext);
+      visible += m - reportGaps(sink, "values", values, m, ext);
       const a = values[0]!,
         b = values[m - 1]!;
       change[k] = Number.isFinite(a) && Number.isFinite(b) ? b - a : NaN;
@@ -105,6 +224,7 @@ export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
         sink,
         data,
         change,
+        dense: visible > denseMarkLimit,
         valueDomain: options.yDomain ?? (ext[0] <= ext[1] ? domainOf(ext[0], ext[1]) : [0, 1]),
         plot: null,
         cx: nanArray(count),
@@ -112,55 +232,7 @@ export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
       },
     };
   },
-  measureAndRender(s, env, svg, dirty) {
-    const { columns, series } = s.data,
-      m = columns.length,
-      columnDomain = slotDomain(m),
-      frame = categoryFrame(s, env, svg, dirty, s.options, columns, columnDomain, s.valueDomain, false);
-    if (!frame) return;
-    const [group, plot, , , vp] = frame,
-      px = (i: number): number => round(project(i, columnDomain, plot.left, plot.width)),
-      labelled: number[] = [],
-      right = px(m - 1),
-      availRight = env.width - right - 12;
-    let guides = "";
-    for (let i = 0; i < m; i++) guides += `M${px(i)},${plot.top}v${plot.height}`;
-    svgChild(group, "path", { class: "axylo-guide", d: guides, fill: "none", stroke: "currentColor", "stroke-opacity": 0.25 });
-    series.forEach((one, k) => {
-      const g = svgChild(group, "g", { class: "axylo-series", "data-series": k }),
-        paint = one.color ?? color(k);
-      let d = "",
-        pen = false;
-      for (let i = 0; i < m; i++) {
-        const at = k * m + i,
-          v = one.values[i]!;
-        if (!Number.isFinite(v)) {
-          pen = false;
-          continue;
-        }
-        const x = px(i),
-          y = round(vp(v));
-        s.cx[at] = x;
-        s.cy[at] = y;
-        d += `${pen ? "L" : "M"}${x},${y}`;
-        pen = true;
-      }
-      if (d) {
-        const dash = DASHES[k & 3]!,
-          attrs: Record<string, string | number> = { class: "axylo-line", d, fill: "none", stroke: paint, "stroke-width": 2 };
-        if (dash) attrs["stroke-dasharray"] = dash;
-        svgChild(g, "path", attrs);
-      }
-      for (let i = 0; i < m; i++)
-        if (Number.isFinite(one.values[i]))
-          svgChild(g, "circle", { class: "axylo-point", "data-index": k * m + i, cx: s.cx[k * m + i]!, cy: s.cy[k * m + i]!, r: 4, fill: paint });
-      const endY = s.cy[k * m + m - 1]!;
-      if (Number.isFinite(one.values[m - 1]) && Number.isFinite(endY) && availRight >= 28 && labelled.every((y) => Math.abs(y - endY) >= 14)) {
-        labelled.push(endY);
-        svgChild(g, "text", { class: "axylo-label axylo-text-halo", x: right + 8, y: endY, "dominant-baseline": "central" }, fitTick(nameOf(one.name, k), availRight));
-      }
-    });
-  },
+  measureAndRender: renderSlope,
   summary(s) {
     let up = -1,
       down = -1;
@@ -235,5 +307,13 @@ export function slope(
   options: SlopeOptions,
   extra?: Omit<MountOptions<SlopeOptions, readonly SlopeFeature[] | undefined>, "options">,
 ): ShellChart<SlopeOptions, SlopePoint> {
-  return mount(element, slopeDriver, { ...extra, options });
+  // These features address a single series element at a time for visibility and emphasis.
+  const separateSeries = extra?.features?.some(({ id }) => id === "legend" || id === "tooltip");
+  const driver: typeof slopeDriver = separateSeries
+    ? {
+        ...slopeDriver,
+        measureAndRender: (s, env, svg, dirty) => renderSlope(s, env, svg, dirty, true),
+      }
+    : slopeDriver;
+  return mount(element, driver, { ...extra, options });
 }

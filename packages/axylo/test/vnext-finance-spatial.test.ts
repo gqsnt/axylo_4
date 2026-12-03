@@ -538,7 +538,17 @@ describe("vNext heatmap", () => {
     const paths = cls(el, "axylo-cell");
     expect(paths.length).toBeLessThanOrEqual(32);
     expect(paths.every((p) => p.tagName === "path")).toBe(true);
-    expect(moves(el, "axylo-cell")).toBe(10_000);
+    // Same-colour row runs merge into one subpath, so there are fewer subpaths than cells, but the runs must
+    // still tile the whole 340 × 260 plot exactly once.
+    expect(moves(el, "axylo-cell")).toBeGreaterThan(0);
+    expect(moves(el, "axylo-cell")).toBeLessThan(10_000);
+    let area = 0;
+    for (const p of paths)
+      for (const [, x0, y0, x1, y1] of p
+        .getAttribute("d")!
+        .matchAll(/M([\d.-]+),([\d.-]+)H([\d.-]+)V([\d.-]+)H[\d.-]+Z/g))
+        area += (Number(x1) - Number(x0)) * (Number(y1) - Number(y0));
+    expect(area).toBeCloseTo(340 * 260, 6);
     expect(new Set(paths.map((p) => p.getAttribute("fill"))).size).toBe(paths.length);
   });
   it("keeps value text on batched cells that are large enough to hold it", () => {

@@ -33,6 +33,7 @@ import {
   type CartesianOptions,
 } from "./basic-cartesian.js";
 import type { Domain, Plot } from "./cartesian-core.js";
+import { retainCircles } from "./cloud-retain.js";
 
 export interface ScatterSeries {
   readonly name?: string;
@@ -79,13 +80,39 @@ function pointOf(s: ScatterState, rank: number): ScatterPoint {
   return { seriesIndex, seriesName: name, pointIndex: i, x: x[i]!, y: y[i]! };
 }
 
-// Wide integer keys stay unboxed. A saturated probe falls back to a separate fill.
-function slot(cells: Float64Array, start: number, key: number): number {
-  const mask = cells.length - 2;
-  let i = (start << 1) & mask;
-  for (let n = 0; n < 64; n++, i = (i + 2) & mask) if (!cells[i + 1] || cells[i] === key) return i;
+// Two signed coordinates fit in a double. Limit probes so crowded tables cannot stall rendering.
+function cellIndex(cells: Float64Array, x: number, y: number): number {
+  if (!(Math.abs(x) < 1 << 25 && Math.abs(y) < 1 << 25)) return -1;
+  const mask = cells.length - 2,
+    key = x * 67108864 + y,
+    hash = Math.imul(x, 2654435761) ^ Math.imul(y, 2246822519);
+  let i = (hash << 1) & mask;
+  for (let n = 0; n < 64; n++, i = (i + 2) & mask) {
+    if (cells[i] === key) return i;
+    if (!cells[i + 1]) {
+      cells[i] = key;
+      return i;
+    }
+  }
   return -1;
 }
+
+function literalAlpha(paint: string, opacity: number): number | null {
+  // Only literal hex guarantees the alpha at the mark. Theme paints can still change in CSS.
+  const hex = /^#(?:[\da-f]{3,4}|[\da-f]{6}(?:[\da-f]{2})?)$/i.exec(paint.trim())?.[0];
+  if (!hex) return null;
+  return (
+    opacity *
+    (hex.length === 5
+      ? parseInt(hex.slice(4), 16) / 15
+      : hex.length === 9
+        ? parseInt(hex.slice(7), 16) / 255
+        : 1)
+  );
+}
+
+const circleLimit = 2_000;
+let markerId = 0;
 
 export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoint> = {
   cssTheme: true,
@@ -98,13 +125,26 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env, s.sink));
     if (!plot) return;
-    const group = axes(svg, env, plot, s.options, s.sink, s.xDomain, s.yDomain) as SVGGElement,
+    const dense = s.count > circleLimit,
+      group = axes(
+        svg,
+        env,
+        plot,
+        s.options,
+        s.sink,
+        s.xDomain,
+        s.yDomain,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        !dense,
+      ),
       fin = Number.isFinite,
       ratio = env.dpr || svg.ownerDocument.defaultView?.devicePixelRatio || 1,
       stride = Math.ceil(env.width * ratio) + 1,
       height = Math.ceil(env.height * ratio) + 1,
       bytes = Math.ceil((stride * height) / 8),
-      dense = s.count > 2_000,
       projectX = cloudProjection(s.xDomain, plot.left, plot.width, dense),
       projectY = cloudProjection(s.yDomain, plot.top + plot.height, -plot.height, dense);
     group.removeAttribute("data-axylo-dense");
@@ -115,24 +155,23 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
       ranks?.forEach((_, rank) => {
         ranks[order![rank]!] = rank;
       });
+      const marks = retainCircles(
+        group,
+        s.series.map(({ color, opacity }, series) => ({
+          "data-series": String(series),
+          fill: color,
+          "fill-opacity": String(opacity),
+        })),
+      );
       for (let at = 0; at < s.count; at++) {
         const series = s.seriesAt?.[at] ?? 0,
           i = s.rowAt?.[at] ?? at,
-          { x: xs, y: ys, color: fill, radius: r, opacity } = s.series[series]!,
+          { x: xs, y: ys, radius: r, opacity } = s.series[series]!,
           cx = projectX(xs[i]!),
           cy = projectY(ys[i]!);
-        if (opacity && inPlot(plot, cx, cy, r))
-          svgChild(group, "circle", {
-            class: "axylo-point",
-            "data-series": series,
-            "data-index": ranks?.[at] ?? at,
-            cx,
-            cy,
-            r,
-            fill,
-            "fill-opacity": opacity,
-          });
+        if (opacity && inPlot(plot, cx, cy, r)) marks.add(series, ranks?.[at] ?? at, cx, cy, r);
       }
+      marks.finish();
       return;
     }
     let heavy = false;
@@ -140,7 +179,14 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
       const { x: xs, y: ys, color: fill, radius: r, opacity } = s.series[series]!;
       if (!opacity) continue;
       const opaque = opacity === 1 && opaquePaint(fill),
-        pixels = opaque && bytes <= 1 << 20;
+        pixels = opaque && bytes <= 1 << 20,
+        // Keep the existing individual alpha layers at the first batched count.
+        bounded = s.count > circleLimit + 1 && !opaque,
+        alpha = bounded ? literalAlpha(fill, opacity) : null,
+        maxDepth =
+          alpha && alpha < 1 ? Math.ceil(Math.log(1 / 255) / Math.log1p(-alpha)) : Infinity,
+        live = bounded && !alpha && (xs.length > circleLimit + 1 || fill.trim() === "none"),
+        capacity = 1 << Math.min(19, 3 + Math.ceil(Math.log2(Math.max(2, xs.length))));
       if (pixels) {
         if ((s.bits?.length ?? 0) < bytes) s.bits = new Uint8Array(bytes);
         else s.bits!.fill(0, 0, bytes);
@@ -152,8 +198,11 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
         tail = `${arc}${diameter},0${arc}${-diameter},0Z`,
         wholePixels = opaque && ratio === 1 && Number.isInteger(radius),
         size = diameter + 0.02,
-        paths: Record<number, string> = {};
-      let cells: Float64Array | null = null;
+        paths: string[] = [],
+        copies = maxDepth < xs.length ? new Float64Array(capacity) : null;
+      let cells: Float64Array | null = null,
+        overflow = "",
+        overflowSize = 0;
       for (let i = 0; i < xs.length; i++) {
         const ax = xs[i]!,
           ay = ys[i]!;
@@ -161,8 +210,25 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
         let x = projectX(ax),
           y = projectY(ay);
         if (!inPlot(plot, x, y, r)) continue;
+        if (live) {
+          overflow += `${overflowSize++ ? "L" : "M"}${round(x)},${round(y)}`;
+          continue;
+        }
         const px = opaque ? Math.round(x * ratio) : Math.floor(x / size),
           py = opaque ? Math.round(y * ratio) : Math.floor(y / size);
+        if (!opaque) {
+          x = round(x);
+          y = round(y);
+          if (copies) {
+            // Only coincident rendered disks can saturate each other across their whole area.
+            const cell = cellIndex(copies, Math.round(x * 100), Math.round(y * 100));
+            if (cell >= 0) {
+              const depth = copies[cell + 1]!;
+              if (depth >= maxDepth) continue;
+              copies[cell + 1] = depth + 1;
+            }
+          }
+        }
         let layer = 0;
         if (bits && px >= 0 && px < stride && py >= 0 && py < height) {
           const pixel = py * stride + px,
@@ -171,23 +237,16 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
           if (bits[idx]! & bit) continue;
           bits[idx]! |= bit;
         } else {
-          cells ??= new Float64Array(
-            1 << Math.min(19, 3 + Math.ceil(Math.log2(Math.max(2, xs.length)))),
-          );
-          const key = px * 67108864 + py,
-            idx =
-              Math.abs(px) < 1 << 25 && Math.abs(py) < 1 << 25
-                ? slot(cells, (Math.imul(px, 2654435761) ^ Math.imul(py, 2246822519)) >>> 0, key)
-                : -1;
-          if (idx < 0) layer = -i - 1;
-          else {
-            const depth = cells[idx + 1]!;
-            if (opaque && depth) continue;
-            // One slot per cell on each layer keeps same-band fills disjoint.
-            layer = 4 * depth + (px & 1) + 2 * (py & 1);
-            cells[idx] = key;
-            cells[idx + 1] = depth + 1;
+          const idx = cellIndex((cells ??= new Float64Array(capacity)), px, py),
+            depth = idx < 0 ? 0 : cells[idx + 1]!;
+          if (opaque && depth) continue;
+          if (!opaque && (idx < 0 || (bounded && depth >= 8))) {
+            overflow += `${overflowSize++ ? "L" : "M"}${x},${y}`;
+            continue;
           }
+          // One slot per cell on each layer keeps same-band fills disjoint.
+          layer = idx < 0 ? 4 : 4 * depth + (px & 1) + 2 * (py & 1);
+          if (idx >= 0) cells[idx + 1] = depth + 1;
         }
         let left: number;
         if (wholePixels) {
@@ -200,15 +259,43 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
         }
         paths[layer] = (paths[layer] ?? "") + `M${left},${y}${tail}`;
       }
-      for (const d of Object.values(paths)) {
+      const attrs = {
+        class: "axylo-point",
+        "data-series": series,
+        fill,
+        "fill-opacity": opacity,
+      };
+      for (const d of paths) {
+        if (!d) continue;
         heavy ||= d.length >= 65_536;
-        svgChild(group, "path", {
+        svgChild(group, "path", { ...attrs, d });
+      }
+      if (overflowSize) {
+        // Each vertex paints its own disk. Filling one compound disk path would merge overlaps
+        // into one fill and lose source-over layers, especially for live paint or strokes.
+        const id = `axylo-scatter-marker-${++markerId}`,
+          ref = `url(#${id})`,
+          run = svgChild(group, "g", { "data-series": series, fill }),
+          marker = svgChild(run, "marker", {
+            id,
+            markerUnits: "userSpaceOnUse",
+            overflow: "visible",
+          });
+        svgChild(marker, "circle", {
           class: "axylo-point",
-          "data-series": series,
-          d,
+          r: radius,
           fill,
           "fill-opacity": opacity,
         });
+        // End the path with an unmarked vertex so even a single overflow position has a segment.
+        svgChild(run, "path", {
+          d: `${overflow}h1`,
+          fill: "none",
+          stroke: "none",
+          "marker-start": ref,
+          "marker-mid": ref,
+        });
+        heavy ||= overflow.length >= 65_536;
       }
     }
     if (heavy) group.setAttribute("data-axylo-dense", "");
