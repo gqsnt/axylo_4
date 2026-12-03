@@ -114,6 +114,9 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/features/chrome.d.ts` | emitted from `packages/axylo/src/features/chrome.ts` | MIT |
 | `axylo` | `dist/features/crosshair.d.ts` | emitted from `packages/axylo/src/features/crosshair.ts` | MIT |
 | `axylo` | `dist/features/interactive.d.ts` | emitted from `packages/axylo/src/features/interactive.ts` | MIT |
+| `axylo` | `dist/features/legend.d.ts` | emitted from `packages/axylo/src/features/legend.ts` | MIT |
+| `axylo` | `dist/features/pointer-frame.d.ts` | emitted from `packages/axylo/src/features/pointer-frame.ts` | MIT |
+| `axylo` | `dist/features/readout.d.ts` | emitted from `packages/axylo/src/features/readout.ts` | MIT |
 | `axylo` | `dist/features/regular-x.d.ts` | emitted from `packages/axylo/src/features/regular-x.ts` | MIT |
 | `axylo` | `dist/features/rows.d.ts` | emitted from `packages/axylo/src/features/rows.ts` | MIT |
 | `axylo` | `dist/features/stream.d.ts` | emitted from `packages/axylo/src/features/stream.ts` | MIT |

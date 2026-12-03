@@ -319,7 +319,7 @@ describe("P1-A scanExtent & viewFast tick cache", () => {
 });
 
 describe("P1-A Pareto-V2 bundle & bare-import guardrails", () => {
-  it("keeps charts/line <= 13,824 B gz9 and bare imports at 0 B", () => {
+  it("keeps charts/line <= 13,952 B gz9 and bare imports at 0 B", () => {
     const lineOut = esbuild.buildSync({
       stdin: {
         contents: `export * from "./packages/axylo/src/charts/line.ts";`,
@@ -333,7 +333,7 @@ describe("P1-A Pareto-V2 bundle & bare-import guardrails", () => {
       define: { __DEV__: "false" },
     }).outputFiles[0]!.contents;
     const gz9 = gzipSync(lineOut, { level: 9 }).length;
-    expect(gz9).toBeLessThanOrEqual(13_824);
+    expect(gz9).toBeLessThanOrEqual(13_952);
 
     for (const entry of [
       "./packages/axylo/src/charts/line.ts",

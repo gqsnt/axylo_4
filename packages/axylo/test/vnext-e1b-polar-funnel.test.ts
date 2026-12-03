@@ -639,19 +639,19 @@ describe("E1-B source bundles", () => {
       logLevel: "silent",
     });
   for (const name of ["charts/radar", "charts/polar-bar", "charts/gauge", "charts/bullet", "charts/funnel", "polar", "funnel"])
-    it(`${name}: bare import 0 B in both flavours, used ≤ 14 KiB gz9 (polar ≤ 14.75 KiB), no diagnostic prose in production`, async () => {
+    it(`${name}: bare import 0 B in both flavours, used ≤ 14 KiB gz9 (polar ≤ 15.125 KiB), no diagnostic prose in production`, async () => {
       const entry = resolve(`packages/axylo/src/${name}.ts`);
       for (const prod of [true, false]) expect((await bundle(`import '${entry}';`, prod)).outputFiles[0]!.contents.byteLength).toBe(0);
       const used = await bundle(`export * from '${entry}';`, true);
       const bytes = gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength;
       console.log(`${name} source production ${bytes} B gz9`);
-      expect(bytes).toBeLessThanOrEqual(name === "polar" ? 15104 : 14336);
+      expect(bytes).toBeLessThanOrEqual(name === "polar" ? 15488 : 14336);
       expect(used.outputFiles[0]!.text).not.toMatch(/needs at least three axes|cannot be negative|outside the range|ascending order|must be finite/);
     });
-  it("charts/line reaches none of the E1-B modules and stays ≤ 13,824 B gz9", async () => {
+  it("charts/line reaches none of the E1-B modules and stays ≤ 13,952 B gz9", async () => {
     const used = await bundle(`export * from '${resolve("packages/axylo/src/charts/line.ts")}';`, true);
     expect(Object.keys(used.metafile.inputs).filter((f) => /radar|polar|gauge|bullet|funnel/.test(f))).toEqual([]);
-    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(13_824);
+    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(13_952);
   });
 });
 

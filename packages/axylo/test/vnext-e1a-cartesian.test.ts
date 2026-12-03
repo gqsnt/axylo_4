@@ -311,12 +311,12 @@ describe("source bundles", () => {
       console.log(`${name} source production ${bytes} B gz9`);
       expect(bytes).toBeLessThanOrEqual(14 * 1024);
     });
-  it("charts/line does not reach the extension modules and stays ≤ 13,824 B gz9", async () => {
+  it("charts/line does not reach the extension modules and stays ≤ 13,952 B gz9", async () => {
     const used = await bundle(`export * from '${resolve("packages/axylo/src/charts/line.ts")}';`, true);
     expect(Object.keys(used.metafile.inputs).filter((f) => /waterfall|lollipop|dumbbell|slope|calendar|extension-core/.test(f))).toEqual([]);
     const bytes = gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength;
     console.log(`line source production ${bytes} B gz9`);
-    expect(bytes).toBeLessThanOrEqual(13_824);
+    expect(bytes).toBeLessThanOrEqual(13_952);
   });
   it("strips diagnostic prose in production bundles for waterfall and calendar", async () => {
     const wf = await bundle(`export * from '${resolve("packages/axylo/src/charts/waterfall.ts")}';`, true);

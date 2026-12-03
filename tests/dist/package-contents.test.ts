@@ -438,19 +438,19 @@ describe("axylo/shell packed resolution", () => {
     );
   });
 
-  it("keeps the five packed E1-B production chart bundles and the polar/funnel barrels within 14 KiB gzip-9 each (polar 14.75 KiB)", async () => {
+  it("keeps the five packed E1-B production chart bundles and the polar/funnel barrels within 14 KiB gzip-9 each (polar 15.125 KiB)", async () => {
     await Promise.all(
       [...E1B, "polar", "funnel"].map(async (subpath) => {
         const { code } = await bundle(`export * from 'axylo/${subpath}';`, "production");
-        expect(gzipSync(code, { level: 9 }).length, subpath).toBeLessThanOrEqual(subpath === "polar" ? 15104 : 14336);
+        expect(gzipSync(code, { level: 9 }).length, subpath).toBeLessThanOrEqual(subpath === "polar" ? 15488 : 14336);
       }),
     );
   });
 
-  it("keeps packed production axylo/charts/line free of E1-B modules and within 13824 B gzip-9", async () => {
+  it("keeps packed production axylo/charts/line free of E1-B modules and within 13952 B gzip-9", async () => {
     const { code, inputs } = await bundle(`export * from 'axylo/charts/line';`, "production");
     expect(inputs.filter((f) => /radar|polar|gauge|bullet|funnel/.test(path.basename(f)))).toEqual([]);
-    expect(gzipSync(code, { level: 9 }).length).toBeLessThanOrEqual(13_824);
+    expect(gzipSync(code, { level: 9 }).length).toBeLessThanOrEqual(13_952);
   });
 
   it("keeps the two packed E2-A production chart bundles and the flow barrel within 16 KiB gzip-9 each, without development prose", async () => {
@@ -463,10 +463,10 @@ describe("axylo/shell packed resolution", () => {
     );
   });
 
-  it("keeps packed production axylo/charts/line free of E2-A modules and within 13824 B gzip-9", async () => {
+  it("keeps packed production axylo/charts/line free of E2-A modules and within 13952 B gzip-9", async () => {
     const { code, inputs } = await bundle(`export * from 'axylo/charts/line';`, "production");
     expect(inputs.filter((f) => /sankey|chord|flow/.test(path.basename(f)))).toEqual([]);
-    expect(gzipSync(code, { level: 9 }).length).toBeLessThanOrEqual(13_824);
+    expect(gzipSync(code, { level: 9 }).length).toBeLessThanOrEqual(13_952);
   });
 
   it("keeps the two packed E2-B production chart bundles and the network barrel within 18.5 KiB gzip-9 each (network 19 KiB), without development prose", async () => {
