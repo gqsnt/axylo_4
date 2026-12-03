@@ -13,7 +13,6 @@ import type {
   TablePage,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
-import { beginCursor, type SvgCursor } from "./cursor.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import {
   color,
@@ -40,6 +39,10 @@ import {
   readOf,
   wrapPrepared,
   type Centre,
+  cursorPass,
+ 
+  open,
+  put,
 } from "./polar-core.js";
 
 export interface RadarAxis {
@@ -182,21 +185,9 @@ function pointOf(s: RadarState, index: number): RadarPoint {
 const pointText = (s: RadarState, p: RadarPoint): string =>
   `${p.seriesName}, ${p.axisName}: ${p.value === null ? "No data" : s.values.format(p.value)}`;
 
-let cur: SvgCursor | null = null;
-const open = (svg: SVGSVGElement, w: number, h: number): boolean => {
-  cur = beginCursor(svg);
-  const ok = w > 0 && h > 0 && Number.isFinite(w + h);
-  // Positional reuse: stale marks go in finish(), and a zero-size pass must not keep the old viewBox either.
-  if (ok) svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-  else svg.removeAttribute("viewBox");
-  return ok;
-};
-
-export const radarRender: typeof radarDraw = (s, env, svg, dirty) => {
-  cur = null;
-  radarDraw(s, env, svg, dirty);
-  (cur as SvgCursor | null)?.finish();
-};
+export function radarRender(s: RadarState, env: RenderEnv, svg: SVGSVGElement, dirty: number): void {
+  cursorPass(radarDraw, s, env, svg, dirty);
+}
 
 function radarDraw(
   s: RadarState,
@@ -222,7 +213,7 @@ function radarDraw(
     if (!circle)
       for (let a = 0; a < n; a++)
         points += `${a ? " " : ""}${pointX(s, c, a, r)},${pointY(s, c, a, r)}`;
-    cur!.write(circle ? "circle" : "polygon", {
+    put(circle ? "circle" : "polygon", {
       ...(circle ? { cx: c.x, cy: c.y, r } : { points }),
       class: "axylo-grid",
       fill: "none",
@@ -234,7 +225,7 @@ function radarDraw(
       y = pointY(s, c, a, radius);
     const lx = pointX(s, c, a, radius + 14),
       ly = pointY(s, c, a, radius + 14);
-    cur!.write("line", {
+    put("line", {
       x1: c.x,
       y1: c.y,
       x2: x,
@@ -244,7 +235,7 @@ function radarDraw(
     });
     const mid = Math.abs(lx - c.x) < 1,
       room = mid ? width - 4 : lx > c.x ? width - lx - 4 : lx - 4;
-    cur!.write("text",
+    put("text",
       {
         x: lx,
         y: Math.min(height - 8, Math.max(8, ly)),
@@ -277,7 +268,7 @@ function radarDraw(
       pen = true;
     }
     if (complete)
-      cur!.write("polygon", {
+      put("polygon", {
         points: pts,
         class: "axylo-area",
         "data-series": k,
@@ -287,7 +278,7 @@ function radarDraw(
         "stroke-dasharray": dash,
       });
     else if (d)
-      cur!.write("path", {
+      put("path", {
         d,
         class: "axylo-area",
         "data-series": k,
@@ -301,7 +292,7 @@ function radarDraw(
       const r = fraction(s, a, v) * radius,
         x = pointX(s, c, a, r),
         y = pointY(s, c, a, r);
-      cur!.write("circle", {
+      put("circle", {
         cx: x,
         cy: y,
         r: 3,

@@ -17,23 +17,22 @@ export interface FrameJob {
 // Built on first read so a bare import stays 0 B.
 let tokenNames: string[] | undefined;
 const names = (): string[] =>
-  (tokenNames ??= [
-    ...(__DEV__ ? ["--axylo-stylesheet"] : []),
-    ..."background text muted axis grid reference focus backdrop font-family font-size font-weight line-height letter-spacing series-1 series-2 series-3 series-4 series-5 series-6 series-7 series-8"
-      .split(" ")
-      .map((n) => "--axylo-" + n),
-  ]);
+  (tokenNames ??= (
+    "background text muted axis grid reference focus backdrop font-family font-size font-weight line-height letter-spacing series-1 series-2 series-3 series-4 series-5 series-6 series-7 series-8" +
+    (__DEV__ ? " stylesheet" : "")
+  )
+    .split(" ")
+    .map((name) => "--axylo-" + name));
 
 export interface SharedTheme extends ThemeRoot {
   subscribe(listener: () => void): () => void;
 }
 
 export interface DocumentServices {
-  observeSize(target: Element, listener: (rect?: DOMRectReadOnly) => void): () => void;
-  observeChartSize(
+  observeSize(
     target: Element,
-    stage: Element,
     listener: (rect?: DOMRectReadOnly) => void,
+    stage?: Element,
   ): () => void;
   /** The shared theme for an element, or a shared cache and invalidation fan-out over a supplied root. */
   theme(root: Element | ThemeRoot): SharedTheme;
@@ -46,13 +45,12 @@ export interface DocumentServices {
   counts(): { size: number; theme: number; detach: number; pending: number };
 }
 
+const noop = () => {};
 const registry = new WeakMap<Document, DocumentServices>();
 
 export function servicesFor(doc: Document): DocumentServices {
-  const found = registry.get(doc);
-  if (found) return found;
-  const services = create(doc);
-  registry.set(doc, services);
+  let services = registry.get(doc);
+  if (!services) registry.set(doc, (services = create(doc)));
   return services;
 }
 
@@ -60,14 +58,11 @@ function create(doc: Document): DocumentServices {
   const view = doc.defaultView;
   const sizeTargets = new Map<Element, Set<(rect?: DOMRectReadOnly) => void>>();
   let resizeObserver: ResizeObserver | null = null;
-  let resizeObserverCtor: typeof ResizeObserver | undefined;
   const themes = new Map<Element | ThemeRoot, SharedTheme>();
   let themeSubscribers = 0;
   let media: MediaQueryList | null = null;
   const forced = "(forced-colors: active)";
-  const onMedia = (): void => {
-    for (const t of themes.values()) t.invalidate();
-  };
+  const onMedia = () => themes.forEach((theme) => theme.invalidate());
 
   // First frames run in the creating task's microtask; later work waits for a frame.
   // Kept apart so a new chart's first frame never steals or orphans a queued frame.
@@ -78,8 +73,7 @@ function create(doc: Document): DocumentServices {
   const run = (set: Set<FrameJob>): void => {
     const jobs = [...set];
     set.clear();
-    // A failing chart must not stop the others' reads or writes.
-    // Failures are handled after the read pass so a failed chart's cleanup cannot write between sibling reads.
+    // Handle failures after the read pass so cleanup cannot write between sibling reads.
     let failed: Map<FrameJob, unknown> | undefined;
     for (const job of jobs)
       try {
@@ -113,15 +107,16 @@ function create(doc: Document): DocumentServices {
     listener: () => void;
   }>();
   let detachObserver: MutationObserver | undefined;
-  let observingDetach: MutationObserver | undefined;
+  let detachActive = false;
   let probe: ReturnType<typeof setTimeout> | 0 = 0;
-  const detachOptions = { childList: true, subtree: true };
+  const observeTree = (node: Node) =>
+    detachObserver!.observe(node, { childList: true, subtree: true });
   const stopDetach = (): void => {
     if (detaches.size) return;
     clearTimeout(probe);
     probe = 0;
-    observingDetach?.disconnect();
-    observingDetach = undefined;
+    if (detachActive) detachObserver?.disconnect();
+    detachActive = false;
   };
   // Shadow-root observers can only be added once a target is connected, so watch its enclosing roots then.
   const watchRoots = (target: Element): void => {
@@ -130,35 +125,26 @@ function create(doc: Document): DocumentServices {
       root && "host" in root;
       root = (root as ShadowRoot).host.getRootNode()
     ) {
-      observingDetach?.observe(root, detachOptions);
+      observeTree(root);
     }
-  };
-  // Insertion into an already-connected shadow tree reaches no document record, so unresolved targets are polled.
-  const checkUnseen = (): void => {
-    probe = 0;
-    let pending = false;
-    for (const r of detaches)
-      if (!r.seen) {
-        if ((r.seen = r.target.isConnected)) watchRoots(r.target);
-        else pending = true;
-      }
-    if (pending && observingDetach) probe = setTimeout(checkUnseen, 100);
   };
   const flushFirst = (): void => run(firsts);
   const flushLater = (): void => {
     frame = null;
     run(laters);
   };
-  const cancelFrame = (): void => {
-    if (frame === null) return;
-    if (view?.requestAnimationFrame) view.cancelAnimationFrame?.(frame as number);
-    else clearTimeout(frame);
-    frame = null;
-  };
   const report = (error: unknown): void => {
     queueMicrotask(() => {
       throw error;
     });
+  };
+
+  const notify = (listener: (rect?: DOMRectReadOnly) => void, rect?: DOMRectReadOnly): void => {
+    try {
+      listener(rect);
+    } catch (error) {
+      report(error);
+    }
   };
 
   // Cached observers outlive subscriptions, so their callbacks must not close over registration scopes.
@@ -169,81 +155,77 @@ function create(doc: Document): DocumentServices {
       for (const l of [...(sizeTargets.get(entry.target) ?? [])]) {
         if (notified.has(l)) continue;
         notified.add(l);
-        try {
-          l(entry.contentRect);
-        } catch (error) {
-          report(error);
-        }
+        notify(l, entry.contentRect);
       }
   };
-  const onDetach = (records: MutationRecord[]): void => {
-    // A figure appended and replaced before delivery is never seen connected, so its removal record counts too.
+  const onDetach = (records?: MutationRecord[]): void => {
+    // A figure can be inserted and removed before the observer sees it connected.
     const removed = new Set<Node>();
-    for (const m of records ?? []) for (const n of m.removedNodes) removed.add(n);
+    for (const record of records ?? []) for (const node of record.removedNodes) removed.add(node);
+    let pending = false;
     for (const r of [...detaches]) {
       const connected = r.figure.isConnected;
-      const gone = removed.has(r.figure);
       r.mounted ||= connected;
+      const gone = removed.has(r.figure);
       if (r.target.isConnected && (connected || !(r.mounted || gone))) {
-        if (!r.seen) {
-          r.seen = true;
-          watchRoots(r.target);
-        }
-      }
-      // A chart mounted detached may attach later; only one that was attached (or whose figure was explicitly removed) is released.
-      else if (r.seen || gone) {
+        if (!r.seen) watchRoots(r.target);
+        r.seen = true;
+      } else if (r.seen || gone) {
         detaches.delete(r);
-        try {
-          r.listener();
-        } catch (error) {
-          report(error);
-        }
-      }
+        notify(r.listener);
+      } else pending = true;
     }
     stopDetach();
+    // A detached target may attach inside a connected shadow root with no document record.
+    if (pending && detaches.size) watchUnseen();
+  };
+
+  const watchUnseen = (): void => {
+    probe ||= setTimeout(() => {
+      probe = 0;
+      onDetach();
+    }, 100);
   };
 
   const services: DocumentServices = {
-    observeSize(target, listener) {
+    observeSize(target, listener, stage) {
       const Observer = view?.ResizeObserver;
-      if (!Observer) return () => {};
-      let set = sizeTargets.get(target);
-      if (!set) {
-        // A constructor change can replace the cached observer once it has no targets.
-        if (!sizeTargets.size && resizeObserverCtor !== Observer) resizeObserver = null;
-        const observer = (resizeObserver ??= new (resizeObserverCtor = Observer)(onResize));
-        try {
-          observer.observe(target);
-        } catch (error) {
-          if (!sizeTargets.size) observer.disconnect();
-          throw error;
-        }
-        sizeTargets.set(target, (set = new Set()));
-      }
-      const own = set;
-      own.add(listener);
-      return () => {
-        if (!own.delete(listener) || own.size) return;
-        sizeTargets.delete(target);
-        resizeObserver!.unobserve(target);
-        if (!sizeTargets.size) resizeObserver!.disconnect();
-      };
-    },
-    observeChartSize(target, stage, listener) {
-      const stopHost = services.observeSize(target, listener);
-      try {
-        const stopStage = services.observeSize(stage, listener);
-        return () => {
-          try {
-            stopHost();
-          } finally {
-            stopStage();
+      if (!Observer) return noop;
+      if (!resizeObserver || (!sizeTargets.size && resizeObserver.constructor !== Observer))
+        resizeObserver = new Observer(onResize);
+      const observer = resizeObserver;
+      const owned = stage && stage !== target ? [target, stage] : [target];
+      let count = 0;
+      const stop = (): void => {
+        while (count) {
+          const node = owned[--count]!;
+          const set = sizeTargets.get(node);
+          if (set?.delete(listener) && !set.size) {
+            sizeTargets.delete(node);
+            observer.unobserve(node);
+            if (!sizeTargets.size) observer.disconnect();
           }
-        };
+        }
+        owned.length = 0;
+      };
+      try {
+        for (const node of owned) {
+          let set = sizeTargets.get(node);
+          if (!set) {
+            observer.observe(node);
+            sizeTargets.set(node, (set = new Set()));
+          }
+          set.add(listener);
+          count++;
+        }
       } catch (error) {
-        stopHost();
+        if (sizeTargets.size) {
+          observer.unobserve(owned[count]!);
+          stop();
+        } else observer.disconnect();
         throw error;
       }
+      return stop;
     },
     watchDetach(target, figure, listener) {
       const clearSentinel = attachDetachSentinel(doc, figure, listener);
@@ -255,13 +237,13 @@ function create(doc: Document): DocumentServices {
       }
 
       const Observer = view?.MutationObserver ?? globalThis.MutationObserver;
-      if (!Observer) return () => {};
+      if (!Observer) return noop;
       const record = { target, figure, seen: !!target.isConnected, mounted: false, listener };
       try {
-        if (!observingDetach) {
-          observingDetach = detachObserver =
-            (detachObserver?.constructor === Observer && detachObserver) || new Observer(onDetach);
-          observingDetach.observe(doc, detachOptions);
+        if (!detaches.size) {
+          if (detachObserver?.constructor !== Observer) detachObserver = new Observer(onDetach);
+          detachActive = true;
+          observeTree(doc);
         }
         // Document subtree records skip enclosing shadow trees.
         watchRoots(target);
@@ -270,7 +252,7 @@ function create(doc: Document): DocumentServices {
         throw error;
       }
       detaches.add(record);
-      if (!record.seen && !probe) probe = setTimeout(checkUnseen, 100);
+      if (!record.seen) watchUnseen();
       return () => {
         if (detaches.delete(record)) stopDetach();
       };
@@ -308,34 +290,27 @@ function create(doc: Document): DocumentServices {
         invalidate(): void {
           cached = null;
           supplied?.invalidate();
-          for (const l of [...listeners])
-            try {
-              l();
-            } catch (error) {
-              report(error);
-            }
+          for (const l of [...listeners]) notify(l);
         },
         subscribe(listener: () => void): () => void {
           const active = themes.get(root);
           if (active && active !== shared) return active.subscribe(listener);
           // Every step is undone if a later one throws, so a failed subscribe leaves nothing listening.
           try {
-            if (!listeners.size) {
-              if (view?.MutationObserver) {
-                mutation = new view.MutationObserver(() => shared.invalidate());
-                mutation.observe(element, {
-                  attributes: true,
-                  attributeFilter: ["class", "style", "data-theme"],
-                });
-              }
+            if (!listeners.size && view?.MutationObserver) {
+              mutation = new view.MutationObserver(shared.invalidate);
+              mutation.observe(element, {
+                attributes: true,
+                attributeFilter: ["class", "style", "data-theme"],
+              });
             }
-            if (!themeSubscribers && view?.matchMedia) {
-              const list = view.matchMedia(forced);
-              list.addEventListener?.("change", onMedia);
-              media = list;
+            if (!themeSubscribers) {
+              media = view?.matchMedia?.(forced) ?? null;
+              media?.addEventListener?.("change", onMedia);
             }
           } catch (error) {
             if (!listeners.size) release();
+            if (!themeSubscribers) media = null;
             throw error;
           }
           if (!listeners.size) themes.set(root, shared);
@@ -371,7 +346,11 @@ function create(doc: Document): DocumentServices {
     cancel(job) {
       firsts.delete(job);
       laters.delete(job);
-      if (!laters.size) cancelFrame();
+      if (!laters.size && frame !== null) {
+        if (view?.requestAnimationFrame) view.cancelAnimationFrame?.(frame as number);
+        else clearTimeout(frame);
+        frame = null;
+      }
     },
     counts: () => ({
       size: [...sizeTargets.values()].reduce((n, s) => n + s.size, 0),

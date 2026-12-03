@@ -18,16 +18,15 @@ import type {
 import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import {
-  clearSvg,
   color,
   inRange,
   navigateIndex,
   pageOf,
   report,
   round,
-  svgChild,
   type BasicOptions,
 } from "./basic-core.js";
+import { prepareSvg, svgAdd } from "./hierarchy-core.js";
 import {
   INK,
   MUTED_INK,
@@ -127,6 +126,11 @@ const EXACT_LIMIT = 128;
 const DUAL_THETA2 = 2.56;
 const LEAF_MAX = 4;
 
+const degreeOrder =
+  (degree: Int32Array) =>
+  (a: number, b: number): number =>
+    degree[b]! - degree[a]! || a - b;
+
 function extent(values: Float64Array): [number, number] {
   let lo = Infinity,
     hi = -Infinity;
@@ -163,8 +167,7 @@ function force(
   const links = new Int32Array(useTree ? n : 0),
     heads = new Int32Array(cap),
     tails = new Int32Array(cap);
-  let stackA = new Int32Array(useTree ? 1024 : 0),
-    stackB = new Int32Array(useTree ? 1024 : 0);
+  let stack = new Int32Array(useTree ? 2048 : 0);
   let used = 0;
 
   function build(c: number, x0: number, y0: number, width: number, depth: number): void {
@@ -183,70 +186,68 @@ function force(
     if (base) {
       used += 4;
       mass[base] = mass[base + 1] = mass[base + 2] = mass[base + 3] = 0;
-      for (let i = 0; i < mc; i++) {
-        const x = px[p]!,
-          y = py[p]!,
-          next = links[p]!;
-        sumX += x;
-        sumY += y;
+    }
+    for (let i = 0; i < mc; i++) {
+      const x = px[p]!,
+        y = py[p]!,
+        next = links[p]!;
+      sumX += x;
+      sumY += y;
+      if (base) {
         const k = base + +(x >= midX) + 2 * +(y >= midY);
         if (mass[k]) links[tails[k]!] = p;
         else heads[k] = p;
         tails[k] = p;
         mass[k]!++;
-        p = next;
       }
-      mx[c] = sumX;
-      my[c] = sumY;
-      cxArr[c] = sumX / mc;
-      cyArr[c] = sumY / mc;
+      p = next;
+    }
+    mx[c] = sumX;
+    my[c] = sumY;
+    cxArr[c] = sumX / mc;
+    cyArr[c] = sumY / mc;
+    if (base)
       for (let q = 0; q < 4; q++) {
         if (mass[base + q]) build(base + q, q & 1 ? midX : x0, q & 2 ? midY : y0, h, depth + 1);
       }
-    } else {
-      for (let i = 0; i < mc; i++) {
-        sumX += px[p]!;
-        sumY += py[p]!;
-        p = links[p]!;
-      }
-      mx[c] = sumX;
-      my[c] = sumY;
-      cxArr[c] = sumX / mc;
-      cyArr[c] = sumY / mc;
-    }
+  }
+
+  function repel(p: number, q: number): void {
+    let dx = px[p]! - px[q]!,
+      dy = py[p]! - py[q]!;
+    if (dx === 0 && dy === 0) ((dx = Math.cos(p + q)), (dy = Math.sin(p + q)));
+    const d2 = dx * dx + dy * dy,
+      f = d2 > 1e-4 ? 1 / d2 : 1e4;
+    fx[p]! += dx * f;
+    fy[p]! += dy * f;
+    fx[q]! -= dx * f;
+    fy[q]! -= dy * f;
   }
 
   function solveDual(): void {
-    let sp = 1;
-    stackA[0] = 0;
-    stackB[0] = 0;
+    let sp = 2;
+    stack[0] = stack[1] = 0;
     while (sp > 0) {
-      if (sp + 10 > stackA.length) {
-        const nextA = new Int32Array(stackA.length * 2),
-          nextB = new Int32Array(stackB.length * 2);
-        nextA.set(stackA);
-        nextB.set(stackB);
-        stackA = nextA;
-        stackB = nextB;
+      if (sp + 20 > stack.length) {
+        const next = new Int32Array(stack.length * 2);
+        next.set(stack);
+        stack = next;
       }
-      sp--;
-      const a = stackA[sp]!,
-        b = stackB[sp]!;
+      const b = stack[--sp]!,
+        a = stack[--sp]!;
       if (a === b) {
         const base = children[a]!;
         if (base > 0) {
           for (let i = 0; i < 4; i++) {
             const ci = base + i;
             if (!mass[ci]) continue;
-            stackA[sp] = ci;
-            stackB[sp] = ci;
-            sp++;
+            stack[sp++] = ci;
+            stack[sp++] = ci;
             for (let j = i + 1; j < 4; j++) {
               const cj = base + j;
               if (mass[cj]) {
-                stackA[sp] = ci;
-                stackB[sp] = cj;
-                sp++;
+                stack[sp++] = ci;
+                stack[sp++] = cj;
               }
             }
           }
@@ -255,19 +256,7 @@ function force(
           if (mc <= 1) continue;
           if (mc <= LEAF_MAX) {
             for (let p = heads[a]!, i = 0; i < mc; i++, p = links[p]!) {
-              const x1 = px[p]!,
-                y1 = py[p]!;
-              for (let q = links[p]!, j = i + 1; j < mc; j++, q = links[q]!) {
-                let dx = x1 - px[q]!,
-                  dy = y1 - py[q]!;
-                if (dx === 0 && dy === 0) ((dx = Math.cos(p + q)), (dy = Math.sin(p + q)));
-                const d2 = dx * dx + dy * dy,
-                  f = d2 > 1e-4 ? 1 / d2 : 1e4;
-                fx[p]! += dx * f;
-                fy[p]! += dy * f;
-                fx[q]! -= dx * f;
-                fy[q]! -= dy * f;
-              }
+              for (let q = links[p]!, j = i + 1; j < mc; j++, q = links[q]!) repel(p, q);
             }
           } else {
             const w = mc - 1,
@@ -310,20 +299,13 @@ function force(
         afy[a]! += dy * fA;
         afx[b]! -= dx * fB;
         afy[b]! -= dy * fB;
-      } else if (baseB === 0 || (baseA > 0 && wa >= wb)) {
-        for (let q = 0; q < 4; q++) {
-          if (mass[baseA + q]) {
-            stackA[sp] = baseA + q;
-            stackB[sp] = b;
-            sp++;
-          }
-        }
       } else {
+        const splitA = baseB === 0 || (baseA > 0 && wa >= wb),
+          base = splitA ? baseA : baseB;
         for (let q = 0; q < 4; q++) {
-          if (mass[baseB + q]) {
-            stackA[sp] = a;
-            stackB[sp] = baseB + q;
-            sp++;
+          if (mass[base + q]) {
+            stack[sp++] = splitA ? base + q : a;
+            stack[sp++] = splitA ? b : base + q;
           }
         }
       }
@@ -364,16 +346,7 @@ function force(
     } else {
       for (let i = 0; i < n; i++) {
         for (let j = i + 1; j < n; j++) {
-          let dx = px[i]! - px[j]!,
-            dy = py[i]! - py[j]!;
-          // Coincident nodes separate along an index-derived direction, never a random one.
-          if (dx === 0 && dy === 0) ((dx = Math.cos(i + j)), (dy = Math.sin(i + j)));
-          const d2 = dx * dx + dy * dy,
-            f = d2 > 1e-4 ? 1 / d2 : 1e4;
-          fx[i]! += dx * f;
-          fy[i]! += dy * f;
-          fx[j]! -= dx * f;
-          fy[j]! -= dy * f;
+          repel(i, j);
         }
       }
     }
@@ -611,7 +584,7 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
     shownNodes = Math.min(n, Math.max(cap - m, Math.ceil(cap / 2)));
     const order = new Int32Array(n);
     for (let i = 0; i < n; i++) order[i] = i;
-    order.sort((a, b) => degree[b]! - degree[a]! || a - b);
+    order.sort(degreeOrder(degree));
     for (let k = 0; k < shownNodes; k++) shownNode[order[k]!] = 1;
     const budget = cap - shownNodes;
     shownEdges = 0;
@@ -666,10 +639,7 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
   const n = s.ids.length,
     w = env.width - 2 * PAD,
     h = env.height - 2 * PAD;
-  svg.setAttribute("width", String(env.width));
-  svg.setAttribute("height", String(env.height));
-  svg.setAttribute("viewBox", `0 0 ${env.width} ${env.height}`);
-  clearSvg(svg);
+  prepareSvg(svg, env.width, env.height);
   const sx = (s.sx = new Float64Array(n).fill(NaN)),
     sy = (s.sy = new Float64Array(n).fill(NaN));
   s.plot = null;
@@ -730,7 +700,7 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
   let emitted = 0;
   for (const d of [plain, arrows])
     if (d && emitted < edgeBudget)
-      (svgChild(svg, "path", {
+      (svgAdd(svg, "path", {
         d,
         fill: "none",
         stroke: MUTED_INK,
@@ -739,11 +709,11 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
       }),
         emitted++);
   if (arrowHeads && emitted < edgeBudget)
-    (svgChild(svg, "path", { d: arrowHeads, fill: MUTED_INK, class: "axylo-edge axylo-arrow" }),
+    (svgAdd(svg, "path", { d: arrowHeads, fill: MUTED_INK, class: "axylo-edge axylo-arrow" }),
       emitted++);
   for (let i = 0; i < n && emitted < cap; i++)
     if (s.shownNode[i]) {
-      svgChild(svg, "circle", {
+      svgAdd(svg, "circle", {
         cx: sx[i]!,
         cy: sy[i]!,
         r: RADIUS,
@@ -757,7 +727,7 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
   if (emitted === cap) return;
   const order = new Int32Array(s.shownNodes);
   for (let i = 0, oi = 0; i < n; i++) if (s.shownNode[i]) order[oi++] = i;
-  order.sort((a, b) => s.degree[b]! - s.degree[a]! || a - b);
+  order.sort(degreeOrder(s.degree));
 
   const maxLabels = Math.min(cap - emitted, 200),
     cellW = Math.max(48, env.width / 128),
@@ -807,7 +777,7 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
     const flip = x + text.length * 6.8 > env.width - 6,
       ax = Math.min(env.width - 6, Math.max(6, x));
     texts.push(
-      svgChild(
+      svgAdd(
         svg,
         "text",
         {

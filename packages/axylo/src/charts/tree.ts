@@ -44,16 +44,12 @@ function prepareTree(options: TreeOptions, sink: DiagnosticSink, previous?: Tree
 
 /** Breadth in leaf units (tidy leaf order: parents centre over their first and last child). */
 function breadthOf(m: TreeState["model"]): { pos: Float64Array; leaves: number } {
-  const n = m.count, pos = new Float64Array(n), stack = new Int32Array(n), order = new Int32Array(n);
-  let leaves = 0, top = n ? 1 : 0, k = 0;
-  while (top) {
-    const i = stack[--top]!, c = childCount(m, i);
-    order[k++] = i;
-    if (!c) pos[i] = leaves++;
-    for (let j = c - 1; j >= 0; j--) stack[top++] = childAt(m, i, j);
-  }
-  while (k--) {
-    const i = order[k]!, c = childCount(m, i);
+  const n = m.count, pos = new Float64Array(n);
+  let leaves = 0;
+  // The model is already in preorder, so leaves are in paint order and children follow their parent.
+  for (let i = 0; i < n; i++) if (!childCount(m, i)) pos[i] = leaves++;
+  for (let i = n - 1; i >= 0; i--) {
+    const c = childCount(m, i);
     if (c) pos[i] = (pos[childAt(m, i, 0)]! + pos[childAt(m, i, c - 1)]!) / 2;
   }
   return { pos, leaves };

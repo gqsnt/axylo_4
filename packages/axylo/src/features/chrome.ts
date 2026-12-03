@@ -1,18 +1,31 @@
 // axylo/features/chrome: composable legend, title bar, and exportable annotations (0 B when unused).
 import type { ChartGeometry, FeaturePlugin, ShellEvent } from "../shell/contracts.js";
-import { setAttr, setAttrs, svgNode, svgOf, type MountInternals } from "../shell/runtime.js";
+import {
+  internalsOf,
+  setAttr,
+  setAttrs,
+  svgNode,
+  svgOf,
+  type MountInternals,
+} from "../shell/runtime.js";
 import type { PolarOptions, PolarState } from "../charts/donut.js";
 import type { FunnelState } from "../charts/funnel.js";
+import { htmlEl } from "./pointer-frame.js";
+import { hasHiddenSeries } from "../inspection/visibility.js";
 import {
   adoptFeelCss,
   AXYLO_FEEL_TITLE_CSS,
-  AXYLO_FEEL_LEGEND_LAYOUT_CSS,
+  AXYLO_FEEL_FULL_LEGEND_CSS,
   feelRoot,
 } from "../theme/feel-css.js";
 import {
   DASH,
+  legendColor,
+  dashSwatch,
   findChildByClass,
-  htmlEl,
+  lineShape,
+  paintVisible,
+  resolveFigure,
   setupLegend,
   swatchSvg,
   type Item,
@@ -22,12 +35,6 @@ import {
 } from "./legend.js";
 
 const REF_COLOR = "var(--axylo-reference, var(--axylo-default-reference, #6b7280))";
-function defaultSeriesColor(i: number): string {
-  const k = i % 8;
-  const hex = "1f77b4d627282ca02c9467bdb65308087e8ba1518656602d".slice(k * 6, k * 6 + 6);
-  return `var(--axylo-series-${k + 1}, var(--axylo-default-series-${k + 1}, #${hex}))`;
-}
-
 /** Structural host subset for composable chrome features; installs on any chart's ShellHost. */
 export interface ChromeHost {
   readonly element: HTMLElement;
@@ -42,13 +49,6 @@ export interface ChromeHost {
   readonly overlay?: () => SVGGElement;
   readonly geometry?: () => ChartGeometry | null;
 }
-
-const resolveFigure = (host: ChromeHost, svg: SVGSVGElement | null): HTMLElement =>
-  (svg?.closest?.("figure") as HTMLElement | null) ?? host.element;
-
-// ---------------------------------------------------------------------------
-// legend()
-// ---------------------------------------------------------------------------
 
 interface RawSeriesEntry {
   readonly name?: string;
@@ -87,7 +87,7 @@ function inferLegendItems(
   const item = (entry: RawSeriesEntry, i: number, hint?: LegendItem): Item => ({
     source: entry,
     name: entry.name || entry.label || `Series ${i + 1}`,
-    color: entry.color ?? defaultSeriesColor(i),
+    color: entry.color ?? legendColor(i),
     index: i,
     kind: swatchOf(hint?.swatch ?? (kind === "cartesian" ? o?.layers?.[i]?.kind : kind)),
     dash: hint?.dash,
@@ -107,16 +107,6 @@ function inferLegendItems(
   return src.map((entry, i) => item(entry, i));
 }
 
-const setNodeVisible = (el: Element, vis: boolean): void =>
-  setAttr(el, "display", vis ? null : "none");
-
-function dashSwatch(item: Item, dash = item.dash): void {
-  if (!item.shape || item.kind > 1) return;
-  const pattern = dash && dash !== "none" ? dash : null;
-  setAttr(item.shape, DASH, pattern);
-  if (!item.kind) setAttr(item.shape, "stroke-linecap", pattern ? "butt" : "round");
-}
-
 function syncSvg(svg: SVGSVGElement, items: Item[]): void {
   let tagged = false;
   const visit = (el: Element): void => {
@@ -125,7 +115,7 @@ function syncSvg(svg: SVGSVGElement, items: Item[]): void {
       tagged = true;
       const item = items.find((item) => item.index === +index);
       if (item) {
-        setNodeVisible(el, item.visible);
+        paintVisible(el, item);
         if (item.kind < 2 && !item.dash) {
           const dash = el.getAttribute(DASH) || el.children[0]?.getAttribute(DASH);
           if (dash) dashSwatch(item, dash);
@@ -141,42 +131,39 @@ function syncSvg(svg: SVGSVGElement, items: Item[]): void {
   if (!tagged) {
     let i = 0;
     for (const el of findChildByClass(svg, "axylo-series")?.children ?? [])
-      if (el.getAttribute("class") !== "axylo-zero" && items[i])
-        setNodeVisible(el, items[i++]!.visible);
+      if (el.getAttribute("class") !== "axylo-zero" && items[i]) paintVisible(el, items[i++]);
   }
 }
 
 export type { LegendCapability, LegendItem, LegendOptions } from "./legend.js";
 
 function legendSwatch(doc: Document, item: Item, inner: MountInternals | null): SVGElement {
-  const k = item.kind,
-    ink = item.color;
-  const swatch = swatchSvg(doc, [18, 16, 10, 12][k]!);
-  const shape =
-    k === 0
-      ? svgNode(doc, "line", { x1: 1, y1: 5, x2: 17, y2: 5, stroke: ink, "stroke-width": 2 })
-      : k === 2
-        ? svgNode(doc, "circle", {
-            cx: 5,
-            cy: 5,
-            r: 4,
-            fill: ink,
-            ...(inner?.kind === "bubble" && { "fill-opacity": 0.72 }),
-          })
-        : svgNode(doc, "rect", {
-            x: k === 1 ? 1 : 0,
-            y: 1,
-            width: k === 1 ? 14 : 12,
-            height: 8,
-            rx: 2,
-            fill: ink,
-            ...(k === 1 && { "fill-opacity": 0.24, stroke: ink, "stroke-width": 1.5 }),
-          });
+  const { kind, color } = item;
+  const swatch = swatchSvg(doc, [18, 16, 10, 12][kind]!);
+  const area = kind === 1;
+  let shape: SVGElement;
+  if (!kind) shape = lineShape(doc, color);
+  else if (kind === 2) {
+    shape = svgNode(doc, "circle", { cx: 5, cy: 5, r: 4, fill: color });
+    if (inner?.kind === "bubble") setAttr(shape, "fill-opacity", 0.72);
+  } else {
+    shape = svgNode(doc, "rect", {
+      x: +area,
+      y: 1,
+      width: area ? 14 : 12,
+      height: 8,
+      rx: 2,
+      fill: color,
+    });
+    if (area) setAttrs(shape, { stroke: color, "fill-opacity": 0.24, "stroke-width": 1.5 });
+  }
   item.shape = shape;
   dashSwatch(item);
   swatch.append(shape);
   return swatch;
 }
+
+const paintedMarks = new WeakMap<SVGSVGElement, [Element, string | null][]>();
 
 export function legend(
   opts: LegendOptions = {},
@@ -184,14 +171,35 @@ export function legend(
   return {
     id: "legend",
     setup(host) {
-      adoptFeelCss(feelRoot(host.element), AXYLO_FEEL_LEGEND_LAYOUT_CSS);
+      adoptFeelCss(feelRoot(host.element), AXYLO_FEEL_FULL_LEGEND_CSS);
+      const { chart } = host;
+      const inner = internalsOf(chart);
+      const retainedLine = inner?.kind === "line" && inner.driver.preservesOverlay;
+      const paint = (svg: SVGSVGElement, items: Item[], changed: boolean) => {
+        const children = retainedLine ? svg.children[4]?.children : undefined;
+        const marks = paintedMarks.get(svg);
+        if (
+          !changed &&
+          children &&
+          !hasHiddenSeries(chart) &&
+          marks?.length === children.length &&
+          marks.every(([node, dash], i) => node === children[i] && node.getAttribute(DASH) === dash)
+        )
+          return;
+        syncSvg(svg, items);
+        if (children)
+          paintedMarks.set(
+            svg,
+            Array.from(children, (node) => [node, node.getAttribute(DASH)]),
+          );
+      };
       return setupLegend(
         host,
-        opts,
+        opts.minItems ?? 1,
         (raw, inner) => inferLegendItems(raw, inner, opts.items),
         legendSwatch,
-        syncSvg,
-        resolveFigure,
+        paint,
+        opts,
       );
     },
   };
@@ -217,55 +225,41 @@ export function title(opts: TitleOptions): FeaturePlugin<ChromeHost, TitleCapabi
     id: "title",
     setup(host) {
       const doc = host.element.ownerDocument;
-      let bar: HTMLDivElement | null = htmlEl(doc, "div", "axylo-title-bar"),
-        heading: HTMLDivElement | null = htmlEl(doc, "div", "axylo-title", opts.title),
-        subEl: HTMLDivElement | null = null,
-        fig: HTMLElement | null = null,
-        prev: string | null = null;
+      let bar: HTMLDivElement | undefined = htmlEl(doc, "div", "axylo-title-bar");
+      let previous: string | null = null;
       adoptFeelCss(feelRoot(host.element), AXYLO_FEEL_TITLE_CSS);
-
-      const setSubtitle = (text?: string): void => {
-        if (text && !subEl && bar)
-          bar.append((subEl = htmlEl(bar.ownerDocument, "div", "axylo-subtitle")));
-        if (subEl) {
-          subEl.hidden = !text;
-          subEl.textContent = text ?? "";
+      let heading = htmlEl(doc, "div", "axylo-title");
+      bar.append(heading);
+      const setTitle = (text: string, subtitle?: string): void => {
+        if (!bar) return;
+        heading.textContent = text;
+        if (subtitle === undefined) return;
+        let sub = bar.children[1] as HTMLElement | undefined;
+        if (subtitle && !sub) bar.append((sub = htmlEl(doc, "div", "axylo-subtitle")));
+        if (sub) {
+          sub.hidden = !subtitle;
+          sub.textContent = subtitle;
         }
       };
-      bar.append(heading);
-      setSubtitle(opts.subtitle);
-
-      const mountTitle = (figure: HTMLElement): void => {
-        if (!heading || !bar) return;
-        const id = `axylo-t-${++titleCounter}`;
-        fig = figure;
-        heading.id = id;
+      setTitle(opts.title, opts.subtitle);
+      let figure: HTMLElement | undefined;
+      const attach = (): void => {
+        if (!bar) return;
+        figure = host.figure ?? resolveFigure(host, host.svg ?? svgOf(host.chart));
+        heading.id = `axylo-t-${++titleCounter}`;
         figure.insertBefore(bar, findChildByClass(figure, "axylo-stage"));
-        prev = figure.getAttribute("aria-labelledby");
-        figure.setAttribute("aria-labelledby", prev ? `${id} ${prev}` : id);
+        previous = figure.getAttribute("aria-labelledby");
+        figure.setAttribute("aria-labelledby", previous ? heading.id + " " + previous : heading.id);
       };
-
-      if (host.figure) mountTitle(host.figure);
-      else
-        host.chart.ready.then(
-          () => {
-            if (bar) mountTitle(resolveFigure(host, host.svg ?? svgOf(host.chart)));
-          },
-          () => {},
-        );
-
+      if (host.figure) attach();
+      else host.chart.ready.then(attach, () => {});
       return {
-        capability: {
-          setTitle(nextTitle, nextSubtitle) {
-            if (!heading) return;
-            heading.textContent = nextTitle;
-            if (nextSubtitle !== undefined) setSubtitle(nextSubtitle);
-          },
-        },
+        capability: { setTitle },
         cleanup() {
-          if (fig) setAttr(fig, "aria-labelledby", prev);
+          if (figure) setAttr(figure, "aria-labelledby", previous);
           bar?.remove();
-          bar = heading = subEl = fig = prev = null;
+          figure = bar = undefined;
+          heading = undefined as never;
           host = undefined as never;
         },
       };
@@ -376,40 +370,45 @@ export function annotations(
             const isX = item.axis === "x",
               low = isX ? left : top,
               high = isX ? right : bottom;
-            if (item.kind === "line") {
-              const v = p(item.value, isX);
-              if (!(v >= low && v <= high)) continue;
+            const line = item.kind === "line";
+            const a = p(line ? item.value : item.from, isX);
+            let start = a;
+            let span = 0;
+            if (line) {
+              if (!(a >= low && a <= high)) continue;
+            } else {
+              const b = p(item.to, isX);
+              if (!Number.isFinite(a + b)) continue;
+              start = clamp(Math.min(a, b), low, high);
+              span = clamp(Math.max(a, b), low, high) - start;
+              if (!(span > 0)) continue;
+            }
+            const x = isX ? start : left;
+            const y = isX ? top : start;
+            if (line) {
               add("line", {
                 class: cls,
-                x1: isX ? v : left,
-                x2: isX ? v : right,
-                y1: isX ? top : v,
-                y2: isX ? bottom : v,
+                x1: x,
+                y1: y,
+                x2: isX ? x : right,
+                y2: isX ? bottom : y,
                 stroke: col,
                 "stroke-width": 1,
                 [DASH]: "4 3",
               });
-              if (isX) labelX = v + 4;
-              else labelY = Math.max(top + 11, v - 4);
             } else {
-              const a = p(item.from, isX),
-                b = p(item.to, isX);
-              if (!Number.isFinite(a + b)) continue;
-              const lo = clamp(Math.min(a, b), low, high),
-                span = clamp(Math.max(a, b), low, high) - lo;
-              if (!(span > 0)) continue;
               add("rect", {
                 class: cls,
-                x: isX ? lo : left,
-                y: isX ? top : lo,
+                x,
+                y,
                 width: isX ? span : width,
                 height: isX ? height : span,
                 fill: col,
                 "fill-opacity": 0.12,
               });
-              if (isX) labelX = lo + 4;
-              else labelY = Math.min(bottom - 2, lo + 12);
             }
+            labelX = x + 4;
+            if (!isX) labelY = line ? Math.max(top + 11, y - 4) : Math.min(bottom - 2, y + 12);
           }
           const label = item.label;
           if (label) {

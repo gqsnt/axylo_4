@@ -1,6 +1,7 @@
 // Shared polar geometry for radar, polar-bar and gauge. Angles are radians measured clockwise from 12 o'clock,
 // so a screen point is (cx + sin(a)·r, cy − cos(a)·r); the y axis points down in SVG.
-import type { ChartGeometry, FocusCoords, KeyboardReading, SyncKey } from "../shell/contracts.js";
+import type { ChartGeometry, FocusCoords, KeyboardReading, RenderEnv, SyncKey } from "../shell/contracts.js";
+import { beginCursor, type SvgCursor } from "./cursor.js";
 import { fastNumberFormatter, fastPercentFormatter } from "../format/fast.js";
 import {
   beginSvg,
@@ -8,6 +9,7 @@ import {
   dotFocus,
   inRange,
   indexKeys,
+  luminance,
   resolveKeyMap,
   plotOf,
   rectFocus,
@@ -16,6 +18,28 @@ import {
 export { beginSvg, clampSeries, dotFocus, inRange, plotOf, rectFocus, wrapPrepared };
 
 export const TURN = 6.283185307179586;
+
+let cur: SvgCursor | null = null;
+
+/** The next positional mark of the pass `open` started; see cursorRender. */
+export const put = (tag: string, attrs: Record<string, string | number | null>, text?: string): Element => cur!.write(tag, attrs, text);
+
+/** Rewinds the root cursor for a pass; false when the box is empty or not finite. */
+export const open = (svg: SVGSVGElement, w: number, h: number): boolean => {
+  cur = beginCursor(svg);
+  const ok = w > 0 && h > 0 && Number.isFinite(w + h);
+  // Positional reuse: stale marks go in finish(), and a zero-size pass must not keep the old viewBox either.
+  if (ok) svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  else svg.removeAttribute("viewBox");
+  return ok;
+};
+
+/** Runs a positional draw and removes the marks it did not write this pass. Draws are synchronous, so one cursor slot serves every driver. */
+export function cursorPass<S>(draw: (s: S, env: RenderEnv, svg: SVGSVGElement, dirty: number) => void, s: S, env: RenderEnv, svg: SVGSVGElement, dirty: number): void {
+  cur = null;
+  draw(s, env, svg, dirty);
+  (cur as SvgCursor | null)?.finish();
+}
 
 export const isFullTurn = (from: number, to: number): boolean => to - from >= TURN - 1e-9;
 
@@ -111,14 +135,7 @@ export function hexOf(paint: string): string | null {
   const h = m[1]!;
   return h.length === 3 ? h[0]! + h[0] + h[1] + h[1] + h[2] + h[2] : h;
 }
-const luminance = (hex: string): number => {
-  const rgb = parseInt(hex, 16);
-  const linear = (n: number): number => {
-    const v = (n & 255) / 255;
-    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * linear(rgb >> 16) + 0.7152 * linear(rgb >> 8) + 0.0722 * linear(rgb);
-};
+
 const contrast = (a: number, b: number): number => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 export const DARK_LABEL = "#111827";
 /** Prefer white wherever it reaches 4.5:1. Pure black covers the gap before dark ink reaches 4.5:1. */

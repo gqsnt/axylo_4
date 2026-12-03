@@ -14,11 +14,10 @@ import type {
   TablePage,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
-import { beginCursor, type SvgCursor } from "./cursor.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { fitTick } from "./cartesian-core.js";
 import { color, inRange, nameOf, navigateIndex, noHit, pageOf, report, resolveLabel, type BasicOptions } from "./basic-core.js";
-import { GRID_INK, TURN, angleWithin, circleGeom, clampSeries, finite, numberFormat, polarFocus, polarPoint, readOf, sectorPath, toPolar, wrapPrepared, type Centre } from "./polar-core.js";
+import { GRID_INK, TURN, angleWithin, circleGeom, clampSeries, finite, numberFormat, polarFocus, polarPoint, readOf, sectorPath, toPolar, wrapPrepared, type Centre, cursorPass, open, put } from "./polar-core.js";
 
 export interface PolarBarSeries {
   readonly name?: string;
@@ -122,21 +121,9 @@ function pointOf(s: PolarBarState, index: number): PolarBarPoint {
 const text = (s: PolarBarState, p: PolarBarPoint): string =>
   `${s.series.length > 1 ? `${p.seriesName}, ` : ""}${p.categoryName}: ${p.value === null ? "No data" : s.values.format(p.value)}`;
 
-let cur: SvgCursor | null = null;
-const open = (svg: SVGSVGElement, w: number, h: number): boolean => {
-  cur = beginCursor(svg);
-  const ok = w > 0 && h > 0 && Number.isFinite(w + h);
-  // Positional reuse: stale marks go in finish(), and a zero-size pass must not keep the old viewBox either.
-  if (ok) svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-  else svg.removeAttribute("viewBox");
-  return ok;
-};
-
-export const polarBarRender: typeof polarBarDraw = (s, env, svg, dirty) => {
-  cur = null;
-  polarBarDraw(s, env, svg, dirty);
-  (cur as SvgCursor | null)?.finish();
-};
+export function polarBarRender(s: PolarBarState, env: RenderEnv, svg: SVGSVGElement, dirty: number): void {
+  cursorPass(polarBarDraw, s, env, svg, dirty);
+}
 
 function polarBarDraw(s: PolarBarState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
   if (!(dirty & 3) && s.geometry) return;
@@ -146,12 +133,12 @@ function polarBarDraw(s: PolarBarState, { width, height }: RenderEnv, svg: SVGSV
   if (!(R > 0)) return;
   s.geometry = { ...c, radius: R };
   for (let ring = 1; ring <= 4; ring++)
-    cur!.write("circle", { cx: c.x, cy: c.y, r: (R * ring) / 4, class: "axylo-grid", fill: "none", stroke: GRID_INK });
+    put("circle", { cx: c.x, cy: c.y, r: (R * ring) / 4, class: "axylo-grid", fill: "none", stroke: GRID_INK });
   const m = s.series.length, radial = s.mode === "radial";
   polarBarMarks(s, R, (i, inner, outer, from, to) => {
     if (outer > inner && to > from) {
       const k = i % m;
-      cur!.write("path", {
+      put("path", {
         d: sectorPath(c, inner, outer, s.start + from, s.start + to), class: "axylo-slice axylo-arc",
         "data-index": i, fill: s.series[k]!.color ?? color(!radial && m === 1 ? (i / m) | 0 : k), "fill-rule": "evenodd",
       });
@@ -165,7 +152,7 @@ function polarBarDraw(s: PolarBarState, { width, height }: RenderEnv, svg: SVGSV
       : polarPoint(c, R + 12, s.start + ((cat + 0.5) * TURN) / n);
     // Middle-anchored labels get twice the room to the nearest edge; radial labels end at the centre.
     const room = radial ? x - 4 : 2 * Math.min(x, width - x) - 8;
-    cur!.write("text", { x, y: Math.min(height - 8, Math.max(8, y)), "text-anchor": radial ? "end" : "middle", "dominant-baseline": "middle", class: "axylo-axis-label axylo-text-halo" }, fitTick(s.options.categories[cat]!, room));
+    put("text", { x, y: Math.min(height - 8, Math.max(8, y)), "text-anchor": radial ? "end" : "middle", "dominant-baseline": "middle", class: "axylo-axis-label axylo-text-halo" }, fitTick(s.options.categories[cat]!, room));
   }
 }
 

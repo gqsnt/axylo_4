@@ -2,16 +2,19 @@
 // Usage: node apps/gallery/build.mjs [--no-size-check]
 //
 // One ESM chunk per showcase (esbuild splitting over the glob import in catalog.ts), so a route loads only the
-// drivers and data it uses. Each showcase may `import './style.css'` from its index.ts; esbuild collects every such
-// sheet (lazy chunks included) into the entry's app.css, which is appended to gallery.css below, so no showcase ever
-// needs an inline style element or attribute under the strict CSP. The Axylo stylesheet (theme/css.ts, evaluated here) and shell/style.css are
-// concatenated into one file, because the page's CSP has no 'unsafe-inline' and only same-origin stylesheets.
+// drivers and data it uses. CSS is split the same way: shell.css holds only what the first paint needs (the Axylo
+// stylesheet from theme/css.ts, evaluated here, plus shell/style.css), and each showcase's style.css becomes its own
+// content-hashed routes/<folder>.<hash>.css. The folder -> file map is compiled into the shell JS (no manifest fetch), and the
+// shell links a route's sheet and waits for it before swapping the stage. Every sheet is a same-origin file, because
+// the page's CSP has no 'unsafe-inline'; the `import './style.css'` lines in the showcases are stubbed out of the JS
+// build, since esbuild would otherwise merge all 31 sheets into the entry's eager app.css.
 // The shell budget (<= 12 KiB gzip JS, excluding Axylo, data and showcases) is measured by a second build in
 // which those inputs are external or stubbed, so the number is the shell's own code and nothing else.
 import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { createHash } from 'node:crypto';
 
 const started = performance.now();
 const here = path.dirname(new URL(import.meta.url).pathname);
@@ -19,6 +22,7 @@ const root = path.resolve(here, '../..');
 const out = path.join(here, 'dist');
 const SHELL_CAP = 12 * 1024;
 const define = { __DEV__: 'false', __BENCH__: 'false' };
+const routesDir = path.join(out, 'routes');
 
 /** Maps `axylo`, `axylo/<x>` and the `@axylo/*` satellites to the workspace sources. */
 function sourcesPlugin() {
@@ -35,6 +39,29 @@ function sourcesPlugin() {
       b.onResolve({ filter: /^@axylo\/web-components$/ }, () => ({ path: file(pkg('web-components'), 'index') }));
     },
   };
+}
+
+/** Showcase sheets are emitted as route files below, so the JS build must not also bundle them into app.css. */
+function showcaseCssStubPlugin() {
+  const showcases = path.join(here, 'showcases') + path.sep;
+  return {
+    name: 'showcase-css-stub',
+    setup(b) {
+      b.onLoad({ filter: /\.css$/ }, a => (a.path.startsWith(showcases) ? { contents: '', loader: 'css' } : undefined));
+    },
+  };
+}
+
+/** Minifies each showcases/<folder>/style.css into routes/<folder>.<hash>.css; returns the sorted folder -> href map. */
+async function routeCss() {
+  const folders = fs.readdirSync(path.join(here, 'showcases'), { withFileTypes: true })
+    .filter(d => d.isDirectory() && fs.existsSync(path.join(here, 'showcases', d.name, 'style.css'))).map(d => d.name).sort();
+  return Promise.all(folders.map(async folder => {
+    const r = await build({ entryPoints: [path.join(here, 'showcases', folder, 'style.css')], bundle: true, minify: true, write: false, logLevel: 'warning', outfile: 'x.css' });
+    const css = r.outputFiles[0].contents;
+    const hash = createHash('sha256').update(css).digest('hex').slice(0, 8);
+    return { folder, css, file: `${folder}.${hash}.css` };
+  }));
 }
 
 /** For the size measurement only: Axylo is external, data and showcase modules are empty stubs. */
@@ -65,21 +92,28 @@ async function axyloCss() {
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 
-const common = { bundle: true, format: 'esm', target: 'es2022', define, logLevel: 'warning', legalComments: 'none' };
+// Route sheets first: their hashed names are compiled into the shell JS. Sorted keys keep the JS byte-identical across builds.
+const routes = await routeCss();
+const routeMap = Object.fromEntries(routes.map(r => [r.folder, `./routes/${r.file}`]));
+fs.mkdirSync(routesDir, { recursive: true });
+for (const r of routes) fs.writeFileSync(path.join(routesDir, r.file), r.css);
+
+const common = { bundle: true, format: 'esm', target: 'es2022', define: { ...define, __GALLERY_ROUTE_CSS__: JSON.stringify(routeMap) }, logLevel: 'warning', legalComments: 'none' };
 const [main, shell, css] = await Promise.all([
-  build({ ...common, entryPoints: { app: path.join(here, 'shell/main.ts') }, outdir: out, splitting: true, minify: true, metafile: true, chunkNames: 'chunks/[name]-[hash]', plugins: [sourcesPlugin()] }),
+  build({ ...common, entryPoints: { app: path.join(here, 'shell/main.ts') }, outdir: out, splitting: true, minify: true, metafile: true, chunkNames: 'chunks/[name]-[hash]', plugins: [showcaseCssStubPlugin(), sourcesPlugin()] }),
   build({ ...common, entryPoints: [path.join(here, 'shell/main.ts')], write: false, minify: true, outfile: path.join(out, 'shell-measure.js'), plugins: [shellOnlyPlugin()] }),
   axyloCss(),
 ]);
 
 const galleryCss = fs.readFileSync(path.join(here, 'shell/style.css'), 'utf8');
-const showcaseCssFile = path.join(out, 'app.css');
-const showcaseCss = fs.existsSync(showcaseCssFile) ? fs.readFileSync(showcaseCssFile, 'utf8') : '';
-fs.rmSync(showcaseCssFile, { force: true });
+// The stubbed showcase imports leave empty app.css / chunk sheets behind; the route files replace them.
+fs.rmSync(path.join(out, 'app.css'), { force: true });
 for (const f of fs.readdirSync(path.join(out, 'chunks'), { withFileTypes: true })) if (f.isFile() && f.name.endsWith('.css')) fs.rmSync(path.join(out, 'chunks', f.name));
-// The library sheet first, in its own `@layer axylo`; the gallery's rules are unlayered so they win where needed, and
-// the showcases' own sheets come last so each recreation can override the shell's defaults on its own page.
-fs.writeFileSync(path.join(out, 'gallery.css'), `${css.trim()}\n/* gallery shell */\n${galleryCss.trim()}\n/* showcases */\n${showcaseCss.trim()}\n`);
+// The library sheet first, in its own `@layer axylo`; the gallery's rules are unlayered so they win where needed. The
+// shell appends a route's sheet after this <link>, so each recreation can still override the shell's defaults.
+const shellCss = `${css.trim()}\n/* gallery shell */\n${galleryCss.trim()}\n`;
+fs.writeFileSync(path.join(out, 'shell.css'), shellCss);
+fs.writeFileSync(path.join(routesDir, 'manifest.json'), JSON.stringify(routeMap, null, 2) + '\n');
 fs.copyFileSync(path.join(here, 'index.html'), path.join(out, 'index.html'));
 
 const shellBytes = zlib.gzipSync(shell.outputFiles[0].contents, { level: 9 }).length;
@@ -87,6 +121,8 @@ const outputs = Object.entries(main.metafile.outputs).filter(([f]) => f.endsWith
 const totalGzip = outputs.reduce((s, [f]) => s + zlib.gzipSync(fs.readFileSync(path.resolve(root, f)), { level: 9 }).length, 0);
 const ms = Math.round(performance.now() - started);
 console.log(`gallery: ${outputs.length} JS chunks (${(totalGzip / 1024).toFixed(1)} KiB gzip total) into ${path.relative(root, out)}`);
+const routeBytes = routes.reduce((s, r) => s + r.css.length, 0);
+console.log(`gallery: shell.css ${(Buffer.byteLength(shellCss) / 1024).toFixed(1)} KiB eager; ${routes.length} route sheets ${(routeBytes / 1024).toFixed(1)} KiB total, largest ${(Math.max(0, ...routes.map(r => r.css.length)) / 1024).toFixed(1)} KiB`);
 console.log(`gallery: shell JS ${shellBytes} B gzip (cap ${SHELL_CAP} B, excluding Axylo, data and showcases)`);
 console.log(`gallery: built in ${ms} ms (cap 10000 ms)`);
 let failed = false;

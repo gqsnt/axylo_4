@@ -66,6 +66,67 @@ async function discover() {
   return routes;
 }
 
+// Route CSS split: shell.css is the only eager sheet; a showcase's own sheet is one hashed same-origin <link> appended
+// after it, fully loaded before its page is on the stage. Keyed by folder, which starts with the showcase id.
+const routeCss = JSON.parse(fs.readFileSync(path.join(here, 'dist/routes/manifest.json'), 'utf8'));
+const routeSheetFor = id => Object.entries(routeCss).find(([folder]) => folder.startsWith(`${id}-`))?.[1]?.replace(/^\.\//, '') ?? null;
+const sheetProbe = () => {
+  const links = [...document.querySelectorAll('link[rel="stylesheet"]')];
+  return {
+    hrefs: links.map(l => new URL(l.href).pathname.replace(/^.*?\/(shell\.css|routes\/.*)$/, '$1')),
+    unloaded: links.filter(l => !l.sheet).length,
+    showcase: document.querySelector('.g-page')?.dataset.showcase ?? null,
+  };
+};
+function checkSheets(where, s, id) {
+  const want = routeSheetFor(id);
+  const expected = want ? ['shell.css', want] : ['shell.css'];
+  if (s.hrefs.join(' ') !== expected.join(' ')) fail(where, `stylesheets [${s.hrefs.join(', ')}], expected [${expected.join(', ')}]`);
+  if (s.unloaded) fail(where, `${s.unloaded} stylesheet(s) not loaded while the page is mounted`);
+}
+
+/** Rapid navigation, deep link and back/forward: the stage must end on the last route with only its sheet linked. */
+async function navigationCheck(ids) {
+  if (ids.length < 3) return;
+  const [a, b, c] = ids;
+  const page = await browser.newPage();
+  const where = 'navigation';
+  page.on('pageerror', e => fail(where, `pageerror: ${e.message}`));
+  // Each route's sheet is held back so a stale load is still in flight when the next navigation lands.
+  await page.route('**/routes/*.css', async r => { await new Promise(res => setTimeout(res, 150)); await r.continue(); });
+  // Mount-time guard: whenever a page is put on the stage, its sheet must already be parsed.
+  await page.addInitScript(() => {
+    window.__unstyled = [];
+    new MutationObserver(records => {
+      const p = records.flatMap(r => [...r.addedNodes]).find(n => n.nodeType === 1 && n.classList.contains('g-page'));
+      if (p && [...document.querySelectorAll('link[data-route]')].some(l => !l.sheet)) window.__unstyled.push(p.dataset.page);
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.goto(`${server.url}#/${a}`);
+  await page.waitForSelector(`.g-page[data-showcase="${a}"]`);
+  checkSheets(`${where} deep link ${a}`, await page.evaluate(sheetProbe), a);
+  await page.evaluate(([x, y]) => { location.hash = `#/${x}`; setTimeout(() => { location.hash = `#/${y}`; }, 20); }, [b, c]);
+  await page.waitForSelector(`.g-page[data-showcase="${c}"]`);
+  await page.waitForTimeout(500);
+  const rapid = await page.evaluate(sheetProbe);
+  if (rapid.showcase !== c) fail(where, `after ${a} -> ${b} -> ${c} the stage shows ${rapid.showcase}`);
+  checkSheets(`${where} rapid ${a}->${b}->${c}`, rapid, c);
+  await page.goBack();
+  await page.waitForSelector(`.g-page[data-showcase="${b}"]`);
+  await page.waitForTimeout(300);
+  checkSheets(`${where} back to ${b}`, await page.evaluate(sheetProbe), b);
+  await page.goForward();
+  await page.waitForSelector(`.g-page[data-showcase="${c}"]`);
+  await page.waitForTimeout(300);
+  checkSheets(`${where} forward to ${c}`, await page.evaluate(sheetProbe), c);
+  await page.evaluate(() => { location.hash = '#/'; });
+  await page.waitForSelector('.g-tiles');
+  const home = await page.evaluate(sheetProbe);
+  if (home.hrefs.join(' ') !== 'shell.css') fail(where, `home keeps stylesheets [${home.hrefs.join(', ')}]`);
+  for (const p of await page.evaluate(() => window.__unstyled)) fail(where, `page ${p} mounted before its stylesheet loaded`);
+  await page.close();
+}
+
 const inlineStyleProbe = () => {
   let styles = 0, attrs = 0;
   const visit = root => {
@@ -225,6 +286,7 @@ async function probeCharts(page, where) {
 
 const routes = await discover();
 if (!routes.length) fail('discover', 'no showcase pages found');
+await navigationCheck([...new Set(routes.map(r => r.id))].filter(id => routeSheetFor(id)).slice(0, 3));
 for (const mode of MODES) {
   const context = await browser.newContext({
     viewport: mode.viewport, deviceScaleFactor: 1, locale: 'en-US', timezoneId: 'UTC',
@@ -247,6 +309,7 @@ for (const mode of MODES) {
     await page.waitForSelector('.g-page');
     await page.waitForTimeout(400);
     const rest = await page.evaluate(inlineStyleProbe);
+    checkSheets(where, await page.evaluate(sheetProbe), route.id);
     const probed = await probeCharts(page, where);
     const after = await page.evaluate(inlineStyleProbe);
     // Exercise the shared filter where the page has one, then re-check.

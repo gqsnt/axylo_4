@@ -123,7 +123,7 @@ function paintChunks(
   const first = parent.children[0];
   let chunks = first && groups.get(first);
   // A dash pattern must continue across chunk boundaries. Keep a single canonical path for it.
-  if (!chunks && state.options.data.series.some(s => s.dash)) return false;
+  if (!chunks && state.options.data.series.some((s) => s.dash)) return false;
   const previousKx = chunks?.kx ?? plot.width / (state.xDomain[1] - state.xDomain[0]);
   const drift = Math.abs(kx - previousKx);
   // The absolute tolerance for tiny slopes must still keep visible coordinates within rounding error.
@@ -233,13 +233,20 @@ export function stream(
     id: "stream",
     setup(host) {
       let mount = internalsOf(host.chart);
-      const trustedSubmit = mount && mount.host === (host as unknown) ? (mount.host.submit as typeof host.submit) : undefined;
+      const trustedSubmit =
+        mount && mount.host === (host as unknown)
+          ? (mount.host.submit as typeof host.submit)
+          : undefined;
       let svg = trustedSubmit && mount?.svg;
       const submitDelta = trustedSubmit ?? host.submit.bind(host);
       let keep = 600;
       if (opts.keep !== undefined) {
         if (!Number.isInteger(opts.keep) || opts.keep < 2) {
-          report(host.sink, { code: "AX199", severity: "error", field: "keep" }, __DEV__ ? `stream keep must be an integer >= 2; received ${String(opts.keep)}.` : "");
+          report(
+            host.sink,
+            { code: "AX199", severity: "error", field: "keep" },
+            __DEV__ ? `stream keep must be an integer >= 2; received ${String(opts.keep)}.` : "",
+          );
           keep = Number.isFinite(opts.keep) ? Math.max(2, Math.floor(opts.keep)) : 600;
         } else {
           keep = opts.keep;
@@ -249,15 +256,12 @@ export function stream(
       let width = host.options().data.series.length;
       if (opts.series !== undefined) {
         if (!Number.isInteger(opts.series) || opts.series < 0) {
-          host.sink.report(
+          report(
+            host.sink,
+            { code: "AX199", severity: "error", field: "series" },
             __DEV__
-              ? {
-                  code: "AX199",
-                  severity: "error",
-                  field: "series",
-                  message: `stream series must be a non-negative integer; received ${String(opts.series)}.`,
-                }
-              : { code: "AX199", severity: "error", field: "series" },
+              ? `stream series must be a non-negative integer; received ${String(opts.series)}.`
+              : "",
           );
         } else {
           width = opts.series;
@@ -314,16 +318,10 @@ export function stream(
       let replacement: LineOptions | undefined;
 
       const reportDuplicateX = (index: number, value: number): void => {
-        host.sink.report(
-          __DEV__
-            ? {
-                code: "AX108",
-                severity: "error",
-                field: "x",
-                index,
-                message: `x holds the value ${value} twice; a line cannot pass through both.`,
-              }
-            : { code: "AX108", severity: "error", field: "x", index },
+        report(
+          host.sink,
+          { code: "AX108", severity: "error", field: "x", index },
+          __DEV__ ? `x holds the value ${value} twice; a line cannot pass through both.` : "",
         );
       };
 
@@ -339,17 +337,11 @@ export function stream(
         return bad;
       };
 
-      const rejectGaps = (bad: number): void => {
-        const diagnostic = {
-          code: "AX103",
-          severity: "warning",
-          field: "series",
-          count: bad,
-        } as const;
-        host.sink.report(
-          __DEV__
-            ? { ...diagnostic, message: `${bad} values are NaN or infinite and are drawn as gaps.` }
-            : diagnostic,
+      const rejectGaps = (count: number): void => {
+        report(
+          host.sink,
+          { code: "AX103", severity: "warning", field: "series", count },
+          __DEV__ ? `${count} values are NaN or infinite and are drawn as gaps.` : "",
         );
       };
 
@@ -359,9 +351,11 @@ export function stream(
         incomingX: ArrayLike<number>,
         incomingStart: number,
         incomingLen: number,
+        single?: number,
       ): number | null => {
         for (let i = 0; i < retain; i++) scratchX[i] = ringX[(head + drop + i) % keep]!;
-        for (let i = 0; i < incomingLen; i++) scratchX[retain + i] = incomingX[incomingStart + i]!;
+        for (let i = 0; i < incomingLen; i++)
+          scratchX[retain + i] = single ?? incomingX[incomingStart + i]!;
         const total = retain + incomingLen;
         scratchX.subarray(0, total).sort();
         for (let i = 1; i < total; i++) {
@@ -499,7 +493,11 @@ export function stream(
             const options = host.options();
             if (!options) return;
             if (xv - xv !== 0) {
-              report(host.sink, { code: "AX103", severity: "error", field: "x", index: 0 }, __DEV__ ? "x[0] is not a finite number; x positions cannot have gaps." : "");
+              report(
+                host.sink,
+                { code: "AX103", severity: "error", field: "x", index: 0 },
+                __DEV__ ? "x[0] is not a finite number; x positions cannot have gaps." : "",
+              );
               return;
             }
             const retain = Math.min(count, keep - 1);
@@ -521,15 +519,10 @@ export function stream(
               const lastOld = ringX[lastIdx]!;
               if (inversions || xv <= lastOld) {
                 // Shuffled or non-increasing X: bounded check over final keep-window.
-                for (let i = 0; i < retain; i++) scratchX[i] = ringX[(head + drop + i) % keep]!;
-                scratchX[retain] = xv;
-                const total = retain + 1;
-                scratchX.subarray(0, total).sort();
-                for (let i = 1; i < total; i++) {
-                  if (scratchX[i] === scratchX[i - 1]) {
-                    reportDuplicateX(0, scratchX[i]!);
-                    return;
-                  }
+                const duplicate = checkShuffledDuplicates(retain, drop, ringX, 0, 1, xv);
+                if (duplicate !== null) {
+                  reportDuplicateX(0, duplicate);
+                  return;
                 }
               }
             }
@@ -544,16 +537,10 @@ export function stream(
             const len = xs.length;
             if (gone || !len) return;
             if (columns.length !== width) {
-              host.sink.report(
-                __DEV__
-                  ? {
-                      code: "AX100",
-                      severity: "error",
-                      field: "series",
-                      count: columns.length,
-                      message: `Expected ${width} series columns but received ${columns.length}.`,
-                    }
-                  : { code: "AX100", severity: "error", field: "series", count: columns.length },
+              report(
+                host.sink,
+                { code: "AX100", severity: "error", field: "series", count: columns.length },
+                __DEV__ ? `Expected ${width} series columns but received ${columns.length}.` : "",
               );
               return;
             }
@@ -561,21 +548,10 @@ export function stream(
               const col = columns[s];
               if (!col || col.length !== len) {
                 const colLen = col ? col.length : 0;
-                host.sink.report(
-                  __DEV__
-                    ? {
-                        code: "AX100",
-                        severity: "error",
-                        field: `series[${s}].values`,
-                        count: colLen,
-                        message: `x has ${len} values but series[${s}] has ${colLen}.`,
-                      }
-                    : {
-                        code: "AX100",
-                        severity: "error",
-                        field: `series[${s}].values`,
-                        count: colLen,
-                      },
+                report(
+                  host.sink,
+                  { code: "AX100", severity: "error", field: `series[${s}].values`, count: colLen },
+                  __DEV__ ? `x has ${len} values but series[${s}] has ${colLen}.` : "",
                 );
                 return;
               }
@@ -593,16 +569,10 @@ export function stream(
             for (let i = 0; i < len; i++) {
               const xv = xs[i]!;
               if (!Number.isFinite(xv)) {
-                host.sink.report(
-                  __DEV__
-                    ? {
-                        code: "AX103",
-                        severity: "error",
-                        field: "x",
-                        index: i,
-                        message: `x[${i}] is not a finite number; x positions cannot have gaps.`,
-                      }
-                    : { code: "AX103", severity: "error", field: "x", index: i },
+                report(
+                  host.sink,
+                  { code: "AX103", severity: "error", field: "x", index: i },
+                  __DEV__ ? `x[${i}] is not a finite number; x positions cannot have gaps.` : "",
                 );
                 return;
               }

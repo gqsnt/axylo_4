@@ -6,6 +6,9 @@ import { el, type FilterState, type PageContext, type ShowcaseDefinition } from 
 import { formatRoute, parseRoute, replaceFilter, type Route } from './router.ts';
 import { mountThemeSwitch } from './theme.ts';
 
+/** Showcase folder -> hashed route sheet, compiled in by build.mjs; folders without a style.css are absent. */
+declare const __GALLERY_ROUTE_CSS__: Readonly<Record<string, string>>;
+
 const main = document.getElementById('g-main')!;
 const bar = document.getElementById('g-bar')!;
 
@@ -94,6 +97,41 @@ function syncBar(def: ShowcaseDefinition | null, active: string): void {
   toggle(dxBtn, dx, false);
 }
 
+// --- route stylesheets ----------------------------------------------------------------------------------------------
+// shell.css carries only the bar and the Axylo base; each showcase's sheet is a same-origin <link> (never a style
+// element, so the strict CSP holds) appended after it. The stage swaps only once the new sheet has loaded, so a page
+// never paints unstyled; a sheet that fails still lets the page mount rather than hang. At most one sheet is pending:
+// navigating again drops it, and the active sheet is replaced only when the next stage is committed.
+interface Sheet { readonly href: string; readonly link: HTMLLinkElement; readonly ready: Promise<void> }
+const ROUTE_CSS: Readonly<Record<string, string>> = typeof __GALLERY_ROUTE_CSS__ === 'undefined' ? {} : __GALLERY_ROUTE_CSS__;
+let activeSheet: Sheet | null = null;
+let pendingSheet: Sheet | null = null;
+
+function requestSheet(href: string | undefined): Sheet | null {
+  if (pendingSheet && pendingSheet.href !== href) { pendingSheet.link.remove(); pendingSheet = null; }
+  if (!href) return null;
+  if (activeSheet?.href === href) return activeSheet;
+  if (pendingSheet) return pendingSheet;
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = href;
+  link.dataset.route = '';
+  const ready = new Promise<void>(resolve => {
+    link.addEventListener('load', () => resolve(), { once: true });
+    link.addEventListener('error', () => resolve(), { once: true });
+  });
+  document.head.append(link);
+  pendingSheet = { href, link, ready };
+  return pendingSheet;
+}
+
+function commitSheet(sheet: Sheet | null): void {
+  if (pendingSheet && pendingSheet !== sheet) pendingSheet.link.remove();
+  pendingSheet = null;
+  if (activeSheet && activeSheet !== sheet) activeSheet.link.remove();
+  activeSheet = sheet;
+}
+
 // --- stage ----------------------------------------------------------------------------------------------------------
 function teardown(): void {
   if (dispose) { try { dispose(); } catch { /* the next page still mounts */ } }
@@ -104,6 +142,7 @@ function teardown(): void {
 
 function home(): void {
   teardown();
+  commitSheet(null);
   syncBar(null, '');
   const sections = GROUPS.map(g => el('section', 'g-group',
     el('h2', 'g-group-head', g.label),
@@ -121,6 +160,7 @@ function home(): void {
 
 function notice(entry: ShowcaseEntry, text: string): void {
   teardown();
+  commitSheet(null);
   main.className = 'g-main g-main--home';
   main.replaceChildren(el('header', 'g-hero', el('p', 'g-eyebrow', `${entry.id} · ${groupLabel(entry.group)}`), el('h1', 'g-h1', entry.title),
     el('p', 'g-lede', `Planned: ${entry.charts.join(', ')} with ${entry.features.join(', ')}.`)), el('div', 'g-empty', el('p', '', text)));
@@ -131,14 +171,17 @@ async function show(): Promise<void> {
   const mine = ++token;
   const entry = current();
   if (!entry) { home(); return; }
-  const def = await loadShowcase(entry);
+  const sheet = requestSheet(ROUTE_CSS[entry.folder]);
+  const [def] = await Promise.all([loadShowcase(entry), sheet?.ready]);
+  // A newer navigation owns the pending sheet now (it kept it if the route is the same, or dropped it).
   if (mine !== token) return;
   if (!def || def.stub) { syncBar(null, ''); notice(entry, 'This recreation has not been built yet.'); return; }
   const page = def.pages.find(p => p.id === route.page) ?? def.pages[0]!;
   const key = `${def.id}/${page.id}`;
   syncBar(def, page.id);
-  if (key === mounted) return;
+  if (key === mounted) { commitSheet(sheet); return; }
   teardown();
+  commitSheet(sheet);
   // The page root is the only thing the shell owns below the bar, and it carries no visual rules of its own.
   const root = el('div', 'g-page');
   root.dataset.page = key;

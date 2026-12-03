@@ -34,6 +34,7 @@ import {
   type Extent,
   xAt,
   xOrder,
+  validDomain,
   type Domain,
   type FrameAxis,
   type FrameSpec,
@@ -112,9 +113,6 @@ export interface LineState {
   indices?: ReturnType<typeof indexLine>[] | null;
 }
 
-const isFinitePair = (d: readonly [number, number] | undefined): d is readonly [number, number] =>
-  !!d && Number.isFinite(d[0]) && Number.isFinite(d[1]) && d[1] > d[0];
-
 const sameDomain = (a: Domain, b: Domain) => a[0] === b[0] && a[1] === b[1];
 
 function xRange(first: number, last: number, n: number): Domain {
@@ -166,7 +164,7 @@ function prepare(
   const n = x.length;
   let failed = false;
   for (const field of ["xDomain", "yDomain"] as const)
-    if (options[field] && !isFinitePair(options[field])) {
+    if (options[field] && !validDomain(options[field])) {
       report(
         sink,
         { code: "AX199", severity: "error", field },
@@ -541,7 +539,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
   geometry: (s) => (s.plot ? { plot: s.plot, xDomain: s.xDomain, yDomain: s.yDomain } : null),
   viewFast(state, domain, svg) {
     const frame = mountedFrame(state, svg);
-    if (!isFinitePair(domain) || !frame) return false;
+    if (!validDomain(domain) || !frame) return false;
     state.xDomain = [...domain];
     paintView(state, frame);
     return true;

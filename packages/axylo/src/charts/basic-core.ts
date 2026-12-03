@@ -154,3 +154,12 @@ export const beginSvg = (svg: SVGSVGElement, width: number, height: number): boo
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   return true;
 };
+
+export const luminance = (hex: string): number => {
+  const rgb = parseInt(hex, 16);
+  const linear = (n: number): number => {
+    const v = (n & 255) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(rgb >> 16) + 0.7152 * linear(rgb >> 8) + 0.0722 * linear(rgb);
+};

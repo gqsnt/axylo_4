@@ -29,6 +29,7 @@ import {
   type FrameAxis,
   type Plot,
   domainOf,
+  validDomain,
   fitYAxis,
   linearTicks,
   project,
@@ -51,7 +52,7 @@ export interface CartesianOptions extends BasicOptions {
 export function validDomains(options: CartesianOptions, sink: DiagnosticSink): boolean {
   for (const field of ["xDomain", "yDomain"] as const) {
     const d = options[field];
-    if (d && (!Number.isFinite(d[0]) || !Number.isFinite(d[1]) || d[0] >= d[1])) {
+    if (d && !validDomain(d)) {
       report(
         sink,
         { code: "AX199", severity: "error", field },
@@ -120,6 +121,13 @@ export function sortFiniteX(x: ArrayLike<number>): Uint32Array | null {
   return order;
 }
 
+export function categoryTicks(length: number, count: number): number[] {
+  const ticks: number[] = [];
+  for (let i = 0, step = Math.max(1, Math.ceil(length / count)); i < length; i += step)
+    ticks.push(i);
+  return ticks;
+}
+
 export function axes(
   svg: SVGSVGElement,
   env: RenderEnv,
@@ -144,14 +152,9 @@ export function axes(
     categories?: readonly string[],
   ): FrameAxis => {
     const count = Math.max(2, Math.floor(span / space));
-    const ticks: number[] = categories ? [] : linearTicks(domain[0], domain[1], count);
-    if (categories)
-      for (
-        let i = 0, step = Math.max(1, Math.ceil(categories.length / count));
-        i < categories.length;
-        i += step
-      )
-        ticks.push(i);
+    const ticks = categories
+      ? categoryTicks(categories.length, count)
+      : linearTicks(domain[0], domain[1], count);
     if ((field === "xAxis" ? zero === "x" : zero === "y") && !ticks.includes(0)) {
       ticks.push(0);
       ticks.sort((a, b) => a - b);
@@ -183,6 +186,32 @@ export function axes(
   );
   if (!retainMarks) clearSvg(group);
   return group;
+}
+
+export function categoryAxes(
+  svg: SVGSVGElement,
+  env: RenderEnv,
+  plot: Plot,
+  options: CartesianOptions,
+  sink: DiagnosticSink,
+  categoryDomain: Domain,
+  valueDomain: Domain,
+  categories: readonly string[] | undefined,
+  horizontal: boolean,
+  retainMarks = false,
+  gridLines = false,
+): Element {
+  return axes(
+    svg, env, plot,
+    horizontal ? { ...options, xAxis: options.yAxis, yAxis: options.xAxis } : options,
+    sink,
+    horizontal ? valueDomain : categoryDomain,
+    horizontal ? categoryDomain : valueDomain,
+    horizontal ? undefined : categories,
+    horizontal ? categories : undefined,
+    horizontal ? "x" : "y",
+    horizontal, retainMarks, gridLines,
+  );
 }
 
 type SvgAttrs = Record<string, string | number | null>;

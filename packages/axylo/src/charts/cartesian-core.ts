@@ -262,6 +262,7 @@ interface LineCache {
 }
 
 const tenths: (string[] | undefined)[] = [];
+const lineXs: string[] = [];
 
 export function coordinate(v: number): string {
   const t = Math.round(v * 10),
@@ -362,13 +363,27 @@ function encodePath(
   noGaps = noGaps && !order;
   let pen = "M";
   function put(rank: number, v: number, center?: string) {
-    d += pen + (center ?? Math.round(projectedX(rank) * 10) / 10 + ",") + coordinate(bottom - (v - y0) * ky);
+    let prefix: string;
+    if (center) prefix = pen + center;
+    else {
+      const t = Math.round(projectedX(rank) * 10);
+      prefix =
+        pen === "L" && t >= 0 && t < 16384
+          ? (lineXs[t] ??= "L" + t / 10 + ",")
+          : pen + t / 10 + ",";
+    }
+    d += prefix + coordinate(bottom - (v - y0) * ky);
     pen = "L";
   }
-  // A sparse view gives every sample its own bucket, so each one is emitted once.
-  const column = bucketScale
-    ? (rank: number) => Math.floor(projectedX(rank) * bucketScale)
-    : (rank: number) => rank;
+  if (!bucketScale) {
+    for (let k = start; k < end; k++) {
+      const v = readY(k);
+      if (noGaps || Number.isFinite(v)) put(k, v);
+      else pen = "M";
+    }
+    return d;
+  }
+  const column = (rank: number) => Math.floor(projectedX(rank) * bucketScale);
   let center: string;
   if (order || n < 4096) cache = undefined;
   let blocks = cache?.indices?.[series];
@@ -513,36 +528,6 @@ function drawGridLine(grid: Element, index: number, plot: Plot, pos: string) {
   });
 }
 
-function axisText(
-  group: Element,
-  index: number,
-  x: number | string,
-  y: number | string,
-  text: string,
-  anchor: string,
-  title?: string,
-) {
-  return updateSvg(frameChild(group, "text", index, title), { x, y, "text-anchor": anchor }, text);
-}
-
-function axisTitle(group: Element, n: number, axis: FrameAxis, plot: Plot, vertical: boolean) {
-  const cls = "axylo-axis-title";
-  trimFrame(group, n, axis.label ? cls : undefined);
-  if (axis.label) {
-    const pos = coordinate(vertical ? plot.top + plot.height / 2 : plot.left + plot.width / 2);
-    const title = axisText(
-      group,
-      n,
-      vertical ? 12 : pos,
-      vertical ? pos : plot.top + plot.height + 25,
-      axis.label,
-      "middle",
-      cls,
-    );
-    if (vertical) setAttr(title, "transform", `rotate(-90 12 ${pos})`);
-  }
-}
-
 type TickMap = Map<number | "-0", string>;
 interface TickBase {
   labels: TickMap;
@@ -551,19 +536,17 @@ interface TickBase {
   origin: number;
   clamped: boolean;
 }
-let xLabels: WeakMap<Element, TickBase> | undefined;
+const xLabels = new WeakMap<Element, TickBase>();
 
 // A binary subpixel grid lets a shared translation reproduce a fresh SVG coordinate exactly.
 function subpixel(px: number): number {
   return Math.round(px * 65536) / 65536;
 }
 
-export function renderXTicks(
+export const renderXTicks = (
   group: Element,
   { x, xDomain, plot, dpr }: Pick<FrameSpec, "plot" | "x" | "xDomain" | "dpr">,
-): void {
-  writeAxis(group, x, xDomain, plot, dpr);
-}
+): void => writeAxis(group, x, xDomain, plot, dpr);
 
 function writeAxis(
   group: Element,
@@ -574,7 +557,7 @@ function writeAxis(
   grid?: string[],
   descending?: boolean,
 ) {
-  const base = xLabels?.get(group);
+  const base = xLabels.get(group);
   const previous = base?.format === axis.format ? base.labels : undefined;
   const labels: TickMap = new Map(),
     positions: number[] = [],
@@ -586,7 +569,13 @@ function writeAxis(
   const first = axis.ticks[0]!;
   // An empty tick list compares false, as does a non-finite span.
   const relative =
-    !grid && !axis.label && dpr !== undefined && span > 0 && span < Infinity && first >= lo && first <= hi;
+    !grid &&
+    !axis.label &&
+    dpr !== undefined &&
+    span > 0 &&
+    span < Infinity &&
+    first >= lo &&
+    first <= hi;
   const origin = relative ? subpixel(project(first, domain, left, width)) : 0;
   let complete = relative;
   let clamped = false;
@@ -641,25 +630,36 @@ function writeAxis(
     }
     return;
   }
-  positions.forEach((p, i) => {
-    axisText(
-      group,
+  const text = (i: number, x: number | string, y: number | string, label: string, cls?: string) =>
+    updateSvg(
+      frameChild(group, "text", i, cls),
+      { x, y, "text-anchor": cls || !grid ? "middle" : "end" },
+      label,
+    );
+  positions.forEach((p, i) =>
+    text(
       i,
       grid ? left - 6 : relative ? p : coordinate(p),
       grid ? coordinate(p + 4) : top + height + 16,
       texts[i]!,
-      grid ? "end" : "middle",
-    );
-  });
+    ),
+  );
   if (!grid)
-    (xLabels ??= new WeakMap()).set(group, {
+    xLabels.set(group, {
       labels,
       format: axis.format,
       layout: complete && (!clamped || base?.layout === layout) ? layout : "",
       origin,
       clamped,
     });
-  axisTitle(group, positions.length, axis, plot, !!grid);
+  const n = positions.length,
+    cls = "axylo-axis-title";
+  trimFrame(group, n, axis.label && cls);
+  if (axis.label) {
+    const pos = coordinate(grid ? top + height / 2 : left + width / 2);
+    const title = text(n, grid ? 12 : pos, grid ? pos : top + height + 25, axis.label, cls);
+    if (grid) setAttr(title, "transform", `rotate(-90 12 ${pos})`);
+  }
 }
 
 export function renderLinePaths(state: LineState, group: Element, plot: Plot): void {
@@ -813,15 +813,22 @@ export function createAlignedLookup(
 
 export type Domain = readonly [number, number];
 
+export const validDomain = (d: Domain | undefined): d is Domain =>
+  !!d && Number.isFinite(d[0]) && Number.isFinite(d[1]) && d[1] > d[0];
+
 /** Normalizing before subtraction keeps spans crossing both ends of the double range usable. */
 export function unit(value: number, domain: Domain): number {
-  const [lo, hi] = domain;
-  const span = hi - lo;
-  return Number.isFinite(span) ? (value - lo) / span : (value / 2 - lo / 2) / (hi / 2 - lo / 2);
+  // Adding negative zero preserves the sign of a zero-valued normalized result.
+  return project(value, domain, -0, 1);
 }
 
 export function project(value: number, domain: Domain, start: number, size: number): number {
-  return start + unit(value, domain) * size;
+  const [lo, hi] = domain;
+  const span = hi - lo;
+  return (
+    start +
+    (Number.isFinite(span) ? (value - lo) / span : (value / 2 - lo / 2) / (hi / 2 - lo / 2)) * size
+  );
 }
 
 /** Resolves a numeric x key to the nearest drawn rank within [first, last], or -1 if out of domain. */
@@ -832,9 +839,8 @@ export function resolveNumericX(
   key: SyncKey,
 ): number {
   if (typeof key !== "number" || !Number.isFinite(key) || !n) return -1;
-  return key < xAt(x, order ? order[0]! : 0) || key > xAt(x, order ? order[n - 1]! : n - 1)
-    ? -1
-    : nearestX(x, order, n, key);
+  const at = columnAt(x, order);
+  return key < at(0) || key > at(n - 1) ? -1 : nearestX(x, order, n, key);
 }
 
 export function domainOf(min: number, max: number, nice = true): Domain {

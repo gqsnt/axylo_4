@@ -11,6 +11,7 @@ import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
 import {
   navigateIndex,
+  luminance,
   noHit,
   pageOf,
   report,
@@ -124,14 +125,8 @@ function paint(bucket: number, stops: readonly (readonly number[])[]): string {
 }
 
 function valueInk(hex: string): string {
-  const rgb = parseInt(hex.slice(1), 16);
-  const linear = (n: number): number => {
-    const s = (n & 255) / 255;
-    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  };
-  const light = 0.2126 * linear(rgb >> 16) + 0.7152 * linear(rgb >> 8) + 0.0722 * linear(rgb);
   // At this crossover, both black and white reach WCAG AA for normal text.
-  return light >= 0.179 ? "#000" : "#fff";
+  return luminance(hex.slice(1)) >= 0.179 ? "#000" : "#fff";
 }
 
 const cellOf = (s: HeatmapState, index: number): HeatmapCell => {

@@ -2,13 +2,7 @@ import { line as leanLine } from "../charts/line.js";
 import { lineLegend } from "../features/legend.js";
 import { lineReadout, snappedLineGuide } from "../features/readout.js";
 
-let defaults:
-  | readonly [
-      ReturnType<typeof lineReadout>,
-      ReturnType<typeof snappedLineGuide>,
-      ReturnType<typeof lineLegend>,
-    ]
-  | undefined;
+const defaults = [lineReadout, snappedLineGuide, lineLegend] as const;
 
 export const line = ((element, options, extras) =>
   leanLine(
@@ -18,7 +12,7 @@ export const line = ((element, options, extras) =>
       ? extras
       : {
           ...extras,
-          features: (defaults ??= [lineReadout(), snappedLineGuide(), lineLegend()]),
+          features: defaults,
         },
   )) satisfies (
   ...args: Parameters<typeof leanLine>

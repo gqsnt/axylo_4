@@ -15,7 +15,7 @@ import {
   svgChild,
 } from "./basic-core.js";
 import {
-  axes,
+  categoryAxes,
   inPlot,
   inRange,
   numberText,
@@ -95,17 +95,15 @@ export function categoryFrame(
   }
   const plot = (s.plot = plotFor(svg, env, s.sink));
   if (!plot) return null;
-  const group = axes(
+  const group = categoryAxes(
     svg,
     env,
     plot,
-    horizontal ? { ...options, xAxis: options.yAxis, yAxis: options.xAxis } : options,
+    options,
     s.sink,
-    horizontal ? valueDomain : categoryDomain,
-    horizontal ? categoryDomain : valueDomain,
-    horizontal ? undefined : categories,
-    horizontal ? categories : undefined,
-    horizontal ? "x" : "y",
+    categoryDomain,
+    valueDomain,
+    categories,
     horizontal,
   );
   const [lo, hi] = valueDomain,

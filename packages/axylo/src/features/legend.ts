@@ -2,14 +2,7 @@
 import { color, nameOf } from "../charts/basic-core.js";
 import type { LineOptions } from "../charts/line.js";
 import type { ChromeHost } from "./chrome.js";
-import {
-  internalsOf,
-  matchSeries,
-  setAttr,
-  svgNode,
-  type MountInternals,
-  type SeriesIdentity,
-} from "../shell/runtime.js";
+import { internalsOf, setAttr, svgNode, svgOf, type MountInternals } from "../shell/runtime.js";
 import {
   clearSeriesVisibility,
   hasHiddenSeries,
@@ -17,27 +10,25 @@ import {
   setSeriesVisible,
 } from "../inspection/visibility.js";
 import { adoptFeelCss, AXYLO_FEEL_LEGEND_CSS, feelRoot } from "../theme/feel-css.js";
-import { emphasizeSeries, listen } from "./pointer-frame.js";
+import {
+  emphasizeSeries,
+  htmlEl,
+  listen,
+  matchSeries,
+  seriesAt,
+  type SeriesIdentity,
+} from "./pointer-frame.js";
 
 export const DASH = "stroke-dasharray";
+
+export const resolveFigure = (host: ChromeHost, svg?: SVGSVGElement | null): HTMLElement =>
+  (svg?.closest?.("figure") as HTMLElement | null) ?? host.element;
 
 export function findChildByClass(parent: Element, cls: string): Element | null {
   for (const child of parent.children)
     if (child.getAttribute("class")?.split(/\s+/).includes(cls)) return child;
   return null;
 }
-
-export const htmlEl = <K extends keyof HTMLElementTagNameMap>(
-  doc: Document,
-  tag: K,
-  cls: string,
-  text?: string,
-): HTMLElementTagNameMap[K] => {
-  const el = doc.createElement(tag);
-  el.className = cls;
-  if (text !== undefined) el.textContent = text;
-  return el;
-};
 
 export interface LegendItem {
   readonly name: string;
@@ -83,6 +74,12 @@ export interface Item {
   shape?: SVGElement;
 }
 
+export function legendColor(i: number): string {
+  const k = i % 8;
+  const hex = "1f77b4d627282ca02c9467bdb65308087e8ba1518656602d".slice(k * 6, k * 6 + 6);
+  return `var(--axylo-series-${k + 1}, var(--axylo-default-series-${k + 1}, #${hex}))`;
+}
+
 export function swatchSvg(doc: Document, width: number): SVGSVGElement {
   return svgNode(doc, "svg", {
     class: "axylo-legend-swatch",
@@ -93,39 +90,56 @@ export function swatchSvg(doc: Document, width: number): SVGSVGElement {
   });
 }
 
+export function lineShape(doc: Document, ink: string): SVGLineElement {
+  return svgNode(doc, "line", {
+    x1: 1,
+    y1: 5,
+    x2: 17,
+    y2: 5,
+    stroke: ink,
+    "stroke-width": 2,
+  });
+}
+
+export function dashSwatch(item: Item, dash = item.dash): void {
+  if (!item.shape || item.kind > 1) return;
+  const pattern = dash && dash !== "none" ? dash : null;
+  setAttr(item.shape, DASH, pattern);
+  if (!item.kind) setAttr(item.shape, "stroke-linecap", pattern ? "butt" : "round");
+}
+
+export const paintVisible = (el: Element, item?: Item): void => {
+  setAttr(el, "display", item?.visible === false ? "none" : null);
+};
+
 export function setupLegend(
   host: ChromeHost,
-  opts: LegendOptions,
+  minItems: number,
   readItems: (raw: unknown, inner: MountInternals | null) => Item[],
   makeSwatch: (doc: Document, item: Item, inner: MountInternals | null) => SVGElement,
-  paintMarks: (svg: SVGSVGElement, items: Item[]) => void,
-  fallback?: (host: ChromeHost, svg: SVGSVGElement | null) => HTMLElement,
-): { capability: LegendCapability; cleanup(): void } {
+  paintMarks: (svg: SVGSVGElement, items: Item[], changed: boolean) => void,
+  options?: LegendOptions,
+) {
   let inner = internalsOf(host.chart);
-  let options = host.options();
-  let items = readItems(options, inner);
-  const pos = opts.position ?? "bottom",
-    side = pos === "left" || pos === "right",
-    minItems = opts.minItems ?? 1,
-    retainedLine = inner?.kind === "line" && inner.driver.preservesOverlay;
+  let raw = host.options();
+  let items = readItems(raw, inner);
+  const { chart } = host;
+  const pos = options?.position;
+  const side = pos === "left" || pos === "right";
   let active = 0,
-    container: HTMLDivElement | null = null,
     reset: HTMLButtonElement | null = null,
-    svg = host.svg ?? inner?.svg,
-    marks: [Element, string | null][] | undefined;
-  const root = feelRoot(host.element);
-  adoptFeelCss(root, AXYLO_FEEL_LEGEND_CSS);
+    svg = host.svg ?? inner?.svg;
+  const focused = () => feelRoot(container!).activeElement;
+  let container: HTMLDivElement | undefined = htmlEl(
+    host.element.ownerDocument,
+    "div",
+    "axylo-legend",
+  );
+  container.setAttribute("role", "group");
+  container.setAttribute("aria-label", options?.label ?? "Legend");
 
   const seek = (index: number, back: boolean): number => {
-    while (
-      index >= 0 &&
-      !isSeriesVisible(
-        host.chart,
-        inner!.driver.seriesIndex?.(inner!.state(), index) ??
-          (inner!.readPoint(index)?.point as { seriesIndex?: number } | null)?.seriesIndex ??
-          -1,
-      )
-    ) {
+    while (index >= 0 && !isSeriesVisible(chart, seriesAt(inner, index))) {
       const next = inner!.driver.navigate(inner!.state(), index, back ? "ArrowUp" : "ArrowDown");
       if (typeof next !== "number" || (back ? next >= index : next <= index)) return -1;
       index = next;
@@ -138,7 +152,7 @@ export function setupLegend(
   };
   const refreshFocus = (): void => {
     if (!inner) return;
-    inner.filterFocus = hasHiddenSeries(host.chart) ? filterFocus : undefined;
+    inner.filterFocus = hasHiddenSeries(chart) ? filterFocus : undefined;
     if (inner.filterFocus) inner.point();
   };
 
@@ -178,8 +192,13 @@ export function setupLegend(
   const click = (e: Event): void => {
     const index = choice(e);
     if (index !== items.length) return setVisible(items[index]);
-    for (const item of items) if (!item.visible) apply(item, true, true);
+    for (const item of items) {
+      if (item.visible) continue;
+      apply(item, true);
+      options?.onToggle?.(item.index, true);
+    }
     sync();
+    inner?.legendChanged?.();
   };
   const emphasize = (e: Event): void => {
     const index = choice(e);
@@ -197,54 +216,54 @@ export function setupLegend(
     return btn;
   };
   const syncReset = (): void => {
-    if (!container || container.hidden) return;
-    if (items.every((item) => !item.visible)) {
+    if (container!.hidden) return;
+    if (items.length && items.every((item) => !item.visible)) {
       if (!reset)
-        container.append(
+        container!.append(
           (reset = button(
             "axylo-legend-reset",
-            opts.showAllLabel ?? "All series hidden. Show all",
+            options?.showAllLabel ?? "All series hidden. Show all",
           )),
         );
     } else if (reset) {
-      if (active === items.length) activate(0, root.activeElement === reset);
+      if (active === items.length) activate(0, focused() === reset);
       reset.remove();
       reset = null;
     }
   };
   const populateButtons = (focused = false): void => {
-    if (!container || (container.hidden = items.length < minItems)) return;
-    const doc = container.ownerDocument;
+    if ((container!.hidden = items.length < minItems)) return;
+    const doc = container!.ownerDocument;
     for (const item of items) {
       const btn = (item.button = button("axylo-legend-item"));
       btn.setAttribute("aria-pressed", String(item.visible));
       const swatch = makeSwatch(doc, item, inner);
       btn.append(swatch, htmlEl(doc, "span", "axylo-legend-label", item.name));
-      container.append(btn);
+      container!.append(btn);
     }
     syncReset();
-    activate(Math.min(active, container.children.length - 1), focused);
+    activate(Math.min(active, container!.children.length - 1), focused);
   };
   const refreshItems = (): boolean => {
-    const raw = host.options();
-    if (raw === options) return false;
-    options = raw;
+    const incoming = host.options();
+    if (incoming === raw) return false;
+    raw = incoming;
     const next = readItems(raw, inner);
     const matches = matchSeries(
       items.map((item) => item.source),
       next.map((item) => item.source),
     );
     if (
-      items.length === next.length &&
-      next.every((item, i) => {
+      next.length === items.length &&
+      next.every(({ name, index, color, kind, dash }, i) => {
         const old = items[i]!;
         return (
           matches[i] === i &&
-          item.name === old.name &&
-          item.index === old.index &&
-          item.color === old.color &&
-          item.kind === old.kind &&
-          item.dash === old.dash
+          name === old.name &&
+          index === old.index &&
+          color === old.color &&
+          kind === old.kind &&
+          dash === old.dash
         );
       })
     ) {
@@ -253,14 +272,14 @@ export function setupLegend(
       });
       return false;
     }
-    const focused = container && root.activeElement === buttonAt(active);
+    const restore = focused() === buttonAt(active);
     const wasReset = active === items.length;
     const previous = items;
     reset = null;
     clearEmphasis();
-    container?.replaceChildren();
+    container!.replaceChildren();
     items = next;
-    clearSeriesVisibility(host.chart);
+    clearSeriesVisibility(chart);
     if (items.length >= minItems)
       for (let i = 0; i < next.length; i++)
         if (previous[matches[i]!]?.visible === false) apply(next[i]!, false);
@@ -269,91 +288,66 @@ export function setupLegend(
         ? items.length
         : Math.max(0, matches.indexOf(active));
     refreshFocus();
-    populateButtons(!!focused);
-    if (focused && container?.hidden) svg?.focus();
+    populateButtons(restore);
+    if (restore && container?.hidden) svg?.focus();
     return true;
   };
 
   const at = (index: number) => items.find((item) => item.index === index);
-  const syncSvg = (): void => {
-    if (svg) paintMarks(svg, items);
-  };
-
-  const apply = (item: Item, visible: boolean, notify = false): void => {
+  const apply = (item: Item, visible: boolean): void => {
     item.visible = visible;
-    setSeriesVisible(host.chart, item.index, visible);
+    setSeriesVisible(chart, item.index, visible);
     item.button?.setAttribute("aria-pressed", String(visible));
-    if (notify) opts.onToggle?.(item.index, visible);
   };
   const setVisible = (item: Item | undefined, visible = !item?.visible): void => {
     if (!item || item.visible === visible) return;
     apply(item, visible);
     if (!visible) clearEmphasis();
     sync();
-    opts.onToggle?.(item.index, visible);
+    options?.onToggle?.(item.index, visible);
     inner?.legendChanged?.();
   };
   const sync = (): void => {
     syncReset();
-    syncSvg();
+    if (svg) paintMarks(svg, items, true);
     refreshFocus();
   };
 
-  const events = {
+  let offIntent: (() => void) | undefined = listen(container, {
     pointerover: emphasize,
     focusin: emphasize,
     pointerleave: clearEmphasis,
     focusout: clearEmphasis,
     keydown,
     click,
+  });
+  populateButtons();
+  const render = (): void => {
+    const changed = refreshItems();
+    if (svg && (options || changed || hasHiddenSeries(chart))) paintMarks(svg, items, changed);
   };
-  let offIntent: (() => void) | undefined;
-  const mountLegend = (figure: HTMLElement): void => {
-    container = htmlEl(figure.ownerDocument, "div", "axylo-legend");
-    container.setAttribute("role", "group");
-    container.setAttribute("aria-label", opts.label ?? "Legend");
-    container.setAttribute("data-align", opts.align ?? (side ? "start" : "center"));
-    offIntent = listen(container, events);
-    populateButtons();
+  const offRender = chart.on?.("render", render);
+
+  const mount = () => {
+    if (!container) return;
+    svg ??= host.svg ?? svgOf(chart) ?? undefined;
+    const figure = host.figure ?? resolveFigure(host, svg);
+    container.setAttribute("data-align", options?.align ?? (side ? "start" : "center"));
     if (side) figure.setAttribute("data-legend-side", pos);
     figure.insertBefore(
       container,
       pos === "top" || pos === "left" ? findChildByClass(figure, "axylo-stage") : null,
     );
+    if (!host.figure) render();
   };
-
-  if (host.figure) mountLegend(host.figure);
-  const render = (): void => {
-    const changed = refreshItems();
-    const children = retainedLine ? svg?.children[4]?.children : undefined;
-    if (
-      !changed &&
-      children &&
-      marks?.length === children.length &&
-      !hasHiddenSeries(host.chart) &&
-      marks.every(([node, dash], i) => node === children[i] && node.getAttribute(DASH) === dash)
-    )
-      return;
-    syncSvg();
-    marks = children && Array.from(children, (node) => [node, node.getAttribute(DASH)]);
-  };
-  const offRender = host.chart.on?.("render", render);
-  if (!host.figure && fallback)
-    host.chart.ready.then(
-      () => {
-        if (!host) return;
-        svg ??= host.svg;
-        mountLegend(fallback(host, svg ?? null));
-        render();
-      },
-      () => {},
-    );
+  if (host.figure) mount();
+  else chart.ready.then(mount, () => {});
 
   return {
     capability: {
       visible: () => items.map((item) => item.visible),
-      toggle: (index) => setVisible(at(index)),
-      setVisible: (index, visible) => setVisible(at(index), visible),
+      toggle: (index: number) => setVisible(at(index)),
+      setVisible: (index: number, visible: boolean) => setVisible(at(index), visible),
     },
     cleanup() {
       if (!host) return;
@@ -362,14 +356,14 @@ export function setupLegend(
       offIntent?.();
       offIntent = undefined;
       container?.replaceChildren();
-      clearSeriesVisibility(host.chart);
+      clearSeriesVisibility(chart);
       if (inner) inner.filterFocus = undefined;
-      container?.parentElement?.removeAttribute("data-legend-side");
+      if (side) container?.parentElement?.removeAttribute("data-legend-side");
       container?.remove();
       items.length = 0;
-      inner = container = reset = null;
-      svg = marks = undefined;
-      options = undefined;
+      inner = reset = null;
+      container = svg = undefined;
+      raw = undefined;
       host = undefined as never;
     },
   };
@@ -389,31 +383,23 @@ function lineItems(raw: unknown): Item[] {
 
 function lineSwatch(doc: Document, item: Item): SVGElement {
   const svg = swatchSvg(doc, 18);
-  const shape = svgNode(doc, "line", {
-    x1: 1,
-    y1: 5,
-    x2: 17,
-    y2: 5,
-    stroke: item.color,
-    "stroke-width": 2,
-    "stroke-linecap": item.dash ? "butt" : "round",
-  });
-  if (item.dash) shape.setAttribute(DASH, item.dash);
-  svg.append(shape);
+  item.shape = lineShape(doc, item.color);
+  dashSwatch(item);
+  svg.append(item.shape);
   return svg;
 }
 
 function lineMarks(svg: SVGSVGElement, items: Item[]): void {
   for (const mark of svg.children[4]?.children ?? []) {
     const index = mark.getAttribute("data-series");
-    if (index !== null) setAttr(mark, "display", items[+index]?.visible === false ? "none" : null);
+    if (index !== null) paintVisible(mark, items[+index]);
   }
 }
 
-export function lineLegend() {
-  return {
-    id: "legend",
-    setup: (host: ChromeHost) =>
-      setupLegend(host, { minItems: 2 }, lineItems, lineSwatch, lineMarks),
-  } as const;
-}
+export const lineLegend = {
+  id: "legend",
+  setup(host: ChromeHost) {
+    adoptFeelCss(feelRoot(host.element), AXYLO_FEEL_LEGEND_CSS);
+    return setupLegend(host, 2, lineItems, lineSwatch, lineMarks);
+  },
+} as const;

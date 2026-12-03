@@ -20,7 +20,7 @@ import type {
 } from "./contracts.js";
 import { servicesFor, type FrameJob } from "./services.js";
 import { createSkeleton, isSsrChild } from "./dom.js";
-import { clampPage, closeTable, openTable, TABLE_PAGE_SIZE, type OpenTable } from "./table.js";
+import { clampPage, openTable, TABLE_PAGE_SIZE, type OpenTable } from "./table.js";
 
 export const DIRTY_DATA = 1,
   DIRTY_SIZE = 2,
@@ -33,18 +33,7 @@ const FOCUS_PAINT = "var(--axylo-focus, var(--axylo-default-focus, #1f5fcc))";
 const SKELETON_CHILDREN = 3;
 const SUMMARY_INTERVAL = 1000;
 const MAX_DIAGNOSTICS = 128;
-const BASE_KEYS = [
-  "ready",
-  "update",
-  "resize",
-  "destroy",
-  "focus",
-  "openTable",
-  "closeTable",
-  "readout",
-  "diagnostics",
-  "on",
-];
+const BASE_KEYS = "ready update resize destroy focus openTable closeTable readout diagnostics on";
 const KEYS = [
   "ArrowLeft",
   "ArrowRight",
@@ -141,8 +130,13 @@ export interface MountInternals {
   ) => void;
   /** Installed by readout features, so the bare shell only pays for its keyboard overlay. */
   guides?: () => SVGElement;
-  syncGuides?: () => void;
-  paintHover?: (mark: SVGElement, index: number, point: boolean, radius: number) => void;
+  paintHover?: (
+    inner: MountInternals,
+    mark: SVGElement,
+    index: number,
+    point: boolean,
+    radius: number,
+  ) => void;
   /** The mounted driver, for feature-side helpers such as `hoverDetail`. */
   readonly driver: TableDriver<unknown, unknown, unknown, unknown>;
   /** True when the driver provides keyed sync hooks (`keyOf` and `resolveKey`). */
@@ -208,77 +202,6 @@ export function setAttr(el: Element, name: string, raw: string | number | null):
   else el.setAttribute(name, value);
 }
 
-/** Opt into transient ink only when a readout or synced hover needs it. */
-export function guideLayer(inner: MountInternals): () => SVGElement {
-  if (inner.guides) return inner.guides;
-  const { svg, host } = inner;
-  const overlay = host.overlay!;
-  inner.paintHover = (mark, index, point, radius) => {
-    const hover = index >= 0;
-    const color = hover && point && inner.driver.hoverColor?.(inner.state(), index);
-    const dot = hover && point && (color || radius <= 6);
-    setAttr(mark, "class", dot ? "axylo-hover-dot" : hover ? "axylo-hover" : "");
-    setAttr(mark, "fill", dot ? `var(--axylo-active, ${color || FOCUS_PAINT})` : "none");
-  };
-  if (!("viewBox" in svg) || !svg.parentElement?.matches?.(".axylo-stage"))
-    return (inner.guides = overlay);
-  return (inner.guides = () => {
-    const layer = svgNode(svg.ownerDocument, "svg", {
-      class: "axylo-transient-svg",
-      "aria-hidden": "true",
-      "pointer-events": "none",
-    });
-    const sync = () => {
-      for (const attr of ["viewBox", "width", "height", "preserveAspectRatio"])
-        setAttr(layer, attr, svg.getAttribute(attr));
-    };
-    sync();
-    svg.after(layer);
-    if (svg.ownerDocument.defaultView?.getComputedStyle(layer).position === "static") {
-      layer.remove();
-      return (inner.guides = overlay)();
-    }
-    inner.syncGuides = sync;
-    inner.onDestroy(() => {
-      layer.replaceChildren();
-      layer.remove();
-    });
-    inner.guides = () => layer;
-    return layer;
-  });
-}
-
-// Exact references win globally so an earlier duplicate can't consume a later item's surviving identity.
-export interface SeriesIdentity {
-  readonly name?: string;
-  readonly label?: string;
-  readonly values?: unknown;
-}
-
-export function matchSeries(
-  previous: readonly SeriesIdentity[],
-  next: readonly SeriesIdentity[],
-): Int32Array {
-  const matches = new Int32Array(next.length).fill(-1);
-  const used = new Set<number>();
-  for (const key of [
-    (s: SeriesIdentity) => s,
-    (s: SeriesIdentity) => s.values,
-    (s: SeriesIdentity) => s.name ?? s.label ?? "",
-  ]) {
-    next.forEach((item, i) => {
-      const value = key(item);
-      if (matches[i]! >= 0 || value == null) return;
-      const j = previous.findIndex((other, j) => !used.has(j) && value === key(other));
-      if (j >= 0) {
-        matches[i] = j;
-        used.add(j);
-      }
-    });
-  }
-  return matches;
-}
-
 /** Local and synced hovers publish the same reading and the same datum coordinates. */
 export function hoverReading(
   index: number,
@@ -310,7 +233,6 @@ export function hoverDetail(
   py?: number,
 ): HoverPayload | null {
   const reading = index < 0 ? null : inner.readPoint(index);
-  if (reading) guideLayer(inner);
   return hoverReading(
     index,
     reading,
@@ -350,26 +272,26 @@ export function mountChart<Options, State, Point, Delta>(
   // Render-time conditions the last render reported: a render repeating one is not logged again until a render
   // without it re-arms it. Only the latest render's keys are held, never every key ever seen. `reported` is null
   // outside measureAndRender, so input rejections and feature reports are always logged.
-  let shown: Set<string> | null | undefined,
-    reported: Set<string> | null | undefined = null;
-  const listeners = new Map<ShellEvent, Set<(detail: unknown) => void>>();
+  let shown: Set<string> | null | undefined;
+  let reported: Set<string> | null | undefined = null;
+  const listeners = new Map<ShellEvent | undefined, Set<(detail: unknown) => void>>();
   const emit = (event: ShellEvent, detail: unknown): void => {
     const set = listeners.get(event);
-    if (set?.size) for (const listener of [...set]) listener(detail);
+    if (set) for (const listener of [...set]) listener(detail);
   };
   let upstream = mountOptions.sink;
   const sink: DiagnosticSink = {
     report(d) {
       const key = reported !== null && `${d.code}|${d.field}|${d.index}|${d.message}`;
       if (key && (reported ??= new Set()).size < MAX_DIAGNOSTICS) reported.add(key);
-      if (!key || !shown?.has(key)) (log ??= []).push(d) > MAX_DIAGNOSTICS && log.shift();
+      if ((!key || !shown?.has(key)) && (log ??= []).push(d) > MAX_DIAGNOSTICS) log.shift();
       upstream?.report(d);
       emit("diagnostic", d);
     },
   };
 
   // Validate the whole list before any setup, so a collision installs nothing.
-  const seen = new Set(BASE_KEYS);
+  const seen = new Set(BASE_KEYS.split(" "));
   for (const f of features) {
     if (seen.has(f.id)) {
       sink.report(
@@ -407,15 +329,13 @@ export function mountChart<Options, State, Point, Delta>(
   let hoverIndex = -1;
   // Where arrow keys continue from: the keyboard focus or, if later, the datum the pointer hovered or pinned.
   let cursor = -1;
-  let fixedWidth: number | undefined = mountOptions.size?.width;
-  let fixedHeight: number | undefined = mountOptions.size?.height;
+  let { width: fixedWidth, height: fixedHeight } = mountOptions.size ?? {};
   let width = 0,
     height = 0;
   let observedSize = false;
   let destroyed = false,
     painted = false;
   let lastReading: KeyboardReading<Point> | null = null;
-  const ended = new Set<() => void>();
   let lookup: LookupIndex | null = null;
   let table: OpenTable | null = null;
   let overlayEl: SVGGElement | null = null;
@@ -449,23 +369,27 @@ export function mountChart<Options, State, Point, Delta>(
 
   const fixedSize = () => fixedWidth != null && fixedHeight != null;
   let stopSize: (() => void) | undefined;
+  const resized = (): void => {
+    invalidate(DIRTY_SIZE);
+    emit("resize", null);
+  };
+  const onSize = (rect?: DOMRectReadOnly): void => {
+    // Ignore the initial delivery when the first paint already has the measured box.
+    if (rect) {
+      const w = width,
+        h = height;
+      readSize();
+      if (width === w && height === h) return;
+    }
+    observedSize = !!rect;
+    resized();
+  };
   const observeSize = (): void => {
-    if (fixedSize()) {
-      stopSize?.();
+    if (!fixedSize()) stopSize ??= services.observeSize(element, onSize, stage);
+    else if (stopSize) {
+      stopSize();
       stopSize = undefined;
-    } else
-      stopSize ??= services.observeChartSize(element, stage, (rect) => {
-        // Ignore the initial delivery when the first paint already has the measured box.
-        if (rect) {
-          const pw = width,
-            ph = height;
-          readSize();
-          if (width === pw && height === ph) return;
-        }
-        observedSize = !!rect;
-        invalidate(DIRTY_SIZE);
-        emit("resize", null);
-      });
+    }
   };
 
   const getOverlay = (): SVGGElement => {
@@ -492,11 +416,11 @@ export function mountChart<Options, State, Point, Delta>(
       "stroke-width": 2,
       fill: "none",
     });
-    const overlay = (inner.guides ?? getOverlay)();
-    if (focusRingEl.parentNode !== overlay) overlay.append(focusRingEl);
     const { x, y, width, height, r = 5 } = fc ?? {};
     const box = width !== undefined && height !== undefined;
-    inner.paintHover?.(focusRingEl, hoverIndex, !outline && !box, r);
+    inner.paintHover?.(inner, focusRingEl, hoverIndex, !outline && !box, r);
+    const overlay = (inner.guides ?? getOverlay)();
+    if (focusRingEl.parentNode !== overlay) overlay.append(focusRingEl);
     setAttr(
       focusRingEl,
       "d",
@@ -550,8 +474,7 @@ export function mountChart<Options, State, Point, Delta>(
       if (!painted || mask !== DIRTY_TABLE) {
         // Hit-testing depends on layout as well as state, so any geometry-bearing render stales the index.
         if (mask & ~DIRTY_FOCUS) lookup = null;
-        const keepOverlay = painted && preservesOverlay;
-        if (!keepOverlay && overlayEl && overlayEl.parentNode === svg) overlayEl.remove();
+        if (!(painted && preservesOverlay) && overlayEl?.parentNode === svg) overlayEl.remove();
         reported = undefined;
         try {
           driver.measureAndRender(
@@ -571,13 +494,8 @@ export function mountChart<Options, State, Point, Delta>(
           reported = null;
         }
         if (destroyed) return;
-        inner.syncGuides?.();
         syncFocusRing();
-        if (
-          overlayEl &&
-          (keepOverlay ? overlayEl !== svg.lastElementChild : overlayEl.parentNode !== svg)
-        )
-          svg.append(overlayEl);
+        if (overlayEl && overlayEl !== svg.lastElementChild) svg.append(overlayEl);
         // SSR stays live until the replacement figure has rendered.
         if (!painted) {
           if (connectedAtMount && !element.isConnected) {
@@ -633,7 +551,7 @@ export function mountChart<Options, State, Point, Delta>(
       return true;
     },
   };
-  const showTable = (page: number): void => {
+  const showTable = (page = 0): void => {
     const first = driver.table(state, 0, TABLE_PAGE_SIZE),
       at = clampPage(page, first.total, TABLE_PAGE_SIZE);
     table = openTable(
@@ -652,10 +570,10 @@ export function mountChart<Options, State, Point, Delta>(
   };
   // Rewriting the one Text node in place keeps aria-describedby live without a childList mutation per update.
   const setSummary = (text: string): void => {
-    const node = summary.firstChild;
-    if (summary.textContent === text) return;
-    if (node?.nodeType === 3) (node as Text).data = text;
-    else summary.textContent = text;
+    const node = summary.firstChild as Text | null;
+    if (node?.nodeType === 3) {
+      if (node.data !== text) node.data = text;
+    } else if (summary.textContent !== text) summary.textContent = text;
   };
   // Streams update the summary at most once a second, with a trailing update so the last frame is described.
   const throttleSummary = (): void => {
@@ -708,7 +626,7 @@ export function mountChart<Options, State, Point, Delta>(
     if ((event as KeyboardEvent).shiftKey && (key === "ArrowLeft" || key === "ArrowRight")) return;
     event.preventDefault();
     const result = driver.navigate(state, cursor, key);
-    const entry = typeof result === "number" ? null : result;
+    const entry = typeof result === "number" ? undefined : result;
     const select = entry ? entry.select : key === "Enter" || key === " ";
     const root = entry?.rootChanged;
     const mask = (entry?.dirtyMask ?? 0) | (root ? DIRTY_DATA : 0);
@@ -730,6 +648,16 @@ export function mountChart<Options, State, Point, Delta>(
   // Some DOM adapters invoke listeners directly. Both registrations can still share one callable object.
   handleEvent.handleEvent = handleEvent;
 
+  const on = (event: ShellEvent | undefined, listener: (detail: unknown) => void) => {
+    if (destroyed) return () => {};
+    let set = listeners.get(event);
+    if (!set) listeners.set(event, (set = new Set()));
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+    };
+  };
+
   const chart: ShellChartBase<Options, Point> = {
     ready,
     // Full options supersede any delta still waiting for the pending render.
@@ -742,8 +670,7 @@ export function mountChart<Options, State, Point, Delta>(
         fixedHeight = h;
         observedSize = false;
         observeSize();
-        invalidate(DIRTY_SIZE);
-        emit("resize", null);
+        resized();
       }
     },
     destroy() {
@@ -752,14 +679,14 @@ export function mountChart<Options, State, Point, Delta>(
       services.cancel(job);
       if (summaryTimer) clearTimeout(summaryTimer);
       queued.length = 0;
-      if (table) closeTable(table, svg, false);
+      table?.close();
       table = null;
       overlayEl = focusRingEl = null;
       let failure: unknown = null;
-      const finish = (callbacks: Iterable<() => void>): void => {
+      const finish = (callbacks: Iterable<(detail: null) => void>): void => {
         for (const callback of callbacks)
           try {
-            callback();
+            callback(null);
           } catch (error) {
             failure ??= error;
           }
@@ -767,14 +694,13 @@ export function mountChart<Options, State, Point, Delta>(
       finish(cleanups.reverse());
       cleanups.length = 0;
       figure.remove();
+      const ended = listeners.get(undefined);
       listeners.clear();
       internals.delete(chart);
-      const owners = internals.get(element) as MountInternals[];
       owners.splice(owners.indexOf(inner), 1);
       if (!owners.length) internals.delete(element);
-      inner.guides = inner.syncGuides = inner.paintHover = inner.filterFocus = undefined;
-      finish([...ended]);
-      ended.clear();
+      inner.guides = inner.paintHover = inner.filterFocus = undefined;
+      if (ended) finish([...ended]);
       host.element = host.svg = host.figure = upstream = undefined as never;
       state =
         options =
@@ -801,27 +727,19 @@ export function mountChart<Options, State, Point, Delta>(
         if (!destroyed && index !== undefined) moveFocus(index);
       }
     },
-    openTable(page = 0) {
+    openTable(page) {
       if (!destroyed) showTable(page);
     },
     closeTable() {
-      if (table) closeTable(table, svg, true);
+      table?.close(svg);
       table = null;
     },
     readout: () =>
       destroyed
         ? lastReading
         : (lastReading = focusIndex < 0 ? null : driver.readPoint(state, focusIndex)),
-    diagnostics: () => [...(log ?? [])],
-    on(event, listener) {
-      if (destroyed) return () => {};
-      let set = listeners.get(event);
-      if (!set) listeners.set(event, (set = new Set()));
-      set.add(listener);
-      return () => {
-        set.delete(listener);
-      };
-    },
+    diagnostics: () => log?.slice() ?? [],
+    on,
   };
 
   const geometry = (): ChartGeometry | null =>
@@ -876,12 +794,12 @@ export function mountChart<Options, State, Point, Delta>(
     point: (index = focusIndex) => {
       if (!destroyed) moveFocus(index);
     },
-    hover: (index, detail, coords) => {
+    hover(index, detail = null, coords) {
       if (destroyed) return;
       hoverIndex = index;
       if (index >= 0) cursor = index;
       syncFocusRing(coords);
-      emit("hover", detail ?? null);
+      emit("hover", detail);
     },
     driver: driver as TableDriver<unknown, unknown, unknown, unknown>,
     hasKeys: !!(driver.keyOf && driver.resolveKey),
@@ -890,28 +808,22 @@ export function mountChart<Options, State, Point, Delta>(
     keyOf: (index) => (destroyed ? null : (driver.keyOf?.(state, index) ?? null)),
     resolveKey: (key, seriesIndex) =>
       destroyed ? -1 : (driver.resolveKey?.(state, key, seriesIndex) ?? -1),
-    onDestroy: (listener) => {
-      if (destroyed) return () => {};
-      ended.add(listener);
-      return () => {
-        ended.delete(listener);
-      };
-    },
+    onDestroy: (listener) => on(undefined, listener),
   };
   internals.set(chart, inner);
-  let owners = internals.get(element) as MountInternals[] | undefined;
-  if (!owners) internals.set(element, (owners = []));
+  const owners = (internals.get(element) as MountInternals[] | undefined) ?? [];
+  if (!owners.length) internals.set(element, owners);
   owners.push(inner);
 
   try {
     // Registration is inside the rollback so a throwing observer strands nothing registered before it.
     const input = ["keydown", "pointerdown"];
-    if (focusable) for (const type of input) svg.addEventListener(type, handleEvent);
     cleanups.push(() => {
-      if (focusable) for (const type of input) svg.removeEventListener(type, handleEvent);
       stopSize?.();
       stopSize = undefined;
+      if (focusable) for (const type of input) svg.removeEventListener(type, handleEvent);
     });
+    if (focusable) for (const type of input) svg.addEventListener(type, handleEvent);
     observeSize();
     if (theme) cleanups.push(theme.subscribe(() => invalidate(DIRTY_THEME)));
     cleanups.push(services.watchDetach(element, figure, chart.destroy));

@@ -11,7 +11,7 @@ import { mount } from "../shell/index.js";
 import type { TableDriver } from "../shell/runtime.js";
 import { report, noHit, round } from "./basic-core.js";
 import {
-  axes,
+  categoryAxes,
   boxPath,
   inPlot,
   inRange,
@@ -97,19 +97,15 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
     if (!plot) return;
     const horizontal = s.options.orientation === "horizontal";
     const { categoryDomain, yDomain, options, categories } = s;
-    const xDomain = horizontal ? yDomain : categoryDomain;
-    const screenY = horizontal ? categoryDomain : yDomain;
-    const group = axes(
+    const group = categoryAxes(
       svg,
       env,
       plot,
-      horizontal ? { ...options, xAxis: options.yAxis, yAxis: options.xAxis } : options,
+      options,
       s.sink,
-      xDomain,
-      screenY,
-      horizontal ? undefined : categories,
-      horizontal ? categories : undefined,
-      horizontal ? "x" : "y",
+      categoryDomain,
+      yDomain,
+      categories,
       horizontal,
       true,
       true,

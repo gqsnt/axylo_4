@@ -9,7 +9,14 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
 import { color, nameOf, navigateIndex, pageOf, report, resolveKeyMap } from "./basic-core.js";
-import { numberText, xReadout, validDomains, zeroDomain, type CartesianOptions } from "./basic-cartesian.js";
+import {
+  numberText,
+  plotGeometry,
+  validDomains,
+  xReadout,
+  zeroDomain,
+  type CartesianOptions,
+} from "./basic-cartesian.js";
 import { domainOf, project, resolveNumericX, xOrder, xValueText, type Domain, type Plot } from "./cartesian-core.js";
 
 export interface AlignedSeries {
@@ -291,7 +298,7 @@ export function alignedGeometry(
   xDomain: Domain = s.xDomain,
   yDomain: Domain = s.yDomain,
 ): ChartGeometry | null {
-  return s.plot ? { plot: s.plot, xDomain, yDomain } : null;
+  return plotGeometry(s.plot, xDomain, yDomain);
 }
 
 export function alignedFocusCoords(

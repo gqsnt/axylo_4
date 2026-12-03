@@ -1,4 +1,5 @@
-import { setAttr, setAttrs, svgNode } from "../shell/runtime.js";
+import type { KeyboardReading } from "../shell/contracts.js";
+import { setAttr, setAttrs, svgNode, type MountInternals } from "../shell/runtime.js";
 
 /** A tooltip dispatches the free guide after its lookup, in the same local coordinates. */
 export interface PointerReadout {
@@ -8,15 +9,28 @@ export interface PointerReadout {
 }
 export const readouts = new WeakMap<object, PointerReadout>();
 
+export function htmlEl<K extends keyof HTMLElementTagNameMap>(
+  doc: Document,
+  tag: K,
+  cls: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const el = doc.createElement(tag);
+  el.className = cls;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
 type Handlers = { [K in keyof HTMLElementEventMap]?: (event: HTMLElementEventMap[K]) => void };
 /** Listeners sit on the chart's own nodes, so teardown releases them with the figure. */
-export function listen(target: EventTarget, handlers: Handlers): () => void {
-  for (const type in handlers)
-    target.addEventListener?.(type, handlers[type as "click"] as EventListener);
-  return () => {
+export function listen(target: EventTarget, handlers: Handlers, capture?: boolean): () => void {
+  const toggle = (add: boolean) => {
+    const method = add ? "addEventListener" : "removeEventListener";
     for (const type in handlers)
-      target.removeEventListener?.(type, handlers[type as "click"] as EventListener);
+      target[method]?.(type, handlers[type as "click"] as EventListener, capture);
   };
+  toggle(true);
+  return () => toggle(false);
 }
 
 /** Respond immediately, then keep only the latest pointer position until the next frame. */
@@ -24,17 +38,14 @@ export function pointerFrame(
   apply: (x: number, y: number) => void,
   viewOf: () => Window | null | undefined,
 ) {
-  let frame: number | undefined,
-    pending: PointerEvent | undefined,
-    last: CSSNumberish | null | undefined;
-  const flush = (): void => {
-    frame = undefined;
-    const event = pending;
-    pending = undefined;
-    if (event) {
-      last = viewOf()?.document?.timeline?.currentTime;
-      apply(event.clientX, event.clientY);
-    }
+  const view = viewOf();
+  const timeline = view?.document?.timeline;
+  let frame: number | undefined;
+  let pending: PointerEvent | undefined;
+  let last: CSSNumberish | null | undefined;
+  const dispatch = (event: PointerEvent) => {
+    last = timeline?.currentTime;
+    apply(event.clientX, event.clientY);
   };
   return {
     move(event: PointerEvent): void {
@@ -42,23 +53,25 @@ export function pointerFrame(
         pending = event;
         return;
       }
-      const view = viewOf(),
-        time = view?.document?.timeline?.currentTime;
+      const time = timeline?.currentTime;
       // The document clock advances with animation frames, so an isolated move needs no rAF.
       if (view?.requestAnimationFrame && (time == null || time === last)) {
         if (time != null) pending = event;
         frame = 0;
-        const id = view.requestAnimationFrame(flush);
+        const id = view.requestAnimationFrame(() => {
+          frame = undefined;
+          const latest = pending;
+          pending = undefined;
+          if (latest) dispatch(latest);
+        });
         if (frame !== undefined) frame = id;
         if (time != null) return;
       }
-      last = time;
-      apply(event.clientX, event.clientY);
+      dispatch(event);
     },
     cancel(): void {
-      pending = undefined;
-      last = undefined;
-      if (frame !== undefined) viewOf()?.cancelAnimationFrame?.(frame);
+      pending = last = undefined;
+      if (frame !== undefined) view?.cancelAnimationFrame?.(frame);
       frame = undefined;
     },
   };
@@ -78,24 +91,21 @@ export function emphasizeSeries(
     setAttr(mark, "data-axylo-emphasized", value === mark.getAttribute("data-series") ? 1 : null);
 }
 
-export function watchPosition(view: Window | null, expire: () => void): () => void {
-  view?.addEventListener?.("scroll", expire, true);
-  view?.addEventListener?.("resize", expire);
-  return () => {
-    view?.removeEventListener?.("scroll", expire, true);
-    view?.removeEventListener?.("resize", expire);
-  };
+export function watchPosition(view: Window | null, expire: () => void): (() => void) | undefined {
+  return view ? listen(view, { scroll: expire, resize: expire }, true) : undefined;
+}
+
+export function guideLine(doc: Document, cls: string): SVGLineElement {
+  return svgNode(doc, "line", {
+    class: cls,
+    "data-axylo-transient": 1,
+    stroke: "var(--axylo-axis, var(--axylo-default-axis, #5f6470))",
+  });
 }
 
 export function makeGuide(layer: Element): SVGLineElement {
-  const line = svgNode(layer.ownerDocument, "line", {
-    class: "axylo-crosshair",
-    "data-axylo-transient": 1,
-    stroke: "var(--axylo-axis, var(--axylo-default-axis, #5f6470))",
-    "stroke-width": 1,
-    "stroke-dasharray": "3 3",
-    "pointer-events": "none",
-  });
+  const line = guideLine(layer.ownerDocument, "axylo-crosshair");
+  setAttrs(line, { "stroke-width": 1, "stroke-dasharray": "3 3", "pointer-events": "none" });
   layer.append(line);
   return line;
 }
@@ -116,4 +126,113 @@ export function drawGuide(
     y2,
     display: scrub && scrub.getAttribute("display") !== "none" ? "none" : null,
   });
+}
+
+/** Create a separate viewport on intent so hover writes leave the chart's SVG alone. */
+export function guideLayer(inner: MountInternals): SVGElement {
+  if (inner.guides) return inner.guides();
+  const { svg, host } = inner;
+  const fallback = host.overlay!;
+  inner.guides = fallback;
+  if (!("viewBox" in svg) || !svg.parentElement?.matches?.(".axylo-stage")) return fallback();
+  const doc = svg.ownerDocument;
+  const layer = svgNode(doc, "svg", {
+    class: "axylo-transient-svg",
+    "aria-hidden": "true",
+    "pointer-events": "none",
+  });
+  const sync = () => {
+    for (const attr of ["viewBox", "width", "height", "preserveAspectRatio"])
+      setAttr(layer, attr, svg.getAttribute(attr));
+  };
+  sync();
+  svg.after(layer);
+  // A base-sheet-only mount has no positioning rule for this sibling.
+  if (doc.defaultView?.getComputedStyle(layer).position === "static") {
+    layer.remove();
+    return fallback();
+  }
+  inner.guides = () => layer;
+  const off = host.chart.on("render", sync);
+  inner.onDestroy(() => {
+    off();
+    layer.replaceChildren();
+    layer.remove();
+  });
+  return layer;
+}
+
+// Exact references win globally so an earlier duplicate can't consume a later item's surviving identity.
+export interface SeriesIdentity {
+  readonly name?: string;
+  readonly label?: string;
+  readonly values?: unknown;
+}
+
+export function seriesAt(
+  inner: MountInternals | null,
+  index: number,
+  reading?: KeyboardReading<unknown> | null,
+): number {
+  return (
+    inner?.driver.seriesIndex?.(inner.state(), index) ??
+    (
+      (reading === undefined ? inner?.readPoint(index) : reading)?.point as {
+        seriesIndex?: number;
+      } | null
+    )?.seriesIndex ??
+    -1
+  );
+}
+
+export function matchSeries(
+  previous: readonly SeriesIdentity[],
+  next: readonly SeriesIdentity[],
+): Int32Array {
+  const matches = new Int32Array(next.length).fill(-1);
+  const used = new Uint8Array(previous.length);
+  for (const key of [
+    (s: SeriesIdentity) => s,
+    (s: SeriesIdentity) => s.values,
+    (s: SeriesIdentity) => s.name ?? s.label ?? "",
+  ]) {
+    next.forEach((item, i) => {
+      const value = key(item);
+      if (matches[i]! >= 0 || value == null) return;
+      const j = previous.findIndex((other, j) => !used[j] && value === key(other));
+      if (j >= 0) {
+        matches[i] = j;
+        used[j] = 1;
+      }
+    });
+  }
+  return matches;
+}
+
+function seriesOf(options: unknown): readonly SeriesIdentity[] | undefined {
+  const { data, series, layers } = (options ?? {}) as {
+    readonly data?: { readonly series?: readonly SeriesIdentity[] };
+    readonly series?: readonly SeriesIdentity[];
+    readonly layers?: readonly SeriesIdentity[];
+  };
+  return data?.series ?? series ?? layers;
+}
+
+/** Bind a pin to the driver's exact domain key and the series that supplied the reading. */
+export function captureDatum(inner: MountInternals, index: number): () => number {
+  const key = inner.keyOf(index);
+  if (key == null) return () => index;
+  const initial = seriesAt(inner, index);
+  let series = initial < 0 ? undefined : initial;
+  let source = seriesOf(inner.host.options());
+  return () => {
+    const next = seriesOf(inner.host.options());
+    if (source && series !== undefined && source !== next) {
+      series = next ? matchSeries(source, next).indexOf(series) : -1;
+      source = next;
+    }
+    const at = series === -1 ? -1 : inner.resolveKey(key, series);
+    // Peer sync can resolve a nearby key; a pin stays on the exact value.
+    return at >= 0 && inner.keyOf(at) === key ? at : -1;
+  };
 }

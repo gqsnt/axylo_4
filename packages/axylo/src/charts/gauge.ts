@@ -13,7 +13,6 @@ import type {
   TablePage,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
-import { beginCursor, type SvgCursor } from "./cursor.js";
 import { cachedNumberFormat } from "../format/fast.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import {
@@ -43,6 +42,9 @@ import {
   toPolar,
   wrapPrepared,
   type Centre,
+  cursorPass,
+  open,
+  put,
 } from "./polar-core.js";
 
 export interface GaugeZone {
@@ -185,21 +187,9 @@ function text(s: GaugeState, p: GaugePoint): string {
   );
 }
 
-let cur: SvgCursor | null = null;
-const open = (svg: SVGSVGElement, w: number, h: number): boolean => {
-  cur = beginCursor(svg);
-  const ok = w > 0 && h > 0 && Number.isFinite(w + h);
-  // Positional reuse: stale marks go in finish(), and a zero-size pass must not keep the old viewBox either.
-  if (ok) svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-  else svg.removeAttribute("viewBox");
-  return ok;
-};
-
-export const gaugeRender: typeof gaugeDraw = (s, env, svg, dirty) => {
-  cur = null;
-  gaugeDraw(s, env, svg, dirty);
-  (cur as SvgCursor | null)?.finish();
-};
+export function gaugeRender(s: GaugeState, env: RenderEnv, svg: SVGSVGElement, dirty: number): void {
+  cursorPass(gaugeDraw, s, env, svg, dirty);
+}
 
 function gaugeDraw(
   s: GaugeState,
@@ -224,7 +214,7 @@ function gaugeDraw(
     a = s.start + at;
   s.geometry = { ...c, radius, thickness };
   const stroke = (d: string, cls: string, paint: string, w: number, extra?: object): void => {
-    cur!.write("path", {
+    put("path", {
       d,
       class: cls,
       fill: "none",
@@ -243,7 +233,7 @@ function gaugeDraw(
     t: string,
     weight = 400,
   ): void => {
-    cur!.write("text",
+    put("text",
       {
         x,
         y,
@@ -303,7 +293,7 @@ function gaugeDraw(
     stroke(major, "axylo-gauge-ticks-major", MUTED_INK, 1.5);
   }
   const bw = Math.max(2.5, radius * 0.032);
-  cur!.write("polygon", {
+  put("polygon", {
     points: [
       polarXY(c, innerR - 6, a),
       polarXY(c, bw, a + Math.PI / 2),
@@ -314,14 +304,14 @@ function gaugeDraw(
     "data-index": 0,
     fill: INK,
   });
-  cur!.write("circle", {
+  put("circle", {
     cx: c.x,
     cy: c.y,
     r: Math.max(5, radius * 0.055),
     class: "axylo-gauge-hub",
     fill: INK,
   });
-  cur!.write("circle", { cx: c.x, cy: c.y, r: Math.max(2.5, radius * 0.025), fill: BG_INK });
+  put("circle", { cx: c.x, cy: c.y, r: Math.max(2.5, radius * 0.025), fill: BG_INK });
   if (o.target !== undefined) {
     const t = s.start + gaugeAngle(s, o.target);
     stroke(`M${polarXY(c, innerR - 4, t)}L${polarXY(c, radius + 6, t)}`, "axylo-target", INK, 3, {

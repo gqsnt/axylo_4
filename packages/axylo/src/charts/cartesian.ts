@@ -21,6 +21,7 @@ import type { NumberText, TableDriver } from "../shell/runtime.js";
 import {
   boxPath,
   clampIndex,
+  categoryTicks,
   diskPath,
   inPlot,
   opaquePaint,
@@ -50,6 +51,7 @@ import {
   renderCartesianFrame,
   fitYAxis,
   xOrder,
+  validDomain,
   type Domain,
   type FrameAxis,
   type Plot,
@@ -517,7 +519,7 @@ function prepare(
     if (log && !pinned && rows && !(max > 0))
       err("AX172", side, __DEV__ ? "A log axis needs a positive value or a positive pinned domain." : "");
     if (pinned) {
-      if (!finite(pinned[0]) || !finite(pinned[1]) || !(pinned[1] > pinned[0]) || pinned[0] <= floorOf(sc)) {
+      if (!validDomain(pinned) || pinned[0] <= floorOf(sc)) {
         err(
           log ? "AX170" : "AX199",
           side,
@@ -538,7 +540,7 @@ function prepare(
     ? axisFor(1, options.yRightDomain, options.yRightAxis)
     : null;
   let pinnedX = options.xDomain;
-  if (pinnedX && (!finite(pinnedX[0]) || !finite(pinnedX[1]) || pinnedX[1] <= pinnedX[0])) {
+  if (pinnedX && !validDomain(pinnedX)) {
     err("AX199", "xDomain", __DEV__ ? "The x domain needs two increasing finite values." : "");
     pinnedX = undefined;
   }
@@ -980,9 +982,7 @@ function measureAndRender(
     "X",
   );
   if (state.lb.length) {
-    const stride = Math.max(1, Math.ceil(state.lb.length / Math.max(1, Math.floor(plot.width / 95)))),
-      ticks: number[] = [];
-    for (let i = 0; i < state.lb.length; i += stride) ticks.push(i);
+    const ticks = categoryTicks(state.lb.length, Math.max(1, Math.floor(plot.width / 95)));
     const lim = Math.max(7, Math.floor(plot.width / Math.max(1, ticks.length) / 7)),
       half = lim >> 1;
     Object.assign(x, {
