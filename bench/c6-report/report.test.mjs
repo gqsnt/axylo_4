@@ -753,3 +753,28 @@ test("fix 5: every inline SVG is named and the overview gutter fits its annotati
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("unavailable primary CPU still shows the available wall latency", () => {
+  const run = fixture({
+    mutate: (r) => {
+      const row = r.cases[0];
+      assert.equal(row.key.caseId, "line-a");
+      assert.equal(row.key.arm, "axylo");
+      row.metrics.mainThreadCpuMs = unavailable();
+      row.metrics.wallFirstVisibleMs = metric(5.5);
+      row.reason = "Evidence unavailable for mainThreadCpuMs";
+    },
+  });
+  const m = buildReport({ desktop: receipt(run) });
+  const cell = tierOf(m, "line-a", row0Tier(run)).cells.axylo;
+  assert.equal(cell.state, "unavailable");
+  assert.equal(cell.wall.median, 5.5);
+  const td = workloadBody(renderHtml(m), "line-a");
+  assert.match(
+    td,
+    /class="s-unavailable"[^>]*>unavail\.<\/span><span class="sub" title="wallFirstVisibleMs">wall 5\.50 ms<\/span>/,
+  );
+});
+function row0Tier(run) {
+  return run.cases[0].key.tier;
+}

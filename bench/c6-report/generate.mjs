@@ -44,6 +44,12 @@ const VERDICT_LABEL = {
 const short = (sha) => esc(String(sha ?? "").slice(0, 7));
 
 function cellHtml(cell, metric) {
+  // Wall latency is secondary evidence: it stays visible even when the primary
+  // metric is unavailable, so a partial row never hides a reading it has.
+  const wall =
+    cell.wall && Number.isFinite(cell.wall.median)
+      ? `<span class="sub" title="${esc(cell.wall.metric)}">wall ${esc(fmtMs(cell.wall.median))}</span>`
+      : "";
   switch (cell.state) {
     case "excluded":
       return `<span class="s-excluded" title="${esc(cell.reason)}">excl.</span>`;
@@ -56,14 +62,11 @@ function cellHtml(cell, metric) {
     case "missing":
       return `<span class="s-missing" title="${esc(cell.reason)}">missing</span>`;
     case "unavailable":
-      return `<span class="s-unavailable" title="${esc(cell.reason)}">unavail.</span>`;
+      return `<span class="s-unavailable" title="${esc(cell.reason)}">unavail.</span>${wall}`;
   }
   const r = cell.reading;
   const partial =
     cell.state === "partial" ? `<span class="s-partial" title="${esc(cell.reason)}">ᵖ</span>` : "";
-  const wall = cell.wall
-    ? `<span class="sub" title="${esc(cell.wall.metric)}">wall ${esc(fmtMs(cell.wall.median))}</span>`
-    : "";
   return `${esc(fmtValue(r.median, metric))}${partial}<span class="sub">IQR ${esc(fmtValue(r.iqr, metric))}</span>${wall}`;
 }
 
