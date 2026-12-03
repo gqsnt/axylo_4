@@ -27,7 +27,7 @@ import {
   niceDomain,
   project,
   renderCartesianFrame,
-  renderSeriesPaths,
+  renderLinePaths,
   renderXTicks,
   resolveNumericX,
   scanColumn,
@@ -175,21 +175,21 @@ function prepare(
   const ys = sameData
     ? prev.ys
     : series.map(({ values }, i) => {
-      if (values.length !== n) {
-        report(
-          sink,
-          {
-            code: "AX100",
-            severity: "error",
-            field: `series[${i}].values`,
-            count: values.length,
-          },
-          __DEV__ ? `x has ${n} values but series[${i}] has ${values.length}.` : "",
-        );
-        failed = true;
-      }
-      return values;
-    });
+        if (values.length !== n) {
+          report(
+            sink,
+            {
+              code: "AX100",
+              severity: "error",
+              field: `series[${i}].values`,
+              count: values.length,
+            },
+            __DEV__ ? `x has ${n} values but series[${i}] has ${values.length}.` : "",
+          );
+          failed = true;
+        }
+        return values;
+      });
   if (failed) return { ok: false };
   const order = sameData ? prev.order : xOrder(x, sink);
   if (order === false) return { ok: false };
@@ -200,7 +200,8 @@ function prepare(
     if (buffer && buffer === (prev.x as Float64Array).buffer) indices = null;
   }
   // At most 264 KiB across all eager series. Smaller columns keep their lazy redraw index.
-  if (!sameData && !order && indices !== null && n >= 65536 && n * ys.length <= 2 ** 21) indices = [];
+  if (!sameData && !order && indices !== null && n >= 65536 && n * ys.length <= 2 ** 21)
+    indices = [];
   const { dataYMin: ymin, dataYMax: ymax, gaps } = sameData ? prev : scanSeries(ys, n, indices);
   if (gaps) {
     reportGaps(sink, gaps);
@@ -360,7 +361,7 @@ export function acceptedData(svg: Element | null): LineOptions["data"] | null {
 
 function paintView(state: LineState, frame: LineFrame) {
   const next = viewSpec(state, frame, state.xDomain);
-  renderSeriesPaths(frame.series, state, frame.plot);
+  renderLinePaths(state, frame.series, frame.plot);
   renderXTicks(frame.xGroup, next);
   state.spec = next;
 }
@@ -422,10 +423,10 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       label: options.yAxis?.label,
     });
     const spec = { plot, xDomain, yDomain, y, x: frameX(state, plot) };
-    const viewBox = `0 0 ${w} ${h}`;
-    if (svg.getAttribute("viewBox") !== viewBox) svg.setAttribute("viewBox", viewBox);
+    const vb = `0 0 ${w} ${h}`;
+    if (svg.getAttribute("viewBox") !== vb) svg.setAttribute("viewBox", vb);
     const series = renderCartesianFrame(svg, spec);
-    renderSeriesPaths(series, state, plot);
+    renderLinePaths(state, series, plot);
     state.spec = { ...spec, series, xGroup: svg.children[2]! };
   },
   summary(state) {
@@ -569,7 +570,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     const { series, xGroup, plot } = spec;
     const xDomain = state.options.xDomain ?? xRange(xMin, xMax, n);
     const nextSpec = sameDomain(xDomain, spec.xDomain) ? spec : viewSpec(state, spec, xDomain);
-    const chunked = inY && n <= plot.width && trusted?.paint(state, series, xDomain);
+    const chunked = inY && trusted?.paint(state, series, xDomain);
     state.x = dx;
     state.indices = state.order = null;
     state.ys = ys as Float64Array[];
@@ -579,7 +580,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     state.dataYMax = ymax;
     state.gaps = gaps;
     state.delta = trusted ? delta : null;
-    if (!chunked) renderSeriesPaths(series, state, plot);
+    if (!chunked) renderLinePaths(state, series, plot);
     accepted.set(svg, state);
     if (nextSpec !== spec) {
       state.spec = nextSpec;

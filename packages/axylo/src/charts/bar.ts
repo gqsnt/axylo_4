@@ -18,7 +18,6 @@ import {
   numberText,
   plotFor,
   pointFocusCoords,
-  renderRetainedFrame,
   retainSvg,
   type CartesianOptions,
 } from "./basic-cartesian.js";
@@ -113,7 +112,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
       horizontal ? "x" : "y",
       horizontal,
       true,
-      renderRetainedFrame,
+      true,
     );
     const along = horizontal ? plot.height : plot.width;
     const across = horizontal ? plot.width : plot.height;

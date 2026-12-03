@@ -13,7 +13,6 @@ import {
   axes,
   plotFor,
   numberText,
-  renderRetainedFrame,
   retainSvg,
   updateSvg,
   type CartesianOptions,
@@ -33,13 +32,7 @@ import {
   type AlignedState,
 } from "./aligned-core.js";
 import { encodeBandPath } from "./band-path.js";
-import {
-  alignedColumn,
-  compactPath,
-  createAlignedLookup,
-  lineWindow,
-  project,
-} from "./cartesian-core.js";
+import { alignedColumn, createAlignedLookup, project } from "./cartesian-core.js";
 
 export interface AreaOptions extends CartesianOptions {
   readonly data: { readonly x: ArrayLike<number>; readonly series: readonly AlignedSeries[] };
@@ -102,18 +95,17 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
       "y",
       undefined,
       true,
-      renderRetainedFrame,
+      true,
     );
     const ratio = env.dpr ?? (svg.ownerDocument.defaultView?.devicePixelRatio || 1);
     // Sparse unstacked areas fade toward the baseline under a crisp top line; stacked, dense and forced-colors
     // areas keep solid fills, where a fade would blur the boundaries between bands or vanish.
     const n = x.length;
-    const view = n > plot.width && lineWindow(x, order, n, ...xDomain);
-    const dense = view && view.hi - view.lo > plot.width;
     const fade = !options.stacked && !env.theme.forcedColors && n > 0 && n <= plot.width;
     const valueY = (v: number): number => project(v, yDomain, plot.top + plot.height, -plot.height);
     const base = valueY(Math.min(yDomain[1], Math.max(yDomain[0], 0)));
-    // The top stroke and fill share a boundary. A straight baseline needs only its two ends.
+    // Both paths share the same top for a fully visible, unsimplified band. Reuse each projected x
+    // for the flat return edge so resizing does not reproject the band to draw the top line.
     const flat =
       fade &&
       !state.positive &&
@@ -137,45 +129,17 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
             state.positive ? state.ys[i] : undefined,
           );
       if (!flat && !d) return;
-      if (dense) {
-        // The band encoder chooses witnesses on both stacked boundaries before paint compaction.
-        const path = compactPath();
-        const commands = /[MLZ]/g;
-        let start = 0;
-        commands.lastIndex = 1;
-        while (start < d.length) {
-          const end = commands.test(d) ? commands.lastIndex - 1 : d.length;
-          if (d[start] === "Z") path.close();
-          else {
-            const comma = d.indexOf(",", start + 1);
-            // Preserve the full projection of retained band extrema.
-            path.put(
-              +d.slice(start + 1, comma),
-              +d.slice(comma + 1, end),
-              d[start] === "M",
-              d.slice(start + 1, end),
-            );
-          }
-          start = end;
-        }
-        d = path.finish();
-      }
       let top = "",
         lo = Infinity,
         hi = -Infinity;
       if (fade) {
         let run = "",
-          firstX = 0,
-          lastX = 0;
+          bottom = "";
         const close = (): void => {
           if (!run) return;
           top += run;
-          if (flat) {
-            d += run + `L${lastX},${base}`;
-            if (firstX !== lastX) d += `L${firstX},${base}`;
-            d += "Z";
-          }
-          run = "";
+          if (flat) d += run + bottom + "Z";
+          run = bottom = "";
         };
         for (let rank = 0; rank < n; rank++) {
           const k = sourceIndex(state, rank),
@@ -187,9 +151,8 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
           if (v < lo) lo = v;
           if (v > hi) hi = v;
           const p = project(x[k]!, xDomain, plot.left, plot.width);
-          if (!run) firstX = p;
-          lastX = p;
           run += `${run ? "L" : "M"}${p},${valueY(v)}`;
+          if (flat) bottom = `L${p},${base}` + bottom;
         }
         close();
         if (!d) return;

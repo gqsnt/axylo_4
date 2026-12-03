@@ -27,16 +27,12 @@ export { boxPath, clampIndex, diskPath, inRange, round };
 import {
   type Domain,
   type FrameAxis,
-  type FrameSpec,
   type Plot,
-  coordinate,
   domainOf,
-  fitTick,
   fitYAxis,
   linearTicks,
   project,
   renderCartesianFrame,
-  renderXTicks,
   resolveNumericX,
 } from "./cartesian-core.js";
 
@@ -137,7 +133,7 @@ export function axes(
   zero?: "x" | "y",
   yDescending?: boolean,
   retainMarks = false,
-  renderFrame = renderCartesianFrame,
+  gridLines = false,
 ): Element {
   const axis = (
     domain: Domain,
@@ -173,14 +169,18 @@ export function axes(
     env.width,
     axis(yDomain, plot.height, 36, options.yAxis, "yAxis", yCategories),
   );
-  const group = renderFrame(svg, {
-    plot,
-    xDomain,
-    yDomain,
-    x: axis(xDomain, plot.width, 75, options.xAxis, "xAxis", xCategories),
-    y,
-    yDescending,
-  });
+  const group = renderCartesianFrame(
+    svg,
+    {
+      plot,
+      xDomain,
+      yDomain,
+      x: axis(xDomain, plot.width, 75, options.xAxis, "xAxis", xCategories),
+      y,
+      yDescending,
+    },
+    gridLines,
+  );
   if (!retainMarks) clearSvg(group);
   return group;
 }
@@ -236,70 +236,20 @@ export function retainSvg(parent: Element, offset = 0): RetainedSvg {
   return paint;
 }
 
-let retainedClips = 0;
-
-export function renderRetainedFrame(svg: SVGSVGElement, spec: FrameSpec): Element {
-  const { plot, y, yDomain, yDescending } = spec;
-  const { left, top, width, height } = plot;
-  const gridPaint = "var(--axylo-grid, var(--axylo-default-grid, #8884))";
-  const frame = retainSvg(svg);
-  const defs = frame.child(0, "defs", {});
-  const grid = frame.child(1, "g", { class: "axylo-grid", stroke: gridPaint, fill: "none" });
-  const x = frame.child(2, "g", { class: "axylo-axis axylo-x" });
-  const yGroup = frame.child(3, "g", { class: "axylo-axis axylo-y" });
-  // The frame and Area's gradients share the defs element, with the clip path in the first slot.
-  const clip =
-    defs.children[0] ??
-    svgChild(defs, "clipPath", { id: `axylo-retained-clip-${++retainedClips}` });
-  const rect = clip.children[0] ?? svgChild(clip, "rect", {});
-  updateSvg(rect, { x: left, y: top, width, height });
-  const series = frame.child(4, "g", {
-    class: "axylo-series",
-    "clip-path": `url(#${clip.getAttribute("id")})`,
-  });
-  // The retained frame owns five slots, so a shell overlay already in the SVG stays above them.
-  frame.finish();
-  renderXTicks(x, spec);
-
-  const rules = retainSvg(grid);
-  const ticks = retainSvg(yGroup);
-  const start = yDescending ? top : top + height;
-  const span = yDescending ? height : -height;
-  let row = 0;
-  for (let i = 0; i < y.ticks.length; i++) {
-    const value = y.ticks[i]!;
-    if (value < yDomain[0] || value > yDomain[1]) continue;
-    const p = project(value, yDomain, start, span),
-      pos = coordinate(p);
-    rules.child(row, "line", { x1: left, x2: left + width, y1: pos, y2: pos });
-    const text = fitTick(y.labels?.[i] ?? y.format(value), left - (y.label ? 26 : 12));
-    ticks.child(row++, "text", { x: left - 6, y: coordinate(p + 4), "text-anchor": "end" }, text);
-  }
-  if (y.label) {
-    const pos = coordinate(top + height / 2);
-    ticks.child(
-      -1,
-      "text",
-      {
-        class: "axylo-axis-title",
-        x: 12,
-        y: pos,
-        "text-anchor": "middle",
-        transform: `rotate(-90 12 ${pos})`,
-      },
-      y.label,
-    );
-  }
-  rules.finish();
-  ticks.finish();
-  return series;
-}
-
-export function plotFor(svg: SVGSVGElement, { width, height }: RenderEnv, sink?: DiagnosticSink): Plot | null {
+export function plotFor(
+  svg: SVGSVGElement,
+  { width, height }: RenderEnv,
+  sink?: DiagnosticSink,
+): Plot | null {
   const plot = { left: 48, top: 12, width: width - 60, height: height - 40 };
   if (!(plot.width > 1 && plot.height > 1) || !Number.isFinite(width + height)) {
     clearSvg(svg);
-    if (sink) report(sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
+    if (sink)
+      report(
+        sink,
+        { code: "AX142", severity: "hint" },
+        __DEV__ ? "The plot is too small to draw." : "",
+      );
     return null;
   }
   updateSvg(svg, { viewBox: `0 0 ${width} ${height}` });
@@ -337,7 +287,7 @@ export function cloudProjection(
 export function reuseLayer(svg: SVGSVGElement, current: Element | null, cls: string): SVGGElement {
   if (current?.parentNode !== svg) {
     current = null;
-    for (let i = svg.children.length; i-- > 0 && !current; )
+    for (let i = svg.children.length; i-- > 0 && !current;)
       if (svg.children[i]!.getAttribute("class") === cls) current = svg.children[i]!;
     current ??= svgChild(svg, "g", { class: cls });
   }
@@ -463,7 +413,10 @@ export function pointGridLookup(
             const dx = x - xs[i]!,
               dy = y - ys[i]!,
               d = dx * dx + dy * dy;
-            if (d < distance || (d === distance && (best < 0 || (order?.[i] ?? i) > (order?.[best] ?? best)))) {
+            if (
+              d < distance ||
+              (d === distance && (best < 0 || (order?.[i] ?? i) > (order?.[best] ?? best)))
+            ) {
               distance = d;
               best = i;
             }
@@ -521,7 +474,11 @@ export function cloudPoint<T extends PointCloudState["series"][number]>(
 }
 
 export function cloudLookup<
-  S extends PointCloudState & { readonly xDomain: Domain; readonly yDomain: Domain; plot: Plot | null },
+  S extends PointCloudState & {
+    readonly xDomain: Domain;
+    readonly yDomain: Domain;
+    plot: Plot | null;
+  },
 >(
   s: S,
   skip: (rank: number, item: S["series"][number], row: number, x: number, y: number) => boolean,
@@ -555,11 +512,10 @@ export interface CloudInputSeries {
   readonly opacity?: number;
 }
 
-export function prepareCloud<O extends CartesianOptions & { readonly series: readonly CloudInputSeries[] }, T>(
-  options: O,
-  sink: DiagnosticSink,
-  isBubble: boolean,
-) {
+export function prepareCloud<
+  O extends CartesianOptions & { readonly series: readonly CloudInputSeries[] },
+  T,
+>(options: O, sink: DiagnosticSink, isBubble: boolean) {
   if (!validDomains(options, sink)) return null;
   const fin = Number.isFinite;
   let xmin = Infinity,
@@ -619,7 +575,13 @@ export function prepareCloud<O extends CartesianOptions & { readonly series: rea
         rgb = hex.slice(0, s4 ? 4 : 7);
         alpha *= parseInt(hex.slice(rgb.length), 16) / (s4 ? 15 : 255);
       }
-      series.push({ ...entry, name: nameOf(entry.name, s), paint: rgb, literal: !!hex, alpha } as T);
+      series.push({
+        ...entry,
+        name: nameOf(entry.name, s),
+        paint: rgb,
+        literal: !!hex,
+        alpha,
+      } as T);
     } else
       series.push({
         ...entry,
@@ -634,13 +596,13 @@ export function prepareCloud<O extends CartesianOptions & { readonly series: rea
       if (isBubble) {
         const z = sz![i]!;
         if (!(fin(z) && z >= 0)) {
-          if (!neg++) (firstNeg = `${sf}.size`), (firstNegIdx = i);
+          if (!neg++) ((firstNeg = `${sf}.size`), (firstNegIdx = i));
           continue;
         }
         if (fin(a) && fin(b) && z > maxSize) maxSize = z;
       }
       if (!(fin(a) && fin(b))) {
-        if (!bad++) (first = i), (field = `${sf}.${fin(a) ? "y" : "x"}`);
+        if (!bad++) ((first = i), (field = `${sf}.${fin(a) ? "y" : "x"}`));
         continue;
       }
       if (a < lastX || (a === lastX && b < lastY)) sorted = false;
@@ -675,7 +637,9 @@ export function prepareCloud<O extends CartesianOptions & { readonly series: rea
     report(
       sink,
       { code: "AX189", severity: "hint", count: total },
-      __DEV__ ? "More than 10,000 bubbles cover each other; consider aggregating, filtering or a heatmap." : "",
+      __DEV__
+        ? "More than 10,000 bubbles cover each other; consider aggregating, filtering or a heatmap."
+        : "",
     );
   if (series.length > 8)
     report(
@@ -695,7 +659,9 @@ export function prepareCloud<O extends CartesianOptions & { readonly series: rea
     total,
     bad + neg > 0,
     (item, i) =>
-      fin(item.x[i]) && fin(item.y[i]) && (!isBubble || (fin(item.size![i]) && item.size![i]! >= 0)),
+      fin(item.x[i]) &&
+      fin(item.y[i]) &&
+      (!isBubble || (fin(item.size![i]) && item.size![i]! >= 0)),
   );
   return {
     options,

@@ -1,8 +1,9 @@
 // Lean cartesian engine for vNext charts: pure column scans, linear ticks, envelope decimation and an
 // in-place SVG frame. Node-safe; the DOM is only touched through the svg root passed to the frame renderer.
 import { report } from "./basic-core.js";
-import type { LineState } from "./line.js";
 import type { AlignedState } from "./aligned-core.js";
+import type { LineState } from "./line.js";
+import { updateSvg } from "../shell/runtime.js";
 import type { ColumnReading } from "../shell/runtime.js";
 import { formatSig6 } from "../format/fast.js";
 import { isRegularX, type RegularX } from "../features/regular-x.js";
@@ -123,25 +124,25 @@ export function xOrder(
 ): Uint32Array | null | false {
   if (isRegularX(x)) return null;
   let last = -Infinity,
-    first = 0;
-  for (; first < n; first++) {
-    const v = x[first]!;
-    if (!Number.isFinite(v) || v <= last) break;
-    last = v;
-  }
-  if (first === n) return null;
-  if (!sink) return false;
-  for (let i = first; i < n; i++) {
+    sorted = true;
+  for (let i = 0; i < n; i++) {
     const v = x[i]!;
     if (!Number.isFinite(v)) {
-      report(
-        sink,
-        { code: "AX103", severity: "error", field: "x", index: i },
-        __DEV__ ? `x[${i}] is not a finite number; x positions cannot have gaps.` : "",
-      );
+      if (sink)
+        report(
+          sink,
+          { code: "AX103", severity: "error", field: "x", index: i },
+          __DEV__ ? `x[${i}] is not a finite number; x positions cannot have gaps.` : "",
+        );
       return false;
     }
+    if (v <= last) {
+      if (!sink) return false;
+      sorted = false;
+    }
+    last = v;
   }
+  if (sorted || !sink) return null;
   const order = new Uint32Array(n);
   for (let i = 0; i < n; i++) order[i] = i;
   order.sort((a, b) => x[a]! - x[b]!);
@@ -245,120 +246,36 @@ interface LineCache {
 let tenths: string[] | undefined;
 
 export function coordinate(v: number): string {
-  return tenthsText(Math.round(v * 10));
-}
-
-function tenthsText(t: number): string {
-  const a = t < 0 ? -t : t;
+  const t = Math.round(v * 10),
+    a = t < 0 ? -t : t;
   if (!(a < 16384)) return "" + t / 10;
   const s = ((tenths ??= Array<string>(16384))[a] ??= "" + a / 10);
   return t < 0 ? "-" + s : s;
 }
 
-export function lineWindow(
+function lineWindow(
   x: ArrayLike<number> | RegularX,
   order: Uint32Array | null,
   n: number,
   x0: number,
   x1: number,
 ) {
-  const reg = !order && isRegularX(x);
-  const origin = reg ? x.start : 0,
-    step = reg ? x.step : 0;
-  const readX: (k: number) => number = reg
-    ? (k: number) => origin + k * step
-    : order
-      ? (k: number) => x[order[k]!]!
-      : (k: number) => x[k]!;
-  const lo = lowerBound(n, x0, readX),
-    hi = lowerBound(n, x1, readX, true, lo);
-  return { lo, hi, readX };
+  const readX = columnAt(x, order);
+  const lo = lowerBound(n, x0, readX);
+  return { lo, hi: lowerBound(n, x1, readX, true, lo), readX };
 }
 
-type Vertex = (x: number, y: number, move: boolean) => void;
-
-/** Keep only the endpoints of straight axis-aligned runs. A reversal is an extremum. */
-export function compactPath(compact = true) {
-  let d = "",
-    command = "";
-  let ax = NaN,
-    ay = NaN,
-    bx = NaN,
-    by = NaN;
-  let original: string | undefined;
-  function flush() {
-    if (command) d += command + (original ?? tenthsText(bx) + "," + tenthsText(by));
-    command = "";
-  }
-  const put = (px: number, py: number, move: boolean, exact?: string) => {
-    const x = exact === undefined ? Math.round(px * 10) : px * 10;
-    const y = exact === undefined ? Math.round(py * 10) : py * 10;
-    if (
-      compact &&
-      !move &&
-      (exact === undefined
-        ? x === bx && y === by
-        : Math.round(x) === Math.round(bx) && Math.round(y) === Math.round(by))
-    )
-      return;
-    const straight =
-      compact &&
-      !move &&
-      command === "L" &&
-      ((ay === by && by === y && (bx - ax) * (x - bx) > 0) ||
-        (ax === bx && bx === x && (by - ay) * (y - by) > 0));
-    if (!straight) flush();
-    ax = bx;
-    ay = by;
-    bx = x;
-    by = y;
-    command = move ? "M" : "L";
-    original = exact;
-  };
-  return {
-    put,
-    close() {
-      flush();
-      d += "Z";
-    },
-    finish() {
-      flush();
-      return d;
-    },
-  };
-}
-
-/** Clip a polyline to a strip. Swapping the two axes lets the same operation clip a rectangle. */
-function clipAxis(put: Vertex, lo: number, hi: number): Vertex {
-  let last = 0,
-    lastAcross = 0,
-    previousSide = 0;
-  return (v, across, move) => {
-    const side = v < lo ? -1 : v > hi ? 1 : 0;
-    if (!move && side !== previousSide) {
-      const edge = (at: number, start: boolean) => {
-        // Weights from both ends avoid cancellation near a distant neighbour. Halving
-        // handles a finite pair whose difference exceeds the range of a double.
-        const scale = Number.isFinite(v - last) ? 1 : 0.5;
-        const span = v * scale - last * scale;
-        const a = (v * scale - at * scale) / span;
-        const b = (at * scale - last * scale) / span;
-        put(lastAcross * a + across * b, at, start);
-      };
-      if (previousSide) edge(previousSide < 0 ? lo : hi, true);
-      if (side) edge(side < 0 ? lo : hi, false);
-    }
-    if (!side) put(across, v, move);
-    last = v;
-    lastAcross = across;
-    previousSide = side;
-  };
+function columnAt(x: ArrayLike<number> | RegularX, order: Uint32Array | null) {
+  if (order) return (k: number) => x[order[k]!]!;
+  if (!isRegularX(x)) return (k: number) => x[k]!;
+  const { start, step } = x;
+  return (k: number) => start + k * step;
 }
 
 /**
  * Encodes one series as path data in pixel space. Non-finite y starts a new `M` subpath. When a gap-free run
  * has more points than twice the plot width, each pixel column keeps its first, min, max and last point in
- * source order. Solid paint can discard coincident vertices and clip long off-screen spans.
+ * source order, so every extremum survives. Segments leaving the plot are kept; the clip path trims them.
  */
 export function encodeLinePath(
   x: ArrayLike<number> | RegularX,
@@ -374,11 +291,39 @@ export function encodeLinePath(
   series = 0,
   dpr = 1,
   noGaps = false,
-  view = lineWindow(x, order, n, x0, x1),
-  compact = false,
-  clip = false,
 ): string {
-  const { lo, hi, readX } = view;
+  return encodePath(
+    y,
+    order,
+    n,
+    x0,
+    x1,
+    y0,
+    y1,
+    plot,
+    cache,
+    series,
+    dpr,
+    noGaps,
+    lineWindow(x, order, n, x0, x1),
+  );
+}
+
+function encodePath(
+  y: ArrayLike<number>,
+  order: Uint32Array | null,
+  n: number,
+  x0: number,
+  x1: number,
+  y0: number,
+  y1: number,
+  plot: Plot,
+  cache: LineCache | undefined,
+  series: number,
+  dpr: number,
+  noGaps: boolean,
+  { lo, hi, readX }: ReturnType<typeof lineWindow>,
+): string {
   if (!hi || lo === n) return "";
   const start = Math.max(0, lo - 1),
     end = Math.min(n, hi + 1);
@@ -387,27 +332,34 @@ export function encodeLinePath(
   const kx = plot.width / (x1 - x0),
     ky = plot.height / (y1 - y0);
   const scale = dpr > 1 && Number.isFinite(dpr) ? dpr : 1;
+  let d = "";
   const sparse = end - start <= 2 * plot.width * scale;
+  if (sparse && noGaps && !order) {
+    // Subtract the domain origin first. Folding it into the offset loses precision for epoch values.
+    const first = readX(start);
+    d =
+      "M" + coordinate(left + (first - x0) * kx) + "," + coordinate(bottom - (y[start]! - y0) * ky);
+    for (let k = start + 1; k < end; k++)
+      d +=
+        "L" +
+        coordinate(left + (readX(k) - x0) * kx) +
+        "," +
+        coordinate(bottom - (y[k]! - y0) * ky);
+    return d;
+  }
   const readY = (k: number) => y[order ? order[k]! : k]!;
-  const path = compactPath(compact);
-  let move = true;
-  const projectPoint: Vertex = (xv, v, start) =>
-    path.put(left + (xv - x0) * kx, bottom - (v - y0) * ky, start);
-  // Two CSS pixels leave the edge antialiasing and the stroke radius inside the SVG clip.
-  const vertex = clip
-    ? clipAxis(clipAxis(projectPoint, y0 - 2 / ky, y1 + 2 / ky), x0 - 2 / kx, x1 + 2 / kx)
-    : projectPoint;
+  let pen = "M";
   function put(xv: number, v: number) {
-    vertex(xv, v, move);
-    move = false;
+    d += pen + coordinate(left + (xv - x0) * kx) + "," + coordinate(bottom - (v - y0) * ky);
+    pen = "L";
   }
   if (sparse) {
     for (let k = start; k < end; k++) {
       const v = readY(k);
-      if (noGaps || Number.isFinite(v)) put(readX(k), v);
-      else move = true;
+      if (Number.isFinite(v)) put(readX(k), v);
+      else pen = "M";
     }
-    return path.finish();
+    return d;
   }
 
   const column = (rank: number) => Math.floor((left + (readX(rank) - x0) * kx) * scale);
@@ -425,16 +377,10 @@ export function encodeLinePath(
     if (b > a) emit(b);
     if (last > b) emit(last);
   }
-  const average = Math.max(1, Math.floor((hi - lo) / (plot.width * scale)));
   for (let k = start; k < end;) {
     const col = column(k);
     // Forward projection also resolves exact ties at floating-point pixel boundaries.
-    let guess = Math.min(end, k + average);
-    if (guess < end && column(guess) === col) guess++;
-    const stop =
-      (guess === end || column(guess) > col) && column(guess - 1) === col
-        ? guess
-        : lowerBound(end, col, column, true, k + 1);
+    const stop = lowerBound(end, col, column, true, k + 1);
     first = low = high = k;
     let min = Infinity,
       max = -Infinity;
@@ -482,7 +428,7 @@ export function encodeLinePath(
             first = k + 1;
             min = Infinity;
             max = -Infinity;
-            move = true;
+            pen = "M";
           } else {
             if (v < min) {
               min = v;
@@ -497,7 +443,7 @@ export function encodeLinePath(
     }
     flush(stop - 1);
   }
-  return path.finish();
+  return d;
 }
 
 export interface FrameAxis {
@@ -528,12 +474,13 @@ export interface FrameSpec {
 }
 
 let clipCounter = 0;
-function child(parent: Element, tag: string, index: number, cls?: string): Element {
+function frameChild(parent: Element, tag: string, index: number, cls?: string): Element {
   const el = parent.children[index];
   if (
     !el ||
-    el.localName !== tag ||
-    (tag === "g" && el.getAttribute("class") === "axylo-overlay")
+    (el.localName ?? el.tagName) !== tag ||
+    (tag === "g" && el.getAttribute("class") === "axylo-overlay") ||
+    (tag === "text" && !cls && el.getAttribute("class") === "axylo-axis-title")
   ) {
     const node = parent.ownerDocument.createElementNS(SVG, tag);
     if (cls) node.setAttribute("class", cls);
@@ -542,19 +489,13 @@ function child(parent: Element, tag: string, index: number, cls?: string): Eleme
   }
   return el;
 }
-function trim(parent: Element, keep: number, preserveOverlay = false): void {
+function trimFrame(parent: Element, keep: number, preserveOverlay = false): void {
   while (parent.children.length > keep) {
     const el = parent.children[keep]!;
     if (preserveOverlay && el.getAttribute("class") === "axylo-overlay") keep++;
     else el.remove();
   }
 }
-const set = (el: Element, name: string, value: string | null): void => {
-  if (el.getAttribute(name) === value) return;
-  if (value === null) el.removeAttribute(name);
-  else el.setAttribute(name, value);
-};
-
 function writeAxis(
   group: Element,
   axis: FrameAxis,
@@ -563,43 +504,69 @@ function writeAxis(
   horizontal: boolean,
   yDescending?: boolean,
   format = axis.format,
-): string {
+  grid?: Element,
+  gridLines = false,
+): void {
   const { left, top, width, height } = plot;
   const bottom = top + height;
-  let grid = "",
-    n = 0,
-    edge = 0;
-  function write(p: number, label: string, title = false): void {
-    const el = child(group, "text", n++),
-      pos = coordinate(p);
-    set(el, "class", title ? "axylo-axis-title" : null);
-    if (!horizontal) {
-      set(el, "transform", title ? `rotate(-90 12 ${pos})` : null);
-      if (!title) grid += `M${left},${pos}h${width}`;
-    }
-    set(el, "x", horizontal ? pos : "" + (title ? 12 : left - 6));
-    set(el, "y", horizontal ? "" + (bottom + (title ? 25 : 16)) : title ? pos : coordinate(p + 4));
-    set(el, "text-anchor", horizontal || title ? "middle" : "end");
-    if (el.textContent !== label) el.textContent = label;
-  }
+  const last = group.children[group.children.length - 1];
+  const oldTitle = last?.getAttribute("class") === "axylo-axis-title" ? last : undefined;
+  let n = 0,
+    edge = 0,
+    rules = 0,
+    path = "";
   const start = horizontal ? left : yDescending ? top : bottom;
   const size = horizontal ? width : yDescending ? height : -height;
-  for (let i = 0; i < axis.ticks.length; i++) {
+  for (let i = 0; i <= axis.ticks.length; i++) {
+    const title = i === axis.ticks.length;
     const t = axis.ticks[i]!;
-    if (t < domain[0] || t > domain[1]) continue;
-    let p = project(t, domain, start, size);
-    let label = axis.labels?.[i] ?? format(t);
-    if (horizontal) {
+    if (title ? !axis.label : t < domain[0] || t > domain[1]) continue;
+    let p = title
+      ? horizontal
+        ? left + width / 2
+        : top + height / 2
+      : project(t, domain, start, size);
+    let label = title ? axis.label! : (axis.labels?.[i] ?? format(t));
+    if (!title && horizontal) {
       const half = label.length * 3.5;
       p = Math.min(p, left + width + 10 - half);
       if (p - half < edge) continue;
       edge = p + half + 4;
-    } else label = fitTick(label, left - (axis.label ? 26 : 12));
-    write(p, label);
+    } else if (!title) label = fitTick(label, left - (axis.label ? 26 : 12));
+    const pos = coordinate(p);
+    if (grid && !title) {
+      if (gridLines)
+        updateSvg(frameChild(grid, "line", rules++), {
+          x1: left,
+          x2: left + width,
+          y1: pos,
+          y2: pos,
+        });
+      else path += `M${left},${pos}h${width}`;
+    }
+    // Shrinking the tick list must leave the existing title in the last slot.
+    if (title && oldTitle) while (group.children[n] !== oldTitle) group.children[n]!.remove();
+    const cls = title ? "axylo-axis-title" : undefined;
+    updateSvg(
+      frameChild(group, "text", n++, cls),
+      {
+        class: cls ?? null,
+        transform: !horizontal && title ? `rotate(-90 12 ${pos})` : null,
+        x: horizontal ? pos : title ? 12 : left - 6,
+        y: horizontal ? bottom + (title ? 25 : 16) : title ? pos : coordinate(p + 4),
+        "text-anchor": horizontal || title ? "middle" : "end",
+      },
+      label,
+    );
   }
-  if (axis.label) write(horizontal ? left + width / 2 : top + height / 2, axis.label, true);
-  trim(group, n);
-  return grid;
+  trimFrame(group, n);
+  if (grid) {
+    const ink = { stroke: "var(--axylo-grid, var(--axylo-default-grid, #8884))", fill: "none" };
+    if (gridLines) {
+      updateSvg(grid, ink);
+      trimFrame(grid, rules);
+    } else updateSvg(frameChild(grid, "path", 0), { d: path, ...ink });
+  }
 }
 
 type TickMap = Map<number | "-0", { text: string; used: boolean }>;
@@ -630,87 +597,71 @@ export function renderXTicks(
   if (last?.[1] !== labels) groups.set(group, [format, labels]);
 }
 
-export function renderSeriesPaths(group: Element, state: LineState, plot: Plot): void {
-  const { x, ys, order, n, xDomain, yDomain, gaps } = state;
+export function renderLinePaths(state: LineState, group: Element, plot: Plot): void {
+  const { x, ys, order, n, xDomain, yDomain, gaps, options, colors, dpr } = state;
   const view = lineWindow(x, order, n, ...xDomain);
   const visible = view.hi - view.lo;
   const dense = visible > plot.width;
   const noGaps = !gaps;
-  set(group, "stroke-linecap", dense && noGaps ? "butt" : "round");
   const cache = state.indices !== null && (state.spec || state.indices) ? state : undefined;
-  const pad = ((xDomain[1] - xDomain[0]) * 2) / plot.width;
-  const clip =
-    dense &&
-    (state.dataYMin < yDomain[0] ||
-      state.dataYMax > yDomain[1] ||
-      (view.lo > 0 && view.readX(view.lo - 1) < xDomain[0] - pad) ||
-      (view.hi < n && view.readX(view.hi) > xDomain[1] + pad));
+  updateSvg(group, { "stroke-linecap": dense && noGaps && n > 1 ? "butt" : "round" });
+  // child inserts canonical paths ahead of any chunk groups; trim then removes those groups.
   for (let i = 0; i < ys.length; i++) {
-    // Count this series only when the gaps could put it on either side of the threshold.
+    const y = ys[i]!;
     let count = visible;
+    // The total gap count supplies a lower bound for each series.
     if (dense && visible - gaps <= plot.width) {
       count = 0;
       for (let k = view.lo; k < view.hi && count <= plot.width; k++)
-        if (Number.isFinite(ys[i]![order ? order[k]! : k])) count++;
+        if (Number.isFinite(y[order?.[k] ?? k])) count++;
     }
-    const bevel = count > plot.width;
-    const dash = state.options.data.series[i]!.dash;
-    let d = encodeLinePath(
-      x,
-      ys[i]!,
-      order,
-      n,
-      ...xDomain,
-      ...yDomain,
-      plot,
-      cache,
-      i,
-      state.dpr,
-      noGaps,
-      view,
-      bevel,
-      bevel && !dash && clip,
-    );
+    let d = encodePath(y, order, n, ...xDomain, ...yDomain, plot, cache, i, dpr ?? 1, noGaps, view);
+    // A round cap paints a dot only when the isolated sample has a zero-length segment.
     if (!noGaps || n === 1) d = d.replace(/M([^ML]+)(?=M|$)/g, "$&L$1");
-    const p = child(group, "path", i, "axylo-line");
-    set(p, "data-series", "" + i);
-    set(p, "d", d);
-    set(p, "fill", "none");
-    set(p, "stroke", state.colors[i]!);
-    set(p, "stroke-dasharray", dash || null);
-    set(p, "stroke-width", "2");
-    set(p, "stroke-linejoin", bevel ? "bevel" : "round");
+    updateSvg(frameChild(group, "path", i, "axylo-line"), {
+      "data-series": i,
+      d,
+      fill: "none",
+      stroke: colors[i]!,
+      "stroke-dasharray": options.data.series[i]!.dash || null,
+      "stroke-width": 2,
+      "stroke-linejoin": count > plot.width ? "bevel" : "round",
+    });
   }
-  trim(group, ys.length);
+  trimFrame(group, ys.length);
 }
 
 /**
- * The frame: [defs>clipPath>rect, g.grid>path, g.x-axis>text*, g.y-axis>text*, g.series>path*]. Elements are
- * reused by position, so a redraw changes attributes only. Grid lines are one path, not one element per tick.
+ * The clip, grid, axes and marks keep fixed slots across redraws. The shell can append its overlay above them.
  */
-export function renderCartesianFrame(svg: SVGSVGElement, spec: FrameSpec): Element {
+export function renderCartesianFrame(
+  svg: SVGSVGElement,
+  spec: FrameSpec,
+  gridLines = false,
+): Element {
   const { plot, y, yDomain } = spec;
-  const defs = child(svg, "defs", 0);
-  const clip = child(defs, "clipPath", 0);
-  if (!clip.id) clip.id = `axylo-clip-${++clipCounter}`;
-  const rect = child(clip, "rect", 0);
-  set(rect, "x", "" + plot.left);
-  set(rect, "y", "" + plot.top);
-  set(rect, "width", "" + plot.width);
-  set(rect, "height", "" + plot.height);
-  const grid = child(svg, "g", 1, "axylo-grid");
-  const xg = child(svg, "g", 2, "axylo-axis axylo-x");
-  const yg = child(svg, "g", 3, "axylo-axis axylo-y");
-  const sg = child(svg, "g", 4, "axylo-series");
-  set(sg, "clip-path", `url(#${clip.id})`);
-  const gd = writeAxis(yg, y, yDomain, plot, false, spec.yDescending);
-  const gp = child(grid, "path", 0);
-  set(gp, "d", gd);
-  // The public grid token, then the stylesheet default; without a stylesheet, the old faint currentColor.
-  set(gp, "stroke", "var(--axylo-grid, var(--axylo-default-grid, #8884))");
-  set(gp, "fill", "none");
+  const defs = frameChild(svg, "defs", 0);
+  const clip = frameChild(defs, "clipPath", 0);
+  let id = gridLines ? clip.getAttribute("id") : clip.id;
+  if (!id) {
+    id = `axylo-clip-${++clipCounter}`;
+    if (gridLines) clip.setAttribute("id", id);
+    else clip.id = id;
+  }
+  updateSvg(frameChild(clip, "rect", 0), {
+    x: plot.left,
+    y: plot.top,
+    width: plot.width,
+    height: plot.height,
+  });
+  const grid = frameChild(svg, "g", 1, "axylo-grid");
+  const xg = frameChild(svg, "g", 2, "axylo-axis axylo-x");
+  const yg = frameChild(svg, "g", 3, "axylo-axis axylo-y");
+  const sg = frameChild(svg, "g", 4, "axylo-series");
+  updateSvg(sg, { "clip-path": `url(#${id})` });
+  writeAxis(yg, y, yDomain, plot, false, spec.yDescending, y.format, grid, gridLines);
   renderXTicks(xg, spec);
-  trim(svg, 5, true);
+  trimFrame(svg, 5, true);
   return sg;
 }
 
@@ -722,7 +673,7 @@ function nearestX(
 ): number {
   if (!order && isRegularX(x))
     return Math.max(0, Math.min(n - 1, Math.round((target - x.start) / x.step)));
-  const at = (k: number): number => x[order ? order[k]! : k]!;
+  const at = columnAt(x, order);
   let lo = lowerBound(n - 1, target, at);
   if (lo > 0 && target - at(lo - 1) < at(lo) - target) lo--;
   return lo;

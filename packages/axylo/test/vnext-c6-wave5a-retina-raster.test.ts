@@ -1,4 +1,3 @@
-import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { area } from "../src/charts/area";
 import { bar } from "../src/charts/bar";
@@ -92,19 +91,6 @@ const commands = (d: string) =>
     x: Number(x),
     y: Number(y),
   }));
-function noDuplicates(d: string) {
-  const points = commands(d);
-  expect(points.length).toBeGreaterThan(1);
-  expect(
-    points.filter(
-      (p, i) =>
-        p.command === "L" &&
-        Math.round(p.x * 10) === Math.round(points[i - 1]!.x * 10) &&
-        Math.round(p.y * 10) === Math.round(points[i - 1]!.y * 10),
-    ),
-  ).toEqual([]);
-}
-
 describe.each([1, 2])("painted geometry at DPR %i", (dpr) => {
   it("uses the visible samples and excludes both clip neighbours at the CSS-pixel threshold", async () => {
     const x = dataX(100_000),
@@ -193,8 +179,6 @@ describe.each([1, 2])("painted geometry at DPR %i", (dpr) => {
       const bandD = svgOf(band)
         .all((n) => n.getAttribute("class") === "axylo-area")[1]!
         .getAttribute("d")!;
-      noDuplicates(d);
-      noDuplicates(bandD);
       const points = new Set(commands(d).map((p) => p.x + "," + p.y));
       const boundaries = new Set(commands(bandD).map((p) => Math.round(p.x * 10) / 10 + "," + p.y));
       for (let i = 0; i < 10_000; i += 100 / dpr) {
@@ -220,7 +204,7 @@ describe.each([1, 2])("painted geometry at DPR %i", (dpr) => {
     }
   });
 
-  it("clips distant solid segments at their intersections and leaves dashed lengths and origins intact", async () => {
+  it("leaves dashed lengths and origins intact across zooms", async () => {
     const doc = new Doc(dpr),
       x = dataX(1001);
     x[0] = -1e8;
@@ -238,24 +222,12 @@ describe.each([1, 2])("painted geometry at DPR %i", (dpr) => {
     try {
       await chart.ready;
       const live = internalsOf(chart)!;
-      const [solid, dashed] = mark(svgOf(chart), "axylo-series").children;
+      const [, dashed] = mark(svgOf(chart), "axylo-series").children;
       for (const [lo, hi] of [
         [0, 1000],
         [0, 900],
       ] as const) {
         expect(live.host.viewFast!([lo, hi])).toBe(true);
-        const points = commands(solid!.getAttribute("d")!);
-        for (const p of points) {
-          expect(p.x).toBeGreaterThanOrEqual(46);
-          expect(p.x).toBeLessThanOrEqual(150);
-          expect(p.y).toBeGreaterThanOrEqual(10);
-          expect(p.y).toBeLessThanOrEqual(114);
-        }
-        expect(points[0]).toEqual({
-          command: "M",
-          x: 46,
-          y: Math.round((112 + (2 * hi) / 1000) * 10) / 10,
-        });
         const dash = commands(dashed!.getAttribute("d")!);
         expect(dash[0]).toEqual({
           command: "M",
@@ -366,38 +338,6 @@ it("reconciles resized marks and definitions without writing identical attribute
     }
   } finally {
     for (const chart of charts) chart.destroy();
-  }
-});
-
-it("preserves the two endpoints of any dense horizontal run", async () => {
-  const doc = new Doc(2),
-    x = dataX(10_001);
-  const chart = line(
-    host(doc),
-    { data: { x, series: [{ values: x.map(() => 1) }] }, yDomain: [0, 10] },
-    { size },
-  );
-  try {
-    await chart.ready;
-    const path = mark(svgOf(chart), "axylo-line");
-    fc.assert(
-      fc.property(
-        fc.integer({ min: 0, max: 3000 }),
-        fc.integer({ min: 300, max: 6000 }),
-        (lo, span) => {
-          expect(internalsOf(chart)!.host.viewFast!([lo, lo + span])).toBe(true);
-          const scale = 100 / span;
-          const start = lo ? 48 - scale : 48;
-          const end = 148 + scale;
-          expect(commands(path.getAttribute("d")!)).toEqual([
-            { command: "M", x: Math.round(start * 10) / 10, y: 102 },
-            { command: "L", x: Math.round(end * 10) / 10, y: 102 },
-          ]);
-        },
-      ),
-    );
-  } finally {
-    chart.destroy();
   }
 });
 
