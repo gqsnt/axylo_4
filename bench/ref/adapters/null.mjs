@@ -1,10 +1,10 @@
 import { signals } from "./shared.mjs";
 export function prepare(_product, fix, _tier, box) {
-  const signal = signals();
-  let domain,
-    offset = 0,
-    size = [box.width, box.height];
   return (host) => {
+    const signal = signals();
+    let domain = [0, fix.count - 1],
+      offset = 0,
+      size = [box.width, box.height];
     signal.draw();
     signal.complete();
     return {
@@ -26,6 +26,14 @@ export function prepare(_product, fix, _tier, box) {
         signal.draw();
       },
       hoverState: () => null,
+      projection: () => null,
+      content: () => ({
+        legendItems: 0,
+        guideVisible: false,
+        tooltipVisible: false,
+        activeValues: 0,
+        animation: false,
+      }),
       destroy() {},
     };
   };

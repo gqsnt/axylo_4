@@ -1,192 +1,167 @@
-// Configuration follows https://www.chartjs.org/docs/latest/general/performance.html
-import { PALETTE, INK, GRID, FONT, formatAxis, signals } from "./shared.mjs";
-export function chartJsConfig(fix, tier) {
-  const raw = tier === "raw";
-  const polished = tier === "polished";
+import "./crafted.css";
+import { CRAFTED_DESIGN as design } from "../spec/v3/design.mjs";
+import { aligned, formatAxis, signals, readoutCard, craftedSurface } from "./shared.mjs";
+
+export function chartJsConfig(fix, config) {
   const { kind } = fix;
-  const donut = ["donut", "pie"].includes(kind);
-  const bar = kind === "bar";
-  const area = kind === "area";
-  const line = kind === "line" || area;
-  const numeric = !donut && !bar;
-
-  if (kind === "radar") {
-    return {
-      type: "radar",
-      data: {
-        labels: fix.axylo.axes,
-        datasets: fix.axylo.series.map(({ name, values }, i) => ({
-          label: name,
-          data: raw ? values.map((r) => ({ r })) : values,
-          ...(polished && { borderColor: PALETTE[i], backgroundColor: PALETTE[i] + "38" }),
-        })),
-      },
-      options:
-        tier === "default"
-          ? {}
-          : {
-              animation: false,
-              ...(raw && {
-                parsing: false,
-                normalized: true,
-                plugins: { legend: false, tooltip: false },
-              }),
-            },
-    };
-  }
-  const datasets = donut
-    ? [
-        {
-          data: fix.slices.map(({ value }) => value),
-          ...((raw || polished) && { backgroundColor: PALETTE, borderWidth: polished ? 1.5 : 0 }),
-          ...(polished && { borderColor: "#fff", borderRadius: 2 }),
-        },
-      ]
-    : fix.ys.map((ys, i) => {
-        const paint = PALETTE[i % PALETTE.length];
-        const data = bar
-          ? Array.from(ys, (y, x) => (raw ? { x, y } : y))
-          : Array.from(fix.x.subarray(0, fix.count), (x, j) => ({ x, y: ys[j] }));
-        if (kind === "bubble")
-          for (let j = 0; j < data.length; j++) {
-            const r = Math.sqrt(fix.axylo.series[0].size[j]);
-            if (raw) data[j]._custom = r;
-            else data[j].r = r;
-          }
-        return {
-          label: fix.labels[i],
-          data,
-          ...(area && { fill: "origin" }),
-          ...((raw || polished) && {
-            borderColor: paint,
-            backgroundColor: area ? paint + "38" : paint,
-          }),
-          ...(polished && line && { borderWidth: 2, pointRadius: 0, pointHoverRadius: 3 }),
-          ...(polished &&
-            bar && { borderRadius: { topLeft: 3.5, topRight: 3.5 }, borderSkipped: "bottom" }),
-          ...(polished && kind === "scatter" && { pointRadius: 2 }),
-        };
-      });
-
-  const axis = {
-    border: { display: false },
-    ticks: { color: INK, font: { family: FONT, size: 12 } },
-  };
-  const scales = donut
-    ? undefined
-    : {
-        x: {
-          ...(numeric && { type: "linear" }),
-          ...(raw && { ticks: { sampleSize: 16, minRotation: 0, maxRotation: 0 } }),
-          ...(polished && {
-            ...axis,
-            grid: { display: false },
-            ticks: { ...axis.ticks, ...(numeric && { callback: formatAxis }), maxRotation: 0 },
-          }),
-        },
-        y: {
-          ...(raw && { ticks: { sampleSize: 16 } }),
-          ...(polished && {
-            ...axis,
-            grid: { color: GRID },
-            ticks: { ...axis.ticks, callback: formatAxis },
-          }),
-        },
+  const crafted = config === "crafted";
+  const slices = !!fix.slices,
+    radar = kind === "radar",
+    bar = kind === "bar";
+  const line = kind === "line" || kind === "area";
+  const colors = design.palette;
+  let datasets, labels;
+  if (slices) {
+    labels = fix.slices.map((s) => s.label);
+    datasets = [
+      { data: fix.slices.map((s) => s.value), ...(crafted && { backgroundColor: [...colors] }) },
+    ];
+  } else if (radar) {
+    labels = fix.axylo.axes;
+    datasets = fix.axylo.series.map(({ name, values }, i) => ({
+      label: name,
+      data: values,
+      ...(crafted && {
+        borderColor: colors[i],
+        backgroundColor: colors[i] + "38",
+        pointRadius: 0,
+        borderWidth: design.lineWidth,
+      }),
+    }));
+  } else {
+    labels = fix.categories;
+    datasets = fix.ys.map((ys, i) => {
+      const color = colors[i % colors.length];
+      const data = bar
+        ? Array.from(ys)
+        : Array.from(fix.x.subarray(0, fix.count), (x, j) =>
+            kind === "bubble"
+              ? { x, y: ys[j], r: Math.sqrt(fix.axylo.series[i].size[j]) }
+              : { x, y: ys[j] },
+          );
+      return {
+        label: fix.labels[i],
+        data,
+        ...(kind === "area" && { fill: "origin" }),
+        ...(crafted && {
+          borderColor: color,
+          backgroundColor: kind === "area" ? color + "38" : color,
+          ...(line && { pointRadius: 0, borderWidth: design.lineWidth }),
+        }),
       };
-
-  const options = {
-    ...(scales && { scales }),
-    ...((raw || polished) && { animation: false }),
-    ...(raw && {
-      parsing: false,
-      normalized: true,
-      spanGaps: true,
-      pointRadius: 0,
-      indexAxis: "x",
-      plugins: {
-        legend: false,
-        tooltip: false,
-        ...(line && { decimation: { enabled: true, algorithm: "min-max" } }),
-      },
-    }),
-    ...(polished && {
-      ...(kind === "donut" && { cutout: "55%" }),
-      interaction: {
-        mode: line || bar ? "index" : "nearest",
-        axis: line || bar ? "x" : "xy",
-        intersect: !(line || bar),
-      },
+    });
+  }
+  const options = line ? { scales: { x: { type: "linear" } } } : {};
+  if (crafted) {
+    const font = { family: design.fontFamily, size: design.axisFontSize };
+    Object.assign(options, {
+      responsive: false,
+      maintainAspectRatio: false,
+      animation: false,
+      font,
+      color: design.ink,
+      interaction: aligned(kind)
+        ? { mode: "index", axis: "x", intersect: false }
+        : { mode: "nearest", intersect: true },
       plugins: {
         legend: {
           position: "bottom",
-          labels: { color: INK, font: { family: FONT, size: 12 }, boxWidth: 10, boxHeight: 10 },
+          align: "center",
+          labels: { color: design.ink, font, boxWidth: 10, boxHeight: 10 },
         },
-        tooltip: {
-          backgroundColor: "#fff",
-          bodyColor: INK,
-          titleColor: INK,
-          borderColor: GRID,
-          borderWidth: 1,
-          padding: 9,
-          titleFont: { family: FONT },
-          bodyFont: { family: FONT },
-          callbacks: {
-            title: (items) =>
-              donut
-                ? items[0]?.label
-                : numeric
-                  ? formatAxis(Number(items[0]?.parsed.x))
-                  : items[0]?.label,
-            label: (item) =>
-              donut
-                ? formatAxis(item.parsed)
-                : `${item.dataset.label}: ${formatAxis(item.parsed.y)}`,
-          },
-        },
+        tooltip: { enabled: false },
       },
-    }),
+    });
+    if (!radar && !slices) {
+      const axis = {
+        border: { display: false },
+        ticks: { color: design.axis, font, callback: formatAxis },
+      };
+      options.scales = {
+        x: {
+          ...axis,
+          ...(!bar && { type: "linear" }),
+          grid: { display: false },
+          ...(bar && { ticks: { color: design.axis, font } }),
+        },
+        y: { ...axis, grid: { color: design.grid, lineWidth: 1 } },
+      };
+    }
+  }
+  return {
+    type: kind === "donut" ? "doughnut" : kind === "area" ? "line" : kind,
+    data: { ...(labels && { labels }), datasets },
+    options,
   };
-  // Scatter points are the data marks, so they need a radius even in the raw tier.
-  if (raw && kind === "scatter") datasets[0].pointRadius = 2;
-  const data = { datasets };
-  if (bar) data.labels = fix.categories;
-  if (donut) data.labels = fix.slices.map(({ label }) => label);
-  return { type: kind === "donut" ? "doughnut" : area ? "line" : kind, data, options };
 }
 
-export function prepare({ Chart }, fix, tier, box) {
-  const config = chartJsConfig(fix, tier);
-  // One common ResizeObserver owns layout for all arms.
-  Object.assign(config.options, { responsive: false, maintainAspectRatio: false });
-  const signal = signals();
-  config.plugins = [
-    {
-      id: "refRender",
-      afterDraw(chart) {
-        const meta = chart.getDatasetMeta(0);
-        const el = meta.data[Math.floor(meta.data.length / 2)];
-        const witness =
-          el &&
-          !el.skip &&
-          (el.hasValue?.() ?? true) &&
-          (el.circumference === undefined || el.circumference > 0) &&
-          (el.width === undefined || (el.width > 0 && el.y !== el.base));
-        signal.draw(Boolean(witness));
-      },
-      afterRender() {
-        signal.complete();
-        signal.unwitnessed();
-      },
-    },
-  ];
+export function prepare({ Chart }, fix, configName, box) {
+  const config = chartJsConfig(fix, configName);
   return (host) => {
-    const canvas = host.appendChild(document.createElement("canvas"));
+    const signal = signals();
+    const crafted = configName === "crafted";
+    const cleanup = crafted ? craftedSurface(host) : null;
+    const card = crafted ? readoutCard(host) : null;
+    let guideX = null;
+    const canvas = host.appendChild(host.ownerDocument.createElement("canvas"));
     canvas.width = box.width;
     canvas.height = box.height;
+    canvas.style.maxHeight = "100%";
+    if (card)
+      config.options.plugins.tooltip.external = ({ tooltip }) => {
+        if (!tooltip.opacity || !tooltip.dataPoints?.length) return card.hide();
+        const items = tooltip.dataPoints;
+        const title = tooltip.title?.join(" ") || items[0].label;
+        const rows = items.map((i) =>
+          [i.dataset.label, i.formattedValue].filter(Boolean).join("  "),
+        );
+        card.show(tooltip.caretX, tooltip.caretY, title, rows);
+      };
+    config.plugins = [
+      {
+        id: "refRender",
+        afterDraw(chart) {
+          const meta = chart.getDatasetMeta(0);
+          const el = meta.data[Math.floor(meta.data.length / 2)];
+          const witness =
+            el &&
+            !el.skip &&
+            (el.hasValue?.() ?? true) &&
+            (el.circumference === undefined || el.circumference > 0) &&
+            (el.width === undefined || (el.width > 0 && el.y !== el.base));
+          signal.draw(Boolean(witness));
+        },
+        afterRender() {
+          signal.complete();
+          signal.unwitnessed();
+        },
+      },
+    ];
+    if (crafted && aligned(fix.kind))
+      config.plugins.push({
+        id: "refVerticalGuide",
+        afterDatasetsDraw(chart) {
+          guideX = chart.getActiveElements()[0]?.element.x ?? null;
+          if (guideX == null) return;
+          const { ctx, chartArea } = chart;
+          ctx.save();
+          ctx.strokeStyle = design.muted;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(guideX, chartArea.top);
+          ctx.lineTo(guideX, chartArea.bottom);
+          ctx.stroke();
+          ctx.restore();
+        },
+      });
     const chart = new Chart(canvas, config);
     return {
       signal,
-      resize: (w, h) => chart.resize(w, h),
+      resize(w, h) {
+        // The driver requests both dimensions independently, including mixed radial charts.
+        chart.options.maintainAspectRatio = false;
+        chart.resize(w, h);
+      },
       dimensions: () => [chart.width, chart.height],
       bounds() {
         const b = canvas.getBoundingClientRect(),
@@ -195,7 +170,7 @@ export function prepare({ Chart }, fix, tier, box) {
       },
       zoom(lo, hi) {
         Object.assign(chart.options.scales.x, { min: lo, max: hi });
-        chart.update("none");
+        chart.update();
       },
       domain: () => [chart.scales.x.min, chart.scales.x.max],
       append(offset) {
@@ -204,7 +179,7 @@ export function prepare({ Chart }, fix, tier, box) {
           data.shift();
           data.push({ x: fix.x[j], y: fix.ys[i][j] });
         });
-        chart.update("none");
+        chart.update();
       },
       window() {
         const data = chart.data.datasets[0].data;
@@ -217,11 +192,16 @@ export function prepare({ Chart }, fix, tier, box) {
         ticks: Object.values(chart.scales).map((s) => s.ticks.length),
         legend: !!chart.legend?.options.display,
         grid: Object.values(chart.scales).map((s) => s.options.grid.display),
-        tooltip: !!chart.tooltip?.options.enabled,
+        legendItems: chart.legend?.legendItems?.length ?? 0,
+        tooltip: !!(card || chart.tooltip?.options.enabled),
+        tooltipVisible: card ? card.visible() : (chart.tooltip?.opacity ?? 0) > 0,
+        activeValues: chart.tooltip?.opacity ? chart.tooltip.dataPoints.length : 0,
+        guideVisible: guideX !== null,
         animation: !!chart.options.animation,
         decimation: chart.options.plugins.decimation?.enabled ? "min-max" : "none",
       }),
       projection() {
+        if (!chart.scales.x || !chart.scales.y) return null;
         const b = canvas.getBoundingClientRect();
         return {
           color: chart.data.datasets[0].borderColor,
@@ -230,7 +210,12 @@ export function prepare({ Chart }, fix, tier, box) {
         };
       },
       drawn: () => chart.getDatasetMeta(0).data.length,
-      destroy: () => chart.destroy(),
+      destroy() {
+        chart.destroy();
+        canvas.remove();
+        card?.destroy();
+        cleanup?.();
+      },
     };
   };
 }

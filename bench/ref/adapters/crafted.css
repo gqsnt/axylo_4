@@ -1,0 +1,123 @@
+.ref-crafted {
+  position: relative;
+  color: var(--ref-ink);
+  background: var(--ref-surface);
+  font: var(--ref-axis-size)/1.4 var(--ref-font);
+  font-variant-numeric: tabular-nums;
+  --axylo-background: var(--ref-surface);
+  --axylo-text: var(--ref-ink);
+  --axylo-axis: var(--ref-axis);
+  --axylo-grid: var(--ref-grid);
+  --axylo-muted: var(--ref-muted);
+  --axylo-focus: var(--ref-focus);
+  --axylo-font-family: var(--ref-font);
+  --axylo-font-size: var(--ref-axis-size);
+  --axylo-readout-bg: var(--ref-surface);
+  --axylo-readout-fg: var(--ref-ink);
+}
+.ref-crafted .ref-card,
+.ref-crafted .axylo-tooltip {
+  background: var(--ref-surface);
+  color: var(--ref-ink);
+  border: 1px solid var(--ref-grid);
+  border-radius: var(--ref-radius);
+  box-shadow: none;
+  padding: 8px 10px;
+  font: var(--ref-card-size)/1.4 var(--ref-font);
+  font-variant-numeric: tabular-nums;
+  transition: none;
+}
+.ref-card {
+  position: absolute;
+  z-index: 4;
+  white-space: pre-line;
+  pointer-events: none;
+}
+.ref-crafted .u-legend {
+  font: inherit;
+  text-align: center;
+}
+.ref-crafted .u-cursor-x {
+  border-right: 1px solid var(--ref-muted);
+}
+.ref-crafted .axylo-line,
+.ref-crafted .axylo-area-line {
+  stroke-width: 2;
+  stroke-dasharray: none;
+}
+.ref-crafted .axylo-grid {
+  stroke-width: 1;
+  stroke-dasharray: none;
+}
+.ref-crafted .axylo-legend button,
+.ref-crafted [data-series] {
+  transition: none;
+}
+
+.ref-match-uplot {
+  --axylo-axis: #000;
+  --axylo-grid: rgba(0, 0, 0, 0.07);
+  --axylo-font-family: system-ui, sans-serif;
+}
+.ref-match-uplot .axylo-series path {
+  stroke-width: 1;
+  stroke-dasharray: none;
+}
+.ref-match-uplot .axylo-crosshair {
+  stroke: #607d8b;
+  stroke-dasharray: 4 4;
+}
+.ref-inline-legend {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  gap: 0.75em;
+  align-items: center;
+  white-space: nowrap;
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.ref-inline-legend button {
+  font: inherit;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px 0;
+}
+.ref-inline-legend button::before {
+  content: "";
+  display: inline-block;
+  width: 0.9em;
+  height: 0.6em;
+  border: 2px solid var(--swatch);
+  margin-right: 0.25em;
+}
+.ref-inline-legend [aria-pressed="false"] {
+  opacity: 0.45;
+}
+.ref-match-chartjs {
+  --axylo-axis: #666;
+  --axylo-grid: rgba(0, 0, 0, 0.1);
+  --axylo-readout-bg: rgba(0, 0, 0, 0.8);
+  --axylo-readout-fg: #fff;
+  --axylo-font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --axylo-font-size: 12px;
+}
+.ref-match-chartjs .axylo-line,
+.ref-match-chartjs .axylo-area-line {
+  stroke-width: 3;
+  stroke-dasharray: none;
+}
+.ref-match-echarts {
+  --axylo-axis: #54555a;
+  --axylo-grid: #dbdee4;
+  --axylo-font-family: sans-serif;
+}
+.ref-match-echarts .axylo-line,
+.ref-match-echarts .axylo-area-line {
+  stroke-width: 2;
+  stroke-dasharray: none;
+}

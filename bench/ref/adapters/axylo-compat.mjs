@@ -5,7 +5,13 @@ export function requirements(manifest, tier, kinds) {
   const paths = [
     "./style.css",
     ...(tier === "default" ? ["."] : kinds.map((k) => "./charts/" + k)),
-    ...(tier === "polished" ? ["./features/interactive", "./features/chrome"] : []),
+    "./features/crosshair",
+    "./features/tooltip",
+    "./features/stream",
+    "./features/zoom",
+    ...(tier === "polished" || tier === "crafted" || tier.startsWith("match-")
+      ? ["./features/interactive", "./features/chrome"]
+      : []),
   ];
   const missing = paths.filter((key) => !Object.hasOwn(manifest.exports, key));
   return missing.length
@@ -13,12 +19,13 @@ export function requirements(manifest, tier, kinds) {
     : { status: "ok", reason: null };
 }
 
-export function wrapHandle(chart, host, fix, config, windowOptions) {
+export function wrapHandle(chart, host, fix, config, windowOptions, cleanup = () => {}) {
   if (
     !chart.ready?.then ||
     ["update", "on", "resize", "diagnostics", "destroy"].some((k) => typeof chart[k] !== "function")
   ) {
     chart.destroy?.();
+    cleanup();
     throw new Error("Incompatible public Axylo chart handle");
   }
   const signal = signals();
@@ -46,23 +53,51 @@ export function wrapHandle(chart, host, fix, config, windowOptions) {
     const text =
       host.ownerDocument.getElementById(figure?.getAttribute("aria-describedby"))?.textContent ??
       "";
-    const m = text.match(/(\d+) points each, x from (.+?) to (.+?), y from /);
+    const m = text.match(/(\d+) points each, x from (.+?) to (.+?), y from (.+?) to (.+?)\.$/);
     if (!m) throw new Error("Missing committed line domain in accessible summary");
     return m.slice(1).map((v) => Number(v.replaceAll(",", "")));
+  }
+  const geometry = () => chart.refGeometry?.();
+  const chromeHeight = () => {
+    const figure = host.querySelector("figure"),
+      stage = host.querySelector(".axylo-stage");
+    return figure && stage ? figure.clientHeight - stage.clientHeight : 0;
+  };
+  function hoverWitness() {
+    const tip = host.querySelector(".axylo-tooltip, [role=tooltip]");
+    const visible =
+      !!tip &&
+      !tip.hidden &&
+      tip.getAttribute("aria-hidden") !== "true" &&
+      (tip.textContent?.trim().length ?? 0) > 0;
+    const rows = visible ? tip.querySelectorAll(".axylo-tip-row:not([hidden])").length : 0;
+    const shown = (el) => !!el && !el.hidden && el.getAttribute("display") !== "none";
+    const scrub = host.querySelector(".axylo-scrub");
+    const scrubGuide = shown(scrub) && shown(scrub?.querySelector(".axylo-scrub-guide")) ? 1 : 0;
+    const crossGuides = [...host.querySelectorAll("line.axylo-crosshair")].filter(shown).length;
+    return {
+      index: hovered,
+      tooltipVisible: visible,
+      tooltipRows: rows,
+      activeValues: chart.inlineLegend?.values().length ?? (visible ? rows || 1 : 0),
+      guides: scrubGuide + crossGuides,
+    };
   }
   return {
     signal,
     ready,
     check,
-    resize: (w, h) => chart.resize(w, h),
-    dimensions: () => {
+    resize: (w, h) => chart.resize(w, h - chromeHeight()),
+    dimensions() {
       const v = svg().viewBox.baseVal;
-      return [v.width, v.height];
+      return [v.width, v.height + chromeHeight()];
     },
     bounds() {
       const s = svg(),
         r = s.getBoundingClientRect(),
         c = s.querySelector("clipPath rect");
+      const p = geometry()?.plot;
+      if (p) return { left: r.left + p.left, top: r.top + p.top, width: p.width, height: p.height };
       if (!c) return r;
       return {
         left: r.left + Number(c.getAttribute("x")),
@@ -71,66 +106,64 @@ export function wrapHandle(chart, host, fix, config, windowOptions) {
         height: Number(c.getAttribute("height")),
       };
     },
-    zoom: (lo, hi) => chart.update({ ...config, xDomain: [lo, hi] }),
-    append: (i) => chart.update(windowOptions(i)),
+    zoom(lo, hi) {
+      if (chart.zoom) chart.zoom.setDomain([lo, hi]);
+      else chart.update({ ...config, xDomain: [lo, hi] });
+    },
+    append(i) {
+      if (!chart.stream) return chart.update(windowOptions(i));
+      const j = fix.count + i - 1;
+      chart.stream.append(fix.x[j], ...fix.ys.map((col) => col[j]));
+    },
     signature: () => svg()?.querySelector(".axylo-series path")?.getAttribute("d"),
-    domain: () => summary().slice(1),
-    window: () => {
+    domain: () => geometry()?.xDomain ?? summary().slice(1, 3),
+    window() {
+      if (chart.stream) return [chart.stream.length(), geometry().xDomain[1]];
       const [count, , last] = summary();
       return [count, last];
     },
-    hoverState: () => hovered,
+    hoverState: () => (chart.inlineLegend ? chart.inlineLegend.values() : hovered),
     renderCount: () => renders,
-    hoverWitness: () => {
-      const tip = host.querySelector(".axylo-tooltip, [role=tooltip]");
-      const visible = !!tip && !tip.hidden && tip.getAttribute("aria-hidden") !== "true" && (tip.textContent?.trim().length ?? 0) > 0;
-      const rows = tip ? tip.querySelectorAll(".axylo-tip-row").length : 0;
-      const shown = (el) => !!el && !el.hidden && el.getAttribute("display") !== "none";
-      const scrub = host.querySelector(".axylo-scrub");
-      const scrubGuide = shown(scrub) && shown(scrub?.querySelector(".axylo-scrub-guide")) ? 1 : 0;
-      const crossGuides = [...host.querySelectorAll("line.axylo-crosshair")].filter(shown).length;
-      return { index: hovered, tooltipVisible: visible, tooltipRows: rows, guides: scrubGuide + crossGuides };
-    },
+    hoverWitness,
     content: () => ({
       axes: host.querySelectorAll(".axylo-x,.axylo-y").length,
       ticks: ["x", "y"].map((k) => host.querySelectorAll(".axylo-" + k + " text").length),
       grid: !!host.querySelector(".axylo-grid"),
-      legend: !!host.querySelector(".axylo-legend"),
-      legendItems: host.querySelectorAll(".axylo-legend button").length,
+      legend: !!host.querySelector(".axylo-legend:not([hidden]),.ref-inline-legend"),
+      legendItems: host.querySelectorAll(
+        ".axylo-legend:not([hidden]) .axylo-legend-item,.ref-inline-legend button",
+      ).length,
+      ...(chart.inlineLegend && {
+        guideVisible: hoverWitness().guides > 0,
+        legendX: chart.inlineLegend.x(),
+        legendValues: chart.inlineLegend.values(),
+        activeValues: chart.inlineLegend.values().length,
+      }),
       tooltip: !!host.querySelector(".axylo-tooltip, [role=tooltip]"),
       animation: "revision default",
       decimation: "revision driver",
     }),
     projection() {
       const s = svg(),
-        b = s.getBoundingClientRect(),
         c = s.querySelector("clipPath rect"),
         line = s.querySelector(".axylo-series path");
       if (!c || !line) return null;
-      const t = [...s.querySelectorAll(".axylo-y text")].filter((el) =>
-        Number.isFinite(Number(el.textContent)),
-      );
-      if (t.length < 2) return null;
-      const a = t[0],
-        z = t.at(-1),
-        v = Number(a.textContent),
-        span = Number(z.textContent) - v;
-      if (!span) return null;
-      const y0 = Number(a.getAttribute("y")) - 4,
-        dy = Number(z.getAttribute("y")) - 4 - y0;
+      const g = geometry();
+      if (!g?.xDomain && fix.kind !== "line") return null;
+      const domains = g?.xDomain && g?.yDomain ? [...g.xDomain, ...g.yDomain] : summary().slice(1);
+      const [xmin, xmax, ymin, ymax] = domains;
+      const plot = this.bounds();
       return {
-        color: getComputedStyle(line).stroke,
-        x: (v) =>
-          b.left +
-          Number(c.getAttribute("x")) +
-          (v * Number(c.getAttribute("width"))) / (fix.count - 1),
-        y: (value) => b.top + y0 + ((value - v) * dy) / span,
+        color: host.ownerDocument.defaultView.getComputedStyle(line).stroke,
+        x: (v) => plot.left + ((v - xmin) * plot.width) / (xmax - xmin),
+        y: (v) => plot.top + ((ymax - v) * plot.height) / (ymax - ymin),
       };
     },
     destroy() {
       offHover();
       off();
       chart.destroy();
+      cleanup();
     },
   };
 }

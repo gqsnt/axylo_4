@@ -1,11 +1,11 @@
-import test from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild";
-import { manifest, specHash, workloads, arms, supported, tiers } from "../spec/v2/manifest.mjs";
-import { fixture, fixtures } from "../spec/v2/fixtures.mjs";
+import { manifest, specHash, workloads, recipes, supported } from "../spec/v3/manifest.mjs";
+import { fixture, fixtures } from "../spec/v3/fixtures.mjs";
 import { canonical, canonicalHash, parseStrict, validateRun } from "../schema/canonical.mjs";
 import { random, shuffled, pooled, summarize, bootstrapCI, theilSen } from "../measure/stats.mjs";
 import { pixelDiff } from "../measure/visual.mjs";
@@ -13,7 +13,7 @@ import { collectTrace, extractTrace } from "../measure/trace.mjs";
 import { moduleCpu } from "../measure/v8.mjs";
 import { admit } from "../runtime/browser.mjs";
 import { root, withRevision } from "../runtime/worktree.mjs";
-import { bundler, packageVersions, sizeOf } from "../runtime/bundles.mjs";
+import { bundleGroup, bundler, packageVersions, sizeOf } from "../runtime/bundles.mjs";
 import { requirements } from "../adapters/axylo-compat.mjs";
 import { parseArgs } from "../run.mjs";
 import { EventEmitter } from "node:events";
@@ -27,13 +27,13 @@ test("spec identifies the sealed matrix and exact measurement inputs independent
     [20, 3, 5, 2],
   );
   assert.equal(Object.keys(manifest.profiles).length, 4);
-  assert(!arms.polished.includes("uplot"));
+  assert.deepEqual(recipes.uplot, ["default", "crafted"]);
   assert(Object.isFrozen(workloads[0].charts));
   assert.equal(canonical({ z: 0, a: [2, 1] }), '{"a":[2,1],"z":0}');
   assert.equal(
     specHash,
     createHash("sha256")
-      .update("axylo-ref/spec/2\n" + canonical(manifest))
+      .update("axylo-ref/spec/3\n" + canonical(manifest))
       .digest("hex"),
   );
   assert.equal(
@@ -138,6 +138,7 @@ test("trace attribution uses exclusive thread CPU, requires target identity and 
   assert.deepEqual(moduleCpu(events, "blob:unseen", tag), {
     v8CompileMs: null,
     v8EvaluateMs: null,
+    v8Clock: null,
   });
   const cdp = new EventEmitter(),
     calls = [];
@@ -154,69 +155,12 @@ test("trace attribution uses exclusive thread CPU, requires target identity and 
   assert(!calls.includes("IO.read"));
 });
 
-test("run validator checks cohort hashes, raw numeric samples and recalculated quantiles", () => {
-  const env = {
-    os: "linux",
-    arch: "x64",
-    kernel: "test",
-    cpu: "CPU",
-    logicalCpus: 1,
-    ramBytes: 100,
-    node: "v24",
-    chrome: { version: "158" },
-    packages: {},
-    profiles: {
-      "desktop-gpu": {
-        args: [],
-        dpr: 1,
-        cpuRate: 1,
-        viewport: { width: 1440, height: 1440 },
-        renderer: "test",
-        featureStatus: {},
-      },
-    },
-  };
-  const run = {
-    schema: "axylo-ref/run",
-    specVersion: 2,
-    specHash,
-    envHash: canonicalHash("env", env),
-    env,
-    startedAt: "2026-01-01",
-    finishedAt: "2026-01-02",
-    runnerCommit: "a".repeat(40),
-    axylo: {
-      requestedRef: "HEAD",
-      commit: "a".repeat(40),
-      version: "1",
-      date: "2026-01-01",
-      subject: "test",
-      distSha256: "2".repeat(64),
-    },
-    selection: { profiles: ["desktop-gpu"], tiers: ["raw"], caseIds: ["line-3x120"] },
-    sizes: [],
-    issues: [],
-    cases: [
-      {
-        key: {
-          profile: "desktop-gpu",
-          tier: "raw",
-          category: "single",
-          family: "speed",
-          caseId: "line-3x120",
-          arm: "null",
-        },
-        status: "ok",
-        reason: null,
-        metrics: {
-          syncMountMs: { status: "ok", unit: "ms", samples: [2, 4], summary: summarize([2, 4]) },
-        },
-      },
-    ],
-  };
+test("run validator checks cohort hashes, raw numeric samples and recalculated quantiles", async () => {
+  const run = JSON.parse(await readFile(new URL("./v3-fixture.json", import.meta.url), "utf8"));
   assert.equal(validateRun(run), run);
   const bad = structuredClone(run);
-  bad.cases[0].metrics.syncMountMs.summary.median = 2;
+  const row = bad.cases.find((r) => r.metrics.syncMountMs?.summary);
+  row.metrics.syncMountMs.summary.median += 1;
   assert.throws(() => validateRun(bad), /quantiles/);
   assert.throws(() => validateRun({ ...run, cases: [...run.cases, ...run.cases] }), /duplicate/);
   assert.throws(() => validateRun({ ...run, envHash: "1".repeat(64) }), /envHash/);
@@ -224,41 +168,43 @@ test("run validator checks cohort hashes, raw numeric samples and recalculated q
   assert.throws(() => parseArgs(["--only", "invented"]));
 });
 
-test("locked peer modules and detached HEAD production dist compile all browser adapters and registrations", async () => {
+test("locked peer modules and detached HEAD production exports compile all browser adapters and registrations", async () => {
   assert.equal((await packageVersions()).esbuild, "0.28.2");
-  await withRevision("HEAD", async (rev) => {
-    const compile = bundler(rev);
+  await withRevision("HEAD", async (revision) => {
+    const compile = bundler(revision);
     assert.equal(
-      requirements({ exports: { "./style.css": 1, "./charts/line": 1 } }, "polished", ["line"])
+      requirements({ exports: { "./style.css": 1, "./charts/line": 1 } }, "crafted", ["line"])
         .status,
       "not-in-rev",
     );
-    const seen = new Set();
-    for (const tier of tiers)
-      for (const arm of arms[tier]) {
-        const allowed = workloads.filter((w) => supported(w, arm));
-        const kinds = [...new Set(allowed.flatMap((w) => w.charts))].sort();
-        const b = await compile(tier, arm, { charts: kinds });
-        if (arm !== "null") assert(b.js.length > 0);
-        if (arm === "axylo" || arm === "uplot") assert(b.css.length > 0);
-        const adapter = arm.startsWith("echarts-") ? "echarts" : arm;
-        if (!seen.has(adapter)) {
-          const result = await build({
-            entryPoints: [join(root, "bench/ref/adapters", adapter + ".mjs")],
-            bundle: true,
-            format: "esm",
-            platform: "browser",
-            write: false,
-            logLevel: "silent",
-          });
-          assert(result.outputFiles[0].text.includes("prepare"));
-          seen.add(adapter);
+    for (const [arm, configs] of Object.entries(recipes)) {
+      for (const config of configs) {
+        const match = config.startsWith("match-") ? config.slice(6) : arm;
+        const groups = new Map(
+          workloads.filter((w) => supported(w, match)).map((w) => [bundleGroup(w), w]),
+        );
+        for (const [group, workload] of groups) {
+          const b = await compile(config, arm, workload);
+          assert(b.js.length > 0);
+          assert(b.entry.includes("export {prepare}"));
+          if (arm === "axylo" || arm === "uplot" || config === "crafted") assert(b.css.length > 0);
+          if (config === "crafted") assert(b.css.includes(".ref-crafted"));
+          if (arm === "echarts" && config === "crafted") assert(b.entry.includes("CanvasRenderer"));
+          if (arm === "chartjs" && config === "crafted")
+            assert(b.entry.includes("Chart.register("));
+          if (arm === "axylo")
+            assert(
+              b.entry.includes(
+                config === "default"
+                  ? 'from "axylo"'
+                  : 'from "axylo/charts/' + group.split("+")[0] + '"',
+              ),
+            );
         }
       }
-    assert.equal(seen.size, 5);
-    const line = workloads[0],
-      b = await compile("raw", "axylo", line);
-    assert.equal(b, await compile("raw", "axylo", workloads[1]));
+    }
+    const b = await compile("default", "axylo", workloads[0]);
+    assert.equal(b, await compile("default", "axylo", workloads[1]));
     const bytes = sizeOf(b.js, b.css);
     assert.equal(bytes.totalBrotliBytes, bytes.jsBrotliBytes + bytes.cssBrotliBytes);
     const driver = await build({
@@ -272,4 +218,4 @@ test("locked peer modules and detached HEAD production dist compile all browser 
     });
     assert(driver.outputFiles[0].text.includes("prepare"));
   });
-});
+}, 120000);

@@ -1,280 +1,286 @@
-import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { test } from "node:test";
-import { promisify } from "node:util";
-import { Script } from "node:vm";
-import { generateSingleReport } from "./single.mjs";
-import { generateProgressionReport } from "./progression.mjs";
-import { sparkline } from "./shared.mjs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-const hostileText = 'review </script> <draft> & "quotes" | [link](example)';
-function measurement(n, unit = "ms") {
-  return {
-    unit,
-    status: "ok",
-    samples: [n, n, n],
-    summary: { n: 3, min: n, median: n, p95: n, p99: n, max: n, iqr: 0, ci95: [n, n] },
-  };
-}
-function row(caseId, arm, cpu, category = "single", tier = "raw") {
-  return {
-    key: {
-      family: category === "memory" ? "memory" : "speed",
-      caseId,
-      category,
-      profile: "desktop-gpu",
-      tier,
-      arm,
-    },
-    status: "ok",
-    reason: null,
-    metrics: {
-      mainThreadCpuMs: measurement(cpu),
-      offMainCpuMs: measurement(cpu / 2),
-      jsMs: measurement(cpu / 2),
-      styleLayoutMs: measurement(cpu / 4),
-      paintCompositeMs: measurement(cpu / 4),
-      wallSettledMs: measurement(cpu + 1),
-    },
-    visualCheck: { status: "ok", nonBgPixels: 6 },
-  };
-}
-function run(revision) {
-  const commits = ["aaaaaaa0", "bbbbbbb0", "ccccccc0"];
-  const cpu = [100, 60, 36][revision];
-  const missingChart = row("new-chart", "axylo", 4);
-  if (!revision)
-    Object.assign(missingChart, {
-      status: "not-in-rev",
-      reason: "introduced later",
-      metrics: {},
-      visualCheck: { status: "skipped" },
-    });
-  const mem = {
-    ...row("leak-100", "axylo", 0, "memory"),
-    metrics: {
-      rendererPssBytes: measurement(2048, "bytes"),
-      gpuPssBytes: { unit: "bytes", status: "unavailable", samples: [], summary: null },
-      domNodes: measurement(0, "nodes"),
-      leakSlopeBytesPerCycle: measurement(-4, "bytes/cycle"),
-      nullControlSlopeBytesPerCycle: measurement(-1, "bytes/cycle"),
-    },
-  };
-  const replay = {
-    ...row("hover", "axylo", 8, "interactive"),
-    metrics: {
-      opWallMs: {
-        unit: "ms",
-        status: "ok",
-        samples: [0, 50, 100],
-        summary: { n: 3, min: 0, median: 50, p95: 95, p99: 99, max: 100, iqr: 50, ci95: [0, 100] },
-      },
-      droppedFramePct: measurement(2, "%"),
-    },
-  };
-  const cases = [
-    row("line", "axylo", cpu),
-    row("line", "chartjs", cpu / 2),
-    row("line", "echarts-canvas", cpu * 2),
-    row("line", "echarts-svg", cpu * 3),
-    row("line", "uplot", cpu * 4),
-    row("grid", "axylo", 16, "multi"),
-    row("grid", "uplot", 16, "multi"),
-    missingChart,
-    mem,
-    replay,
-    { ...row("line", "axylo", 1, "single", "default"), nonRanking: true },
-    row("line", "uplot", 900, "single", "default"),
-    row("line", "axylo", 20, "single", "polished"),
-    row("line", "chartjs", 40, "single", "polished"),
-    { ...row("flagged", "axylo", 1), nonRanking: true },
-    row("flagged", "uplot", 500),
-    { ...row("line", "axylo", 2), key: { ...row("line", "axylo", 2).key, profile: "retina-gpu" } },
-  ];
-  if (revision) cases.push(row("new-selection", "axylo", 2));
-  const size = (arm, totalGzipBytes) => ({
-    workload: "line",
-    tier: "raw",
-    arm,
-    jsMinBytes: totalGzipBytes * 2,
-    jsGzipBytes: totalGzipBytes,
-    jsBrotliBytes: totalGzipBytes / 2,
-    cssGzipBytes: 0,
-    cssBrotliBytes: 0,
-    totalGzipBytes,
-    totalBrotliBytes: totalGzipBytes / 2,
-    v8CompileMs: arm === "axylo" ? 1 : 2,
-    v8EvaluateMs: null,
+import { generateReport } from "./index.mjs";
+import { fmtBytes, outcome, ratioLabel } from "./shared.mjs";
+
+const here = import.meta.dirname;
+const fixturePath = join(here, "../test/v3-fixture.json");
+const fixture = () => JSON.parse(readFileSync(fixturePath, "utf8"));
+const count = (s, re) => (s.match(re) ?? []).length;
+const sectionOf = (html, id) => {
+  const start = html.indexOf(`<section id="${id}"`);
+  expect(start, "section " + id).toBeGreaterThan(-1);
+  return html.slice(start, html.indexOf("</section>", start));
+};
+
+let dir;
+let seq = 0;
+async function render(run, extra = {}) {
+  const base = join(dir, "r" + seq++);
+  await generateReport(run, {
+    json: fixturePath,
+    html: base + ".html",
+    md: base + ".md",
+    ...extra,
   });
-  const date = "2026-01-0" + (revision + 1) + "T00:00:00Z";
   return {
-    schema: "axylo-ref/run",
-    specVersion: 2,
-    specHash: "spec-a",
-    envHash: "env-a",
-    startedAt: date,
-    finishedAt: date,
-    axylo: {
-      requestedRef: "ref" + revision,
-      commit: commits[revision],
-      date,
-      subject: hostileText,
-      version: "2.0",
-      distSha256: "dist",
-    },
-    runnerCommit: "runner",
-    env: {
-      os: "Linux",
-      arch: "x64",
-      kernel: "fixture",
-      cpu: "fixture",
-      logicalCpus: 2,
-      ramBytes: 1024,
-      node: "fixture",
-      chrome: { version: "fixture" },
-      packages: { "chart.js": "fixture" },
-      profiles: {
-        "desktop-gpu": {
-          args: ["--fixture"],
-          dpr: 1,
-          cpuRate: 1,
-          viewport: { width: 720, height: 360 },
-          renderer: "fixture",
-          featureStatus: {},
-        },
-      },
-    },
-    selection: {
-      profiles: ["desktop-gpu", "retina-gpu"],
-      tiers: ["raw", "default", "polished"],
-      caseIds: [...new Set(cases.map((r) => r.key.caseId))],
-    },
-    sizes: [size("axylo", 1024 * (24 - revision * 9)), size("chartjs", 1024 * 48)],
-    cases,
-    issues: [{ code: "fixture", message: hostileText }],
+    html: readFileSync(base + ".html", "utf8"),
+    md: readFileSync(base + ".md", "utf8"),
+    base,
   };
 }
-async function workspace(t) {
-  const root = resolve(import.meta.dirname, "../../..");
-  const scratch = join(root, ".prism-cache", "tmp");
-  await mkdir(scratch, { recursive: true });
-  const dir = await mkdtemp(join(scratch, "report-test-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const files = await Promise.all(
-    [0, 1, 2].map(async (i) => {
-      const f = join(dir, i + ".json");
-      await writeFile(f, JSON.stringify(run(i)));
-      return f;
-    }),
-  );
-  const paths = { htmlPath: join(dir, "out.html"), mdPath: join(dir, "out.md") };
-  return {
-    files,
-    paths,
-    outputs: () => Promise.all([readFile(paths.htmlPath, "utf8"), readFile(paths.mdPath, "utf8")]),
-  };
-}
-function checkDocument(html, markdown) {
-  assert.match(html, /^<!doctype html>/);
-  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-  assert.equal(scripts.length, 1);
-  new Script(scripts[0][1]);
-  assert.ok(html.includes("&lt;/script&gt; &lt;draft&gt; &amp; &quot;quotes&quot;"));
-  assert.ok(!html.includes(hostileText));
-  assert.doesNotMatch(html, /<(?:script|link|img)[^>]*(?:src|href)\s*=/i);
-  assert.match(html, /<svg /);
-  assert.ok(markdown.includes("&lt;/script&gt;"));
-  assert.ok(markdown.includes("\\|"));
-}
-test("single report pairs eligible arms within each profile, tier and scenario", async (t) => {
-  const { files, paths, outputs } = await workspace(t);
-  await generateSingleReport(files[0], paths);
-  const [html, md] = await outputs();
-  checkDocument(html, md);
-  // uPlot/line = 4, uPlot/grid = 1. Their geometric mean is 2.
-  assert.ok(md.includes("| raw | uPlot | 2.00× | 2 |"));
-  assert.ok(md.includes("| raw | Chart.js | 0.50× | 1 |"));
-  assert.ok(md.includes("| polished | Chart.js | 2.00× | 1 |"));
-  assert.ok(md.includes("| line | Main-Thread CPU | Chart.js | 100 | 50 | +50 ms |"));
-  assert.ok(
-    md.includes(
-      "| hover | Axylo | opWallMs | ms | ok | 3 | 0 | 50 | 95 | 99 | 100 | 50 | \\[0, 100\\] |",
-    ),
-  );
-  assert.ok(md.includes("| leak-100 | Axylo | leakSlopeBytesPerCycle | bytes/cycle | ok | 3 | -4"));
-  assert.ok(md.includes("non-ranking"));
-  assert.ok(md.includes("spec-a") && md.includes("env-a"));
-  assert.ok(md.includes("V8 evaluate") && md.includes("Gzip-9"));
-  assert.match(html, /data-tab="Profile" value="retina-gpu"/);
-  assert.match(html, /data-tab="Tier" value="polished"/);
-  assert.match(html, /option value="wallFirstVisibleMs"/);
-  assert.match(html, /Settled wall time is non-ranking/);
+
+let out;
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), "bench-v3-report-"));
+  out = await render(fixture());
 });
-test("progression sorts commit dates, preserves availability and compares endpoints", async (t) => {
-  const { files, paths, outputs } = await workspace(t);
-  await generateProgressionReport([files[2], files[0], files[1]], paths);
-  const [html, md] = await outputs();
-  checkDocument(html, md);
-  assert.ok(md.includes("| aaaaaaa | bbbbbbb | ccccccc | Baseline → latest |"));
-  const line = md
-    .split("\n")
-    .find((s) =>
-      s.startsWith("| line | desktop-gpu | raw | single | speed | Axylo | mainThreadCpuMs |"),
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("ratio direction (Axylo / Peer)", () => {
+  it("labels below 1 as faster and above 1 as slower", () => {
+    expect(ratioLabel(0.5)).toBe("2.0× faster");
+    expect(ratioLabel(2)).toBe("2.0× slower");
+    expect(ratioLabel(1)).toBe("parity");
+    expect(outcome(0.5)).toBe("win");
+    expect(outcome(1.5)).toBe("loss");
+  });
+  it("formats zero and negative byte values explicitly", () => {
+    expect(fmtBytes(0)).toBe("0 B");
+    expect(fmtBytes(-2 * 1024 * 1024, { signed: true })).toBe("−2.00 MiB");
+    expect(fmtBytes(1536, { signed: true })).toBe("+1.50 KiB");
+  });
+  it("never flips direction between sections", () => {
+    expect(out.html).not.toMatch(/Peer \/ Axylo/i);
+    expect(out.md).not.toMatch(/Peer \/ Axylo/i);
+    for (const id of ["overview", "matrix", "method"])
+      expect(sectionOf(out.html, id)).toContain("Axylo / Peer");
+    // Fixture: line-3x120 default lens vs uPlot, mainThreadCpuMs ratio = 4/3, so Axylo is slower.
+    const r = fixture().ratios.find(
+      (x) =>
+        x.lens === "default" &&
+        x.key.caseId === "line-3x120" &&
+        x.peer === "uplot" &&
+        x.metric === "mainThreadCpuMs",
     );
-  assert.ok(line.endsWith("| -64 ms · -64% · 2.778× faster |"), line);
-  assert.match(md, /new-chart[^\n]*not-in-rev/);
-  assert.match(md, /new-selection[^\n]*not recorded/);
-  assert.match(md, /flagged[^\n]*mainThreadCpuMs[^\n]*non-ranking \|$/m);
-  assert.match(md, /Gzip-9 \(B\) \| 24576 \| 15360 \| 6144 \| -18 KiB · -75%/);
-  assert.ok(html.includes("data-plot-picker") && html.includes('id="search"'));
+    expect(r.ratio).toBeCloseTo(4 / 3, 9);
+    expect(sectionOf(out.html, "overview")).toContain("Axylo / Peer = 1.333 vs uPlot");
+    expect(sectionOf(out.html, "matrix")).toMatch(
+      /title="Axylo \/ Peer = 1\.333 vs uPlot">1\.3× slower</,
+    );
+    expect(out.md).toContain("1.333 (1.3× slower)");
+    expect(out.md).toContain("0.400 (2.5× faster)");
+  });
 });
-test("mismatched spec and environment retain raw measurements and suppress deltas", async (t) => {
-  const { paths, outputs } = await workspace(t);
-  await generateProgressionReport(
-    [run(0), { ...run(1), specHash: "other", envHash: "else" }],
-    paths,
-  );
-  const [html, md] = await outputs();
-  for (const output of [html, md]) {
-    assert.ok(output.includes("specHash differs") && output.includes("envHash differs"));
-    assert.ok(output.includes("cohort mismatch"));
-    assert.ok(!output.includes("× faster"));
-  }
-  const svg = sparkline(
-    ["a", "b", "c", "d", "e"],
-    [{ name: "Axylo", values: [1, 2, null, 4, 5] }],
-    "ms",
-    [false, true, false, false, false],
-  );
-  const path = svg.match(/<path d="([^"]+)"/)[1];
-  assert.equal(path.match(/M/g).length, 3);
-  assert.equal(path.match(/L/g).length, 1);
-});
-test("both CLI entry points read files and emit the requested output formats", async (t) => {
-  const { files, paths, outputs } = await workspace(t);
-  for (const [name, inputs] of [
-    ["single", files.slice(0, 1)],
-    ["progression", files],
-  ]) {
-    await promisify(execFile)(process.execPath, [
-      join(import.meta.dirname, name + ".mjs"),
-      ...inputs,
-      "--html",
-      paths.htmlPath,
-      "--md",
-      paths.mdPath,
+
+describe("generateReport against the v3 fixture", () => {
+  it("emits self-contained HTML and Markdown", () => {
+    expect(out.html.startsWith("<!doctype html>")).toBe(true);
+    expect(out.html).not.toMatch(/<script[^>]+src=/i);
+    expect(out.html).not.toMatch(/<link\b/i);
+    expect(out.html).not.toMatch(/(?:src|href)\s*=\s*["']?(?:https?:)?\/\//i);
+    expect(out.html).not.toMatch(/url\(\s*["']?https?:/i);
+    expect(out.html).not.toMatch(/@import/);
+    expect(out.md).toMatch(/^# Axylo Bench v3/);
+    expect(out.md).toContain("## Lens summary");
+    expect(out.md).toContain("## Exceptions");
+  });
+  it("embeds a parseable client model and a parseable client script", () => {
+    const json = /<script type="application\/json" id="report-model">([\s\S]*?)<\/script>/.exec(
+      out.html,
+    )[1];
+    const model = JSON.parse(json);
+    expect(model.direction).toBe("Axylo / Peer");
+    expect(model.workloads).toHaveLength(30);
+    expect(Object.keys(model.lenses)).toEqual([
+      "default",
+      "match-uplot",
+      "match-chartjs",
+      "match-echarts",
+      "crafted",
     ]);
-    const [html, md] = await outputs();
-    checkDocument(html, md);
-    assert.ok(
-      md.startsWith(name === "single" ? "# Axylo reference benchmark" : "# Historical progression"),
+    const js = /<script>([\s\S]*?)<\/script>/.exec(out.html)[1];
+    expect(() => new Function(js)).not.toThrow();
+  });
+  it("has the five lens tabs and all eight sections", () => {
+    expect(out.html).toContain('role="tablist"');
+    for (const lens of ["default", "match-uplot", "match-chartjs", "match-echarts", "crafted"])
+      expect(out.html).toContain(`role="tab" id="tab-${lens}" data-lens="${lens}"`);
+    expect(count(out.html, /role="tab"/g)).toBe(5);
+    for (const id of [
+      "overview",
+      "gallery",
+      "matrix",
+      "phases",
+      "memory",
+      "retina",
+      "bundle",
+      "method",
+    ])
+      sectionOf(out.html, id);
+    expect(count(sectionOf(out.html, "hero"), /class="card"/g)).toBe(5 * 5);
+  });
+  it("draws one forest plot per lens with every workload as a clickable row", () => {
+    const s = sectionOf(out.html, "overview");
+    expect(count(s, /<svg class="fig forest"/g)).toBe(5);
+    expect(count(s, /class="f-row" tabindex="0" role="button"/g)).toBe(5 * 30);
+    expect(s).toContain("1× parity");
+    expect(s).toContain("10× faster");
+    for (const g of [
+      "CORE CARTESIAN",
+      "POLAR &amp; PART-TO-WHOLE",
+      "SPECIALTY",
+      "DASHBOARDS",
+      "INTERACTIVE",
+      "MEMORY &amp; LEAK",
+    ])
+      expect(s).toContain(g);
+    // 1v1 lenses read out absolute values for both arms.
+    expect(s).toMatch(/15\.0 ms vs 11\.3 ms · 1\.3× slower/);
+  });
+  it("shows gallery captures on a white stage with witnessed parity pills", () => {
+    const s = sectionOf(out.html, "gallery");
+    expect(count(s, /<img data-zoom[^>]+src="data:image\/png;base64,/g)).toBe(
+      fixture().gallery.length,
     );
-  }
-  await assert.rejects(
-    generateSingleReport({ ...run(0), specVersion: 1 }, paths),
-    /Expected an axylo-ref\/run v2/,
-  );
-  await assert.rejects(generateProgressionReport([], paths), /at least one/);
+    expect(s).toContain('data-state="hover"');
+    expect(s).toContain("✓ Tooltip");
+    expect(s).toContain("○ No tooltip");
+    expect(s).toContain("✓ Legend (3)");
+    expect(out.html).toMatch(/\.stage\{background:#ffffff/);
+  });
+  it("renders a matrix per lens and metric with status pills", () => {
+    const s = sectionOf(out.html, "matrix");
+    expect(count(s, /<table class="matrix"/g)).toBe(5 * 5);
+    for (const m of ["Main CPU", "Off-Main GPU", "Total CPU", "First-Data CPU", "Wall Settled"])
+      expect(s).toContain(">" + m + "</button>");
+    expect(s).toContain('pill pill-timeout" title="Sample exceeded 30000 ms">Timeout');
+    expect(s).toContain("Out of scope");
+    expect(s).toContain("Motion diff");
+    expect(s).toContain("No CI: n=1");
+  });
+  it("renders phase stacks in both modes for the hard workloads", () => {
+    const s = sectionOf(out.html, "phases");
+    expect(count(s, /<svg class="fig phases"/g)).toBe(5 * 2);
+    for (const id of [
+      "zoom-1x100k",
+      "stream-w600",
+      "hover-3x120-multi",
+      "hover-1x100k",
+      "line-1x1m",
+      "resize-12x-mixed",
+      "scatter-1x10k",
+      "bubble-1x1k",
+    ])
+      expect(s).toContain(`data-wl="${id}"`);
+    expect(s).toContain('class="offmain"');
+    expect(s).toContain("Normalized (%)");
+    expect(s).toContain("Absolute (ms)");
+  });
+  it("renders memory lollipops, zero canvas backing and a six-checkpoint leak chart", () => {
+    const s = sectionOf(out.html, "memory");
+    expect(count(s, /<svg class="fig lollipops"/g)).toBe(5);
+    expect(s).toContain("0 B (SVG)");
+    expect(s).toContain('class="lp-ring"');
+    const leak = /<svg class="fig leak"[\s\S]*?<\/svg>/.exec(s)[0];
+    expect(count(leak, /class="f-grid lk-tick"/g)).toBe(6);
+    expect(count(leak, /<polyline class="lk-line"/g)).toBe(4);
+    expect(leak).toContain('class="lk-null"');
+    // Fixture: Axylo default leak slope median is 528 bytes/cycle.
+    expect(leak).toContain("+528 B/cyc");
+    expect(leak).toContain("DOM Δ 0");
+    expect(s).toContain("<details>");
+  });
+  it("renders the Retina slopegraph, bundle figure, drawer and collapsed accordions", () => {
+    const r = sectionOf(out.html, "retina");
+    expect(r).toContain('<svg class="fig retina"');
+    expect(count(r, /class="rt-line"/g)).toBe(3 * 4);
+    const b = sectionOf(out.html, "bundle");
+    expect(count(b, /<svg class="fig bundle"/g)).toBe(5);
+    expect(b).toContain("V8 cold compile + evaluate");
+    const hashes = new Set(
+      fixture()
+        .sizes.filter((x) => x.recipes.some((q) => q.arm !== "null"))
+        .map((x) => x.artifactHash),
+    );
+    expect(count(b, /<tr><td>/g)).toBe(hashes.size);
+    expect(out.html).toContain('<aside id="drawer" role="dialog"');
+    expect(out.html).toContain('id="lightbox"');
+    const m = sectionOf(out.html, "method");
+    expect(count(m, /<details class="acc">/g)).toBe(4);
+    expect(m).not.toMatch(/<details[^>]* open/);
+    expect(m).toContain(fixture().specHash);
+  });
+});
+
+describe("edge cases", () => {
+  it("shows the attach command when no Retina companion exists", async () => {
+    const run = fixture();
+    delete run.retina;
+    const { html } = await render(run);
+    const s = sectionOf(html, "retina");
+    expect(s).not.toContain("<svg");
+    expect(s).toContain("--retina retina-gpu.json");
+  });
+  it("accepts the Retina companion through paths as run.mjs passes it", async () => {
+    const run = fixture();
+    const retina = run.retina;
+    delete run.retina;
+    const { html } = await render(run, { retina, retinaPath: "ret.json" });
+    expect(sectionOf(html, "retina")).toContain('<svg class="fig retina"');
+  });
+  it("shows an empty state when the gallery was not captured", async () => {
+    const run = fixture();
+    run.gallery = [];
+    run.galleryMode = "none";
+    const { html } = await render(run);
+    const s = sectionOf(html, "gallery");
+    expect(s).not.toContain("<img");
+    expect(s).toContain("--gallery none");
+  });
+  it("draws a negative renderer PSS delta as a signed value", async () => {
+    const run = fixture();
+    const c = run.cases.find(
+      (x) =>
+        x.key.caseId === "memory-24x-line" && x.key.arm === "axylo" && x.key.config === "default",
+    );
+    c.metrics.rendererPssBytes.summary.median = -2 * 1024 * 1024;
+    const { html } = await render(run);
+    const s = sectionOf(html, "memory");
+    expect(s).toContain("−2.00 MiB");
+    expect(s).toContain("lp-neg");
+    expect(s).toContain("<title>0 baseline</title>");
+  });
+  it("refuses to overwrite an existing report unless asked", async () => {
+    await expect(
+      generateReport(fixture(), { html: out.base + ".html", md: out.base + ".md" }),
+    ).rejects.toThrow(/EEXIST/);
+  });
+});
+
+describe("standalone CLI", () => {
+  it("writes HTML and Markdown next to --out", () => {
+    const html = join(dir, "cli.html");
+    const stdout = execFileSync(
+      process.execPath,
+      [join(here, "index.mjs"), fixturePath, "--out", html],
+      { encoding: "utf8" },
+    );
+    expect(stdout).toContain(html);
+    expect(readFileSync(html, "utf8")).toContain('<section id="overview"');
+    expect(readFileSync(join(dir, "cli.md"), "utf8")).toMatch(/^# Axylo Bench v3/);
+  });
+  it("exits 2 with usage when no receipt is given", () => {
+    let status = 0;
+    try {
+      execFileSync(process.execPath, [join(here, "index.mjs")], { stdio: "pipe" });
+    } catch (e) {
+      status = e.status;
+    }
+    expect(status).toBe(2);
+  });
 });
