@@ -1,8 +1,7 @@
 /**
  * Runnable examples: files in apps/docs/examples, each one a complete program a reader can copy.
  *
- * - `name.ts`: a module that imports from 'axylo' and draws into elements it names by id, as in
- *   `line('#chart', …)`. Its host is a page with one empty <div> per id, and a bundler (or an import map)
+ * - `name.ts`: a module that imports from 'axylo' and draws into elements it names by id, with getElementById or querySelector. Its host is a page with one empty <div> per id, and a bundler (or an import map)
  *   that resolves `axylo`.
  * - `name.html`: the body of a page: markup and scripts. A module script imports `axylo` by name, so its
  *   page needs a bundler or an import map; a classic script uses the `Axylo` global of the script-tag file.
@@ -22,12 +21,12 @@ export const examplesDir = path.join(docsRoot, 'examples');
 /** Generated inputs that are not the site: the packed consumer and compiler probes. Git-ignored. */
 export const cacheDir = path.join(docsRoot, '.cache');
 
-const CHART_CALL = /\b(?:line|area|bar|histogram|scatter|donut)\(\s*(['"])#([\w-]+)\1|getElementById\(\s*(['"])([\w-]+)\3\s*\)/g;
+const HOST = /\bgetElementById\(\s*(['"])([\w-]+)\1\s*\)|\bquerySelector(?:<HTMLElement>)?\(\s*(['"])#([\w-]+)\3\s*\)/g;
 const RAISES = /Raises ((?:AX\d{3})(?:(?:, | and )AX\d{3})*) on purpose/;
 const NO_MARKS = /Draws no marks on purpose/;
 export const MODULE_SCRIPT = /<script type="module">([\s\S]*?)<\/script>/g;
 export const CLASSIC_SCRIPT = /<script>([\s\S]*?)<\/script>/g;
-const HELPER_IMPORT = /from '\.\/(_[\w-]+)'/g;
+const HELPER_IMPORT = /from ['"]\.\/(_[\w-]+)['"]/g;
 
 /**
  * The first-chart snippets of the repository (examples/first-chart, maintained with the distribution tests)
@@ -61,8 +60,8 @@ export function readExample(file, dir = examplesDir, as = null) {
   // The script-tag snippet is a whole document that loads the package from a CDN.
   const documentPage = ext === 'html' && /^<!doctype html>/i.test(source.trimStart());
   const raises = RAISES.exec(source)?.[1].split(/, | and /) ?? [];
-  const targets = ext === 'ts' ? [...new Set([...source.matchAll(CHART_CALL)].map(m => m[2] ?? m[4]))] : [];
-  if (ext === 'ts' && targets.length === 0) throw new Error(`${file}: no chart call with a '#id' target, and no getElementById('id')`);
+  const targets = ext === 'ts' ? [...new Set([...source.matchAll(HOST)].map(m => m[2] ?? m[4]))] : [];
+  if (ext === 'ts' && targets.length === 0) throw new Error(`${file}: no literal element id for the example host`);
   const helpers = [...new Set([...source.matchAll(HELPER_IMPORT)].map(m => `${m[1]}.ts`))];
   for (const helper of helpers) if (!fs.existsSync(path.join(examplesDir, helper))) throw new Error(`${file}: imports ${helper}, which does not exist`);
   const scriptTag = ext === 'html' && /<script src="[^"]*axylo\.iife(?:\.min)?\.js"><\/script>/.test(source);
@@ -94,7 +93,7 @@ export function hostOf(example) {
   if (example.ext === 'ts') {
     return {
       markup: example.targets.map(id => `<div id="${id}"></div>`).join('\n'),
-      text: `The page needs ${example.targets.length === 1 ? 'an element' : 'elements'} with ${example.targets.map(id => `id "${id}"`).join(', ')}, and a bundler (or an import map) that resolves the \`axylo\` package.`,
+      text: `The page needs ${example.targets.length === 1 ? 'an element' : 'elements'} with ${example.targets.map(id => `id "${id}"`).join(', ')}, and a bundler (or an import map) that resolves the \`axylo\` package. Link the package stylesheet \`axylo/style.css\` on the page.`,
     };
   }
   if (example.scriptTag) {

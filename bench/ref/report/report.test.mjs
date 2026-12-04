@@ -781,3 +781,58 @@ describe("standalone CLI", () => {
     expect(text).toMatch(/^Usage: node bench\/ref\/report\/index\.mjs/);
   });
 });
+
+describe("provenance and absolute values (C11)", () => {
+  const mdRow = (md, id) => md.split("\n").find((l) => l.startsWith(`| ${id} |`));
+  it("prints the measured primary value on partial rows, keeping the status", () => {
+    const run = fixture();
+    const c = run.cases.find(
+      (x) => x.key.caseId === "line-3x120" && x.key.arm === "axylo" && x.key.config === "default",
+    );
+    const okCell = mdRow(renderMarkdown(buildModel(run)), "line-3x120")
+      .split("|")[2]
+      .trim();
+    expect(okCell).toMatch(/\d ms$/);
+    c.status = "partial";
+    c.reason = "one sample timed out";
+    const cell = mdRow(renderMarkdown(buildModel(run)), "line-3x120")
+      .split("|")[2]
+      .trim();
+    expect(cell).toBe(okCell + " (partial)");
+  });
+  it("stamps a DIRTY TREE banner in Markdown and HTML when the receipt says so", async () => {
+    const clean = fixture();
+    expect(renderMarkdown(buildModel(clean))).not.toContain("DIRTY TREE");
+    const run = fixture();
+    run.axylo.dirty = true;
+    expect(renderMarkdown(buildModel(run))).toContain("**DIRTY TREE**");
+    const { html } = await render(run);
+    expect(html).toContain("<b>DIRTY TREE</b>");
+  });
+  it("refuses to pair a Retina companion recorded under another motion policy", async () => {
+    const run = fixture();
+    const retina = run.retina;
+    delete run.retina;
+    retina.spec = { ...(retina.spec ?? run.spec), motionPolicy: "2.A" };
+    run.spec = { ...run.spec, motionPolicy: manifest.motionPolicy };
+    const model = buildModel(run, { retina });
+    expect(model.retina).toEqual([]);
+    expect(model.retinaWarning).toMatch(
+      /motion policy 2\.A does not match primary no-entry-animation/,
+    );
+    expect(renderMarkdown(model)).toContain("**Warning:** Retina companion skipped");
+    const { html } = await render(run, { retina, retinaPath: "ret.json" });
+    const s = sectionOf(html, "retina");
+    expect(s).not.toContain('<svg class="fig retina"');
+    expect(s).toContain("Retina companion skipped");
+  });
+  it("still pairs a Retina companion with the same motion policy", () => {
+    const run = fixture();
+    const retina = run.retina;
+    delete run.retina;
+    retina.spec = { ...(retina.spec ?? {}), motionPolicy: run.spec.motionPolicy };
+    const model = buildModel(run, { retina });
+    expect(model.retinaWarning).toBeNull();
+    expect(model.retina.length).toBeGreaterThan(0);
+  });
+});

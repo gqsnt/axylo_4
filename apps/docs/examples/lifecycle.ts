@@ -1,42 +1,38 @@
-import { line, type Chart, type LineOptions } from 'axylo';
+import { line, type LineOptions } from "axylo";
+import { timeAxis } from "axylo/features/time";
 
-// The three moments any framework gives a component: its element exists, its inputs change, its
-// element goes away. Hook these three functions to them.
-interface Row { day: string; sessions: number }
-
-let chart: Chart<Row, LineOptions<Row>> | null = null;
-
-/** The element exists: create the chart in it. */
-export function mount(element: HTMLElement, data: readonly Row[]): void {
-  chart = line(element, { title: 'Daily sessions', data, x: 'day', y: 'sessions' });
+interface Row {
+  day: string;
+  sessions: number;
 }
 
-/** The data changed: update the chart that exists. Creating a second chart is never needed. */
-export function refresh(data: readonly Row[]): void {
-  chart?.update({ data });
+function options(rows: readonly Row[]): LineOptions {
+  return {
+    label: "Daily sessions",
+    xAxis: timeAxis({ timeZone: "UTC" }),
+    data: {
+      x: rows.map((row) => Date.parse(row.day)),
+      series: [{ name: "Sessions", values: rows.map((row) => row.sessions) }],
+    },
+  };
 }
 
-/** The element goes away: destroy the chart, which removes everything it added and its listeners. */
-export function unmount(): void {
-  chart?.destroy();
-  chart = null;
+export function mount(element: HTMLElement, rows: readonly Row[]) {
+  const chart = line(element, options(rows));
+  return {
+    refresh(next: readonly Row[]) {
+      chart.update(options(next));
+    },
+    unmount() {
+      chart.destroy();
+    },
+  };
 }
 
-// The rest drives the three functions as a page would.
-/** @returns seven days of March, starting on day `start` */
-const week = (start: number): Row[] => Array.from({ length: 7 }, (_, i) => ({
-  day: `2026-03-${String(start + i).padStart(2, '0')}`,
-  sessions: 3000 + 100 * ((start + i) % 5),
-}));
-
-const element = document.getElementById('chart');
-if (!element) throw new Error('#chart is missing from the page');
-
-// A framework's development mode mounts, unmounts and mounts again on the same element. That is supported:
-// the element ends with one chart.
-mount(element, week(2));
-unmount();
-mount(element, week(2));
-
-// New data later: the same chart shows it.
-refresh(week(9));
+const rows = [
+  { day: "2026-03-02", sessions: 3120 },
+  { day: "2026-03-03", sessions: 3380 },
+];
+const view = mount(document.getElementById("chart")!, rows);
+view.refresh([...rows, { day: "2026-03-04", sessions: 3290 }]);
+window.addEventListener("pagehide", view.unmount, { once: true });

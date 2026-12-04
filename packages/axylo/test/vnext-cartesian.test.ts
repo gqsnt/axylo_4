@@ -1,3 +1,4 @@
+import sizeCaps from "../../../scripts/size-caps.json" with { type: "json" };
 import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
@@ -12,6 +13,8 @@ import {
 import type { AnyFeature, Diagnostic, RenderEnv } from "../src/shell/contracts";
 import { lookupOf } from "../src/shell/runtime";
 import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
+
+const { sourceGzip9Bytes } = sizeCaps;
 
 class Node extends FakeElement {
   get localName(): string {
@@ -440,7 +443,7 @@ it("tree-shakes bare imports, uses only vNext modules and meets the production b
   ).toEqual([]);
   const bytes = gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength;
   console.log(`Cartesian source production ${bytes} B gz9, bare 0 B in both conditions`);
-  expect(bytes).toBeLessThanOrEqual(20 * 1024);
+  expect(bytes).toBeLessThanOrEqual(sourceGzip9Bytes["axylo/charts/cartesian"]);
 });
 
 const tools = { id: "tools", setup: () => ({ capability: { answer: 42 } }) } as const;

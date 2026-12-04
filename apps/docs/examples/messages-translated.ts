@@ -1,17 +1,14 @@
-import { line } from 'axylo';
+import { line } from "axylo";
+import { timeAxis } from "axylo/features/time";
 
-// Raises AX103 on purpose: one value is NaN, so each chart tells the reader one value is not shown.
-const rows = [
-  { tag: '2026-03-02', besuche: 3120 },
-  { tag: '2026-03-03', besuche: Number.NaN },
-  { tag: '2026-03-04', besuche: 3290 },
-];
-const messages = {
-  // Keep {seeTable}: the chart fills it with `seeTable` when it has a table, and removes it when not.
-  valuesNotShown: 'Werte nicht angezeigt: {count}. {seeTable}',
-  seeTable: 'Siehe Tabelle.',
-  viewAsTable: 'Als Tabelle anzeigen',
-};
-
-line('#with-table', { title: 'Besuche pro Tag', data: rows, x: 'tag', y: 'besuche', locale: 'de-DE', messages });
-line('#no-table', { title: 'Besuche pro Tag, ohne Tabelle', data: rows, x: 'tag', y: 'besuche', locale: 'de-DE', messages, table: false });
+// Supply localized series names, units and number/date formatters for the chart data.
+const euros = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+line(document.getElementById("chart")!, {
+  label: "Umsatz pro Tag",
+  xAxis: timeAxis({ locale: "de-DE", timeZone: "UTC" }),
+  yFormat: euros.format,
+  data: {
+    x: [2, 3, 4].map((d) => Date.UTC(2026, 2, d)),
+    series: [{ name: "Umsatz", values: [3120, 3380, 3290] }],
+  },
+});

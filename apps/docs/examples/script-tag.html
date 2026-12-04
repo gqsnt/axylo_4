@@ -1,14 +1,10 @@
+<link rel="stylesheet" href="style.css">
 <div id="chart"></div>
-
-<!-- The script-tag build defines one global, Axylo. Use axylo.iife.min.js in production. -->
 <script src="axylo.iife.js"></script>
 <script>
-  const rows = [
-    { day: '2026-03-02', sessions: 3120 },
-    { day: '2026-03-03', sessions: 3380 },
-    { day: '2026-03-04', sessions: 3290 },
-    { day: '2026-03-05', sessions: 3510 },
-    { day: '2026-03-06', sessions: 3460 },
-  ];
-  Axylo.line('#chart', { title: 'Daily sessions', data: rows, x: 'day', y: 'sessions' });
+  const host = document.getElementById("chart");
+  if (!host) throw new Error("Missing #chart");
+  Axylo.line(host, {label: "Daily sessions", data: {
+    x: [2, 3, 4, 5, 6], series: [{name: "Sessions", values: [3120, 3380, 3290, 3510, 3460]}],
+  }});
 </script>

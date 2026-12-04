@@ -1,21 +1,30 @@
-import { bar } from 'axylo';
+import { bar } from "axylo";
+import { annotations, interactive, legend } from "axylo/features/external-css";
 
-// The Phase 1 "bars" task: values between 82 and 97, one long label, and a target line.
 const rows = [
-  { team: 'Billing', satisfied: 94 },
-  { team: 'Customer Success & Onboarding', satisfied: 88 },
-  { team: 'Platform', satisfied: 97 },
-  { team: 'Mobile', satisfied: 82 },
-  { team: 'Data', satisfied: 91 },
-  { team: 'Security', satisfied: 85 },
-  { team: 'Sales Eng.', satisfied: 90 },
+  { team: "Billing", satisfied: 94 },
+  { team: "Customer Success & Onboarding", satisfied: 88 },
+  { team: "Platform", satisfied: 97 },
+  { team: "Mobile", satisfied: 82 },
+  { team: "Data", satisfied: 91 },
+  { team: "Security", satisfied: 85 },
+  { team: "Sales Eng.", satisfied: 90 },
 ];
 
-// The value axis starts at zero, as bars must. Declared `percent`, it ends at 100.
-bar('#chart', {
-  title: 'Customer satisfaction by team',
-  data: rows,
-  x: 'team',
-  y: { field: 'satisfied', label: 'Satisfied', scale: 'percent' },
-  reference: [{ y: 90, label: 'Target' }],
-});
+bar(
+  document.getElementById("chart")!,
+  {
+    label: "Customer satisfaction by team",
+    categories: rows.map((row) => row.team),
+    series: [{ name: "Satisfied", values: rows.map((row) => row.satisfied) }],
+    yDomain: [0, 100],
+    yAxis: { format: (value) => value + "%" },
+  },
+  {
+    features: [
+      ...interactive(),
+      legend(),
+      annotations({ items: [{ kind: "line", axis: "y", value: 90, label: "Target" }] }),
+    ],
+  },
+);

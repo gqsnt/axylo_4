@@ -1,12 +1,21 @@
-import { bar } from 'axylo';
-import { bars as d } from './_phase1-data';
+import { bar } from "axylo";
+import { annotations, interactive, legend } from "axylo/features/external-css";
+import { bars as d } from "./_phase1-data";
 
-const rows = d.categories.map((team, i) => ({ team, satisfied: d.values[i]! }));
-
-bar('#chart', {
-  title: d.title,
-  data: rows,
-  x: 'team',
-  y: { field: 'satisfied', label: 'Satisfied', scale: 'percent' },
-  reference: [{ y: 90, label: 'Target' }],
-});
+bar(
+  document.getElementById("chart")!,
+  {
+    label: "Customer satisfaction by team",
+    categories: d.categories,
+    series: [{ name: d.name, values: d.values }],
+    yDomain: [0, 100],
+    yAxis: { label: d.yTitle },
+  },
+  {
+    features: [
+      ...interactive(),
+      legend(),
+      annotations({ items: [{ kind: "line", axis: "y", value: 90, label: "Target" }] }),
+    ],
+  },
+);

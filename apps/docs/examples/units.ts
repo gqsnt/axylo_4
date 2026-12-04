@@ -1,27 +1,17 @@
-import { line } from 'axylo';
+import { line } from "axylo";
+import { timeAxis } from "axylo/features/time";
 
-const rows = [
-  { month: '2026-01', conversion: 0.031, p95: 412 },
-  { month: '2026-02', conversion: 0.034, p95: 388 },
-  { month: '2026-03', conversion: 0.029, p95: 455 },
-  { month: '2026-04', conversion: 0.038, p95: 1210 },
-];
-
-// A ratio (0–1) is declared, never guessed from the field name, and is written as a percentage.
-// Its axis ends at the first tick above the data, not at 100%, because the data stays far below
-// half of full scale.
-line('#ratio', {
-  title: 'Checkout conversion',
-  data: rows,
-  x: 'month',
-  y: { field: 'conversion', label: 'Conversion', scale: 'ratio' },
+const months = [0, 1, 2, 3].map((m) => Date.UTC(2026, m, 1));
+const percent = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 1 });
+line(document.getElementById("ratio")!, {
+  label: "Checkout conversion",
+  xAxis: timeAxis({ timeZone: "UTC" }),
+  yFormat: percent.format,
+  data: { x: months, series: [{ name: "Conversion", values: [0.031, 0.034, 0.029, 0.038] }] },
 });
-
-// A unit follows each value in tooltip, table and announcements, and titles the axis.
-// Ticks and readouts are formatted apart: ticks may be compact, readouts are exact.
-line('#latency', {
-  title: 'Checkout latency',
-  data: rows,
-  x: 'month',
-  y: { field: 'p95', label: 'Latency (p95)', unit: 'ms', tickFormat: { notation: 'compact' } },
+line(document.getElementById("latency")!, {
+  label: "Checkout latency",
+  xAxis: timeAxis({ timeZone: "UTC" }),
+  yFormat: (v) => v + " ms",
+  data: { x: months, series: [{ name: "p95", values: [412, 388, 455, 1210] }] },
 });

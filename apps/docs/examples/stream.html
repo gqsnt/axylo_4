@@ -1,26 +1,27 @@
 <div id="chart"></div>
+<button type="button" id="pause">Pause</button>
 
 <script type="module">
-  import { line } from 'axylo';
-
-  // One reading per second. `keep: 60` keeps the latest 60 distinct x values; older ones go.
-  let at = Date.UTC(2026, 2, 10, 9, 0, 0);
-  let i = 0;
-  const next = () => {
-    at += 1000;
-    i += 1;
-    return { at, rps: Math.round(240 + 40 * Math.sin(i / 6) + 15 * Math.sin(i * 1.9)) };
-  };
-  const rows = Array.from({ length: 60 }, next);
-
-  const chart = line('#chart', {
-    title: 'Requests per second',
-    data: rows,
-    x: { field: 'at', type: 'time', timeZone: 'UTC' },
-    y: { field: 'rps', label: 'Requests', unit: 'req/s' },
+  import { line, stream, timeAxis } from "axylo";
+  const host = document.getElementById("chart");
+  if (!host) throw new Error("Missing #chart");
+  const start = Date.UTC(2026, 2, 10, 9);
+  const x = Array.from({length: 60}, (_, i) => start + i * 1000);
+  /** @param {number} i */
+  const rate = i => Math.round(240 + 40 * Math.sin(i / 6) + 15 * Math.sin(i * 1.9));
+  const chart = line(host, {label: "Requests per second", xAxis: timeAxis({timeZone: "UTC"}),
+    data: {x, series: [{name: "Requests/s", values: x.map((_, i) => rate(i))}]}},
+    {features: [stream({keep: 60})]});
+  let i = x.length;
+  let paused = false;
+  const timer = setInterval(() => {
+    if (!paused) chart.stream.append(start + i * 1000, rate(i));
+    i++;
+  }, 1000);
+  const button = document.getElementById("pause");
+  button?.addEventListener("click", () => {
+    paused = !paused;
+    button.textContent = paused ? "Resume" : "Pause";
   });
-
-  // After the first append the chart shows a Pause control: while paused, rows are kept and the
-  // view stands still; Resume shows everything that arrived.
-  setInterval(() => chart.append([next()], { keep: 60 }), 1000);
+  window.addEventListener("pagehide", () => {clearInterval(timer); chart.destroy();}, {once:true});
 </script>

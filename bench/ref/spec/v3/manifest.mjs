@@ -31,8 +31,25 @@ export const profiles = Object.fromEntries(
 );
 
 export const arms = ["axylo", "uplot", "chartjs", "echarts", "null"];
+// Reference arms are opt-in (--arms or a preset) so default peer tables are unchanged.
+export const referenceArms = ["svg-floor"];
+export const presetArms = { floor: ["axylo", "svg-floor"] };
+export const floorKinds = [
+  "line",
+  "area",
+  "bar",
+  "scatter",
+  "donut",
+  "pie",
+  "heatmap",
+  "candlestick",
+  "treemap",
+  "sankey",
+  "graph",
+  "parallel",
+];
 export const recipes = Object.fromEntries(
-  arms.map((arm) => [
+  [...arms, ...referenceArms].map((arm) => [
     arm,
     [
       ...new Set(
@@ -145,7 +162,22 @@ export const stressWorkloads = [
     gapOffset: 7,
   }),
 ];
-const catalog = [...workloads, ...stressWorkloads];
+export const catalogExtKinds = [
+  "calendar",
+  "bullet",
+  "slope",
+  "lollipop",
+  "waterfall",
+  "histogram",
+  "chord",
+  "polar-bar",
+  "dumbbell",
+];
+// Kept out of `workloads` so the historical `full` preset is byte-for-byte unchanged.
+export const catalogExtWorkloads = catalogExtKinds.map((kind) =>
+  make(kind + "-ext", "single", [kind], { group: "catalog-ext" }),
+);
+const catalog = [...workloads, ...stressWorkloads, ...catalogExtWorkloads];
 export const presets = {
   stress: stressWorkloads.map((w) => w.id),
   pilot: ["line-3x120", "hover-3x120-multi", "donut-1x8", "memory-24x-line"],
@@ -164,6 +196,23 @@ export const presets = {
     "memory-24x-line",
   ],
   full: workloads.map((w) => w.id),
+  probe: ["line-3x120", "line-1x1m", "hover-3x120-multi", "zoom-1x100k", "stream-w600"],
+  floor: [
+    "line-3x120",
+    "line-1x100k",
+    "area-3x120",
+    "bar-3x24",
+    "scatter-1x10k",
+    "donut-1x8",
+    "pie-1x8",
+    "heatmap-24x7",
+    "candlestick-200",
+    "treemap-40",
+    "sankey-20",
+    "graph-40",
+    "parallel-1000",
+  ],
+  "catalog-ext": catalogExtWorkloads.map((w) => w.id),
 };
 export const units = {
   otherMainMs: "ms",
@@ -249,6 +298,8 @@ export function metricIds(w) {
 export function supported(w, arm) {
   if (arm === "uplot") return w.charts.every((k) => k === "line");
   if (arm === "chartjs") return w.charts.every((k) => shared.includes(k));
+  if (arm === "svg-floor") return w.charts.every((k) => floorKinds.includes(k));
+  if (w.group === "catalog-ext") return ["axylo", "null"].includes(arm);
   return ["axylo", "echarts", "null"].includes(arm);
 }
 export const protocol = {
@@ -286,6 +337,7 @@ const inputs = [
     "uplot",
     "null",
     "shared",
+    "svg-floor",
   ].map((n) => "bench/ref/adapters/" + n + ".mjs"),
   ...["browser", "bundles", "server", "worktree", "driver", "schedule"].map(
     (n) => "bench/ref/runtime/" + n + ".mjs",
@@ -310,6 +362,7 @@ export const manifest = freeze({
   lenses,
   recipes,
   arms,
+  referenceArms,
   presets,
   // Canonical v3 receipts encode integers only. Keep the fractional calibration exact.
   profiles: Object.fromEntries(
@@ -324,7 +377,7 @@ export const manifest = freeze({
   matrix: catalog.map((w) => ({
     caseId: w.id,
     metrics: metricIds(w),
-    support: arms.filter((a) => supported(w, a)),
+    support: [...arms, ...referenceArms].filter((a) => supported(w, a)),
   })),
   protocol,
   inputs: inputs.map((path) => ({

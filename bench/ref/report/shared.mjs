@@ -22,6 +22,7 @@ export const ARMS = {
   chartjs: { label: "Chart.js", glyph: "■", color: "#c084fc" },
   echarts: { label: "ECharts", glyph: "◆", color: "#fbbf24" },
   null: { label: "Null control", glyph: "○", color: "#9aa7b6" },
+  "svg-floor": { label: "SVG floor", glyph: "□", color: "#f87171" },
 };
 export const PEERS = ["uplot", "chartjs", "echarts"];
 

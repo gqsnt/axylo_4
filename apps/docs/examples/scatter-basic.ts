@@ -1,7 +1,6 @@
-import { scatter } from 'axylo';
+import { scatter } from "axylo";
 
-// Two measures per request, coloured by region. Hover picks the nearest point within 24 px.
-const regions = ['eu-west', 'us-east', 'ap-south'];
+const regions = ["eu-west", "us-east", "ap-south"];
 const rows = Array.from({ length: 150 }, (_, i) => {
   const region = regions[i % 3]!;
   const size = 5 + ((i * 37) % 95);
@@ -9,10 +8,12 @@ const rows = Array.from({ length: 150 }, (_, i) => {
   return { size, ms, region };
 });
 
-scatter('#chart', {
-  title: 'Latency by payload size',
-  data: rows,
-  x: { field: 'size', label: 'Payload', unit: 'KB' },
-  y: { field: 'ms', label: 'Latency', unit: 'ms' },
-  series: 'region',
+scatter(document.getElementById("chart")!, {
+  label: "Latency by payload size",
+  series: regions.map((name) => {
+    const points = rows.filter((row) => row.region === name);
+    return { name, x: points.map((p) => p.size), y: points.map((p) => p.ms) };
+  }),
+  xAxis: { label: "Payload (KB)" },
+  yAxis: { label: "Latency (ms)" },
 });

@@ -5,7 +5,7 @@
  * nothing is linked to the workspace. The consumer lives under apps/docs/.cache (git-ignored):
  *
  *   .cache/packed/<name>-<version>.tgz     the tarballs
- *   .cache/consumer/package.json           axylo
+ *   .cache/consumer/package.json           axylo and @axylo/ssr
  *   .cache/consumer/node_modules           npm's install of those, offline
  *   .cache/consumer/src/…                  copies of the examples, so they resolve from the consumer
  *
@@ -16,9 +16,10 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { cacheDir, repoRoot } from './examples.mjs';
 
-export const PACKAGES = { axylo: 'packages/axylo' };
+export const PACKAGES = { axylo: 'packages/axylo', '@axylo/ssr': 'packages/ssr' };
 export const packedDir = path.join(cacheDir, 'packed');
 export const consumerDir = path.join(cacheDir, 'consumer');
 const windows = process.platform === 'win32';
@@ -26,8 +27,24 @@ const windows = process.platform === 'win32';
 // npm started through npm run or Vitest passes its own settings down as npm_config_* variables; the consumer
 // installs with defaults, as tests/dist does.
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^npm_/i.test(k)));
-const npm = (args, options) =>
-  execFileSync(windows ? 'npm.cmd' : 'npm', args, { encoding: 'utf8', shell: windows, env, stdio: 'pipe', ...options });
+// Keep npm's cache next to the packed consumer, including on read-only home directories.
+env.npm_config_cache = process.env.npm_config_cache ?? path.join(cacheDir, 'npm');
+function npm(args, options) {
+  // npm pack can print a large JSON inventory. A regular file avoids pipe limits and
+  // lets the caller read the complete report after npm exits.
+  const dir = fs.mkdtempSync(path.join(cacheDir, 'npm-output-'));
+  const output = path.join(dir, 'stdout');
+  const fd = fs.openSync(output, 'w');
+  try {
+    execFileSync(windows ? 'npm.cmd' : 'npm', args, {
+      shell: windows, env, stdio: ['ignore', fd, 'inherit'], ...options,
+    });
+    return fs.readFileSync(output, 'utf8');
+  } finally {
+    fs.closeSync(fd);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 export const inside = (parent, child) => {
   const relative = path.relative(parent, child);
@@ -57,13 +74,13 @@ export function prepareConsumer({ log = () => {} } = {}) {
     private: true,
     type: 'module',
     description: 'Installs the packed tarballs for the documentation examples (apps/docs/lib/consumer.mjs). Generated.',
-    dependencies: { axylo: `file:../packed/${packed.axylo.tarball}` },
+    dependencies: Object.fromEntries(Object.entries(packed).map(([name, p]) => [name, `file:../packed/${p.tarball}`])),
   };
   fs.writeFileSync(path.join(consumerDir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
   const record = path.join(consumerDir, '.installed.json');
   const wanted = JSON.stringify(Object.fromEntries(Object.entries(packed).map(([n, p]) => [n, p.integrity])));
   const current = fs.existsSync(record) ? fs.readFileSync(record, 'utf8') : '';
-  if (current !== wanted || !fs.existsSync(path.join(consumerDir, 'node_modules/axylo'))) {
+  if (current !== wanted || Object.keys(packed).some(name => !fs.existsSync(installed(name)))) {
     fs.rmSync(path.join(consumerDir, 'node_modules'), { recursive: true, force: true });
     const install = mode => npm(['install', mode, '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock', '--loglevel=error'], { cwd: consumerDir });
     // Only the local tarball is installed, so nothing comes from a registry or the npm cache.
@@ -81,6 +98,13 @@ export function prepareConsumer({ log = () => {} } = {}) {
 
 /** The installed package's directory in the consumer. */
 export const installed = name => path.join(consumerDir, 'node_modules', name);
+
+/** Load the same development entry a consumer gets, directly from the installed tarball. */
+export function importDevelopment(name) {
+  const pkg = installed(name);
+  const manifest = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8'));
+  return import(pathToFileURL(path.resolve(pkg, manifest.exports['.'].development)).href);
+}
 
 /** An esbuild plugin that fails the build when an import resolves outside the consumer. */
 export function guard(roots = [consumerDir]) {

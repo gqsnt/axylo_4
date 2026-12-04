@@ -63,7 +63,10 @@ const peers = ["uplot", "chartjs", "echarts"];
 export const MOTION_POLICY = "no-entry-animation";
 const fourWay = (config) =>
   Object.fromEntries(
-    ["axylo", ...peers, "null"].map((arm) => [arm, arm === "null" ? "default" : config]),
+    ["axylo", ...peers, "null", "svg-floor"].map((arm) => [
+      arm,
+      arm === "null" || arm === "svg-floor" ? "default" : config,
+    ]),
   );
 export const lenses = {
   default: {

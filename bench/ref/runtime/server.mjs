@@ -14,7 +14,7 @@ export async function startServer() {
     "spec/v2/fixtures",
     "spec/v3/fixtures",
     "spec/v3/design",
-    ...["shared", "uplot", "chartjs", "echarts", "axylo", "axylo-compat", "null"].map(
+    ...["shared", "uplot", "chartjs", "echarts", "axylo", "axylo-compat", "null", "svg-floor"].map(
       (s) => "adapters/" + s,
     ),
   ]) {

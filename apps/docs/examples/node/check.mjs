@@ -1,22 +1,10 @@
-import { validate } from 'axylo';
+import { lineDriver } from "axylo";
 
-const rows = [
-  { day: '2026-03-02', orders: 182 },
-  { day: '2026-03-03', orders: 205 },
-  { day: '2026-03-05', orders: 231 },
-  { day: '2026-03-06', orders: 210 },
-];
-
-const findings = validate('bar', {
-  title: 'Orders per day',
-  data: rows,
-  x: 'day',
-  y: 'orders',
+// Check incoming data before mounting. A missing reading is a gap and raises AX103.
+const values = [182, 205, NaN, 231, 210];
+const result = lineDriver.prepare({
+  data: { x: [2, 3, 4, 5, 6], series: [{ name: "Orders", values }] },
+}, {
+  report(d) { console.log(d.code, d.severity, d.message ?? d.field); },
 });
-
-for (const finding of findings) {
-  console.log(`${finding.code} ${finding.level}: ${finding.message}`);
-}
-if (findings.some(finding => finding.level !== 'hint')) {
-  throw new Error('Review the chart data.');
-}
+if (!result.ok) throw new Error("Review the chart data.");

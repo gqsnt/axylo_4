@@ -1,39 +1,15 @@
 <div id="chart"></div>
-<p>
-  <button type="button" id="last-week">Last 7 days</button>
-  <button type="button" id="all">Everything</button>
-</p>
-<p><output id="range">Showing everything.</output></p>
-<p><output id="picked">Press Enter on a point, or click one, to select it.</output></p>
+<button type="button" id="last-week">Last 7 days</button>
+<button type="button" id="all">Everything</button>
 
 <script type="module">
-  import { line } from 'axylo';
-
-  /** @param {string} id */
-  const byId = id => {
-    const element = document.getElementById(id);
-    if (!element) throw new Error(`#${id} is missing from the page`);
-    return element;
-  };
-
-  const rows = Array.from({ length: 31 }, (_, i) => ({
-    day: `2026-03-${String(i + 1).padStart(2, '0')}`,
-    sessions: Math.round(3000 + 30 * i + 400 * Math.sin(i / 1.3)),
-  }));
-  const chart = line('#chart', { title: 'Daily sessions, March', data: rows, x: 'day', y: 'sessions' });
-
-  // `zoom` sets the visible x range in the axis's own form; null shows everything.
-  byId('last-week').addEventListener('click', () => chart.zoom(['2026-03-25', '2026-03-31']));
-  byId('all').addEventListener('click', () => chart.zoom(null));
-
-  // The ends come in the form zoom() takes for this axis: 'YYYY-MM-DD' for a whole day, and a number for a
-  // place between two days, which a drag or Select range usually gives. Either can go to another zoom().
-  /** @param {import('axylo').XValue} end */
-  const write = end => typeof end === 'number' ? `${end} (between two days)` : String(end);
-  chart.on('zoom', window => {
-    byId('range').textContent = window ? `Showing ${write(window[0])} to ${write(window[1])}.` : 'Showing everything.';
-  });
-  chart.on('select', point => {
-    byId('picked').textContent = `Selected ${point.series} on ${point.x}: ${point.y ?? 'no data'} (row ${point.index}).`;
-  });
+  import { line, zoom } from "axylo";
+  const host = document.getElementById("chart");
+  if (!host) throw new Error("Missing #chart");
+  const x = Array.from({length: 31}, (_, i) => i + 1);
+  const chart = line(host, {label: "Daily sessions in March", data: {x,
+    series: [{name: "Sessions", values: x.map(i => Math.round(3000 + 30 * i + 400 * Math.sin(i / 1.3)))}]}},
+    {features: [zoom()]});
+  document.getElementById("last-week")?.addEventListener("click", () => chart.zoom.setDomain([25, 31]));
+  document.getElementById("all")?.addEventListener("click", () => chart.zoom.reset());
 </script>

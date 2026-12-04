@@ -1,14 +1,14 @@
-import { line } from 'axylo';
-import { trend as d } from './_phase1-data';
+import { line } from "axylo";
+import { timeAxis } from "axylo/features/time";
+import { trend as d } from "./_phase1-data";
 
-// Long rows from the fixture's columns. The fixture's x values are epoch milliseconds of UTC
-// midnights: `type: 'date'` reads each one as its calendar day, the same in every time zone.
-const rows = d.series.flatMap(s => s.values.map((sessions, i) => ({ day: d.t[i]!, channel: s.name, sessions })));
-
-line('#chart', {
-  title: d.title,
-  data: rows,
-  x: { field: 'day', type: 'date' },
-  y: { field: 'sessions', label: d.yTitle },
-  series: 'channel',
+// Raises AX103 on purpose. Referral has a seven-day outage.
+line(document.getElementById("chart")!, {
+  label: "Daily sessions by channel",
+  data: {
+    x: d.t,
+    series: d.series.map((s) => ({ name: s.name, values: s.values.map((v) => v ?? NaN) })),
+  },
+  xAxis: timeAxis({ timeZone: "UTC" }),
+  yAxis: { label: d.yTitle },
 });

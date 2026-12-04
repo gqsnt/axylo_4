@@ -1,5 +1,6 @@
 // M1-B1: vNext axylo/charts/line and its feature plugins. Expected values follow the M1-B1 task text and
 // spec F2/F11/3.5; none are pasted from a run.
+import sizeCaps from "../../../scripts/size-caps.json" with { type: "json" };
 import { describe, expect, it, vi } from "vitest";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -24,6 +25,8 @@ import { zoom } from "../src/features/zoom";
 import { createTimeAxis, timeTicks } from "../src/features/time";
 import { fromRows } from "../src/features/rows";
 import type { ShellChartBase, ShellHost } from "../src/shell/contracts";
+
+const { sourceGzip9Bytes, testGzip9Bytes } = sizeCaps;
 
 class El {
   children: El[] = [];
@@ -571,15 +574,15 @@ describe("bundles from source", () => {
     ];
     expect(inputs.filter((f) => forbidden.some((b) => f.includes(`src/${b}.ts`)))).toEqual([]);
   });
-  it("fits the gzip-9 budgets: line <= 30 KiB, line + all features <= 55 KiB", async () => {
+  it("fits the gzip-9 caps for line and line bundled with its features", async () => {
     const gz = (s: string): number => gzipSync(s, { level: 9 }).length;
     const line = gz((await bundleOf(`export * from '${src("charts/line")}';`, true)).code);
     const all = gz(
       (await bundleOf(ENTRIES.map((n) => `export * from '${src(n)}';`).join("\n"), true)).code,
     );
     console.log(`gz9 charts/line=${line} all=${all}`);
-    expect(line).toBeLessThanOrEqual(30 * 1024);
-    expect(all).toBeLessThanOrEqual(55 * 1024);
+    expect(line).toBeLessThanOrEqual(sourceGzip9Bytes["axylo/charts/line"]);
+    expect(all).toBeLessThanOrEqual(testGzip9Bytes["line+features"]);
   });
 });
 

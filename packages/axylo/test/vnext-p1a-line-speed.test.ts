@@ -1,3 +1,4 @@
+import sizeCaps from "../../../scripts/size-caps.json" with { type: "json" };
 import { gzipSync } from "node:zlib";
 import esbuild from "esbuild";
 import fc from "fast-check";
@@ -13,6 +14,8 @@ import {
 import { lineDriver, type LineOptions, type LineState } from "../src/charts/line";
 import { regularX } from "../src/features/regular-x";
 import type { Diagnostic, RenderEnv } from "../src/shell/contracts";
+
+const { gzip9Bytes } = sizeCaps;
 
 type Domain = readonly [number, number];
 
@@ -319,7 +322,7 @@ describe("P1-A scanExtent & viewFast tick cache", () => {
 });
 
 describe("P1-A Pareto-V2 bundle & bare-import guardrails", () => {
-  it("keeps charts/line <= 14,080 B gz9 and bare imports at 0 B", () => {
+  it("keeps charts/line within the gzip-9 cap and bare imports at 0 B", () => {
     const lineOut = esbuild.buildSync({
       stdin: {
         contents: `export * from "./packages/axylo/src/charts/line.ts";`,
@@ -333,7 +336,7 @@ describe("P1-A Pareto-V2 bundle & bare-import guardrails", () => {
       define: { __DEV__: "false" },
     }).outputFiles[0]!.contents;
     const gz9 = gzipSync(lineOut, { level: 9 }).length;
-    expect(gz9).toBeLessThanOrEqual(14_144);
+    expect(gz9).toBeLessThanOrEqual(gzip9Bytes["axylo/charts/line"]);
 
     for (const entry of [
       "./packages/axylo/src/charts/line.ts",

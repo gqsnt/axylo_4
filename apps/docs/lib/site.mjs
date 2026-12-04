@@ -4,9 +4,8 @@
  *
  * - Every example is bundled from the consumer by esbuild under the `development` condition, as an
  *   application would bundle it, and runs in its own page (examples/<name>.html), framed beside its source.
- * - The stylesheet, the script-tag file and `validate()` come from the installed tarball. Two inputs are read
- *   from the library's source because the bundle does not export them (the built-in messages and the
- *   registry's message templates); the build checks that the installed files were built from that source.
+ * - Axylo's development entries, their chunks and the standalone stylesheet are checked against the source
+ *   build before publication. Per-code pages use the packed development entries to verify their examples.
  * - The conformance page is generated from the specification and the acceptance checker's report
  *   (lib/conformance.mjs), and the size table from scripts/size.mjs's last measurement, shown only when it
  *   measured the very tarball installed here.
@@ -22,7 +21,7 @@ import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { checkHref, codeBlock, escapeHtml, markdownToHtml, renderInline, uniqueId, wordCount } from './markdown.mjs';
 import { docsRoot, hostOf, htmlScripts, listExamples, listHelpers, repoRoot, writeConsumerSources } from './examples.mjs';
-import { consumerDir, guard, installed, prepareConsumer } from './consumer.mjs';
+import { consumerDir, guard, importDevelopment, installed, prepareConsumer } from './consumer.mjs';
 import { readThemeDefaults } from './theme.mjs';
 import { readConformance } from './conformance.mjs';
 import { nav, pages } from '../data/nav.mjs';
@@ -36,7 +35,6 @@ const TABLES = {
   'diagnostic codes': 'apps/docs/data/diagnostics.mjs',
   'theme tokens': 'apps/docs/data/tokens.mjs',
   'internal tokens': 'apps/docs/data/tokens.mjs',
-  messages: 'packages/axylo/src/messages/index.ts',
   palette: 'packages/axylo/src/theme/palette.ts',
   conformance: 'acceptance/check.mjs',
   sizes: 'bench/size-latest.json',
@@ -44,49 +42,38 @@ const TABLES = {
 /** Where `[source: …]` may quote from. */
 const SOURCE_ROOTS = ['examples/first-chart/', 'research/harness/src/libs/', 'apps/docs/examples/'];
 
-/** Bundles a TypeScript source of the library and imports it, to read data the built bundle does not export. */
-export async function importSource(relative) {
-  const { DEVELOPMENT } = await import(pathToFileURL(path.join(repoRoot, 'scripts/build.mjs')).href);
-  const result = await build({
-    entryPoints: [path.join(repoRoot, relative)], bundle: true, format: 'esm', write: false, platform: 'neutral',
-    define: DEVELOPMENT, logLevel: 'silent',
-  });
-  return import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].contents).toString('base64'));
-}
-
 export { readThemeDefaults };
 
 function gitRevision() {
   try {
-    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim();
-    const dirty = execFileSync('git', ['status', '--porcelain'], { cwd: repoRoot, encoding: 'utf8' }).trim() !== '';
+    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    const dirty = execFileSync('git', ['status', '--porcelain'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim() !== '';
     return { sha, short: sha.slice(0, 7), dirty };
   } catch {
     return { sha: 'unknown', short: 'unknown', dirty: true };
   }
 }
 
-/**
- * The installed files and the source the build also reads (the built-in messages and the registry's
- * templates, which the bundle does not export) must be one revision. The check takes what it compares from
- * scripts/build.mjs itself, so it follows the library's build by construction: the stylesheet must equal
- * `stylesheets().minified` (dist/axylo.css is that text), and the development bundle, rebuilt from
- * packages/axylo/src in memory with the build's DEVELOPMENT constants and the options it uses for
- * axylo.dev.js, must equal the installed file byte for byte. Anything else means packages/axylo/dist is older
- * or newer than its source.
- */
-async function checkSameRevision(css, bundle, { unchecked = false, log = () => {} } = {}) {
+/** Match the packed development entries and shared chunks byte for byte with the shipping build. */
+async function checkSameRevision(css, { unchecked = false, log = () => {} } = {}) {
   const problems = [];
-  const { stylesheets, DEVELOPMENT } = await import(pathToFileURL(path.join(repoRoot, 'scripts/build.mjs')).href);
-  const { minified } = await stylesheets();
-  if (minified !== css) problems.push('the installed axylo.css differs from the minified packages/axylo/src/theme/css.ts');
+  const { stylesheets, stylesheetPlugin, VNEXT_ENTRIES, DEVELOPMENT } = await import(
+    pathToFileURL(path.join(repoRoot, 'scripts/build.mjs')).href
+  );
+  const { readable, minifiedCombined } = await stylesheets();
+  if (minifiedCombined !== css) problems.push('the installed axylo.css differs from the standalone stylesheet');
+  const outdir = path.join(repoRoot, 'packages/axylo/dist/dev');
   const rebuilt = await build({
-    entryPoints: [path.join(repoRoot, 'packages/axylo/src/index.ts')], bundle: true, target: 'es2022', legalComments: 'none',
-    logLevel: 'silent', format: 'esm', define: DEVELOPMENT, write: false, outfile: path.join(repoRoot, 'packages/axylo/dist/axylo.dev.js'),
-    absWorkingDir: repoRoot,
+    entryPoints: VNEXT_ENTRIES, bundle: true, splitting: true, target: 'es2022', legalComments: 'none',
+    format: 'esm', chunkNames: 'chunks/[name]-[hash]', define: DEVELOPMENT, plugins: [stylesheetPlugin(readable)],
+    write: false, absWorkingDir: repoRoot, outdir, logLevel: 'silent',
   });
-  if (Buffer.from(rebuilt.outputFiles[0].contents).toString('utf8') !== bundle) {
-    problems.push('the installed axylo.dev.js differs from what packages/axylo/src builds to now');
+  for (const file of rebuilt.outputFiles) {
+    const relative = path.relative(outdir, file.path);
+    const shipped = path.join(installed('axylo'), 'dist/dev', relative);
+    if (!fs.existsSync(shipped) || !fs.readFileSync(shipped).equals(file.contents)) {
+      problems.push(`the installed dev/${relative} differs from its source build`);
+    }
   }
   const source = JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages/axylo/package.json'), 'utf8')).version;
   const shipped = JSON.parse(fs.readFileSync(path.join(installed('axylo'), 'package.json'), 'utf8')).version;
@@ -95,7 +82,7 @@ async function checkSameRevision(css, bundle, { unchecked = false, log = () => {
     throw new Error(`The packed library and its source differ (run \`npm run build\`, then build the site again):\n  ${problems.join('\n  ')}`);
   }
   for (const p of problems) log(`unchecked library: ${p}`);
-  return { messages: (await importSource('packages/axylo/src/messages/index.ts')).defaultMessages, problems };
+  return problems;
 }
 
 const DIST = path.join(docsRoot, 'dist');
@@ -126,25 +113,23 @@ export async function buildSite({ outDir, log = () => {}, uncheckedLibrary = fal
   const packed = prepareConsumer({ log });
   const lib = installed('axylo');
   const css = fs.readFileSync(path.join(lib, 'dist/axylo.css'), 'utf8');
-  const bundle = fs.readFileSync(path.join(lib, 'dist/axylo.dev.js'), 'utf8');
-  const { messages, problems: unchecked } = await checkSameRevision(css, bundle, { unchecked: uncheckedLibrary, log });
+  const unchecked = await checkSameRevision(css, { unchecked: uncheckedLibrary, log });
   const theme = readThemeDefaults(css);
 
   return stageSite(outDir, async tmp => {
     for (const dir of ['assets', 'examples/js', 'diagnostics', 'source']) fs.mkdirSync(path.join(tmp, dir), { recursive: true });
     const warnings = [];
     writeAssets(tmp, theme);
-    for (const file of ['axylo.iife.js', 'axylo.iife.min.js', 'axylo.css']) fs.copyFileSync(path.join(lib, 'dist', file), path.join(tmp, 'examples', file));
+    for (const file of ['axylo.iife.js', 'axylo.iife.min.js', 'axylo.css', 'style.css']) fs.copyFileSync(path.join(lib, 'dist', file), path.join(tmp, 'examples', file));
     const examples = await buildExamples(tmp);
     const { diagnostics } = await import(pathToFileURL(path.join(docsRoot, 'data/diagnostics.mjs')).href + `?t=${Date.now()}`);
     const { tokens, internalTokens } = await import(pathToFileURL(path.join(docsRoot, 'data/tokens.mjs')).href + `?t=${Date.now()}`);
-    const { messageUses } = await import(pathToFileURL(path.join(docsRoot, 'data/messages.mjs')).href + `?t=${Date.now()}`);
     const seen = await diagnosticOutput(diagnostics);
     const version = packed.axylo.version;
     const conformance = await readConformance({ root: repoRoot, revision });
     const sizes = readSizes(packed.axylo.integrity);
     const ctx = {
-      outDir: tmp, examples, diagnostics, seen, tokens, internalTokens, messages, messageUses, theme, warnings, version, revision,
+      outDir: tmp, examples, diagnostics, seen, tokens, internalTokens, theme, warnings, version, revision,
       unchecked, conformance, sizes, published: new Set(),
     };
 
@@ -234,7 +219,7 @@ function examplePage(e) {
   if (e.documentPage) {
     // The snippet's own page, with the CDN files answered by the same files from the packed package.
     const page = e.source
-      .replace(/https:\/\/cdn\.jsdelivr\.net\/npm\/axylo\/dist\/(axylo\.(?:css|iife\.min\.js|iife\.js))/g, '$1')
+      .replace(/https:\/\/cdn\.jsdelivr\.net\/npm\/axylo\/dist\/(style\.css|axylo\.(?:css|iife\.min\.js|iife\.js))/g, '$1')
       .replace(/<link rel="stylesheet"/, '<link rel="icon" href="data:,">\n<link rel="stylesheet" href="../assets/site.css">\n<link rel="stylesheet"');
     if (/https?:\/\//.test(page)) throw new Error(`${e.repoFile}: a URL this site cannot serve remains in the page`);
     return `${page.replace(/\n?$/, '\n')}<script src="../assets/frame.js" defer></script>\n`;
@@ -259,6 +244,7 @@ function examplePage(e) {
 <title>Example: ${escapeHtml(e.name)}</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="style.css">
 <script src="../assets/frame.js" defer></script>
 ${styles}</head>
 <body class="example-page">
@@ -323,13 +309,13 @@ function directive({ kind, name, target }, where, ctx, ids) {
   throw new Error(`Unknown directive ${kind}`);
 }
 
-/** `[output: AX103](../data/diagnostics.mjs)`: what that code's minimal input printed when the site was built. */
+/** `[output: AX103](../data/diagnostics.mjs)` inserts the message from the verified minimal input. */
 function diagnosticOutputBlock(code, target, where, ctx) {
   const relative = repoPath(where, target);
   if (relative !== 'apps/docs/data/diagnostics.mjs') throw new Error(`${path.relative(repoRoot, where)}: [output:] names apps/docs/data/diagnostics.mjs, not ${relative}`);
-  const printed = ctx.seen.get(code);
-  if (!printed) throw new Error(`${path.relative(repoRoot, where)}: no diagnostic ${code}`);
-  return `${codeBlock(printed[0].join('\n'), 'text')}<p class="small">Printed by <a href="diagnostics/${escapeHtml(code)}.html">${escapeHtml(code)}</a>'s minimal input when this site was built.</p>`;
+  const messages = ctx.seen.get(code);
+  if (!messages) throw new Error(`${path.relative(repoRoot, where)}: no diagnostic ${code}`);
+  return `${codeBlock(messages[0].join('\n'), 'text')}<p class="small">Reported by <a href="diagnostics/${escapeHtml(code)}.html">${escapeHtml(code)}</a>'s minimal input when this site was built.</p>`;
 }
 
 function repoPath(where, target) {
@@ -395,13 +381,10 @@ function generatedTable(name, target, where, ctx) {
   const table = name === 'diagnostic codes' ? diagnosticsTable(ctx, link)
     : name === 'theme tokens' ? tokensTable(ctx)
       : name === 'internal tokens' ? internalTokensTable(ctx)
-        : name === 'messages' ? messagesTable(ctx, link)
-          : paletteTable(ctx);
+        : paletteTable(ctx);
   const from = name === 'palette' || name === 'theme tokens'
     ? ` Colours read from the packed <code>axylo/axylo.css</code>.` : '';
-  const also = name === 'messages' ? ` and, for where each is shown, <a href="${sourcePath('apps/docs/data/messages.mjs')}">apps/docs/data/messages.mjs</a>` : '';
-  if (also) ctx.published.add('apps/docs/data/messages.mjs');
-  return `${table}<p class="small">Generated from <a href="${sourcePath(relative)}">${escapeHtml(relative)}</a>${also}.${from}</p>`;
+  return `${table}<p class="small">Generated from <a href="${sourcePath(relative)}">${escapeHtml(relative)}</a>.${from}</p>`;
 }
 
 /**
@@ -515,20 +498,6 @@ function internalTokensTable(ctx) {
   return htmlTable(['Property', 'Why it exists'], rows, 'Internal custom properties');
 }
 
-/** Keys and text from the library's defaultMessages; where each is shown from data/messages.mjs, key for key. */
-function messagesTable(ctx, link) {
-  const keys = Object.keys(ctx.messages);
-  const unknown = Object.keys(ctx.messageUses).filter(key => !keys.includes(key));
-  const undescribed = keys.filter(key => !Object.hasOwn(ctx.messageUses, key));
-  if (unknown.length || undescribed.length) {
-    throw new Error(`apps/docs/data/messages.mjs and defaultMessages differ: ${[...undescribed.map(k => `no entry for ${k}`), ...unknown.map(k => `${k} is not a message key`)].join(', ')}`);
-  }
-  const rows = Object.entries(ctx.messages).map(([key, text]) => [
-    `<th scope="row"><code>${escapeHtml(key)}</code></th>`, `<td>${escapeHtml(text)}</td>`, `<td>${renderInline(ctx.messageUses[key], link)}</td>`,
-  ]);
-  return htmlTable(['Key', 'Built-in English text', 'Where it is shown'], rows, 'Built-in messages');
-}
-
 function paletteTable(ctx) {
   const rows = [];
   for (let slot = 1; ; slot++) {
@@ -542,32 +511,49 @@ function paletteTable(ctx) {
 
 // ---------- diagnostics ----------
 
-/**
- * What each code's minimal input prints. Inputs that run in Node go through the installed package's
- * `validate()`, so the page shows the message exactly as the library writes it; the others need a page
- * (contrast, size, labels, formatters, appends) and show the registry's message for the sample details in
- * the data file, which the browser test compares with what the page prints.
- */
+/** Verify the fixtures and publish the messages emitted by the packed development entries. */
 async function diagnosticOutput(diagnostics) {
-  const lib = await import(pathToFileURL(path.join(installed('axylo'), 'dist/axylo.js')).href);
-  const registry = await importSource('packages/axylo/src/diagnostics/registry.ts');
+  const [lib, { renderToString }] = await Promise.all([importDevelopment('axylo'), importDevelopment('@axylo/ssr')]);
   const out = new Map();
-  for (const d of diagnostics) {
-    // The minimal input first, then each further case: one list of printed lines per input.
-    out.set(d.code, [d, ...(d.cases ?? [])].map((input, i) => {
-      const which = i === 0 ? 'the minimal input' : `case "${input.label}"`;
-      if (input.run === 'node') {
-        const found = new Function('validate', `return ${input.input}`)(lib.validate);
-        const mine = found.filter(x => x.code === d.code && (i === 0 || x.field === input.outcome.field));
-        if (mine.length === 0) throw new Error(`${d.code}: ${which} does not raise it (got ${found.map(x => `${x.code} ${x.field ?? ''}`).join(', ') || 'nothing'})`);
-        return mine.map(x => `[axylo ${x.code}] ${JSON.stringify(x.chart)}: ${x.message}`);
-      }
-      if (!input.sample) throw new Error(`${d.code}: ${which} runs in a browser and needs a sample`);
-      const made = registry.createDiagnostic(d.code, input.sample.effect ?? 'none', input.sample.details ?? {});
-      return [`[axylo ${d.code}] ${JSON.stringify(input.sample.chart ?? 'Chart title')}: ${made.message}`];
+  for (const entry of diagnostics) {
+    out.set(entry.code, [entry, ...(entry.cases ?? [])].map(fixture => {
+      const where = `${entry.code} (${fixture.label ?? 'minimal input'})`;
+      const driver = lib[fixture.driver];
+      if (typeof driver?.prepare !== 'function') throw new Error(`${where}: no packed driver ${fixture.driver}`);
+      const options = new Function(`return (${fixture.options})`)();
+      const severity = entry.level;
+      const verify = strict => {
+        const found = [];
+        const input = { ...options, strict };
+        const sink = { report: diagnostic => found.push(diagnostic) };
+        // Rejected inputs report through the sink before returning { ok: false }. SSR requires valid input.
+        let ok = true;
+        if (fixture.size) renderToString(driver, input, { ...fixture.size, sink });
+        else ok = driver.prepare(input, sink).ok;
+        const rejected = fixture.rejects === 'always' || (strict && fixture.rejects === 'strict');
+        if (ok === rejected) throw new Error(`${where}: unexpected preparation result with strict=${strict}`);
+        const matching = found.filter(d => d.code === entry.code && d.severity === severity &&
+          d.field === fixture.field && d.index === fixture.index && d.count === fixture.count);
+        if (matching.length === 0 || matching.some(d => !d.message)) {
+          throw new Error(`${where}: expected ${severity} ${entry.code} with strict=${strict}; got ${JSON.stringify(found)}`);
+        }
+        return matching.map(d => `${d.code} (${d.severity}): ${d.message}`);
+      };
+      const lines = verify(false);
+      verify(true);
+      return lines;
     }));
   }
   return out;
+}
+
+function diagnosticInput(fixture) {
+  const { driver, options, size } = fixture;
+  const imports = `import { ${driver} } from 'axylo';`;
+  if (size) {
+    return `${imports}\nimport { renderToString } from '@axylo/ssr';\n\nconst { diagnostics } = renderToString(${driver}, ${options}, { width: ${size.width}, height: ${size.height} });`;
+  }
+  return `${imports}\n\nconst diagnostics = [];\nconst result = ${driver}.prepare(${options}, {\n  report: diagnostic => diagnostics.push(diagnostic),\n});`;
 }
 
 function renderDiagnosticPage(d, ctx) {
@@ -576,33 +562,33 @@ function renderDiagnosticPage(d, ctx) {
   const index = ctx.diagnostics.indexOf(d);
   const prev = ctx.diagnostics[index - 1];
   const next = ctx.diagnostics[index + 1];
-  const how = input => input.run === 'node'
-    ? 'Checked with <code>validate()</code> from the packed package when this site was built; the message is its output.'
-    : 'This needs a page to arise. The documentation\'s browser test runs this input and checks the code, the field, what the reader sees and that the message printed is the one shown here, which the build made from the registry with the details of this input.';
-  const printed = ctx.seen.get(d.code);
+  const how = input => input.size
+    ? 'The packed development build reported this diagnostic during server rendering.'
+    : 'The packed development build reported this diagnostic through the driver’s preparation sink.';
+  const messages = ctx.seen.get(d.code);
   const cases = d.cases ?? [];
   for (const id of ['top', 'what-you-see', 'why', 'how-to-fix', 'minimal-input', 'other-cases', ...cases.map((_, i) => `case-${i + 1}`)]) ids.add(id);
-  // Each printed block has an id, so the browser test can compare it with what the library prints.
-  const output = i => `<div id="output-${i}">${codeBlock(printed[i].join('\n'), 'text')}</div>`;
+  // The browser test compares each block with the diagnostic reported by the mounted chart.
+  const output = i => `<div id="output-${i}">${codeBlock(messages[i].join('\n'), 'text')}</div>`;
   const other = cases.length ? `<h2 id="other-cases">Other inputs that raise it</h2>
 ${cases.map((c, i) => `<h3 id="case-${i + 1}">${escapeHtml(c.label)}</h3>
-${codeBlock(c.input, 'js')}
+${codeBlock(diagnosticInput(c), 'js')}
 ${output(i + 1)}
-${outcomeTable(d.code, c, `What this input does: ${c.label}`)}
+${outcomeTable(c, `What this input does: ${c.label}`)}
 <p class="small">${how(c)}</p>`).join('\n')}` : '';
   const body = `<p class="crumb"><a href="../diagnostics.html">Diagnostics</a> › ${d.code}</p>
 <h1 id="top">${d.code}: ${escapeHtml(d.title)}</h1>
 <p><span class="level level-${d.level}">${escapeHtml(d.level)}</span> ${renderInline(levelText(d.level))}</p>
 <h2 id="what-you-see">What you see</h2>
-${md(d.see)}
+${md(d.drawn)}
 ${output(0)}
 <h2 id="why">Why</h2>
-${md(d.why)}
+${md(d.condition)}
 <h2 id="how-to-fix">How to fix it</h2>
 ${md(d.fix)}
 <h2 id="minimal-input">A minimal input that raises it</h2>
-${codeBlock(d.input, 'js')}
-${outcomeTable(d.code, d, 'What the minimal input does')}
+${codeBlock(diagnosticInput(d), 'js')}
+${outcomeTable(d, 'What the minimal input does')}
 <p class="small">${how(d)}</p>
 ${other}
 <nav class="pager" aria-label="Previous and next code">${prev ? `<a rel="prev" href="${prev.code}.html">← ${prev.code}</a>` : '<span></span>'}${next ? `<a rel="next" href="${next.code}.html">${next.code} →</a>` : ''}</nav>`;
@@ -610,32 +596,22 @@ ${other}
 }
 
 /** The checked facts of one input: the same ones the tests assert. */
-function outcomeTable(code, input, name) {
-  const o = input.outcome;
-  const reader = o.reader === 'nothing' ? 'No note and no message: the chart as drawn.'
-    : o.reader === 'fallback' ? 'The title, a short summary and the table control, in place of the plot.'
-      : o.reader.startsWith('note: ') ? `The note “${escapeHtml(o.reader.slice(6))}” in the figure.`
-        : o.reader.startsWith('message: ') ? `“${escapeHtml(o.reader.slice(9))}” in place of the plot.`
-          : missingReader(code);
+function outcomeTable(input, name) {
   const rows = [
-    ['Why it raises the code', renderInline(o.because)],
-    ['Field', o.field === null ? 'None: it is about the chart as a whole.' : `<code>${escapeHtml(o.field)}</code>`],
-    ...(o.rows ? [['Rows', o.rows.join(', ')]] : []),
-    ['Reader sees', reader],
-    ['In <code>chart.diagnostics</code>', o.listed === false ? 'No: printed and passed to <code>onDiagnostic</code> when the call is made, since it changes nothing.' : 'Yes.'],
-    ['A strict chart', o.strict ? 'Throws, from the call that gave this input.' : 'Does not throw.'],
+    ...(input.field === undefined ? [] : [['Field', `<code>${escapeHtml(input.field)}</code>`]]),
+    ...(input.index === undefined ? [] : [['Index', String(input.index)]]),
+    ...(input.count === undefined ? [] : [['Count', String(input.count)]]),
+    ['Preparation result', input.rejects === 'always' ? 'Rejected.'
+      : input.rejects === 'strict' ? 'Accepted by default. Rejected with <code>strict: true</code>.'
+        : 'Accepted, including with <code>strict: true</code>.'],
   ];
   return `<div class="table-scroll" tabindex="0" role="region" aria-label="${escapeHtml(name)}"><table><tbody>${rows.map(([k, v]) => `<tr><th scope="row">${k}</th><td>${v}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
-function missingReader(code) {
-  throw new Error(`${code}: outcome.reader must be nothing, fallback, note: … or message: …`);
-}
-
 function levelText(level) {
-  if (level === 'error') return 'Something cannot be drawn as given: the chart, a series, or the donut. Printed in every build.';
-  if (level === 'warning') return 'Something is not drawn as given, or an option is ignored. Printed in every build.';
-  return 'Advice for the author; the chart is drawn as given unless this page says otherwise. Printed in development builds only.';
+  if (level === 'error') return 'The input did not meet a requirement of the chart.';
+  if (level === 'warning') return 'The chart may omit values or use a fallback.';
+  return 'The chart reports a condition that may affect readability or performance.';
 }
 
 // ---------- source pages ----------

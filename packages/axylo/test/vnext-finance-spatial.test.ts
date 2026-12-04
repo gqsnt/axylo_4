@@ -1,3 +1,4 @@
+import sizeCaps from "../../../scripts/size-caps.json" with { type: "json" };
 import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
@@ -16,6 +17,8 @@ import type {
 } from "../src/shell/contracts";
 import { mount } from "../src/shell/index";
 import { lookupOf } from "../src/shell/runtime";
+
+const { sourceGzip9Bytes } = sizeCaps;
 
 const env: RenderEnv = {
   width: 400,
@@ -807,9 +810,8 @@ it("candlestick, heatmap and bubble mounts build lookups only on pointer intent 
   );
 });
 
-const caps = { candlestick: 15, heatmap: 14, bubble: 15 };
-for (const [chart, limit] of Object.entries(caps)) {
-  it(`${chart}: shakes bare imports to zero bytes and stays under ${limit} KiB gzip-9`, async () => {
+for (const chart of ["candlestick", "heatmap", "bubble"] as const) {
+  it(`${chart}: shakes bare imports to zero bytes and stays within its gzip-9 cap`, async () => {
     const file = resolve("packages/axylo/src/charts", chart + ".ts");
     const bundle = (contents: string, prod: boolean) =>
       build({
@@ -834,7 +836,7 @@ for (const [chart, limit] of Object.entries(caps)) {
     );
     const bytes = gzipSync(result.outputFiles[0]!.contents, { level: 9 }).length;
     console.log(`${chart} ${bytes} B gz9`);
-    expect(bytes).toBeLessThanOrEqual(limit * 1024);
+    expect(bytes).toBeLessThanOrEqual(sourceGzip9Bytes[`axylo/charts/${chart}`]);
   });
 }
 

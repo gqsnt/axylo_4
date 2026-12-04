@@ -1,7 +1,16 @@
 {
-  // For editors only. The examples are type-checked by the tests in a clean consumer of the packed
-  // packages (apps/docs/lib/consumer.mjs, consumerTsconfig), not against the workspace.
   "extends": "../../../tsconfig.base.json",
-  "compilerOptions": { "noEmit": true, "types": [], "lib": ["ES2022", "DOM", "DOM.Iterable"] },
-  "include": ["*.ts"]
+  "compilerOptions": {
+    "noEmit": true,
+    "types": [],
+    "paths": {
+      "axylo": ["../../../packages/axylo/src/index.ts"],
+      "axylo/charts/line": ["../../../packages/axylo/src/charts/line.ts"],
+      "axylo/features/rows": ["../../../packages/axylo/src/features/rows.ts"],
+      "axylo/features/time": ["../../../packages/axylo/src/features/time.ts"],
+      "axylo/features/animate": ["../../../packages/axylo/src/features/animate.ts"],
+      "axylo/features/external-css": ["../../../packages/axylo/src/features/external-css.ts"]
+    }
+  },
+  "include": ["*.ts", "node/validate.ts", "../../../packages/axylo/src/core/globals.d.ts"]
 }

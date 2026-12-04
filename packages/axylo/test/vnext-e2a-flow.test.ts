@@ -1,3 +1,4 @@
+import sizeCaps from "../../../scripts/size-caps.json" with { type: "json" };
 import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
@@ -10,6 +11,8 @@ import { ribbonTop, sankeyDriver, sankeyLayout, type SankeyOptions } from "../sr
 import { chordDriver, type ChordOptions } from "../src/charts/chord";
 import { themeRiver } from "../src/charts/area";
 import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
+
+const { gzip9Bytes } = sizeCaps;
 
 // themeRiver must hand area's own mount the preset options; capturing the shell mount shows exactly what it passed.
 const mounted: unknown[] = [];
@@ -295,20 +298,20 @@ describe("E2-A source bundles", () => {
       define: { __DEV__: String(!prod), __BENCH__: "false" },
       logLevel: "silent",
     });
-  for (const name of ["charts/sankey", "charts/chord", "flow"])
-    it(`${name}: bare import 0 B in both flavours, used ≤ 16 KiB gz9, no diagnostic prose in production`, async () => {
+  for (const name of ["charts/sankey", "charts/chord", "flow"] as const)
+    it(`${name}: bare import 0 B in both flavours, within its gzip-9 cap, no diagnostic prose in production`, async () => {
       const entry = resolve(`packages/axylo/src/${name}.ts`);
       for (const prod of [true, false]) expect((await bundle(`import '${entry}';`, prod)).outputFiles[0]!.contents.byteLength).toBe(0);
       const used = await bundle(`export * from '${entry}';`, true);
       const bytes = gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength;
       console.log(`${name} source production ${bytes} B gz9`);
-      expect(bytes).toBeLessThanOrEqual(16384);
+      expect(bytes).toBeLessThanOrEqual(gzip9Bytes[`axylo/${name}`]);
       expect(used.outputFiles[0]!.text).not.toMatch(/form a cycle|cannot be negative|must be finite|does not exist|must be square|positive total/);
     });
-  it("charts/line reaches none of the E2-A modules and stays ≤ 14,080 B gz9", async () => {
+  it("charts/line reaches none of the E2-A modules and stays within the gzip-9 cap", async () => {
     const used = await bundle(`export * from '${resolve("packages/axylo/src/charts/line.ts")}';`, true);
     expect(Object.keys(used.metafile.inputs).filter((f) => /sankey|chord|flow\.ts/.test(f))).toEqual([]);
-    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(14_144);
+    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(gzip9Bytes["axylo/charts/line"]);
   });
 });
 

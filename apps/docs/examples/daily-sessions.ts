@@ -1,20 +1,25 @@
-import { line } from 'axylo';
+import { line } from "axylo";
+import { timeAxis } from "axylo/features/time";
 
-// Rows as many APIs send a daily metric: each day as a UTC midnight, the count as a string, in no
-// particular order, and one day known to have no data.
+// Raises AX103 on purpose. A missing count becomes a gap. The source supplies decimal count strings.
 const rows = [
-  { day: '2026-02-26T00:00:00Z', sessions: null },   // no data that day: sent as null, not left out
-  { day: '2026-02-24T00:00:00Z', sessions: '3120' },
-  { day: '2026-02-27T00:00:00Z', sessions: '3510' },
-  { day: '2026-02-25T00:00:00Z', sessions: '3380' },
-  { day: '2026-02-28T00:00:00Z', sessions: '3460' },
+  { day: "2026-02-26T00:00:00Z", sessions: null }, // no data that day: sent as null, not left out
+  { day: "2026-02-24T00:00:00Z", sessions: "3120" },
+  { day: "2026-02-27T00:00:00Z", sessions: "3510" },
+  { day: "2026-02-25T00:00:00Z", sessions: "3380" },
+  { day: "2026-02-28T00:00:00Z", sessions: "3460" },
 ];
 
-line('#chart', {
-  title: 'Daily sessions',
-  data: rows,
-  // Calendar days, not moments: each UTC midnight is read as its UTC date, the same in every time zone.
-  x: { field: 'day', type: 'date' },
-  // Decimal strings, converted to JavaScript numbers. Exact only up to 9,007,199,254,740,991.
-  y: { field: 'sessions', parse: 'number' },
+line(document.getElementById("chart")!, {
+  label: "Daily sessions",
+  data: {
+    x: rows.map((row) => Date.parse(row.day)),
+    series: [
+      {
+        name: "Sessions",
+        values: rows.map((row) => (row.sessions === null ? NaN : Number(row.sessions))),
+      },
+    ],
+  },
+  xAxis: timeAxis({ timeZone: "UTC" }),
 });

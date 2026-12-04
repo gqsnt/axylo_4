@@ -1,3 +1,4 @@
+import sizeCaps from "../../../scripts/size-caps.json" with { type: "json" };
 import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
@@ -11,6 +12,8 @@ import { dumbbellDriver, type DumbbellOptions } from "../src/charts/dumbbell";
 import { slopeDriver, type SlopeOptions } from "../src/charts/slope";
 import { calendarDriver, civilFromDays, daysFromCivil, parseCivilDate, weekdayOf, type CalendarOptions } from "../src/charts/calendar";
 import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
+
+const { gzip9Bytes, sourceGzip9Bytes } = sizeCaps;
 
 // The shared fake lacks the few members the cartesian frame touches (same shim as vnext-cartesian.test.ts).
 class Node extends FakeElement {
@@ -302,21 +305,21 @@ describe("source bundles", () => {
       define: { __DEV__: String(!prod), __BENCH__: "false" },
       logLevel: "silent",
     });
-  for (const name of ["waterfall", "lollipop", "dumbbell", "slope", "calendar"])
-    it(`charts/${name}: bare import 0 B, used ≤ 14 KiB gz9, and line stays free of it`, async () => {
+  for (const name of ["waterfall", "lollipop", "dumbbell", "slope", "calendar"] as const)
+    it(`charts/${name}: bare import 0 B, within its gzip-9 cap, and line stays free of it`, async () => {
       const entry = resolve(`packages/axylo/src/charts/${name}.ts`);
       for (const prod of [true, false]) expect((await bundle(`import '${entry}';`, prod)).outputFiles[0]!.contents.byteLength).toBe(0);
       const used = await bundle(`export * from '${entry}';`, true);
       const bytes = gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength;
       console.log(`${name} source production ${bytes} B gz9`);
-      expect(bytes).toBeLessThanOrEqual(14 * 1024);
+      expect(bytes).toBeLessThanOrEqual(sourceGzip9Bytes[`axylo/charts/${name}`]);
     });
-  it("charts/line does not reach the extension modules and stays ≤ 14,080 B gz9", async () => {
+  it("charts/line does not reach the extension modules and stays within the gzip-9 cap", async () => {
     const used = await bundle(`export * from '${resolve("packages/axylo/src/charts/line.ts")}';`, true);
     expect(Object.keys(used.metafile.inputs).filter((f) => /waterfall|lollipop|dumbbell|slope|calendar|extension-core/.test(f))).toEqual([]);
     const bytes = gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength;
     console.log(`line source production ${bytes} B gz9`);
-    expect(bytes).toBeLessThanOrEqual(14_144);
+    expect(bytes).toBeLessThanOrEqual(gzip9Bytes["axylo/charts/line"]);
   });
   it("strips diagnostic prose in production bundles for waterfall and calendar", async () => {
     const wf = await bundle(`export * from '${resolve("packages/axylo/src/charts/waterfall.ts")}';`, true);

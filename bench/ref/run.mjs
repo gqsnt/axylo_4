@@ -13,6 +13,8 @@ import {
   lenses,
   presets,
   arms,
+  referenceArms,
+  presetArms,
   metricIds,
   units,
 } from "./spec/v3/manifest.mjs";
@@ -93,7 +95,7 @@ export function parseArgs(args) {
       preset,
       profiles: list(v.profiles ?? "desktop-gpu", Object.keys(profiles)),
       lenses: list(v.lenses, Object.keys(lenses)),
-      arms: list(v.arms, arms),
+      arms: list(v.arms ?? (presetArms[preset] ?? arms).join(","), [...arms, ...referenceArms]),
       caseIds:
         v.only === undefined
           ? [...presets[preset]]
@@ -184,7 +186,7 @@ function newCell(key) {
       key,
       status: "ok",
       reason: null,
-      nonRanking: key.arm === "null",
+      nonRanking: key.arm === "null" || referenceArms.includes(key.arm),
       animatedByDesign:
         key.config === "default" && lenses.default.animatedByDesign.includes(key.arm),
       metrics: Object.fromEntries(metricIds(w).map((k) => [k, empty(k)])),

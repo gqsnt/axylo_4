@@ -10,19 +10,14 @@
 <div id="chart"></div>
 
 <script type="module">
-  import { bar } from 'axylo';
-
-  const rows = [
-    { region: 'Europe', quarter: 'Q1', orders: 420 }, { region: 'Europe', quarter: 'Q2', orders: 465 },
-    { region: 'North America', quarter: 'Q1', orders: 610 }, { region: 'North America', quarter: 'Q2', orders: 590 },
-    { region: 'Asia Pacific', quarter: 'Q1', orders: 300 }, { region: 'Asia Pacific', quarter: 'Q2', orders: 355 },
-  ];
-  bar('#chart', { title: 'Orders by region', data: rows, x: 'region', y: 'orders', series: 'quarter' });
-
-  // The chart repaints by itself when <html> or <body> changes its class, style or data-theme.
+  import { bar } from "axylo";
+  const host = document.getElementById("chart");
+  if (!host) throw new Error("Missing #chart");
+  bar(host, {label: "Orders by region", categories: ["Europe", "North America", "Asia Pacific"],
+    series: [{name: "Q1", values: [420,610,300]}, {name: "Q2", values: [465,590,355]}]});
   const root = document.documentElement;
-  root.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  document.getElementById('theme')?.addEventListener('click', () => {
-    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  root.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  document.getElementById("theme")?.addEventListener("click", () => {
+    root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
   });
 </script>

@@ -1,21 +1,22 @@
-import { area } from 'axylo';
+import { area } from "axylo";
+import { timeAxis } from "axylo/features/time";
 
-// Web orders arrive every day; the call centre reports once a week, on Mondays. Stacked, the days between the
-// call centre's rows have no value for it, so the stack there is incomplete: its band has zero height and its
-// line follows the band down rather than being joined across, and the total is marked "incomplete", because
-// a total made of values the data does not contain would be invented.
-const days = Array.from({ length: 14 }, (_, i) => `2026-03-${String(i + 2).padStart(2, '0')}`);
-const rows = [
-  ...days.map((day, i) => ({ day, channel: 'Web', orders: 120 + 5 * i })),
-  { day: '2026-03-02', channel: 'Call centre', orders: 300 },
-  { day: '2026-03-09', channel: 'Call centre', orders: 280 },
-];
+// Raises AX103 on purpose. Only Mondays have a call-centre observation.
+const days = Array.from({ length: 14 }, (_, i) => Date.UTC(2026, 2, i + 2));
+const weekly = new Map([
+  [days[0]!, 300],
+  [days[7]!, 280],
+]);
 
-area('#chart', {
-  title: 'Orders by channel',
-  data: rows,
-  x: 'day',
-  y: { field: 'orders', label: 'Orders' },
-  series: 'channel',
+area(document.getElementById("chart")!, {
+  label: "Orders by channel",
+  data: {
+    x: days,
+    series: [
+      { name: "Web", values: days.map((_, i) => 120 + 5 * i) },
+      { name: "Call centre", values: days.map((day) => weekly.get(day) ?? NaN) },
+    ],
+  },
   stacked: true,
+  xAxis: timeAxis({ timeZone: "UTC" }),
 });

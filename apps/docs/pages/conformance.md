@@ -17,7 +17,7 @@ On release candidate `1e93128`, Codex CLI `gpt-6.2-sol` and Claude Code `claude-
 
 ## What you must supply
 
-Axylo can only describe what it is given. A chart needs a meaningful name (`title`, or `labelledBy` pointing at your heading), series names, units on value fields, and the page's own structure around it. A compact chart fed by `append` has no Pause control, since it has no toolbar: a page that streams into compact tiles must give the reader its own way to pause them (WCAG 2.2.2). [Accessibility](accessibility.md#what-you-must-supply) has the details.
+Supply a meaningful chart label, series names, units and the page structure around the figure. Pages that stream into compact tiles should provide a way to pause updates. [Accessibility](accessibility.md#what-you-must-supply)
 
 ## The criteria the specification cites
 

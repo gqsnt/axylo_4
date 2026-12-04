@@ -17,13 +17,12 @@
 </div>
 
 <script type="module">
-  import { line } from 'axylo';
-
-  const rows = Array.from({ length: 12 }, (_, m) => [
-    { month: `2025-${String(m + 1).padStart(2, '0')}`, kind: 'Signups', accounts: Math.round(820 + 40 * m + 90 * Math.sin(m)) },
-    { month: `2025-${String(m + 1).padStart(2, '0')}`, kind: 'Churned', accounts: Math.round(310 + 12 * m + 50 * Math.cos(m)) },
-  ]).flat();
-
-  // The chart inherits the font of .brand; no option is needed.
-  line('#chart', { title: 'Signups and churn', data: rows, x: 'month', y: 'accounts', series: 'kind' });
+  import { line } from "axylo";
+  const host = document.getElementById("chart");
+  if (!host) throw new Error("Missing #chart");
+  const x = Array.from({length: 12}, (_, i) => i + 1);
+  line(host, {label: "Signups and churn", data: {x, series: [
+    {name: "Signups", values: x.map(m => 150 + 6*m)},
+    {name: "Churn", values: x.map(m => 40 + 3*m)},
+  ]}});
 </script>

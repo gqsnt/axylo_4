@@ -1,3 +1,4 @@
+import sizeCaps from "../../../scripts/size-caps.json" with { type: "json" };
 import { gzipSync } from "node:zlib";
 import fc from "fast-check";
 import { expect, it, vi } from "vitest";
@@ -8,6 +9,8 @@ import { internalsOf } from "../src/shell/runtime";
 import { AXYLO_CSS } from "../src/theme/css";
 import { minifyCss } from "../src/theme/minify";
 import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
+
+const { sourceGzip9Bytes } = sizeCaps;
 
 class ElementStub extends FakeElement {
   override get id() {
@@ -243,5 +246,5 @@ it("contains visually hidden text within the base stylesheet budget", () => {
   expect(AXYLO_CSS).toMatch(
     /\.axylo-visually-hidden\s*\{[^}]*\bcontain:\s*strict\s*!important\s*;/,
   );
-  expect(gzipSync(minifyCss(AXYLO_CSS), { level: 9 }).length).toBeLessThanOrEqual(1568);
+  expect(gzipSync(minifyCss(AXYLO_CSS), { level: 9 }).length).toBeLessThanOrEqual(sourceGzip9Bytes["base-css"]);
 });

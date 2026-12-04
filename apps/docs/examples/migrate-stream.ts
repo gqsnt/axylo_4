@@ -1,18 +1,23 @@
-import { line } from 'axylo';
-import { stream } from './_phase1-data';
+import { line, stream, timeAxis } from "axylo";
+import { stream as fixture } from "./_phase1-data";
 
-const d = stream();
-const rows = d.t.map((t, i) => ({ t, value: d.y[i]! }));
+const d = fixture();
+const chart = line(
+  document.getElementById("chart")!,
+  {
+    label: d.title,
+    xAxis: timeAxis({ timeZone: "UTC" }),
+    data: { x: d.t, series: [{ name: "Reading", values: d.y }] },
+  },
+  { features: [stream({ keep: 600 })] },
+);
 
-const chart = line('#chart', {
-  title: d.title,
-  data: rows,
-  x: { field: 't', type: 'time', timeZone: 'UTC' },
-  y: 'value',
-});
-
-// One call per new point; the window keeps the latest 600 x values.
-setInterval(() => {
-  const [t, value] = d.next();
-  chart.append([{ t, value }], { keep: 600 });
-}, 250);
+const timer = setInterval(() => chart.stream.append(...d.next()), 250);
+window.addEventListener(
+  "pagehide",
+  () => {
+    clearInterval(timer);
+    chart.destroy();
+  },
+  { once: true },
+);

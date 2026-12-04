@@ -48,7 +48,10 @@ export function header(model) {
     const sum = model.summary(id);
     return `<span><b>Profile</b> ${esc(model.profile)} · ${esc(run.spec.profiles?.[model.profile]?.label ?? "")}</span><span><b>Sampling</b> n=${s.runs ?? "?"} runs / ${s.traceRuns ?? "?"} traces${model.preview ? ' <em class="pill pill-preview">Preview n&lt;5</em>' : ""}</span><span><b>Motion policy</b> ${esc(L.spec.motionPolicy ?? run.spec.motionPolicy)} · entry ${esc(L.spec.entry)}</span><span><b>Matched pairs</b> ${sum.pairs} ranked ${RATIO_DIRECTION} pairs over ${sum.ranked} workloads${L.measured ? "" : " · lens not in this run"}</span>`;
   });
-  return `<header class="top"><div class="brand"><h1>Axylo Bench v3</h1><span class="muted">${esc(run.axylo?.commit?.slice(0, 10) ?? "")} · ${esc(run.finishedAt ?? "")}</span><button type="button" id="theme-toggle" aria-label="Toggle light and dark theme">◐ Theme</button></div><nav role="tablist" aria-label="Comparison lens">${tabs}</nav><div class="ribbon">${ribbon}</div></header>`;
+  const dirty = model.dirty
+    ? `<p class="callout callout-dirty" role="alert"><b>DIRTY TREE</b> — measured from uncommitted changes; not reproducible from this commit.</p>`
+    : "";
+  return `<header class="top">${dirty}<div class="brand"><h1>Axylo Bench v3</h1><span class="muted">${esc(run.axylo?.commit?.slice(0, 10) ?? "")} · ${esc(run.finishedAt ?? "")}</span><button type="button" id="theme-toggle" aria-label="Toggle light and dark theme">◐ Theme</button></div><nav role="tablist" aria-label="Comparison lens">${tabs}</nav><div class="ribbon">${ribbon}</div></header>`;
 }
 
 const card = (eyebrow, figure, micro, qualifier) =>
@@ -294,7 +297,9 @@ export function retina(model) {
   const cfg = model.retina[0]?.c2.key;
   const body = model.retina.length
     ? `<p class="legend"><span>${esc(cfg.caseId)} · ${esc(cfg.config)} recipe · same arm and config at DPR ${esc(model.baselineDpr ?? "—")} and DPR ${esc(model.retinaDpr ?? "—")}</span>${[...new Set(model.retina.map((p) => p.c2.key.arm))].map(armTag).join("")}</p>${fig.retinaSlope(model)}`
-    : `<p class="callout">No Retina companion attached. Run the <code>retina-gpu</code> profile and attach it: <code>node bench/ref/report/index.mjs run.json --retina retina-gpu.json</code></p>`;
+    : model.retinaWarning
+      ? `<p class="callout" role="alert">${esc(model.retinaWarning)}</p>`
+      : `<p class="callout">No Retina companion attached. Run the <code>retina-gpu</code> profile and attach it: <code>node bench/ref/report/index.mjs run.json --retina retina-gpu.json</code></p>`;
   return section(
     "retina",
     6,

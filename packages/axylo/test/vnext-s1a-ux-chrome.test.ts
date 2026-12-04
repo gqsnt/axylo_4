@@ -1,4 +1,5 @@
 // S1-A: Interactive UX (tooltip v2, crosshair, universal zoom, brush) & Composable Chrome (legend, title, annotations).
+import sizeCaps from "../../../scripts/size-caps.json" with { type: "json" };
 import { describe, expect, it, vi } from "vitest";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -33,6 +34,8 @@ import {
 import { adoptFeelCss, AXYLO_FEEL_CHROME_CSS, AXYLO_FEEL_READOUT_CSS } from "../src/theme/feel-css";
 import { AXYLO_CSS } from "../src/theme/css";
 import { toSvgString } from "../src/export";
+
+const { sourceGzip9Bytes } = sizeCaps;
 
 class DomNode {
   children: DomNode[] = [];
@@ -1556,18 +1559,18 @@ describe("S1-A bundle hygiene: 0 B bare imports & gzip-9 budgets", () => {
       });
     }
   }
-  it("reports gzip-9 sizes for every S1-A feature", async () => {
+  it("checks the source gzip-9 budgets for S1-A features", async () => {
     const sizes: Record<string, number> = {};
     for (const entry of NEW_ENTRIES) {
       const code = await bundleOf(`export * from './packages/axylo/src/${entry}.ts';`, true);
       sizes[entry] = gzipSync(code, { level: 9 }).length;
     }
     console.log("S1-A gz9 sizes:", sizes);
-    expect(sizes["features/tooltip"]).toBeLessThan(5760);
-    expect(sizes["features/crosshair"]).toBeLessThan(2000);
-    expect(sizes["features/zoom"]).toBeLessThan(3500);
-    expect(sizes["features/brush"]).toBeLessThan(3000);
-    expect(sizes["features/chrome"]).toBeLessThan(5760);
+    expect(sizes["features/tooltip"]).toBeLessThanOrEqual(sourceGzip9Bytes["axylo/features/tooltip"]);
+    expect(sizes["features/crosshair"]).toBeLessThanOrEqual(sourceGzip9Bytes["axylo/features/crosshair"]);
+    expect(sizes["features/zoom"]).toBeLessThanOrEqual(sourceGzip9Bytes["axylo/features/zoom"]);
+    expect(sizes["features/brush"]).toBeLessThanOrEqual(sourceGzip9Bytes["axylo/features/brush"]);
+    expect(sizes["features/chrome"]).toBeLessThanOrEqual(sourceGzip9Bytes["axylo/features/chrome"]);
   });
 });
 

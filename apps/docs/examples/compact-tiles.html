@@ -24,7 +24,7 @@
 </div>
 
 <script type="module">
-  import { line, area, bar } from 'axylo';
+  import { compact } from "axylo/charts/compact";
 
   const days = Array.from({ length: 30 }, (_, i) => `2026-03-${String(i + 1).padStart(2, '0')}`);
   const rows = days.map((day, i) => ({
@@ -45,9 +45,13 @@
   show('revenue-total', '$' + sum(rows.map(r => r.revenue)).toLocaleString('en-US'));
   show('errors-latest', String(rows[rows.length - 1]?.errors ?? ''));
 
-  // Marks only. Each tile's heading names its chart; the chart describes itself to assistive
-  // technology with its generated summary (range, minimum, maximum, last value).
-  line('#sessions-spark', { labelledBy: 'sessions-heading', compact: true, data: rows, x: 'day', y: 'sessions' });
-  area('#revenue-spark', { labelledBy: 'revenue-heading', compact: true, data: rows, x: 'day', y: 'revenue' });
-  bar('#errors-spark', { labelledBy: 'errors-heading', compact: true, data: rows, x: 'day', y: 'errors' });
+  const sessions = document.getElementById("sessions-spark");
+  if (!sessions) throw new Error("Missing #sessions-spark");
+  compact(sessions, {label: "Sessions over 30 days", kind: "line", height: 48, values: rows.map(r => r.sessions)});
+  const revenue = document.getElementById("revenue-spark");
+  if (!revenue) throw new Error("Missing #revenue-spark");
+  compact(revenue, {label: "Revenue over 30 days", kind: "area", height: 48, values: rows.map(r => r.revenue)});
+  const errors = document.getElementById("errors-spark");
+  if (!errors) throw new Error("Missing #errors-spark");
+  compact(errors, {label: "Errors over 30 days", kind: "bar", height: 48, values: rows.map(r => r.errors)});
 </script>

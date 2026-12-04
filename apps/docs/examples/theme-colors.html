@@ -14,30 +14,16 @@
 <div id="two-channels" style="margin-top: 24px"></div>
 
 <script type="module">
-  import { line } from 'axylo';
-
-  // One colour per series name, for every chart on the page. Without it, "Referral" would take
-  // the third palette colour on the first chart and the first on the second.
-  const colors = {
-    Direct: 'var(--brand-direct)',
-    'Organic search': 'var(--brand-organic)',
-    Referral: 'var(--brand-referral)',
-    Email: 'var(--brand-email)',
-  };
-
-  /** @param {string[]} channels */
-  const rows = channels => Array.from({ length: 10 }, (_, i) => channels.map((channel, c) => ({
-    day: `2026-03-${String(i + 1).padStart(2, '0')}`,
-    channel,
-    sessions: Math.round(1000 + 600 * c + 150 * Math.sin(i / 2 + c)),
-  }))).flat();
-
-  line('#all-channels', {
-    title: 'Sessions, all channels', data: rows(['Direct', 'Organic search', 'Referral']),
-    x: 'day', y: 'sessions', series: 'channel', colors,
-  });
-  line('#two-channels', {
-    title: 'Sessions, campaigns', data: rows(['Referral', 'Email']),
-    x: 'day', y: 'sessions', series: 'channel', colors,
-  });
+  import { line } from "axylo";
+  const all = document.getElementById("all-channels");
+  if (!all) throw new Error("Missing #all-channels");
+  const two = document.getElementById("two-channels");
+  if (!two) throw new Error("Missing #two-channels");
+  const x = Array.from({length: 10}, (_, i) => i + 1);
+  const series = [["Direct", "--brand-direct"], ["Organic search", "--brand-organic"],
+    ["Referral", "--brand-referral"], ["Email", "--brand-email"]].map(([name, token], c) => ({
+      name, color: "var(" + token + ")", values: x.map(i => Math.round(1000 + 600 * c + 150 * Math.sin(i / 2 + c))),
+    }));
+  line(all, {label: "Sessions by channel", data: {x, series: series.slice(0, 3)}});
+  line(two, {label: "Campaign sessions", data: {x, series: series.slice(2)}});
 </script>

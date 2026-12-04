@@ -65,11 +65,18 @@ export function renderMarkdown(model) {
   const out = [
     "# Axylo Bench v3",
     "",
+    ...(model.dirty
+      ? [
+          "> **DIRTY TREE** — this receipt was measured from uncommitted changes; it is not reproducible from the commit below.",
+          "",
+        ]
+      : []),
     `- Axylo commit: \`${run.axylo?.commit}\` (${run.axylo?.subject ?? ""})`,
     `- Profile: ${model.profile} · sampling n=${run.sampling?.runs} runs / ${run.sampling?.traceRuns} traces${model.preview ? " (**preview**, n<5)" : ""} · motion policy ${run.spec.motionPolicy}`,
     ...(motionNote ? [`- ${motionNote}`] : []),
     `- Ratio direction everywhere: **${RATIO_DIRECTION}** (below 1 = Axylo faster / lower cost)`,
     `- Retina companion: ${model.retina.length ? "attached" : "none"} · gallery captures: ${(run.gallery ?? []).length}`,
+    ...(model.retinaWarning ? [`- **Warning:** ${model.retinaWarning}`] : []),
     "",
     "## Lens summary",
     "",
@@ -99,8 +106,15 @@ export function renderMarkdown(model) {
   );
   for (const w of model.workloads) {
     const r = model.row(first, w, w.primary);
+    // Partial rows still carry a measured median; show it next to the status.
     const val = (a) =>
-      !a.cell ? "missing" : a.cell.status !== "ok" ? a.cell.status : fmtValue(a.stat?.v, r.unit);
+      !a.cell
+        ? "missing"
+        : a.cell.status === "ok"
+          ? fmtValue(a.stat?.v, r.unit)
+          : a.stat?.v != null
+            ? `${fmtValue(a.stat.v, r.unit)} (${a.cell.status})`
+            : a.cell.status;
     out.push(
       `| ${w.id} | ${val(r.ax)} | ${r.peers.map((p) => `${val(p)} | ${p.ratio ? p.ratio.ratio.toFixed(3) + " (" + ratioLabel(p.ratio.ratio) + ")" + (p.unranked ? " · " + UNRANKED[p.unranked].pill : "") : "—"}`).join(" | ")} |`,
     );

@@ -37,6 +37,9 @@ const chartjs = {
   bubble: ["BubbleController", "PointElement", "LinearScale"],
   radar: ["RadarController", "RadialLinearScale", "PointElement", "LineElement", "Filler"],
 };
+// Hyphenated kinds export a camelCase binding; re-export under the kind so adapters index by kind.
+const named = (k) =>
+  k.includes("-") ? k.replace(/-(\w)/g, (_, c) => c.toUpperCase()) + " as " + JSON.stringify(k) : k;
 export const bundleGroup = (w) => [...new Set(w.charts)].sort().join("+");
 const mixedKinds = workloads.find((w) => w.id === "multi-12x-mixed").charts;
 const specialtyKinds = workloads.find((w) => w.id === "multi-8x-niche").charts;
@@ -65,7 +68,11 @@ function consumerEntry(r, manifest) {
     return productEntry(r.config, r.arm, kinds, manifest);
   const exports = kinds.map(
     (k) =>
-      "export {" + k + '} from "' + (r.config === "default" ? "axylo" : "axylo/charts/" + k) + '";',
+      "export {" +
+      named(k) +
+      '} from "' +
+      (r.config === "default" ? "axylo" : "axylo/charts/" + k) +
+      '";',
   );
   if (r.config === "crafted")
     exports.push(
@@ -100,7 +107,7 @@ function productEntry(config, arm, kinds, manifest) {
     if (arm === "chartjs") return 'export * from "chart.js/auto";';
     if (arm === "echarts") return 'export * from "echarts";';
   }
-  if (arm === "null") return "export {};";
+  if (arm === "null" || arm === "svg-floor") return "export {};";
   if (arm === "uplot")
     return 'import "uplot/dist/uPlot.min.css";export {default as UPlot} from "uplot";';
   if (arm === "chartjs") {
@@ -150,8 +157,8 @@ function productEntry(config, arm, kinds, manifest) {
   return [
     'import "axylo/style.css";',
     config === "default"
-      ? "export {" + kinds + '} from "axylo";'
-      : kinds.map((k) => "export {" + k + '} from "axylo/charts/' + k + '";').join("\n"),
+      ? "export {" + kinds.map(named) + '} from "axylo";'
+      : kinds.map((k) => "export {" + named(k) + '} from "axylo/charts/' + k + '";').join("\n"),
     config === "crafted" || config.startsWith("match-") || config === "polished"
       ? 'export {interactive} from "axylo/features/interactive";export {legend} from "axylo/features/chrome";'
       : "",

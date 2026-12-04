@@ -1,3 +1,4 @@
+import sizeCaps from "../../../scripts/size-caps.json" with { type: "json" };
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -9,6 +10,8 @@ import { rawNumber, type TableDriver } from "../src/shell/runtime";
 import { treeDriver, type TreeOptions } from "../src/charts/tree";
 import { graphDriver, type GraphOptions } from "../src/charts/graph";
 import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
+
+const { gzip9Bytes, sourceGzip9Bytes } = sizeCaps;
 
 class Node extends FakeElement {
   get lastElementChild(): FakeElement | null {
@@ -408,23 +411,19 @@ describe("E2-B source bundles", () => {
       bundle: true, write: false, format: "esm", minify: prod, treeShaking: true, ignoreAnnotations: true, metafile: true,
       define: { __DEV__: String(!prod), __BENCH__: "false" }, logLevel: "silent", plugins: prod ? await plugins() : [],
     });
-  for (const name of ["charts/tree", "charts/graph", "network"])
-    it(`${name}: bare import 0 B in both flavours, used ≤ 18.5 KiB gz9 (network ≤ 19 KiB), no diagnostic prose in production`, async () => {
+  for (const name of ["charts/tree", "charts/graph", "network"] as const)
+    it(`${name}: bare import 0 B in both flavours, within its gzip-9 cap, no diagnostic prose in production`, async () => {
       const entry = resolve(`packages/axylo/src/${name}.ts`);
       for (const prod of [true, false]) expect((await bundle(`import '${entry}';`, prod)).outputFiles[0]!.contents.byteLength).toBe(0);
       const used = await bundle(`export * from '${entry}';`, true);
       const bytes = gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength;
       console.log(`${name} source production ${bytes} B gz9`);
-      expect(bytes).toBeLessThanOrEqual(name === "network" ? 19456 : 18944);
+      expect(bytes).toBeLessThanOrEqual(name === "network" ? gzip9Bytes["axylo/network"] : sourceGzip9Bytes[`axylo/${name}`]);
       expect(used.outputFiles[0]!.text).not.toMatch(/too small to draw|must be unique|does not exist|finite number|than maxElements|The hierarchy has|was skipped/);
     });
-  it("charts/line reaches none of the E2-B modules and costs exactly what it did before E2-B (0 B cross-tax)", async () => {
+  it("charts/line reaches none of the E2-B modules and stays within the gzip-9 cap", async () => {
     const used = await bundle(`export * from '${resolve("packages/axylo/src/charts/line.ts")}';`, true);
     expect(Object.keys(used.metafile.inputs).filter((f) => /charts[\\/](tree|graph)\.ts|network\.ts/.test(f))).toEqual([]);
-    // Baseline recorded from the pre-E2-B tree (commit 512f351): the same stdin `export * from charts/line.ts`
-    // bundled with these exact esbuild settings (minify, treeShaking, ignoreAnnotations, __DEV__=false),
-    // gzip level 9 of outputFiles[0] = 9692 B. A recorded constant keeps the check unconditional and portable.
-    // K2a (zero-ICU formatter) + K2b (persistent sentinel) stay well inside the +512 B per-pass guardrail.
-    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(14_144);
+    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(gzip9Bytes["axylo/charts/line"]);
   });
 });

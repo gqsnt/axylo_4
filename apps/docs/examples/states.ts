@@ -1,16 +1,29 @@
-import { line } from 'axylo';
+import { line } from "axylo";
 
-// Draws no marks on purpose: each chart shows one of the built-in states.
-const fields = { x: 'day', y: 'orders' } as const;
-type Order = { day: string; orders: number };
-const none: Order[] = [];
+// Draws no marks on purpose. Query status and error wording belong to the application.
+const loading = document.getElementById("loading")!;
+loading.setAttribute("role", "status");
+loading.textContent = "Loading orders…";
+const failed = document.getElementById("failed")!;
+failed.setAttribute("role", "alert");
+failed.textContent = "The orders query timed out.";
+const empty = document.getElementById("empty")!;
+empty.textContent = "No orders this week.";
 
-// While the query runs.
-line('#loading', { title: 'Orders', data: none, ...fields, state: 'loading' });
-
-// The query returned no rows: no option needed.
-line('#empty', { title: 'Orders this week', data: none, ...fields });
-
-// Your own wording for an empty result or a failure.
-line('#custom', { title: 'Refunds', data: none, ...fields, state: { empty: 'No refunds yet.' } });
-line('#failed', { title: 'Orders', data: none, ...fields, state: { error: 'The query timed out.' } });
+// Call this when a query completes. The host can return from an empty state to a chart.
+function showOrders(values: readonly number[]) {
+  const host = document.getElementById("custom")!;
+  host.replaceChildren();
+  if (values.length === 0) {
+    host.textContent = "No refunds yet.";
+    return;
+  }
+  return line(host, {
+    label: "Refunds",
+    data: {
+      x: values.map((_, i) => i + 1),
+      series: [{ name: "Refunds", values }],
+    },
+  });
+}
+showOrders([]);

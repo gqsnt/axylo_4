@@ -1,4 +1,5 @@
 // K1a: the pruned vNext stylesheet and the shell DOM that replaces its :has() and pointer-events rules.
+import sizeCaps from '../../../scripts/size-caps.json' with { type: 'json' };
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { AXYLO_CSS } from '../src/theme/css';
@@ -6,6 +7,8 @@ import { feelCss } from '../src/theme/feel-css';
 import { minifyCss } from '../src/theme/minify';
 import { createSkeleton } from '../src/shell/dom';
 import { closeTable, openTable } from '../src/shell/table';
+
+const { sourceGzip9Bytes } = sizeCaps;
 
 class FakeClassList {
   constructor(private readonly node: FakeNode) {}
@@ -62,9 +65,9 @@ describe('K1a stylesheet (spec L2–L4, A5, DX6)', () => {
     expect(minified).not.toContain('@container');
   });
 
-  it('minifies to at most 1,568 B gzip-9', () => {
+  it('minifies to at most the base CSS gzip-9 cap', () => {
     const bytes = gzipSync(minified, { level: 9 }).length;
-    expect(bytes).toBeLessThanOrEqual(1568);
+    expect(bytes).toBeLessThanOrEqual(sourceGzip9Bytes['base-css']);
   });
 
   it('keeps the layer, tokens, system colors, spacer, tooltip, table and screen-reader rules', () => {

@@ -1,9 +1,12 @@
+import sizeCaps from "../../../scripts/size-caps.json" with { type: "json" };
 import path from "node:path";
 import zlib from "node:zlib";
 import { performance } from "node:perf_hooks";
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { compact, sparkline } from "../src/charts/compact";
+
+const { gzip9Bytes } = sizeCaps;
 
 class FakeEl {
   localName: string;
@@ -235,7 +238,7 @@ describe("P1-C: compact() / sparkline() hot-path performance & DOM reuse", () =>
     for (const h of handles) h.destroy();
   });
 
-  it("enforces compact <= 3.0 KiB gz9 and 0 B bare import", async () => {
+  it("enforces the compact gzip-9 cap and 0 B bare import", async () => {
     const pkgRoot = path.resolve(import.meta.dirname, "..");
 
     const bare = await build({
@@ -257,6 +260,6 @@ describe("P1-C: compact() / sparkline() hot-path performance & DOM reuse", () =>
       define: { __DEV__: "false" },
     });
     const gz = zlib.gzipSync(exported.outputFiles[0]!.contents, { level: 9 }).length;
-    expect(gz).toBeLessThanOrEqual(3 * 1024);
+    expect(gz).toBeLessThanOrEqual(gzip9Bytes["axylo/charts/compact"]);
   });
 });

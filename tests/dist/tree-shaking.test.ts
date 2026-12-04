@@ -5,9 +5,9 @@
  * - A bare import (`import 'axylo/…'`) of every JavaScript export, with the package's `sideEffects` hint
  *   ignored, must bundle to exactly 0 bytes: no entry does work at import time, which is what lets one
  *   prebundled file per entry be shaken at all.
- * - Everything an entry exports (`export * from …`), gzip level 9, stays under the phase M3 caps. Caps are the
- *   plan's fixed numbers, not observed sizes, so a regression fails instead of moving the line.
+ * - Everything a measured entry exports (`export * from …`), gzip level 9, stays under the registry cap.
  */
+import sizeCaps from '../../scripts/size-caps.json' with { type: 'json' };
 import { describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import fs from 'node:fs';
@@ -15,45 +15,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fixture, fixtureGuard, installed, out } from './paths';
 
-const KiB = 1024;
-/** gzip-9 caps per entry, in bytes. */
-const CAPS: Record<string, number> = {
-  'axylo/charts/line': 13.8125 * KiB,
-  'axylo/charts/donut': 11.5 * KiB,
-  'axylo/charts/pie': 11.5 * KiB,
-  'axylo/charts/treemap': 16 * KiB,
-  'axylo/charts/sunburst': 16 * KiB,
-  // The 20 KiB cartesian cap is the chart entry; the axylo/cartesian family entry also re-exports
-  // line/area/bar/histogram/scatter and is held only by the everything cap.
-  'axylo/charts/cartesian': 20 * KiB,
-  'axylo/charts/candlestick': 15 * KiB,
-  'axylo/charts/heatmap': 15 * KiB,
-  'axylo/charts/waterfall': 14 * KiB,
-  'axylo/charts/lollipop': 14 * KiB,
-  'axylo/charts/dumbbell': 14 * KiB,
-  'axylo/charts/slope': 14 * KiB,
-  'axylo/charts/calendar': 14 * KiB,
-  'axylo/charts/bubble': 15 * KiB,
-  'axylo/charts/radar': 14 * KiB,
-  'axylo/charts/polar-bar': 14 * KiB,
-  'axylo/charts/gauge': 14 * KiB,
-  'axylo/charts/bullet': 14 * KiB,
-  'axylo/charts/funnel': 14 * KiB,
-  'axylo/polar': 15.125 * KiB,
-  'axylo/funnel': 14 * KiB,
-  'axylo/charts/sankey': 16 * KiB,
-  'axylo/charts/chord': 16 * KiB,
-  'axylo/flow': 16 * KiB,
-  'axylo/charts/tree': 18 * KiB,
-  'axylo/charts/graph': 18 * KiB,
-  'axylo/network': 19 * KiB,
-  'axylo/charts/parallel': 16 * KiB,
-  'axylo/parallel': 16 * KiB,
-  axylo: 102.25 * KiB,
-  'axylo/stats': 3.5 * KiB,
-  'axylo/sync': 3.5 * KiB,
-  'axylo/export': 3.5 * KiB,
-};
+const { gzip9Bytes, testGzip9Bytes } = sizeCaps;
 
 /** Every JavaScript export of the vNext manifest (the stylesheets are checked by bundlers.test.ts). */
 const ENTRIES = [
@@ -82,8 +44,9 @@ describe('a bare import of a packed entry', () => {
 });
 
 describe('everything an entry exports, gzip-9', () => {
-  for (const [entry, cap] of Object.entries(CAPS)) {
-    it(`${entry}: at most ${cap / KiB} KiB`, async () => {
+  const packedCaps = Object.entries(gzip9Bytes).filter(([entry]) => ENTRIES.includes(entry));
+  for (const [entry, cap] of packedCaps) {
+    it(`${entry}: at most ${cap} B gzip-9`, async () => {
       const text = await bundle(`export * from ${JSON.stringify(entry)};`);
       expect(text.length, `${entry} bundled to nothing`).toBeGreaterThan(0);
       const gz = zlib.gzipSync(text, { level: 9 }).length;
@@ -96,7 +59,7 @@ describe('everything an entry exports, gzip-9', () => {
 describe('external CSS from the packed package', () => {
   const gzip = (bytes: string | Buffer) => zlib.gzipSync(bytes, { level: 9 }).length;
 
-  it('saves at least 1,024 B of JavaScript and linked CSS with line, interactive and legend', async () => {
+  it(`saves at least ${testGzip9Bytes['external-css:min-savings']} B of JavaScript and linked CSS with line, interactive and legend`, async () => {
     const line = "export { line } from 'axylo/charts/line';";
     const [defaults, external] = await Promise.all([
       bundle(line + "export { interactive } from 'axylo/features/interactive'; export { legend } from 'axylo/features/chrome';"),
@@ -113,7 +76,7 @@ describe('external CSS from the packed package', () => {
     const externalTotal = gzip(external) + cssBytes;
     const savings = defaultTotal - externalTotal;
     console.info(`linked CSS ${cssBytes} B gzip-9, defaults ${defaultTotal} B total, external CSS ${externalTotal} B total, saved ${savings} B`);
-    expect(savings).toBeGreaterThanOrEqual(1024);
+    expect(savings).toBeGreaterThanOrEqual(testGzip9Bytes['external-css:min-savings']);
   });
 
   it('exposes all seven factories without bundling feel CSS or accessing the DOM on import', async () => {

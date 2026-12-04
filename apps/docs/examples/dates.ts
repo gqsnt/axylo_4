@@ -1,13 +1,16 @@
-import { line } from 'axylo';
+import { line } from "axylo";
+import { timeAxis } from "axylo/features/time";
 
-// Raises AX111 on purpose: the first chart is given instants where calendar dates were meant.
-const values = [120, 135, 128, 150, 162];
-
-// UTC midnights, as `new Date('2026-02-24').toISOString()` or many APIs produce them. These are
-// instants: shown in the viewer's time zone, and west of UTC each one falls on the evening before.
-const instants = values.map((sessions, i) => ({ day: `2026-02-${24 + i}T00:00:00Z`, sessions }));
-line('#instants', { title: 'Sent as instants', data: instants, x: 'day', y: 'sessions' });
-
-// The same days as calendar dates: read the same in every time zone.
-const dates = values.map((sessions, i) => ({ day: `2026-02-${24 + i}`, sessions }));
-line('#dates', { title: 'Sent as dates', data: dates, x: 'day', y: 'sessions' });
+const x = [24, 25, 26, 27, 28].map((day) => Date.UTC(2026, 1, day));
+const data = { x, series: [{ name: "Sessions", values: [120, 135, 128, 150, 162] }] };
+// The same midnight UTC falls on the previous calendar date in Los Angeles.
+line(document.getElementById("instants")!, {
+  label: "Sessions in Los Angeles",
+  data,
+  xAxis: timeAxis({ timeZone: "America/Los_Angeles" }),
+});
+line(document.getElementById("dates")!, {
+  label: "Sessions by UTC date",
+  data,
+  xAxis: timeAxis({ timeZone: "UTC" }),
+});

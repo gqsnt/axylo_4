@@ -1,3 +1,4 @@
+import sizeCaps from "../../../scripts/size-caps.json" with { type: "json" };
 import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
@@ -12,6 +13,8 @@ import { gaugeDriver, type GaugeOptions } from "../src/charts/gauge";
 import { bulletDriver, type BulletOptions } from "../src/charts/bullet";
 import { funnelDriver, type FunnelOptions } from "../src/charts/funnel";
 import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
+
+const { gzip9Bytes } = sizeCaps;
 
 // The shared fake lacks the few members the cartesian frame touches (same shim as vnext-cartesian.test.ts).
 class Node extends FakeElement {
@@ -638,20 +641,20 @@ describe("E1-B source bundles", () => {
       define: { __DEV__: String(!prod), __BENCH__: "false" },
       logLevel: "silent",
     });
-  for (const name of ["charts/radar", "charts/polar-bar", "charts/gauge", "charts/bullet", "charts/funnel", "polar", "funnel"])
-    it(`${name}: bare import 0 B in both flavours, used ≤ 14 KiB gz9 (polar ≤ 15.125 KiB), no diagnostic prose in production`, async () => {
+  for (const name of ["charts/radar", "charts/polar-bar", "charts/gauge", "charts/bullet", "charts/funnel", "polar", "funnel"] as const)
+    it(`${name}: bare import 0 B in both flavours, within its gzip-9 cap, no diagnostic prose in production`, async () => {
       const entry = resolve(`packages/axylo/src/${name}.ts`);
       for (const prod of [true, false]) expect((await bundle(`import '${entry}';`, prod)).outputFiles[0]!.contents.byteLength).toBe(0);
       const used = await bundle(`export * from '${entry}';`, true);
       const bytes = gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength;
       console.log(`${name} source production ${bytes} B gz9`);
-      expect(bytes).toBeLessThanOrEqual(name === "polar" ? 15488 : 14336);
+      expect(bytes).toBeLessThanOrEqual(gzip9Bytes[`axylo/${name}`]);
       expect(used.outputFiles[0]!.text).not.toMatch(/needs at least three axes|cannot be negative|outside the range|ascending order|must be finite/);
     });
-  it("charts/line reaches none of the E1-B modules and stays ≤ 14,080 B gz9", async () => {
+  it("charts/line reaches none of the E1-B modules and stays within the gzip-9 cap", async () => {
     const used = await bundle(`export * from '${resolve("packages/axylo/src/charts/line.ts")}';`, true);
     expect(Object.keys(used.metafile.inputs).filter((f) => /radar|polar|gauge|bullet|funnel/.test(f))).toEqual([]);
-    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(14_144);
+    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(gzip9Bytes["axylo/charts/line"]);
   });
 });
 

@@ -161,6 +161,66 @@ export function fixture(kind, points, series, steps = 0, seed = 20261201, gaps) 
     return { kind, axylo, rows };
   }
 
+  // Catalog extension: small deterministic inputs shaped like each chart's public options.
+  if (kind === "calendar") {
+    const day = 86_400_000,
+      start = Date.UTC(2026, 0, 1);
+    const dates = array(365, (i) => new Date(start + i * day).toISOString().slice(0, 10));
+    const values = Float64Array.from(dates, (_, i) => Math.round(wave(i, 0)));
+    Object.assign(axylo, { dates, values });
+    return { kind, axylo, count: 365 };
+  }
+  if (kind === "bullet") {
+    axylo.items = names(5, "Metric").map((label, i) => ({
+      label,
+      value: 40 + 9 * i,
+      target: 50 + 8 * i,
+      ranges: [30, 60, 100],
+    }));
+    return { kind, axylo, count: 5 };
+  }
+  if (kind === "slope") {
+    axylo.columns = ["2025", "2026"];
+    axylo.series = names(8, "Item").map((name, i) => ({
+      name,
+      values: Float64Array.of(20 + ((i * 11) % 40), 24 + ((i * 11) % 40) + ((i % 3) - 1) * 9),
+    }));
+    return { kind, axylo, count: 8 };
+  }
+  if (kind === "dumbbell") {
+    const categories = names(8, "Item");
+    const start = Float64Array.from(categories, (_, i) => 20 + ((i * 11) % 40));
+    const end = Float64Array.from(start, (v, i) => v + ((i % 3) - 1) * 9 + 4);
+    Object.assign(axylo, { categories, start, end });
+    return { kind, axylo, count: 8 };
+  }
+  if (kind === "lollipop" || kind === "waterfall" || kind === "polar-bar") {
+    const categories = names(12, kind === "polar-bar" ? "Sector" : "Step");
+    // Waterfall alternates gains with a loss every fourth step so both colours draw.
+    const values = Float64Array.from(categories, (_, i) =>
+      kind === "waterfall" ? (i % 4 === 3 ? -1 : 1) * (5 + ((i * 7) % 13)) : 10 + ((i * 7) % 23),
+    );
+    Object.assign(axylo, { categories, values });
+    return { kind, axylo, count: 12 };
+  }
+  if (kind === "histogram") {
+    // Sum of four uniforms: a bell shape with a known [0, 100) support.
+    const values = Float64Array.from({ length: 10_000 }, () => {
+      let v = 0;
+      for (let k = 0; k < 4; k++) v += rng();
+      return v * 25;
+    });
+    Object.assign(axylo, { values, bins: 30 });
+    return { kind, axylo, count: values.length };
+  }
+  if (kind === "chord") {
+    const labels = names(6, "Group");
+    // Diagonal zero so no group flows to itself.
+    const matrix = array(6, (r) => array(6, (c) => (r === c ? 0 : 1 + (((r * 6 + c) * 5) % 9))));
+    Object.assign(axylo, { labels, matrix });
+    return { kind, axylo, count: 6 };
+  }
+
   throw new Error(`No fixture for ${kind}`);
 }
 

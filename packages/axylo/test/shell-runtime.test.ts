@@ -1,4 +1,5 @@
 // Node fake-DOM tests for the axylo/shell runtime (M1-A). Expected values follow the M1-A requirements.
+import sizeCaps from '../../../scripts/size-caps.json' with { type: 'json' };
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -8,6 +9,8 @@ import { servicesFor } from '../src/shell/services';
 import type { ChartDriver, DiagnosticSink, NavigationResult, ShellHost } from '../src/shell/contracts';
 import { lookupOf } from '../src/shell/runtime';
 import { createSkeleton } from '../src/shell/dom';
+
+const { sourceGzip9Bytes } = sizeCaps;
 
 type Listener = (event: { key: string; preventDefault(): void }) => void;
 class FakeNode {
@@ -338,7 +341,7 @@ describe('shell runtime', () => {
     await tick();
   });
 
-  it('bare import is 0 bytes in both flavours and the full runtime is within 14 KiB gz9', async () => {
+  it('bare import is 0 bytes in both flavours and the full runtime is within its gzip-9 cap', async () => {
     const entry = path.resolve(__dirname, '../src/shell/index.ts');
     for (const dev of ['true', 'false']) {
       const bare = await build({ stdin: { contents: `import ${JSON.stringify(entry)};`, resolveDir: path.dirname(entry), loader: 'ts' }, bundle: true, format: 'esm', write: false, minify: dev === 'false', ignoreAnnotations: true, define: { __DEV__: dev } });
@@ -348,7 +351,7 @@ describe('shell runtime', () => {
     const text = full.outputFiles[0]!.text;
     const gz = gzipSync(text, { level: 9 }).length;
     console.log(`shell prod raw ${text.length} B, gz9 ${gz} B`);
-    expect(gz).toBeLessThanOrEqual(14 * 1024);
+    expect(gz).toBeLessThanOrEqual(sourceGzip9Bytes['axylo/shell']);
     expect(text).not.toContain('style.css');
   });
 });

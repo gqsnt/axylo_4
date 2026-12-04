@@ -1,3 +1,4 @@
+import sizeCaps from "../../../scripts/size-caps.json" with { type: "json" };
 import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
@@ -26,6 +27,8 @@ import type {
 } from "../src/shell/contracts";
 import { mount } from "../src/shell/index";
 import { lookupOf } from "../src/shell/runtime";
+
+const { gzip9Bytes, sourceGzip9Bytes } = sizeCaps;
 
 const env: RenderEnv = {
   width: 400,
@@ -816,8 +819,8 @@ it("scatter and polar shell mounts build their indexes only on pointer intent an
   );
 });
 
-const caps = { area: 16, bar: 16, histogram: 15, scatter: 16, donut: 11.5, pie: 11.5 };
-for (const [chart, limit] of Object.entries(caps)) {
+for (const chart of ["area", "bar", "histogram", "scatter", "donut", "pie"] as const) {
+  const cap = chart === "donut" ? gzip9Bytes["axylo/charts/donut"] : sourceGzip9Bytes[`axylo/charts/${chart}`];
   it(`${chart}: shakes bare imports to zero bytes and keeps chart families isolated`, async () => {
     const file = resolve("packages/axylo/src/charts", chart + ".ts");
     const bundle = (contents: string, prod: boolean) =>
@@ -847,7 +850,7 @@ for (const [chart, limit] of Object.entries(caps)) {
     else expect(paths.filter((p) => /(?:donut|pie)\.ts$/.test(p))).toEqual([]);
     const bytes = gzipSync(result.outputFiles[0]!.contents, { level: 9 }).length;
     console.log(`${chart} ${bytes} B gz9`);
-    expect(bytes).toBeLessThanOrEqual(limit * 1024);
+    expect(bytes).toBeLessThanOrEqual(cap);
   });
 }
 

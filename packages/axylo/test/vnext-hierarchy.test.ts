@@ -1,5 +1,6 @@
 // M1-B2: vNext axylo/charts/treemap and axylo/charts/sunburst on axylo/shell. Expected values follow the
 // M1-B2 brief and spec 3.5 (AX190/AX191); none are pasted from a run.
+import sizeCaps from "../../../scripts/size-caps.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -13,6 +14,8 @@ import type { ChartDriver, ShellHost } from "../src/shell/contracts";
 import { mount } from "../src/shell/index";
 import { lookupOf } from "../src/shell/runtime";
 import { layoutSunburst } from "../src/hierarchy/sunburst/layout";
+
+const { sourceGzip9Bytes, testGzip9Bytes } = sizeCaps;
 
 class El {
   children: El[] = [];
@@ -431,14 +434,14 @@ describe("hierarchy bundles from source", () => {
       expect(inputs.filter((f) => forbidden.some((b) => f.includes(`src/${b}.ts`)))).toEqual([]);
     }
   });
-  it("fits gzip-9: treemap <= 16 KiB, sunburst <= 16 KiB, line + treemap + sunburst <= 24 KiB with one shell", async () => {
+  it("fits the gzip-9 caps for treemap, sunburst and a dashboard sharing one shell", async () => {
     const t = gz((await bundleOf(`export * from '${src("charts/treemap")}';`, true)).code);
     const s = gz((await bundleOf(`export * from '${src("charts/sunburst")}';`, true)).code);
     const mixed = await bundleOf(["line", "treemap", "sunburst"].map((n, i) => `export * as m${i} from '${src(`charts/${n}`)}';`).join("\n"), true);
     console.log(`gz9 treemap=${t} sunburst=${s} mixed=${gz(mixed.code)}`);
-    expect(t).toBeLessThanOrEqual(16 * 1024);
-    expect(s).toBeLessThanOrEqual(16 * 1024);
-    expect(gz(mixed.code)).toBeLessThanOrEqual(24 * 1024);
+    expect(t).toBeLessThanOrEqual(sourceGzip9Bytes["axylo/charts/treemap"]);
+    expect(s).toBeLessThanOrEqual(sourceGzip9Bytes["axylo/charts/sunburst"]);
+    expect(gz(mixed.code)).toBeLessThanOrEqual(testGzip9Bytes["dashboard:line+treemap+sunburst:namespaces"]);
     expect(mixed.inputs.filter((f) => f.endsWith("src/shell/runtime.ts"))).toHaveLength(1);
   });
 });

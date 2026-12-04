@@ -212,7 +212,15 @@ export function buildModel(run, extra = {}) {
   const retinaCases = retinaRun
     ? retinaRun.cases.filter((c) => c.key.profile === "retina-gpu")
     : run.cases.filter((c) => c.key.profile === "retina-gpu");
-  const retina = retinaCases
+  // A companion recorded under another motion policy (e.g. animated 2.A history)
+  // measures different work; pairing it would mix animated and still frames.
+  const primaryMotion = run.spec?.motionPolicy ?? null;
+  const retinaMotion = retinaRun ? (retinaRun.spec?.motionPolicy ?? null) : primaryMotion;
+  const retinaMismatch = retinaRun !== null && retinaMotion !== primaryMotion;
+  const retinaWarning = retinaMismatch
+    ? `Retina companion skipped: motion policy ${retinaMotion ?? "unrecorded"} does not match primary ${primaryMotion ?? "unrecorded"}`
+    : null;
+  const retina = (retinaMismatch ? [] : retinaCases)
     .filter((c) => c.key.arm !== "null")
     .map((c2) => ({ c2, c1: cases.get(key(c2.key.caseId, c2.key.arm, c2.key.config)) ?? null }))
     .filter((p) => p.c1);
@@ -314,6 +322,8 @@ export function buildModel(run, extra = {}) {
     sizeFor,
     retina,
     retinaRun,
+    retinaWarning,
+    dirty: [run.dirty, run.axylo?.dirty, run.env?.dirty, run.worktree?.dirty].includes(true),
     baseline: extra.baseline ?? null,
     preview: (run.sampling?.runs ?? 0) < 5,
     client,

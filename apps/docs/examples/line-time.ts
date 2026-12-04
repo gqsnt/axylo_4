@@ -1,24 +1,34 @@
-import { line } from 'axylo';
+import { line } from "axylo";
+import { timeAxis } from "axylo/features/time";
+import { annotations, interactive, legend } from "axylo/features/external-css";
 
-// Instants: epoch milliseconds, one per 10 minutes over a day, declared `type: 'time'`.
-const start = Date.UTC(2026, 2, 10, 0, 0);
-const services = ['checkout', 'search'];
-const rows = Array.from({ length: 144 }, (_, i) => services.map((service, s) => ({
-  at: start + i * 600_000,
-  service,
-  p95: Math.round((s ? 180 : 320) + 60 * Math.sin(i / 12 + s) + (i >= 84 && i < 96 ? 400 : 0)),
-}))).flat();
+const start = Date.UTC(2026, 2, 10);
+const x = Array.from({ length: 144 }, (_, i) => start + i * 600_000);
+const series = ["Checkout", "Search"].map((name, s) => ({
+  name,
+  values: x.map((_, i) =>
+    Math.round((s ? 180 : 320) + 60 * Math.sin(i / 12 + s) + (i >= 84 && i < 96 ? 400 : 0)),
+  ),
+}));
 
-line('#chart', {
-  title: 'Response time, 10 March',
-  subtitle: 'p95 per 10 minutes',
-  data: rows,
-  // Shown in UTC for every viewer; the tooltip heading and the summary name the zone.
-  x: { field: 'at', type: 'time', timeZone: 'UTC' },
-  y: { field: 'p95', label: 'Response time', unit: 'ms' },
-  series: 'service',
-  reference: [
-    { y: 500, label: 'Objective' },
-    { x: [start + 84 * 600_000, start + 96 * 600_000], label: 'Incident' },
-  ],
-});
+line(
+  document.getElementById("chart")!,
+  {
+    label: "Response time, 10 March (UTC)",
+    data: { x, series },
+    xAxis: timeAxis({ timeZone: "UTC" }),
+    yFormat: (value) => value + " ms",
+  },
+  {
+    features: [
+      ...interactive(),
+      legend(),
+      annotations({
+        items: [
+          { kind: "line", axis: "y", value: 500, label: "Objective" },
+          { kind: "band", axis: "x", from: x[84]!, to: x[96]!, label: "Incident" },
+        ],
+      }),
+    ],
+  },
+);
