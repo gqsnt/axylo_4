@@ -119,13 +119,11 @@ export function drawGuide(
   alongsideScrub = false,
 ): void {
   const scrub = alongsideScrub && line.parentElement?.querySelector?.(".axylo-scrub");
-  setAttrs(line, {
-    x1,
-    x2,
-    y1,
-    y2,
-    display: scrub && scrub.getAttribute("display") !== "none" ? "none" : null,
-  });
+  // A guide hidden behind the scrub guide skips its endpoint writes on every move.
+  setAttrs(
+    line,
+    scrub && scrub.getAttribute("display") !== "none" ? { display: "none" } : { x1, x2, y1, y2, display: null },
+  );
 }
 
 /** Create a separate viewport on intent so hover writes leave the chart's SVG alone. */

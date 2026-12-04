@@ -289,6 +289,12 @@ function checkPath(state: LineState, x: Float64Array, y: Float64Array) {
     ...state.xDomain,
     ...state.yDomain,
     state.plot!,
+    undefined,
+    0,
+    1,
+    !state.gaps,
+    // A dense solid line is a hairline, which snaps to column centers at DPR 1 too.
+    true,
   );
   expect(svg.children[4]!.children[0]!.getAttribute("d")).toBe(
     reference.replace(/M([^ML]+)(?=M|$)/g, "$&L$1"),

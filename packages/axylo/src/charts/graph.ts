@@ -913,13 +913,13 @@ function graphLookup(s: GraphState): LookupIndex {
         sy = s.sy;
       if (!sx || !sy) return null;
       let found = -1,
-        best = RADIUS + TOLERANCE;
+        best = (RADIUS + TOLERANCE) ** 2;
       for (let i = 0; i < sx.length; i++) {
         if (sx[i] !== sx[i]) continue;
-        const d = Math.hypot(x - sx[i]!, y - sy[i]!);
+        const d = (x - sx[i]!) ** 2 + (y - sy[i]!) ** 2;
         if (d <= best) ((best = d), (found = i));
       }
-      return found < 0 ? null : { index: found, distance: best };
+      return found < 0 ? null : { index: found, distance: Math.sqrt(best) };
     },
   };
 }

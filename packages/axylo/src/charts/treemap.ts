@@ -30,7 +30,6 @@ import {
   hierarchyTable,
   prepareHierarchy,
   renderHierarchy,
-  svgAdd,
   type HierarchyOptions,
   type HierarchyPoint,
   type HierarchyState,
@@ -81,7 +80,7 @@ export const treemapDriver: TableDriver<TreemapOptions, TreemapState, TreemapPoi
             continue;
           paths[slot] += boxPath(x, y, w, h);
         } else {
-          svgAdd(out, "rect", {
+          out.write("rect", {
             x,
             y,
             width: w,

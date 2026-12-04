@@ -29,7 +29,6 @@ import {
   hierarchyTable,
   prepareHierarchy,
   renderHierarchy,
-  svgAdd,
   type HierarchyOptions,
   type HierarchyPoint,
   type HierarchyState,
@@ -66,7 +65,7 @@ export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, Sunburs
           slot = slots[i - root]!;
         if (paths) paths[slot] += d;
         else
-          svgAdd(out, "path", {
+          out.write("path", {
             d,
             fill: fillForSlot(slot),
             stroke: SEPARATOR,

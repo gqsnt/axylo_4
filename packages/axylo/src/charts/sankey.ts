@@ -16,8 +16,8 @@ import type {
 import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { fitTick } from "./cartesian-core.js";
-import { color, inRange, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
-import { BG_INK, beginSvg, clamp, dotFocus, edgeKeyOf, edgeResolveKey, finite, indexNodes, numberFormat, percentFormat, plotOf, readOf, rectFocus, wrapPrepared } from "./polar-core.js";
+import { color, inRange, navigateIndex, noHit, pageOf, report, type BasicOptions } from "./basic-core.js";
+import { BG_INK, clamp, dotFocus, edgeKeyOf, edgeResolveKey, finite, indexNodes, numberFormat, percentFormat, plotOf, readOf, rectFocus, wrapPrepared, cursorPass, open, put } from "./polar-core.js";
 
 export type SankeyNode = string | { readonly id: string; readonly label?: string; readonly color?: string };
 export interface SankeyLink {
@@ -225,10 +225,14 @@ export function ribbonPath(xs: number, ys: number, xt: number, yt: number, t: nu
   return `M${xs},${ys}C${xm},${ys} ${xm},${yt} ${xt},${yt}L${xt},${tb}C${xm},${tb} ${xm},${sb} ${xs},${sb}Z`;
 }
 
-export function sankeyRender(s: SankeyState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
+export function sankeyRender(s: SankeyState, env: RenderEnv, svg: SVGSVGElement, dirty: number): void {
+  cursorPass(sankeyDraw, s, env, svg, dirty);
+}
+
+function sankeyDraw(s: SankeyState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
   if (!(dirty & 3) && s.nodeBox) return;
   s.nodeBox = s.ribbon = s.plot = null;
-  if (!beginSvg(svg, width, height) || !s.labels.length) return;
+  if (!open(svg, width, height) || !s.labels.length) return;
   const inset = 8, px0 = inset + Math.min(120, width * 0.2), pw = width - 2 * px0, ph = height - 2 * inset;
   if (!sankeyLayout(s, px0, inset, pw, ph))
     return report(s.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
@@ -238,7 +242,7 @@ export function sankeyRender(s: SankeyState, { width, height }: RenderEnv, svg: 
     const o = i * 5;
     if (!(rb[o + 4]! > 0)) continue;
     const paint = s.options.links[i]!.color ?? s.colors[s.source[i]!] ?? color(s.source[i]!);
-    svgChild(svg, "path", {
+    put("path", {
       d: ribbonPath(rb[o]!, rb[o + 1]!, rb[o + 2]!, rb[o + 3]!, rb[o + 4]!),
       class: "axylo-ribbon axylo-area", "data-index": s.labels.length + i, "data-source": s.source[i]!, "data-target": s.target[i]!,
       fill: paint, "fill-opacity": 0.45, stroke: paint, "stroke-opacity": 0.6,
@@ -248,7 +252,7 @@ export function sankeyRender(s: SankeyState, { width, height }: RenderEnv, svg: 
   let hidden = false;
   for (let v = 0; v < s.labels.length; v++) {
     const o = v * 4, a = box[o]!, b = box[o + 1]!, c = box[o + 2]!, d = box[o + 3]!;
-    svgChild(svg, "rect", {
+    put("rect", {
       x: a, y: b, width: c - a, height: d - b, class: "axylo-node axylo-bar",
       "data-index": v, fill: s.colors[v] ?? color(v), stroke: BG_INK,
     });
@@ -268,7 +272,7 @@ export function sankeyRender(s: SankeyState, { width, height }: RenderEnv, svg: 
       continue;
     }
     col.set(bucket, mid);
-    svgChild(svg, "text", {
+    put("text", {
       x: right ? c + 4 : a - 4, y: mid, "dominant-baseline": "middle", "font-size": 12,
       "text-anchor": right ? "start" : "end", class: "axylo-node-label axylo-text-halo",
     }, fitTick(s.labels[v]!, Math.floor((right ? width - c - 8 : a - 8) * 0.9)));
@@ -361,6 +365,14 @@ export const sankeyDriver: TableDriver<SankeyOptions, SankeyState, SankeyPoint> 
     }
     const i = (index - n) * 5, xs = rb[i]!, xt = rb[i + 2]!, t = rb[i + 4]!;
     return t > 0 && xt > xs ? dotFocus((xs + xt) / 2, (rb[i + 1]! + rb[i + 3]! + t) / 2) : null;
+  },
+  // A hovered link outlines its whole ribbon; nodes keep their box focus.
+  hoverPath(s, index) {
+    const rb = s.ribbon, o = (index - s.labels.length) * 5;
+    // A node or out-of-range index reads undefined and fails the width test.
+    return rb && rb[o + 4]! > 0
+      ? ribbonPath(...(rb.subarray(o, o + 5) as unknown as [number, number, number, number, number]))
+      : null;
   },
   keyOf: edgeKeyOf,
   resolveKey: edgeResolveKey,

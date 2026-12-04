@@ -15,8 +15,8 @@ import type {
 import { mount } from "../shell/index.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { fitTick } from "./cartesian-core.js";
-import { color, inRange, navigateIndex, noHit, pageOf, report, svgChild, type BasicOptions } from "./basic-core.js";
-import { BG_INK, TURN, beginSvg, circleGeom, dotFocus, edgeKeyOf, edgeResolveKey, finite, indexNodes, isFullTurn, numberFormat, percentFormat, polarFocus, polarPoint, polarXY, readOf, sectorPath, toPolar, wrapPrepared, type Centre } from "./polar-core.js";
+import { color, inRange, navigateIndex, noHit, pageOf, report, type BasicOptions } from "./basic-core.js";
+import { BG_INK, TURN, circleGeom, dotFocus, edgeKeyOf, edgeResolveKey, finite, indexNodes, isFullTurn, numberFormat, percentFormat, polarFocus, polarPoint, polarXY, readOf, sectorPath, toPolar, wrapPrepared, cursorPass, open, put, type Centre } from "./polar-core.js";
 
 export interface ChordLink {
   /** A string is a node id; a number is a node index. With `nodes` omitted, every reference is an id (numbers as `String(n)`). */
@@ -225,10 +225,14 @@ export function chordRibbonPath(cx: number, cy: number, r: number, s0: number, s
   return `M${start}A${radius} 0 ${+(s1 - s0 > Math.PI)} 1 ${polarXY(c, r, s1)}Q${centre} ${polarXY(c, r, t0)}A${radius} 0 ${+(t1 - t0 > Math.PI)} 1 ${polarXY(c, r, t1)}Q${centre} ${start}Z`;
 }
 
-export function chordRender(s: ChordState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
+export function chordRender(s: ChordState, env: RenderEnv, svg: SVGSVGElement, dirty: number): void {
+  cursorPass(chordDraw, s, env, svg, dirty);
+}
+
+function chordDraw(s: ChordState, { width, height }: RenderEnv, svg: SVGSVGElement, dirty: number): void {
   if (!(dirty & 3) && s.geometry) return;
   s.geometry = null;
-  if (!beginSvg(svg, width, height) || !s.n) return;
+  if (!open(svg, width, height) || !s.n) return;
   // Side labels need horizontal room from the longest label, capped so the ring keeps most of the space.
   let longest = 0;
   for (const label of s.labels) longest = Math.max(longest, label.length);
@@ -241,7 +245,7 @@ export function chordRender(s: ChordState, { width, height }: RenderEnv, svg: SV
   for (let rank = 0, count = s.visible?.length ?? s.pairs.length / 2; rank < count; rank++) {
     const k = s.visible?.[rank] ?? rank;
     const i = s.pairs[k * 2]!, paint = s.colors[i] ?? color(i), o = k * 4;
-    svgChild(svg, "path", {
+    put("path", {
       d: chordRibbonPath(cx, cy, inner, a[o]!, a[o + 1]!, a[o + 2]!, a[o + 3]!),
       class: "axylo-ribbon axylo-area", "data-index": s.n + k, "data-source": i, "data-target": s.pairs[k * 2 + 1]!, fill: paint, "fill-opacity": 0.55, stroke: paint, "stroke-width": 0.5,
     });
@@ -252,7 +256,7 @@ export function chordRender(s: ChordState, { width, height }: RenderEnv, svg: SV
   for (let i = 0; i < s.n; i++) {
     const from = g[i * 2]!, to = g[i * 2 + 1]!;
     if (to > from)
-      svgChild(svg, "path", {
+      put("path", {
         d: sectorPath(c, inner, outer, from, to), class: "axylo-arc axylo-slice", "fill-rule": "evenodd",
         "data-index": i, fill: s.colors[i] ?? color(i), stroke: BG_INK,
       });
@@ -264,7 +268,7 @@ export function chordRender(s: ChordState, { width, height }: RenderEnv, svg: SV
     }
     if (right) rightY = y;
     else leftY = y;
-    svgChild(svg, "text", { x, y: Math.min(height - 8, Math.max(8, y)), "dominant-baseline": "middle", "text-anchor": right ? "start" : "end", class: "axylo-slice-label axylo-text-halo" }, fitTick(s.labels[i]!, right ? width - x - 4 : x - 4));
+    put("text", { x, y: Math.min(height - 8, Math.max(8, y)), "dominant-baseline": "middle", "text-anchor": right ? "start" : "end", class: "axylo-slice-label axylo-text-halo" }, fitTick(s.labels[i]!, right ? width - x - 4 : x - 4));
   }
   if (hidden) report(s.sink, { code: "AX143", severity: "hint", count: hidden }, __DEV__ ? "Some chord group labels were hidden to fit the ring." : "");
 }
@@ -349,6 +353,14 @@ export const chordDriver: TableDriver<ChordOptions, ChordState, ChordPoint> = {
     if (!(a[k + 1]! > a[k]! || a[k + 3]! > a[k + 2]!)) return null;
     const [x1, y1] = polarPoint(f, f.inner, (a[k]! + a[k + 1]!) / 2), [x2, y2] = polarPoint(f, f.inner, (a[k + 2]! + a[k + 3]!) / 2);
     return dotFocus((x1 + x2) / 4 + f.x / 2, (y1 + y2) / 4 + f.y / 2);
+  },
+  // A hovered chord outlines its whole ribbon; groups keep their arc focus.
+  hoverPath(s, index) {
+    const f = s.geometry, o = (index - s.n) * 4, a = s.chordAngle;
+    // A group or out-of-range index reads an undefined angle and fails the test.
+    return f && a[o]! >= 0
+      ? chordRibbonPath(f.x, f.y, f.inner, ...(a.subarray(o, o + 4) as unknown as [number, number, number, number]))
+      : null;
   },
   keyOf: edgeKeyOf,
   resolveKey: edgeResolveKey,

@@ -14,7 +14,7 @@ import {
 } from "./pointer-frame.js";
 
 const NON_CARTESIAN =
-  /^(donut|pie|treemap|sunburst|icicle|radar|polarBar|gauge|sankey|chord|graph|funnel|choropleth|tree)$/;
+  /^(donut|pie|sunburst|icicle|radar|polarBar|gauge|sankey|chord|graph|funnel|choropleth|tree(map)?|bullet|parallel)$/;
 
 export interface CrosshairOptions {
   /** Which guideline(s) to draw: 'x' (vertical, default), 'y' (horizontal), or 'both'. */

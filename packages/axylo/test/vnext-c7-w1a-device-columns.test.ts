@@ -166,8 +166,9 @@ it("snaps dense solid Retina paths across gaps and keeps dashed and low-density 
     doc.frame();
     const flat = marks(chart).children[0]!.getAttribute("d")!;
     expect(widthOf(marks(chart).children[0]!)).toBe("1");
-    expect(xsOf(flat).every((v) => Math.round(v * 10) / 10 === v)).toBe(true);
-    expect(centered(flat)).toBeLessThan(xsOf(flat).length / 2);
+    // DPR 1 hairlines also sit on column centers (col + 0.5) instead of blurring across two.
+    const halves = xsOf(flat).filter((v) => Math.abs(v % 1) === 0.5).length;
+    expect(halves).toBeGreaterThanOrEqual(xsOf(flat).length - 4);
   } finally {
     chart.destroy();
     holes.destroy();
@@ -298,7 +299,9 @@ function envelope(
     const crossesLeft = cmd === "L" && kept[i - 1]! < lo;
     const crossesRight = original[i + 1]?.[0] === "L" && kept[i + 1]! > last;
     const edge = rank <= lo || rank >= last || crossesLeft || crossesRight;
-    return [cmd, edge ? xx : (Math.floor(px(rank) * dpr) + 0.5) / dpr, yy];
+    // Centers are rounded to hundredths so fractional DPRs do not emit 16-digit coordinates.
+    const center = Math.round(((Math.floor(px(rank) * dpr) + 0.5) * 100) / dpr) / 100;
+    return [cmd, edge ? xx : center, yy];
   });
   return { snapped, original };
 }
@@ -344,7 +347,8 @@ it.each([1, 1.5, 2])(
         const expected = original.flatMap((vertex, i): Vertex[] => {
           if (vertex[0] === "M" && original[i + 1]?.[0] !== "L")
             return [vertex, ["L", vertex[1], vertex[2]]];
-          return [index === 0 && dpr > 1 ? snapped[i]! : vertex];
+          // Hairlines snap at every DPR, including DPR 1.
+          return [index === 0 ? snapped[i]! : vertex];
         });
         expect(path.getAttribute("data-axylo-dense")).toBe("");
         expect(widthOf(path)).toBe(index === 1 ? "2" : dpr === 1.5 ? "0.66" : "1");

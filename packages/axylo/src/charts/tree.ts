@@ -234,11 +234,11 @@ function treeLookup(state: TreeState): LookupIndex {
         if (icicle) {
           if (x >= gx && x <= gx + g.c[i]! && y >= gy && y <= gy + g.d[i]!) found = i;
         } else {
-          const dist = Math.hypot(x - gx, y - gy);
-          if (dist <= g.c[i]! && dist < best) ((best = dist), (found = i));
+          const dist = (x - gx) ** 2 + (y - gy) ** 2;
+          if (dist <= g.c[i]! ** 2 && dist < best) ((best = dist), (found = i));
         }
       }
-      return found < 0 ? null : { index: found, distance: icicle ? 0 : best };
+      return found < 0 ? null : { index: found, distance: icicle ? 0 : Math.sqrt(best) };
     },
   };
 }

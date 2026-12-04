@@ -371,13 +371,9 @@ function encodePath(
       const t = Math.round(projectedX(rank) * 10);
       prefix = t >= 0 && t < 16384 ? (lineXs[t] ??= "L" + t / 10 + ",") : "L" + t / 10 + ",";
     }
-    const py = coordinate(bottom - (v - y0) * ky);
-    if (move) {
-      d += "M" + prefix.slice(1) + py;
-      move = false;
-      if (!dot) return;
-    }
-    d += prefix + py;
+    const point = prefix + coordinate(bottom - (v - y0) * ky);
+    d += move ? "M" + point.slice(1) + (dot ? point : "") : point;
+    move = false;
   }
   if (!bucketScale) {
     for (let k = start; k < end; k++) {
@@ -406,7 +402,8 @@ function encodePath(
   }
   for (let k = start; k < end;) {
     const col = column(k);
-    centerPrefix = "L" + (col + 0.5) / bucketScale + ",";
+    // Two decimals keep fractional-DPR centers inside their device pixel at a third of the bytes.
+    centerPrefix = "L" + Math.round((col * 100 + 50) / bucketScale) / 100 + ",";
     // Most columns fit in one superblock. Wider columns still search the full window.
     const probe = k + 1024;
     const stop = lowerBound(
@@ -708,7 +705,7 @@ export function renderLinePaths(state: LineState, group: Element, plot: Plot): v
     }
     const dash = options.data.series[i]!.dash;
     const hairline = denseLine && !dash;
-    // DPR 1 keeps exact extrema; fractional DPRs round the CSS stroke down to a device hairline.
+    // Every DPR snaps hairlines to column centers; fractional DPRs also round the stroke down.
     const d = encodePath(
       y,
       order,
@@ -718,7 +715,7 @@ export function renderLinePaths(state: LineState, group: Element, plot: Plot): v
       cache,
       i,
       noGaps,
-      hairline && scale > 1,
+      hairline,
       view,
       true,
     );

@@ -29,6 +29,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/charts/cartesian.d.ts` | emitted from `packages/axylo/src/charts/cartesian.ts` | MIT |
 | `axylo` | `dist/charts/chord.d.ts` | emitted from `packages/axylo/src/charts/chord.ts` | MIT |
 | `axylo` | `dist/charts/compact.d.ts` | emitted from `packages/axylo/src/charts/compact.ts` | MIT |
+| `axylo` | `dist/charts/cursor.d.ts` | emitted from `packages/axylo/src/charts/cursor.ts` | MIT |
 | `axylo` | `dist/charts/donut.d.ts` | emitted from `packages/axylo/src/charts/donut.ts` | MIT |
 | `axylo` | `dist/charts/dumbbell.d.ts` | emitted from `packages/axylo/src/charts/dumbbell.ts` | MIT |
 | `axylo` | `dist/charts/extension-core.d.ts` | emitted from `packages/axylo/src/charts/extension-core.ts` | MIT |

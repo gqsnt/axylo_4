@@ -29,6 +29,7 @@ import {
 import { navigate as navigateTree, type HierarchyKey } from "../hierarchy/nav.js";
 import { formatExact, formatPercent1 } from "../format/fast.js";
 import { SERIES_PAINT, clearSvg, inRange, pageOf, plotOf } from "./basic-core.js";
+import { beginCursor, type SvgCursor } from "./cursor.js";
 import { inkOn } from "./polar-core.js";
 
 export interface HierarchyOptions {
@@ -306,21 +307,26 @@ export function svgAdd(
   tag: string,
   attrs: Record<string, string | number>,
   text?: string,
-  before: Node | null = null,
+  before?: Node | null,
 ): SVGElement {
   const el = parent.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const k in attrs) el.setAttribute(k, String(attrs[k]));
   if (text !== undefined) el.textContent = text;
-  parent.insertBefore(el, before);
+  // `?? null`: an omitted reference appends.
+  parent.insertBefore(el, before ?? null);
   return el;
 }
 
-/** Sets the SVG viewport to match render dimensions and clears it. */
-export function prepareSvg(svg: SVGSVGElement, width: number, height: number): void {
-  svg.setAttribute("width", String(width));
-  svg.setAttribute("height", String(height));
+export function prepareSvg(
+  svg: SVGSVGElement,
+  width: number,
+  height: number,
+  keep?: boolean,
+): void {
+  svg.setAttribute("width", `${width}`);
+  svg.setAttribute("height", `${height}`);
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  clearSvg(svg);
+  if (!keep) clearSvg(svg);
 }
 
 /** Renders the AX192 empty-state message with zero hittable marks when the active root has no positive value. */
@@ -369,7 +375,7 @@ export function fitLabel(text: string, room: number, perChar: number): string {
 
 /** A non-interactive mark label; the slice-label class lends it the forced-colors halo from the stylesheet. */
 export function addLabel(
-  svg: SVGSVGElement,
+  out: SvgCursor,
   cls: string,
   text: string,
   x: number,
@@ -378,8 +384,7 @@ export function addLabel(
   attrs: Record<string, string | number> = {},
 ): void {
   if (text)
-    svgAdd(
-      svg,
+    out.write(
       "text",
       {
         x,
@@ -396,10 +401,10 @@ export function addLabel(
     );
 }
 
-export function emitBatchedPaths(svg: SVGSVGElement, paths: readonly string[], cls: string): void {
+export function emitBatchedPaths(out: SvgCursor, paths: readonly string[], cls: string): void {
   for (let s = 0; s < paths.length; s++)
     if (paths[s])
-      svgAdd(svg, "path", {
+      out.write("path", {
         d: paths[s]!,
         fill: fillForSlot(s),
         stroke: SEPARATOR,
@@ -408,20 +413,19 @@ export function emitBatchedPaths(svg: SVGSVGElement, paths: readonly string[], c
       });
 }
 
+function emptyAttrs(width: number, height: number) {
+  return {
+    x: width / 2,
+    y: height / 2,
+    "text-anchor": "middle",
+    "dominant-baseline": "central",
+    fill: EMPTY_INK,
+    class: "axylo-empty",
+  };
+}
+
 export function renderEmpty(svg: SVGSVGElement, width: number, height: number): void {
-  svgAdd(
-    svg,
-    "text",
-    {
-      x: width / 2,
-      y: height / 2,
-      "text-anchor": "middle",
-      "dominant-baseline": "central",
-      fill: EMPTY_INK,
-      class: "axylo-empty",
-    },
-    EMPTY_TEXT,
-  );
+  svgAdd(svg, "text", emptyAttrs(width, height), EMPTY_TEXT);
 }
 
 export function renderHierarchy(
@@ -432,7 +436,7 @@ export function renderHierarchy(
   draw: (
     state: HierarchyState,
     env: { readonly width: number; readonly height: number },
-    svg: SVGSVGElement,
+    out: SvgCursor,
     m: HierarchyModel,
     root: number,
     end: number,
@@ -445,20 +449,25 @@ export function renderHierarchy(
     root = state.rootIndex;
   state.plot = state.focusAt = null;
   state.hoverAt = undefined;
-  prepareSvg(svg, env.width, env.height);
-  if (isEmptyView(m, root))
-    return (renderEmpty(svg, env.width, env.height), void (state.pick = () => -1));
-  if (!(env.width > 0 && env.height > 0 && Number.isFinite(env.width + env.height)))
-    return void (state.pick = () => -1);
-  const end = subtreeEnd(m, root);
-  const cache =
-    state.drawCache?.root === root
-      ? state.drawCache
-      : (state.drawCache = {
-          root,
-          slots: colorSlots(m, root, end),
-          drawn: new Uint8Array(end - root),
-        });
-  cache.drawn.fill(0);
-  draw(state, env, svg, m, root, end, cache.drawn, cache.slots);
+  // Every pass starts with nothing pickable; a successful draw installs its own pick.
+  state.pick = () => -1;
+  const { width, height } = env;
+  // Publish the current viewport even when the box is too small to draw.
+  prepareSvg(svg, width, height, true);
+  const out = beginCursor(svg);
+  if (isEmptyView(m, root)) out.write("text", emptyAttrs(width, height), EMPTY_TEXT);
+  else if (width > 0 && height > 0 && Number.isFinite(width + height)) {
+    const end = subtreeEnd(m, root);
+    const cache =
+      state.drawCache?.root === root
+        ? state.drawCache
+        : (state.drawCache = {
+            root,
+            slots: colorSlots(m, root, end),
+            drawn: new Uint8Array(end - root),
+          });
+    cache.drawn.fill(0);
+    draw(state, env, out, m, root, end, cache.drawn, cache.slots);
+  }
+  out.finish();
 }

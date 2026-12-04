@@ -363,3 +363,42 @@ describe("E2-A chord input shape", () => {
     }
   });
 });
+
+describe("flow hover outlines", () => {
+  it("sankey outlines a hovered link with its drawn ribbon and leaves nodes to the box focus", () => {
+    const s = prepared(sankeyDriver, flow) as SankeyS;
+    const svg = render(sankeyDriver, s);
+    const ribbons = byClass(svg, "axylo-ribbon");
+    expect(ribbons).toHaveLength(3);
+    for (const r of ribbons) expect(sankeyDriver.hoverPath!(s, Number(r.getAttribute("data-index")))).toBe(r.getAttribute("d"));
+    for (let node = 0; node < 3; node++) expect(sankeyDriver.hoverPath!(s, node)).toBeNull();
+    expect(sankeyDriver.hoverPath!(s, 6)).toBeNull();
+  });
+  it("chord outlines a hovered chord with its drawn ribbon and leaves groups to the arc focus", () => {
+    const s = prepared(chordDriver, matrix) as ChordS;
+    const svg = render(chordDriver, s);
+    const ribbons = byClass(svg, "axylo-ribbon");
+    expect(ribbons.length).toBeGreaterThan(0);
+    for (const r of ribbons) expect(chordDriver.hoverPath!(s, Number(r.getAttribute("data-index")))).toBe(r.getAttribute("d"));
+    expect(chordDriver.hoverPath!(s, 0)).toBeNull();
+  });
+});
+
+describe("flow resize keeps its marks", () => {
+  // A resize re-renders with the size bit set; the cursor must update the same nodes rather than rebuild them.
+  it.each([
+    ["sankey", () => render(sankeyDriver, prepared(sankeyDriver, flow)), sankeyDriver, () => prepared(sankeyDriver, flow)],
+    ["chord", () => render(chordDriver, prepared(chordDriver, matrix)), chordDriver, () => prepared(chordDriver, matrix)],
+  ] as const)("%s: every mark is the same element after a resize", (_name, _r, driver, make) => {
+    const s = make() as never;
+    const svg = new Document().createElementNS("http://www.w3.org/2000/svg", "svg");
+    (driver as ChartDriver<unknown, unknown, unknown>).measureAndRender(s, env, svg as unknown as SVGSVGElement, 31);
+    const before = [...svg.children];
+    const firstD = before[0]!.getAttribute("d");
+    expect(before.length).toBeGreaterThan(3);
+    (driver as ChartDriver<unknown, unknown, unknown>).measureAndRender(s, { ...env, width: 520, height: 260 }, svg as unknown as SVGSVGElement, 2);
+    expect(svg.children.length).toBe(before.length);
+    svg.children.forEach((c, i) => expect(c).toBe(before[i]));
+    expect(before[0]!.getAttribute("d")).not.toBe(firstD);
+  });
+});

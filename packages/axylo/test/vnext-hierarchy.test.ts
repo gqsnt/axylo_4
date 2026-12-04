@@ -21,7 +21,17 @@ class El {
   textContent: string | null = null;
   constructor(readonly localName: string, readonly ownerDocument: { createElementNS(ns: string, tag: string): El }) {}
   setAttribute(k: string, v: string): void { this.attrs.set(k, v); }
-  insertBefore(n: El, _ref: El | null): El { n.parent = this; this.children.push(n); return n; }
+  getAttribute(k: string): string | null { return this.attrs.get(k) ?? null; }
+  removeAttribute(k: string): void { this.attrs.delete(k); }
+  get parentNode(): El | null { return this.parent; }
+  insertBefore(n: El, ref: El | null): El {
+    n.remove();
+    n.parent = this;
+    const at = ref ? this.children.indexOf(ref) : -1;
+    if (at < 0) this.children.push(n);
+    else this.children.splice(at, 0, n);
+    return n;
+  }
   get lastElementChild(): El | null { return this.children[this.children.length - 1] ?? null; }
   remove(): void { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; }
   count(): number { return 1 + this.children.reduce((a, c) => a + c.count(), 0); }
@@ -452,6 +462,7 @@ class FakeNode {
   constructor(readonly tagName: string, readonly ownerDocument: FakeDocument) {}
   setAttribute(k: string, v: string): void { this.attrs.set(k, v); }
   getAttribute(k: string): string | null { return this.attrs.get(k) ?? null; }
+  removeAttribute(k: string): void { this.attrs.delete(k); }
   append(...nodes: FakeNode[]): void { for (const n of nodes) { n.parentNode = this; this.children.push(n); } }
   replaceChildren(...nodes: FakeNode[]): void { for (const c of this.children) c.parentNode = null; this.children = []; this.append(...nodes); }
   remove(): void { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((c) => c !== this); this.parentNode = null; }
@@ -546,4 +557,21 @@ describe("hierarchy on a real shell mount", () => {
       chart.destroy();
     });
   }
+});
+
+describe("hierarchy resize keeps its marks", () => {
+  for (const d of drivers)
+    it(`${d.kind}: every mark is the same element after a resize`, () => {
+      const s = prep({ data: nested }, d);
+      const root = svg();
+      d.measureAndRender(s, env, as(root), 31);
+      const before = [...root.children];
+      const first = before[0]!.attrs.get("d") ?? before[0]!.attrs.get("width");
+      expect(before.length).toBeGreaterThan(3);
+      // The size bit alone is what a resize sends.
+      d.measureAndRender(s, { ...env, width: env.width - 80, height: env.height - 40 }, as(root), 2);
+      expect(root.children.length).toBe(before.length);
+      root.children.forEach((c, i) => expect(c).toBe(before[i]));
+      expect(before[0]!.attrs.get("d") ?? before[0]!.attrs.get("width")).not.toBe(first);
+    });
 });
