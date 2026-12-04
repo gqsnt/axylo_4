@@ -1,11 +1,21 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { generateReport } from "./index.mjs";
-import { fmtBytes, outcome, ratioLabel } from "./shared.mjs";
+import * as fig from "./figures.mjs";
+import { buildModel } from "./model.mjs";
+import {
+  FOREST_TICKS,
+  bundleGroupLabel,
+  fmtBytes,
+  forestX,
+  outcome,
+  ratioLabel,
+} from "./shared.mjs";
 
 const here = import.meta.dirname;
 const fixturePath = join(here, "../test/v3-fixture.json");
@@ -129,7 +139,8 @@ describe("generateReport against the v3 fixture", () => {
     expect(count(s, /<svg class="fig forest"/g)).toBe(5);
     expect(count(s, /class="f-row" tabindex="0" role="button"/g)).toBe(5 * 30);
     expect(s).toContain("1× parity");
-    expect(s).toContain("10× faster");
+    for (const tick of ["100× faster", "50×", "10×", "5×", "2×", "1× parity", "2× slower"])
+      expect(s).toContain(">" + tick + "</text>");
     for (const g of [
       "CORE CARTESIAN",
       "POLAR &amp; PART-TO-WHOLE",
@@ -162,6 +173,27 @@ describe("generateReport against the v3 fixture", () => {
     expect(s).toContain("Out of scope");
     expect(s).toContain("Motion diff");
     expect(s).toContain("No CI: n=1");
+  });
+  it("renders a measured metric and its ratio for a partial case", async () => {
+    const run = fixture();
+    const peer = caseOf(run, "line-3x120", "uplot", "default");
+    peer.status = "partial";
+    peer.reason = "Evidence unavailable for offMainCpuMs";
+    Object.assign(peer.metrics.offMainCpuMs, {
+      status: "unavailable",
+      samples: [],
+      blocks: [],
+      summary: null,
+    });
+    const s = sectionOf((await render(run)).html, "matrix");
+    const row = (metric) =>
+      s.split(`data-metric="${metric}"`)[1].match(/<tr data-wl="line-3x120".*?<\/tr>/)[0];
+    expect(row("mainThreadCpuMs")).toMatch(
+      /<td class="mc t-loss"><span class="bar" style="width:[\d.]+%"><\/span><span class="num">11\.3 ms<\/span><sup class="muted" title="Evidence unavailable for offMainCpuMs">partial<\/sup><i[^>]*>[^<]*<\/i><span class="rl o-loss" title="Axylo \/ Peer = 1\.333 vs uPlot">1\.3× slower<\/span><\/td>/,
+    );
+    expect(row("offMainCpuMs")).toContain(
+      '<td class="mc"><span class="pill pill-missing" title="Evidence unavailable for offMainCpuMs">partial</span></td>',
+    );
   });
   it("renders phase stacks in both modes for the hard workloads", () => {
     const s = sectionOf(out.html, "phases");
@@ -211,7 +243,9 @@ describe("generateReport against the v3 fixture", () => {
     expect(out.html).toContain('<aside id="drawer" role="dialog"');
     expect(out.html).toContain('id="lightbox"');
     const m = sectionOf(out.html, "method");
-    expect(count(m, /<details class="acc">/g)).toBe(4);
+    // Four original accordions plus the ranking-hygiene one; no API-path one without apiPath.
+    expect(count(m, /<details class="acc">/g)).toBe(5);
+    expect(m).not.toContain("API path per recipe");
     expect(m).not.toMatch(/<details[^>]* open/);
     expect(m).toContain(fixture().specHash);
   });
@@ -262,25 +296,297 @@ describe("edge cases", () => {
   });
 });
 
-describe("standalone CLI", () => {
-  it("writes HTML and Markdown next to --out", () => {
-    const html = join(dir, "cli.html");
-    const stdout = execFileSync(
-      process.execPath,
-      [join(here, "index.mjs"), fixturePath, "--out", html],
-      { encoding: "utf8" },
+const caseOf = (run, caseId, arm, config) =>
+  run.cases.find(
+    (c) =>
+      c.key.profile === "desktop-gpu" &&
+      c.key.caseId === caseId &&
+      c.key.arm === arm &&
+      c.key.config === config,
+  );
+function setMedian(run, caseId, arm, config, metric, v) {
+  const c = caseOf(run, caseId, arm, config);
+  expect(c, `${caseId} ${arm} ${config}`).toBeDefined();
+  c.status = "ok";
+  c.metrics[metric] = { summary: { median: v, n: 3, ci95: [v, v] }, samples: [v, v, v] };
+}
+function setRatio(run, lens, caseId, peer, metric, ratio) {
+  let r = run.ratios.find(
+    (x) =>
+      x.lens === lens &&
+      x.key.profile === "desktop-gpu" &&
+      x.key.caseId === caseId &&
+      x.peer === peer &&
+      x.metric === metric,
+  );
+  if (!r) {
+    const ax = caseOf(run, caseId, "axylo", run.spec.lenses[lens].recipes.axylo);
+    r = { lens, key: { ...ax.key }, peer, peerConfig: run.spec.lenses[lens].recipes[peer], metric };
+    run.ratios.push(r);
+  }
+  Object.assign(r, { ratio, speedup: 1 / ratio, n: 3, ci95: null, motionMismatch: false });
+}
+const wl = (model, id) => model.workloads.find((w) => w.id === id);
+const peerOf = (model, lens, id, peer, metric) =>
+  model
+    .row(lens, wl(model, id), metric ?? wl(model, id).primary)
+    .peers.find((p) => p.peer === peer);
+
+describe("logarithmic overview forest (100× faster … 2× slower)", () => {
+  const ratios = [0.01, 0.02, 0.1, 0.2, 0.5, 1.0, 2.0];
+  it("has the seven owner-requested ticks in order", () => {
+    expect(FOREST_TICKS).toEqual([
+      [0.01, "100× faster"],
+      [0.02, "50×"],
+      [0.1, "10×"],
+      [0.2, "5×"],
+      [0.5, "2×"],
+      [1, "1× parity"],
+      [2, "2× slower"],
+    ]);
+  });
+  it("maps ratios on log10 between 0.01 and 2, clamped at both ends", () => {
+    const span = Math.log10(2) + 2;
+    const xs = ratios.map((r) => forestX(r, 220, 420));
+    for (let i = 1; i < xs.length; i++) expect(xs[i]).toBeGreaterThan(xs[i - 1]);
+    expect(xs[0]).toBeCloseTo(220, 9);
+    expect(xs[6]).toBeCloseTo(640, 9);
+    expect(xs[2]).toBeCloseTo(220 + (1 / span) * 420, 9);
+    expect(xs[5]).toBeCloseTo(220 + (2 / span) * 420, 9);
+    // 100× and 50× are log10(2) apart: 13% of the plot width.
+    expect(xs[1] - xs[0]).toBeCloseTo((Math.log10(2) / span) * 420, 9);
+    expect(forestX(0.001, 220, 420)).toBe(220);
+    expect(forestX(50, 220, 420)).toBe(640);
+  });
+  it("draws seven gridlines at monotonic x with a dashed parity rule and separated labels", () => {
+    const s = fig.forest(buildModel(fixture()), "default");
+    const lines = [
+      ...s.matchAll(/<line class="(f-grid|f-parity)" data-ratio="([\d.]+)"[^>]*? x1="([\d.]+)"/g),
+    ];
+    expect(lines.map((m) => Number(m[2]))).toEqual(ratios);
+    const xs = lines.map((m) => Number(m[3]));
+    for (let i = 1; i < xs.length; i++) expect(xs[i]).toBeGreaterThan(xs[i - 1]);
+    expect(lines.filter((m) => m[1] === "f-parity").map((m) => Number(m[2]))).toEqual([1]);
+    expect(s).toMatch(/class="f-parity" data-ratio="1" stroke-dasharray=/);
+    // "100× faster" ends at its anchor and "50×" is centred: at least 40 px between them.
+    const tick = (label) =>
+      s.match(
+        new RegExp(
+          `<text x="([\\d.]+)" y="14.0" class="f-tick[^"]*" text-anchor="(\\w+)">${label}</text>`,
+        ),
+      );
+    const hundred = tick("100× faster");
+    const fifty = tick("50×");
+    expect(hundred[2]).toBe("end");
+    expect(fifty[2]).toBe("middle");
+    expect(Number(fifty[1]) - Number(hundred[1])).toBeGreaterThan(40);
+    const parity = tick("1× parity");
+    const slower = tick("2× slower");
+    expect(slower[2]).toBe("start");
+    expect(Number(slower[1]) - Number(parity[1])).toBeGreaterThan(40);
+  });
+  it("uses overflow arrows only beyond 100× faster or 2× slower", () => {
+    const run = fixture();
+    setRatio(run, "match-uplot", "line-3x120", "uplot", "mainThreadCpuMs", 0.05);
+    setRatio(run, "match-uplot", "line-1x100k", "uplot", "mainThreadCpuMs", 0.005);
+    setRatio(run, "match-uplot", "line-1x1m", "uplot", "mainThreadCpuMs", 2.5);
+    const s = fig.forest(buildModel(run), "match-uplot");
+    expect(s).not.toMatch(/class="f-over"[^>]*><title>Axylo \/ Peer = 0\.050/);
+    expect(s).toMatch(/<g><title>Axylo \/ Peer = 0\.050 vs uPlot/);
+    expect(s).toMatch(/class="f-over"[^>]*><title>Axylo \/ Peer = 0\.005 vs uPlot/);
+    expect(s).toMatch(/class="f-over"[^>]*><title>Axylo \/ Peer = 2\.500 vs uPlot/);
+  });
+});
+
+describe("ranking hygiene", () => {
+  it("never ranks a hover pair where an arm recorded 0% hover activity", async () => {
+    const active = fixture();
+    setRatio(active, "default", "hover-1x100k", "echarts", "mainThreadCpuMs", 0.5);
+    setMedian(active, "hover-1x100k", "axylo", "default", "hoverActivePct", 100);
+    setMedian(active, "hover-1x100k", "echarts", "default", "hoverActivePct", 100);
+    const idle = structuredClone(active);
+    setMedian(idle, "hover-1x100k", "echarts", "default", "hoverActivePct", 0);
+    const a = buildModel(active);
+    const b = buildModel(idle);
+    expect(peerOf(a, "default", "hover-1x100k", "echarts").unranked).toBeNull();
+    const p = peerOf(b, "default", "hover-1x100k", "echarts");
+    expect(p.hoverInactive).toBe(true);
+    expect(p.unranked).toBe("hover");
+    expect(p.hollow).toBe(true);
+    // Exactly the one 2×-faster pair leaves the ranked set: one pair and one win fewer.
+    expect(b.summary("default").pairs).toBe(a.summary("default").pairs - 1);
+    expect(b.summary("default").wins).toBe(a.summary("default").wins - 1);
+    expect(b.summary("default").losses).toBe(a.summary("default").losses);
+    expect(b.summary("default").excluded).toBe(a.summary("default").excluded + 1);
+    const html = (await render(idle)).html;
+    expect(sectionOf(html, "matrix")).toContain('pill-unranked" title="Hover never activated');
+    expect(sectionOf(html, "matrix")).toContain(">0% hover</span>");
+    expect(sectionOf(html, "overview")).toMatch(/ECharts 0% hover|0% hover · not ranked/);
+    // Missing evidence elsewhere in the case does not change the hover ranking rule.
+    const partial = structuredClone(idle);
+    caseOf(partial, "hover-1x100k", "echarts", "default").status = "partial";
+    expect(sectionOf((await render(partial)).html, "matrix")).toMatch(
+      /<span class="num">3\.31 s<\/span><sup[^>]*>partial<\/sup><i[^>]*>[^<]*<\/i><span class="pill pill-motion pill-unranked"[^>]*>0% hover<\/span>/,
     );
-    expect(stdout).toContain(html);
+    // The fixture's other hover workload keeps its own pills; this pair adds to them.
+    const pills = (h) => count(sectionOf(h, "matrix"), />0% hover<\/span>/g);
+    expect(pills(html)).toBeGreaterThan(pills((await render(active)).html));
+  });
+  it("applies the 0% hover rule only to hover workloads", () => {
+    const run = fixture();
+    setRatio(run, "default", "line-3x120", "uplot", "mainThreadCpuMs", 0.5);
+    setMedian(run, "line-3x120", "uplot", "default", "hoverActivePct", 0);
+    expect(peerOf(buildModel(run), "default", "line-3x120", "uplot").unranked).toBeNull();
+  });
+  it("drops sub-1 ms off-main pairs from win/loss counts and the worst gap", () => {
+    const noise = fixture();
+    setMedian(noise, "line-3x120", "axylo", "default", "offMainCpuMs", 0.11);
+    setMedian(noise, "line-3x120", "uplot", "default", "offMainCpuMs", 0.06);
+    setRatio(noise, "default", "line-3x120", "uplot", "offMainCpuMs", 0.11 / 0.06);
+    // Same ratio with the peer above the floor is a real, ranked loss.
+    const real = structuredClone(noise);
+    setMedian(real, "line-3x120", "axylo", "default", "offMainCpuMs", 2.75);
+    setMedian(real, "line-3x120", "uplot", "default", "offMainCpuMs", 1.5);
+    const n = buildModel(noise);
+    const r = buildModel(real);
+    expect(peerOf(n, "default", "line-3x120", "uplot", "offMainCpuMs").unranked).toBe("noise");
+    expect(peerOf(r, "default", "line-3x120", "uplot", "offMainCpuMs").unranked).toBeNull();
+    const sn = n.summary("default", "offMainCpuMs");
+    const sr = r.summary("default", "offMainCpuMs");
+    expect(sn.pairs).toBe(sr.pairs - 1);
+    expect(sn.losses).toBe(sr.losses - 1);
+    expect(sn.excluded).toBe(sr.excluded + 1);
+    const isPair = (x) => x?.w.id === "line-3x120" && x?.peer === "uplot";
+    expect(isPair(sn.worst)).toBe(false);
+    // One side at or above 1 ms is still measured work, so it stays ranked.
+    const half = structuredClone(noise);
+    setMedian(half, "line-3x120", "axylo", "default", "offMainCpuMs", 1);
+    expect(
+      peerOf(buildModel(half), "default", "line-3x120", "uplot", "offMainCpuMs").unranked,
+    ).toBeNull();
+  });
+  it("keeps Wall Settled descriptive: no pair is ever counted", () => {
+    const m = buildModel(fixture());
+    for (const id of m.lensIds) {
+      const s = m.summary(id, "wallSettledMs");
+      expect(s.pairs).toBe(0);
+      expect(s.wins + s.losses).toBe(0);
+    }
+    expect(sectionOf(out.html, "matrix")).toContain("descriptive only, no ranked pairs");
+  });
+});
+
+describe("consumer vs harness bundle sizes", () => {
+  it("treats a legacy receipt without scope as harness artifacts", () => {
+    expect(fixture().sizes.every((s) => s.scope === undefined)).toBe(true);
+    const m = buildModel(fixture());
+    expect(m.hasConsumerSizes).toBe(false);
+    expect(m.sizeFor("axylo", "default", "line").totalGzipBytes).toBe(25281);
+    expect(m.sizeFor("axylo", "default", "line", "consumer")).toBeNull();
+    const b = sectionOf(out.html, "bundle");
+    expect(b).toContain("Loaded Harness");
+    expect(b).not.toContain("Consumer (adapter-free)</h3>");
+    expect(sectionOf(out.html, "hero")).toContain("Representative transfer size");
+    expect(sectionOf(out.html, "hero")).toContain(fmtBytes(25281));
+  });
+  it("leads with consumer artifacts and keeps harness ones in a labelled group", async () => {
+    const run = fixture();
+    const harness = run.sizes.find((s) =>
+      s.recipes.some(
+        (r) => r.arm === "axylo" && r.config === "default" && r.bundleGroup === "line",
+      ),
+    );
+    harness.scope = "harness";
+    run.sizes.push({
+      ...harness,
+      scope: "consumer",
+      artifactHash: "c0".repeat(32),
+      recipes: [{ arm: "axylo", config: "default", bundleGroup: "line" }],
+      totalGzipBytes: 12345,
+      v8CompileMs: 0.25,
+      v8EvaluateMs: 0.5,
+    });
+    const m = buildModel(run);
+    expect(m.hasConsumerSizes).toBe(true);
+    expect(m.sizeFor("axylo", "default", "line").totalGzipBytes).toBe(12345);
+    expect(m.sizeFor("axylo", "default", "line", "harness").totalGzipBytes).toBe(25281);
+    const html = (await render(run)).html;
+    const hero = sectionOf(html, "hero");
+    expect(hero).toContain("Consumer (adapter-free) transfer size");
+    expect(hero).toContain(fmtBytes(12345));
+    expect(hero).toContain("V8 cold startup 0.750 ms");
+    const b = sectionOf(html, "bundle");
+    expect(b).toContain(
+      '<div class="size-scope" data-scope="consumer"><h3>Consumer (adapter-free)</h3>',
+    );
+    expect(b).toContain('<details class="size-scope" data-scope="harness"><summary>Loaded Harness');
+    expect(b.indexOf('data-scope="consumer"')).toBeLessThan(b.indexOf('data-scope="harness"'));
+    expect(b).toContain('<td data-scope="consumer">Consumer (adapter-free)</td>');
+    expect(b).toContain('<td data-scope="harness">Loaded Harness</td>');
+  });
+  it("always names a bundle group", async () => {
+    expect(bundleGroupLabel("line")).toBe("Line");
+    expect(bundleGroupLabel("area+bar+donut+line")).toBe("Mixed Dashboard");
+    expect(bundleGroupLabel("candlestick+funnel+gauge")).toBe("Specialty");
+    for (const g of [undefined, null, "", "None", "package"])
+      expect(bundleGroupLabel(g)).toBe("Package-wide");
+    const run = fixture();
+    const any = run.sizes.find((s) => s.recipes.some((r) => r.arm === "axylo"));
+    run.sizes.push({
+      ...any,
+      scope: "consumer",
+      artifactHash: "ab".repeat(32),
+      recipes: [{ arm: "axylo", config: "default" }],
+    });
+    const html = (await render(run)).html;
+    expect(sectionOf(html, "bundle")).toContain("<td>Package-wide</td>");
+    expect(html).not.toMatch(/>(None|undefined|null|NaN)</);
+  });
+});
+
+describe("API path disclosure", () => {
+  it("surfaces a recipe apiPath in the drawer model and the method accordion", async () => {
+    const run = fixture();
+    caseOf(run, "stream-w600", "axylo", "default").recipe = { apiPath: "stream()" };
+    caseOf(run, "stream-w600", "uplot", "default").recipe = { apiPath: "setData()" };
+    const m = buildModel(run);
+    expect(m.client.cells["stream-w600|axylo|default"].ap).toBe("stream()");
+    expect(m.client.cells["line-3x120|axylo|default"].ap).toBeUndefined();
+    const html = (await render(run)).html;
+    const method = sectionOf(html, "method");
+    expect(method).toContain("API path per recipe");
+    expect(method).toContain("<td>Axylo</td><td>default</td><td><code>stream()</code></td>");
+    expect(method).toContain("<td>uPlot</td><td>default</td><td><code>setData()</code></td>");
+    expect(html).toContain("a.c.ap");
+  });
+});
+
+describe("standalone CLI", () => {
+  async function runCli(...args) {
+    const log = join(dir, "cli-" + seq++ + ".log");
+    const output = openSync(log, "w");
+    try {
+      // Capture the CLI output in the fixture directory without relying on child pipes.
+      const child = spawn(process.execPath, [join(here, "index.mjs"), ...args], {
+        stdio: ["ignore", output, output],
+      });
+      const [code] = await once(child, "close");
+      return { code, text: readFileSync(log, "utf8") };
+    } finally {
+      closeSync(output);
+    }
+  }
+  it("writes HTML and Markdown next to --out", async () => {
+    const html = join(dir, "cli.html");
+    const { code, text } = await runCli(fixturePath, "--out", html);
+    expect(code).toBe(0);
+    expect(text).toContain(html);
     expect(readFileSync(html, "utf8")).toContain('<section id="overview"');
     expect(readFileSync(join(dir, "cli.md"), "utf8")).toMatch(/^# Axylo Bench v3/);
   });
-  it("exits 2 with usage when no receipt is given", () => {
-    let status = 0;
-    try {
-      execFileSync(process.execPath, [join(here, "index.mjs")], { stdio: "pipe" });
-    } catch (e) {
-      status = e.status;
-    }
-    expect(status).toBe(2);
+  it("exits 2 with usage when no receipt is given", async () => {
+    const { code, text } = await runCli();
+    expect(code).toBe(2);
+    expect(text).toMatch(/^Usage: node bench\/ref\/report\/index\.mjs/);
   });
 });

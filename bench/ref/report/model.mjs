@@ -1,6 +1,17 @@
 // Turns a v3 receipt into a pre-indexed report model. Sections read it on the server;
 // `client` is the compact part embedded in the page for the workload drawer.
-import { ARMS, GROUPS, LENSES, METRICS, PEERS, PHASES, geomean } from "./shared.mjs";
+import {
+  ARMS,
+  DESCRIPTIVE_METRICS,
+  GROUPS,
+  LENSES,
+  METRICS,
+  OFF_MAIN_NOISE_FLOOR_MS,
+  PEERS,
+  PHASES,
+  geomean,
+  sizeScope,
+} from "./shared.mjs";
 
 const key = (...parts) => parts.join("|");
 const stat = (c, m) => {
@@ -8,6 +19,30 @@ const stat = (c, m) => {
   if (!s || typeof s.median !== "number") return null;
   return { v: s.median, lo: s.ci95?.[0] ?? null, hi: s.ci95?.[1] ?? null, n: s.n ?? 0 };
 };
+
+// The recipe's API path (update() vs stream() / zoom()) may sit on the case, its recipe
+// metadata, or the spec; an object form is flattened to "operation: call" pairs.
+function apiPathOf(run, c, w) {
+  const { arm, config } = c?.key ?? {};
+  const meta = run.spec?.recipeMeta?.[arm]?.[config] ?? run.spec?.recipes?.[arm]?.[config];
+  const pick = (v) => (v && typeof v === "object" && !Array.isArray(v) ? (v[arm] ?? v) : v);
+  const raw =
+    c?.recipe?.apiPath ??
+    c?.recipeMeta?.apiPath ??
+    c?.apiPath ??
+    pick(meta?.apiPath?.[w?.id] ?? meta?.apiPath) ??
+    pick(w?.apiPath) ??
+    null;
+  if (raw == null || raw === "") return null;
+  if (typeof raw === "object")
+    return (
+      Object.entries(raw)
+        .filter(([, v]) => typeof v === "string" || typeof v === "number")
+        .map(([k, v]) => `${k}: ${v}`)
+        .join(" · ") || null
+    );
+  return String(raw);
+}
 
 function primaryMetric(w) {
   if (w.operation === "leak") return "leakSlopeBytesPerCycle";
@@ -63,6 +98,7 @@ export function buildModel(run, extra = {}) {
     cases.get(key(caseId, arm, run.spec.lenses[lensId].recipes[arm])) ??
     (implemented.has(key(caseId, arm)) ? null : NO_ADAPTER);
 
+  const isHover = (w) => w.operation === "hover" || /^hover-/.test(w.id);
   // One row = one workload under one lens and metric: Axylo, each peer, and Axylo / Peer.
   function row(lensId, w, metricId) {
     const metric = w.family === "memory" ? w.primary : metricId;
@@ -76,22 +112,49 @@ export function buildModel(run, extra = {}) {
       peers: L.peers.map((peer) => {
         const c = cell(lensId, w.id, peer);
         const r = ratios.get(key(lensId, w.id, peer, metric)) ?? null;
+        const st = stat(c, metric);
+        // A chart that did nothing on hover did no comparable work, whichever arm it was.
+        const hoverInactive =
+          isHover(w) && (stat(ax, "hoverActivePct")?.v === 0 || stat(c, "hoverActivePct")?.v === 0);
+        const axStat = stat(ax, metric);
+        const unranked = !r
+          ? null
+          : hoverInactive
+            ? "hover"
+            : metric === "offMainCpuMs" &&
+                axStat &&
+                st &&
+                axStat.v < OFF_MAIN_NOISE_FLOOR_MS &&
+                st.v < OFF_MAIN_NOISE_FLOOR_MS
+              ? "noise"
+              : DESCRIPTIVE_METRICS.has(metric)
+                ? "descriptive"
+                : null;
         return {
           peer,
           cell: c,
-          stat: stat(c, metric),
+          stat: st,
           ratio: r,
-          hollow: !!r && (r.motionMismatch || r.n < 2 || !!ax?.nonRanking),
+          hoverInactive,
+          unranked,
+          hollow: !!r && (r.motionMismatch || r.n < 2 || !!ax?.nonRanking || !!unranked),
         };
       }),
     };
   }
 
-  function summary(lensId) {
+  // Without a metric this is the headline (each workload's primary metric); with one it is
+  // the win/loss count for that metric. Unranked pairs never enter either.
+  function summary(lensId, metricId = null) {
     const ranked = [];
+    let excluded = 0;
     for (const w of workloads) {
-      const r = row(lensId, w, w.primary);
-      const ps = r.peers.filter((p) => p.ratio && !p.ratio.motionMismatch && p.ratio.ratio > 0);
+      const r = row(lensId, w, metricId ?? w.primary);
+      if (metricId && r.metric !== metricId) continue;
+      excluded += r.peers.filter((p) => p.unranked).length;
+      const ps = r.peers.filter(
+        (p) => p.ratio && !p.ratio.motionMismatch && p.ratio.ratio > 0 && !p.unranked,
+      );
       if (ps.length) ranked.push({ w, ps });
     }
     const flat = ranked.flatMap((x) =>
@@ -101,6 +164,9 @@ export function buildModel(run, extra = {}) {
     return {
       ranked: ranked.length,
       leads: ranked.filter((x) => x.ps.every((p) => p.ratio.ratio < 1)).length,
+      wins: flat.filter((x) => x.r < 0.98).length,
+      losses: flat.filter((x) => x.r > 1.02).length,
+      excluded,
       geomean: Object.fromEntries(
         lens(lensId).peers.map((p) => [
           p,
@@ -114,9 +180,18 @@ export function buildModel(run, extra = {}) {
     };
   }
 
-  const sizeFor = (arm, config, group) =>
-    [...sizes.values()].find((s) =>
-      s.recipes.some((r) => r.arm === arm && r.config === config && r.bundleGroup === group),
+  const hasConsumerSizes = [...sizes.values()].some((s) => sizeScope(s) === "consumer");
+  const defaultScope = hasConsumerSizes ? "consumer" : "harness";
+  // Consumer (adapter-free) artifacts are what a user ships, so they are the default when
+  // the receipt has them; legacy receipts only carry harness artifacts.
+  const sizeFor = (arm, config, group, scope = defaultScope) =>
+    [...sizes.values()].find(
+      (s) =>
+        sizeScope(s) === scope &&
+        s.recipes.some(
+          (r) =>
+            r.arm === arm && r.config === config && (r.bundleGroup ?? null) === (group ?? null),
+        ),
     ) ?? null;
 
   // Retina pairs a 1x case with the DPR 2 companion case of the same arm and config.
@@ -158,6 +233,7 @@ export function buildModel(run, extra = {}) {
       s: c.status,
       r: c.reason ?? undefined,
       a: c.animatedByDesign || undefined,
+      ap: apiPathOf(run, c, w) ?? undefined,
       m,
       smp: (c.metrics?.[w?.primary]?.samples ?? []).slice(0, 60),
       gz: sizes.get(c.artifactHash)?.totalGzipBytes,
@@ -185,7 +261,21 @@ export function buildModel(run, extra = {}) {
     ];
   }
 
+  const apiPaths = [];
+  for (const c of cases.values()) {
+    if (c.key.arm === "null") continue;
+    const path = apiPathOf(
+      run,
+      c,
+      workloads.find((x) => x.id === c.key.caseId),
+    );
+    if (path) apiPaths.push({ caseId: c.key.caseId, arm: c.key.arm, config: c.key.config, path });
+  }
+
   return {
+    apiPaths,
+    hasConsumerSizes,
+    defaultScope,
     run,
     profile,
     units,

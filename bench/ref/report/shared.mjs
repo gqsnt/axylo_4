@@ -55,6 +55,60 @@ export const HARD_WORKLOADS = [
   "bubble-1x1k",
 ];
 
+// The overview forest and hero micro-ratios share one log10 axis: 100× faster … 2× slower.
+export const FOREST_MIN = 0.01;
+export const FOREST_MAX = 2;
+export const FOREST_TICKS = [
+  [0.01, "100× faster"],
+  [0.02, "50×"],
+  [0.1, "10×"],
+  [0.2, "5×"],
+  [0.5, "2×"],
+  [1, "1× parity"],
+  [2, "2× slower"],
+];
+const LOG_LO = Math.log10(FOREST_MIN);
+const LOG_HI = Math.log10(FOREST_MAX);
+export const forestX = (ratio, left, width) =>
+  left +
+  ((Math.log10(Math.min(FOREST_MAX, Math.max(FOREST_MIN, ratio))) - LOG_LO) / (LOG_HI - LOG_LO)) *
+    width;
+
+// Below this both arms are inside trace noise, so their quotient is not a result.
+export const OFF_MAIN_NOISE_FLOOR_MS = 1;
+// Wall time is quantised to ~16 ms vsync frames: shown, never counted as a win or a loss.
+export const DESCRIPTIVE_METRICS = new Set(["wallSettledMs"]);
+export const UNRANKED = {
+  hover: { pill: "0% hover", title: "Hover never activated for one arm (0% active); not ranked" },
+  noise: { pill: "< 1 ms noise", title: "Both arms under 1 ms off-main; inside noise, not ranked" },
+  descriptive: { pill: "descriptive", title: "Vsync-quantised wall time; descriptive, not ranked" },
+};
+
+const BUNDLE_GROUP_LABELS = [
+  ["Line", (g) => g === "line"],
+  ["Mixed Dashboard", (g) => g === "area+bar+donut+line"],
+  ["Specialty", (g) => g.startsWith("candlestick+")],
+  ["Package-wide", (g) => /^(package|root|all|auto)/.test(g)],
+];
+export const BUNDLE_GROUPS = BUNDLE_GROUP_LABELS;
+// A size entry without a bundle group measures the whole package entry point.
+export function bundleGroupLabel(group) {
+  if (group == null || group === "" || group === "None" || group === "null") return "Package-wide";
+  const g = String(group);
+  const known = BUNDLE_GROUP_LABELS.find(([, test]) => test(g));
+  if (known) return known[0];
+  return g
+    .split("+")
+    .map((x) => x.charAt(0).toUpperCase() + x.slice(1))
+    .join(" + ");
+}
+export const SIZE_SCOPES = {
+  consumer: "Consumer (adapter-free)",
+  harness: "Loaded Harness",
+};
+// Receipts written before scopes existed bundle the bench adapter: that is the harness scope.
+export const sizeScope = (s) => (s?.scope === "consumer" ? "consumer" : "harness");
+
 const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ESCAPES[c]);
 

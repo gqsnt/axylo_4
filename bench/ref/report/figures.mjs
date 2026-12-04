@@ -1,6 +1,9 @@
 // Inline SVG figures. Every ratio drawn here is Axylo / Peer (left of parity = Axylo faster).
 import {
   ARMS,
+  FOREST_MAX,
+  FOREST_MIN,
+  FOREST_TICKS,
   HARD_WORKLOADS,
   PHASES,
   esc,
@@ -8,10 +11,13 @@ import {
   fmtMs,
   fmtRatio,
   fmtValue,
+  forestX,
   mark,
   outcome,
   ratioLabel,
   ratioTitle,
+  SIZE_SCOPES,
+  UNRANKED,
 } from "./shared.mjs";
 
 const f = (n) => n.toFixed(1);
@@ -39,21 +45,12 @@ const statusWord = (cell) =>
       : cell.status + (cell.reason ? ": " + cell.reason : "");
 
 /* 1. Overview: grouped log-scale forest plot */
-const LO = Math.log(0.1);
-const HI = Math.log(2);
 export function forest(model, lensId) {
   const L = model.lens(lensId);
   const W = 1000;
   const x0 = 220;
   const x1 = 640;
-  const X = (r) => x0 + ((Math.log(Math.min(2, Math.max(0.1, r))) - LO) / (HI - LO)) * (x1 - x0);
-  const ticks = [
-    [0.1, "10× faster"],
-    [0.2, "5×"],
-    [0.5, "2×"],
-    [1, "1× parity"],
-    [2, "2× slower"],
-  ];
+  const X = (r) => forestX(r, x0, x1 - x0);
   let y = 40;
   const rows = [];
   for (const g of model.groups) {
@@ -63,7 +60,11 @@ export function forest(model, lensId) {
       const r = model.row(lensId, w, w.primary);
       const rated = r.peers.filter((p) => p.ratio && p.ratio.ratio > 0);
       // The tightest peer is the one closest to (or furthest ahead of) Axylo: the largest ratio.
-      const tight = rated.reduce((a, p) => (!a || p.ratio.ratio > a.ratio.ratio ? p : a), null);
+      // Unranked pairs (0% hover, noise floor) stay visible as hollow marks but never headline.
+      const tight = rated
+        .filter((p) => !p.unranked)
+        .reduce((a, p) => (!a || p.ratio.ratio > a.ratio.ratio ? p : a), null);
+      const idle = rated.find((p) => p.unranked);
       const parts = [
         `<rect class="f-hit" x="0" y="${y - 12}" width="${W}" height="24" rx="4"/>`,
         text(8, y + 4, w.id, "f-name"),
@@ -71,13 +72,13 @@ export function forest(model, lensId) {
       for (const p of rated) {
         const hot = p === tight;
         const v = p.ratio.ratio;
-        const off = v < 0.1 || v > 2;
+        const off = v < FOREST_MIN || v > FOREST_MAX;
         if (hot && p.ratio.ci95)
           parts.push(
             `<line class="f-ci" x1="${f(X(p.ratio.ci95[0]))}" x2="${f(X(p.ratio.ci95[1]))}" y1="${y}" y2="${y}" stroke="${ARMS[p.peer].color}"/>`,
           );
         if (off) {
-          const left = v < 0.1;
+          const left = v < FOREST_MIN;
           const ax = left ? x0 - 6 : x1 + 6;
           parts.push(
             `<path class="f-over" d="M${ax} ${y}l${left ? 7 : -7} -4v8z" fill="${ARMS[p.peer].color}"><title>${esc(ratioTitle(v, p.peer))}</title></path>`,
@@ -93,7 +94,7 @@ export function forest(model, lensId) {
           );
         } else
           parts.push(
-            `<g><title>${esc(ratioTitle(v, p.peer) + (p.hollow ? " (descriptive: " + (p.ratio.motionMismatch ? "motion mismatch" : "n<2 preview") + ")" : ""))}</title>${mark(p.peer, X(v), y, hot ? 5.5 : 4.2, { hollow: p.hollow, opacity: hot ? 1 : 0.5 })}</g>`,
+            `<g><title>${esc(ratioTitle(v, p.peer) + (p.hollow ? " (descriptive: " + (p.unranked ? UNRANKED[p.unranked].title : p.ratio.motionMismatch ? "motion mismatch" : "n<2 preview") + ")" : ""))}</title>${mark(p.peer, X(v), y, hot ? 5.5 : 4.2, { hollow: p.hollow, opacity: hot ? 1 : 0.5 })}</g>`,
           );
       }
       let read;
@@ -103,7 +104,11 @@ export function forest(model, lensId) {
         const bad =
           all.find((a) => !a.cell || (a.cell.status !== "ok" && !a.cell.stub)) ??
           all.find((a) => a.cell?.stub);
-        read = bad ? statusWord(bad.cell) : "no paired ratio";
+        read = idle
+          ? `${UNRANKED[idle.unranked].pill} · not ranked`
+          : bad
+            ? statusWord(bad.cell)
+            : "no paired ratio";
       } else {
         cls = tight.ratio.motionMismatch ? "none" : outcome(tight.ratio.ratio);
         const lab = ratioLabel(tight.ratio.ratio);
@@ -112,6 +117,7 @@ export function forest(model, lensId) {
             ? `${fmtValue(r.ax.stat?.v, r.unit)} vs ${fmtValue(tight.stat?.v, r.unit)} · ${lab}`
             : `${lab} vs ${ARMS[tight.peer].label}`;
         if (tight.ratio.motionMismatch) read += " · motion diff";
+        if (idle) read += ` · ${ARMS[idle.peer].label} ${UNRANKED[idle.unranked].pill}`;
         const bad = r.peers.find((p) => p.cell && p.cell.status !== "ok" && !p.cell.stub);
         if (bad) read += ` · ${ARMS[bad.peer].label} ${bad.cell.status}`;
       }
@@ -124,13 +130,21 @@ export function forest(model, lensId) {
     y += 8;
   }
   const H = y + 6;
-  const axis = ticks
-    .map(
-      ([v, l]) =>
-        `<line class="${v === 1 ? "f-parity" : "f-grid"}" x1="${f(X(v))}" x2="${f(X(v))}" y1="22" y2="${H - 8}"/>` +
-        text(X(v), 14, l, v === 1 ? "f-tick f-tick-1" : "f-tick", "middle"),
-    )
-    .join("");
+  // The two end labels are the long ones and their neighbours sit only ~55 px away on a
+  // log axis, so each is anchored outwards from the plot instead of centred on its line.
+  const axis = FOREST_TICKS.map(([v, l]) => {
+    const edge = v === FOREST_MIN ? -1 : v === FOREST_MAX ? 1 : 0;
+    return (
+      `<line class="${v === 1 ? "f-parity" : "f-grid"}" data-ratio="${v}"${v === 1 ? ' stroke-dasharray="4 3"' : ""} x1="${f(X(v))}" x2="${f(X(v))}" y1="22" y2="${H - 8}"/>` +
+      text(
+        X(v) - edge * 10,
+        14,
+        l,
+        v === 1 ? "f-tick f-tick-1" : "f-tick",
+        edge < 0 ? "end" : edge > 0 ? "start" : "middle",
+      )
+    );
+  }).join("");
   return svg(
     "forest",
     W,
@@ -143,7 +157,7 @@ export function forest(model, lensId) {
 /* Hero micro-visualisations */
 export function microRatio(r) {
   if (!(r > 0)) return `<svg class="micro" viewBox="0 0 120 14"></svg>`;
-  const X = (v) => 4 + ((Math.log(Math.min(2, Math.max(0.1, v))) - LO) / (HI - LO)) * 112;
+  const X = (v) => forestX(v, 4, 112);
   const c = outcome(r);
   return `<svg class="micro" viewBox="0 0 120 14" aria-hidden="true"><line x1="4" x2="116" y1="7" y2="7" class="m-track"/><line x1="${f(X(1))}" x2="${f(X(1))}" y1="1" y2="13" class="m-parity"/><line x1="${f(X(1))}" x2="${f(X(r))}" y1="7" y2="7" class="m-bar o-${c}"/><circle cx="${f(X(r))}" cy="7" r="3.5" class="m-dot o-${c}"/></svg>`;
 }
@@ -434,7 +448,7 @@ export function retinaSlope(model) {
 }
 
 /* 7. Bundle: transfer-size bars with a V8 cold compile+evaluate dot track */
-export function bundleFigure(model, lensId, recipes) {
+export function bundleFigure(model, lensId, recipes, scope = model.defaultScope) {
   const L = model.lens(lensId);
   const W = 1000;
   const x0 = 250;
@@ -442,7 +456,7 @@ export function bundleFigure(model, lensId, recipes) {
   const vx = 760;
   const vw = 170;
   const rows = recipes.flatMap((rc) =>
-    L.arms.map((arm) => ({ rc, arm, s: model.sizeFor(arm, L.spec.recipes[arm], rc.group) })),
+    L.arms.map((arm) => ({ rc, arm, s: model.sizeFor(arm, L.spec.recipes[arm], rc.group, scope) })),
   );
   const maxB = Math.max(1, ...rows.map((r) => r.s?.totalGzipBytes ?? 0));
   const maxV = Math.max(1e-9, ...rows.map((r) => (r.s ? r.s.v8CompileMs + r.s.v8EvaluateMs : 0)));
@@ -472,5 +486,11 @@ export function bundleFigure(model, lensId, recipes) {
     }
     y += 10;
   }
-  return svg("bundle", W, y, `Transfer size and V8 cold startup, ${L.label} lens`, out.join(""));
+  return svg(
+    "bundle",
+    W,
+    y,
+    `Transfer size and V8 cold startup, ${SIZE_SCOPES[scope]}, ${L.label} lens`,
+    out.join(""),
+  );
 }

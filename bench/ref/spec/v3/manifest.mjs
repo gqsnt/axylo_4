@@ -7,6 +7,7 @@ const gpu = ["--use-gl=angle", "--use-angle=gl"];
 export const profiles = Object.fromEntries(
   [
     ["desktop-gpu", 1, 1, gpu, "NVIDIA ANGLE OpenGL"],
+    ["laptop-gpu", 1.5, 1, gpu, "NVIDIA ANGLE OpenGL, DPR 1.5"],
     ["retina-gpu", 2, 1, gpu, "NVIDIA ANGLE OpenGL, DPR 2"],
     ["cpu-throttled", 1, 4, gpu, "4x main-thread throttled"],
     [
@@ -128,7 +129,25 @@ export const workloads = [
   make("leak-100x-line-3x120", "memory", ["line"], { operation: "leak" }),
 ];
 
+export const stressWorkloads = [
+  make("zoom-5x50k", "interactive", ["line"], {
+    operation: "zoom",
+    points: 50000,
+    series: 5,
+    steps: 60,
+  }),
+  make("zoom-1x100k-gaps", "interactive", ["line"], {
+    operation: "zoom",
+    points: 100000,
+    series: 1,
+    steps: 60,
+    gapEvery: 10,
+    gapOffset: 7,
+  }),
+];
+const catalog = [...workloads, ...stressWorkloads];
 export const presets = {
+  stress: stressWorkloads.map((w) => w.id),
   pilot: ["line-3x120", "hover-3x120-multi", "donut-1x8", "memory-24x-line"],
   core: [
     "line-3x120",
@@ -293,11 +312,17 @@ export const manifest = freeze({
   recipes,
   arms,
   presets,
-  profiles,
-  workloads,
+  // Canonical v3 receipts encode integers only. Keep the fractional calibration exact.
+  profiles: Object.fromEntries(
+    Object.entries(profiles).map(([name, p]) => [
+      name,
+      Number.isInteger(p.dpr) ? p : { ...p, dpr: String(p.dpr) },
+    ]),
+  ),
+  workloads: catalog,
   units,
   craftedDesign: CRAFTED_DESIGN,
-  matrix: workloads.map((w) => ({
+  matrix: catalog.map((w) => ({
     caseId: w.id,
     metrics: metricIds(w),
     support: arms.filter((a) => supported(w, a)),

@@ -8,7 +8,16 @@ import { resolve } from "node:path";
 import { clientScript } from "./client.mjs";
 import { buildModel } from "./model.mjs";
 import * as sections from "./sections.mjs";
-import { ARMS, LENSES, METRICS, RATIO_DIRECTION, esc, fmtValue, ratioLabel } from "./shared.mjs";
+import {
+  ARMS,
+  LENSES,
+  METRICS,
+  RATIO_DIRECTION,
+  UNRANKED,
+  esc,
+  fmtValue,
+  ratioLabel,
+} from "./shared.mjs";
 
 const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
 
@@ -90,7 +99,7 @@ export function renderMarkdown(model) {
     const val = (a) =>
       !a.cell ? "missing" : a.cell.status !== "ok" ? a.cell.status : fmtValue(a.stat?.v, r.unit);
     out.push(
-      `| ${w.id} | ${val(r.ax)} | ${r.peers.map((p) => `${val(p)} | ${p.ratio ? p.ratio.ratio.toFixed(3) + " (" + ratioLabel(p.ratio.ratio) + (p.ratio.motionMismatch ? ", motion diff" : "") + ")" : "—"}`).join(" | ")} |`,
+      `| ${w.id} | ${val(r.ax)} | ${r.peers.map((p) => `${val(p)} | ${p.ratio ? p.ratio.ratio.toFixed(3) + " (" + ratioLabel(p.ratio.ratio) + (p.ratio.motionMismatch ? ", motion diff" : "") + (p.unranked ? ", unranked: " + UNRANKED[p.unranked].pill : "") + ")" : "—"}`).join(" | ")} |`,
     );
   }
   const bad = run.cases.filter((c) => c.status !== "ok");

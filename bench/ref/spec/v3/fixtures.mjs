@@ -1,6 +1,6 @@
 import { random } from "../../measure/stats.mjs";
 
-export function fixture(kind, points, series, steps = 0, seed = 20261201) {
+export function fixture(kind, points, series, steps = 0, seed = 20261201, gaps) {
   const rng = random(seed);
   const phase = rng() * Math.PI;
   const array = (n, fn) => Array.from({ length: n }, (_, i) => fn(i));
@@ -20,6 +20,9 @@ export function fixture(kind, points, series, steps = 0, seed = 20261201) {
           : wave(i, j) + (kind === "scatter" ? 0.8 * (i % 31) : 0),
       ),
     );
+    if (gaps?.gapEvery) {
+      for (const y of ys) for (let i = gaps.gapOffset; i < count; i += gaps.gapEvery) y[i] = NaN;
+    }
     const labels = names(nSeries, "Series");
     const categories = kind === "bar" ? names(count, "Day") : undefined;
     const axSeries = labels.map((name, i) => ({ name, values: ys[i] }));
@@ -170,6 +173,7 @@ export function fixtures(workload, seed = 20261201) {
       workload.series,
       workload.operation === "stream" ? workload.steps : 0,
       seed + index,
+      workload,
     ),
   );
 }
@@ -179,12 +183,14 @@ export function fixtures(workload, seed = 20261201) {
 export function perturb(f) {
   if (f.ys) {
     for (const y of f.ys) {
-      let lo = Infinity, hi = -Infinity;
+      let lo = Infinity,
+        hi = -Infinity;
       for (let i = 0; i < y.length; i++) {
         if (y[i] < lo) lo = y[i];
         if (y[i] > hi) hi = y[i];
       }
-      const mid = (lo + hi) / 2, half = Math.floor(y.length / 2);
+      const mid = (lo + hi) / 2,
+        half = Math.floor(y.length / 2);
       const copy = y.slice();
       for (let i = 0; i < y.length; i++) {
         const v = copy[(i + Math.ceil(y.length / 3)) % y.length];

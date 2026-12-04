@@ -48,9 +48,13 @@
 .ref-crafted .u-cursor-x {
   border-right: 1px solid var(--ref-muted);
 }
-.ref-crafted .axylo-line,
+/* The line driver explicitly sizes sparse strokes and qualified device hairlines. */
+.ref-crafted .axylo-line:not([stroke-width]),
 .ref-crafted .axylo-area-line {
   stroke-width: 2;
+}
+.ref-crafted .axylo-line,
+.ref-crafted .axylo-area-line {
   stroke-dasharray: none;
 }
 .ref-crafted .axylo-grid {

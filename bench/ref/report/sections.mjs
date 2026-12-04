@@ -3,12 +3,16 @@
 import * as fig from "./figures.mjs";
 import {
   ARMS,
+  BUNDLE_GROUPS,
   HARD_WORKLOADS,
   LENSES,
   METRICS,
   PHASES,
   RATIO_DIRECTION,
+  SIZE_SCOPES,
+  UNRANKED,
   armTag,
+  bundleGroupLabel,
   esc,
   fmtBytes,
   fmtMs,
@@ -16,6 +20,7 @@ import {
   outcome,
   ratioLabel,
   ratioTitle,
+  sizeScope,
 } from "./shared.mjs";
 
 const perLens = (model, render) =>
@@ -52,7 +57,10 @@ export function hero(model) {
     const gm = L.peers.map((p) => [p, s.geomean[p]]).filter((x) => x[1]);
     const mem = (arm, m) => model.stat(model.cell(id, "memory-24x-line", arm), m)?.v ?? null;
     const peerBacking = Math.max(0, ...L.peers.map((p) => mem(p, "canvasBackingBytes") ?? 0));
-    const sz = (arm) => model.sizeFor(arm, L.spec.recipes[arm], "line")?.totalGzipBytes ?? null;
+    const szEntry = (arm) => model.sizeFor(arm, L.spec.recipes[arm], "line");
+    const sz = (arm) => szEntry(arm)?.totalGzipBytes ?? null;
+    const axSize = szEntry("axylo");
+    const v8 = axSize ? axSize.v8CompileMs + axSize.v8EvaluateMs : null;
     const one = (x) =>
       x ? `${ratioLabel(x.r)} <small>${esc(x.w.id)} vs ${ARMS[x.peer].label}</small>` : "—";
     return `<div class="hero">${[
@@ -92,23 +100,28 @@ export function hero(model) {
         `JS heap · <span class="pill o-win">${fmtBytes(mem("axylo", "canvasBackingBytes"))}</span> vs <span class="pill o-loss">${fmtBytes(peerBacking)}</span> backing`,
       ),
       card(
-        "Representative transfer size",
+        model.hasConsumerSizes
+          ? `${SIZE_SCOPES.consumer} transfer size`
+          : "Representative transfer size",
         fmtBytes(sz("axylo")),
         fig.microBar(L.arms.map((a) => ({ v: sz(a), color: ARMS[a].color }))),
         "line recipe, gzip · " +
-          L.peers.map((p) => `${ARMS[p].glyph} ${fmtBytes(sz(p))}`).join(" · "),
+          L.peers.map((p) => `${ARMS[p].glyph} ${fmtBytes(sz(p))}`).join(" · ") +
+          (model.hasConsumerSizes
+            ? `<br>V8 cold startup ${fmtMs(v8)} · bench adapter excluded`
+            : ""),
       ),
     ].join("")}</div>`;
   })}</section>`;
 }
 
 export function overview(model) {
-  const legend = `<p class="legend">${["uplot", "chartjs", "echarts"].map(armTag).join("")}<span>solid = ranked</span><span>hollow = descriptive (motion mismatch or n&lt;2 preview)</span><span>whisker = bootstrap 95% CI</span><span>ratio = ${RATIO_DIRECTION}</span></p>`;
+  const legend = `<p class="legend">${["uplot", "chartjs", "echarts"].map(armTag).join("")}<span>solid = ranked</span><span>hollow = descriptive (motion mismatch or n&lt;2 preview)</span><span>whisker = bootstrap 95% CI</span><span>ratio = ${RATIO_DIRECTION}</span><span>log scale 100× faster … 2× slower; arrow = beyond the scale</span><span>${UNRANKED.hover.pill} = hover never activated, not ranked</span></p>`;
   return section(
     "overview",
     1,
     "Overview",
-    `Every workload on one shared log scale. Left of the parity rule Axylo costs less. Click a row for evidence.`,
+    `Every workload on one shared log scale from 100× faster to 2× slower. Left of the parity rule Axylo costs less. Click a row for evidence.`,
     legend + perLens(model, (id) => fig.forest(model, id)),
   );
 }
@@ -173,22 +186,35 @@ export function gallery(model) {
   ).replace('<section id="gallery"', '<section id="gallery" data-state="mounted"');
 }
 
-function matrixCell(a, unit, max, ratio, peer) {
-  const pill = fig.statusPill(a.cell);
-  if (pill) return `<td class="mc">${pill}</td>`;
+const unrankedPill = (why) =>
+  `<span class="pill pill-motion pill-unranked" title="${esc(UNRANKED[why].title)}">${esc(UNRANKED[why].pill)}</span>`;
+
+function matrixCell(a, metric, unit, max, ratio, peer) {
+  const partial =
+    a.cell?.status === "partial" &&
+    a.cell.metrics?.[metric]?.status === "ok" &&
+    Number.isFinite(a.stat?.v);
+  const pill = partial ? "" : fig.statusPill(a.cell);
+  if (pill)
+    return `<td class="mc">${pill}${ratio && a.unranked && a.unranked !== "descriptive" ? unrankedPill(a.unranked) : ""}</td>`;
   if (!a.stat) return `<td class="mc muted" title="Metric not measured for this workload">—</td>`;
+  const marker = partial ? `<sup class="muted" title="${esc(a.cell.reason)}">partial</sup>` : "";
   const ci =
     a.stat.lo != null
       ? `<i class="ci" title="95% CI ${esc(fmtValue(a.stat.lo, unit))} – ${esc(fmtValue(a.stat.hi, unit))}">±</i>`
       : `<i class="ci ci-none" title="No CI: n=${a.stat.n} (&lt; 2)">·</i>`;
   let r = "";
   let tint = "";
-  if (ratio) {
-    const o = ratio.motionMismatch ? "none" : outcome(ratio.ratio);
+  if (ratio && a.unranked === "hover") {
+    // No win/loss wording at all: a chart that ignored the pointer was not measured hovering.
+    tint = " t-none";
+    r = unrankedPill("hover");
+  } else if (ratio) {
+    const o = ratio.motionMismatch || a.unranked ? "none" : outcome(ratio.ratio);
     tint = " t-" + o;
-    r = `<span class="rl o-${o}" title="${esc(ratioTitle(ratio.ratio, peer))}">${ratioLabel(ratio.ratio)}</span>${ratio.motionMismatch ? '<span class="pill pill-motion" title="Peer animates on mount by design; descriptive only">Motion diff</span>' : ""}`;
+    r = `<span class="rl o-${o}" title="${esc(ratioTitle(ratio.ratio, peer))}">${ratioLabel(ratio.ratio)}</span>${ratio.motionMismatch ? '<span class="pill pill-motion" title="Peer animates on mount by design; descriptive only">Motion diff</span>' : ""}${a.unranked && a.unranked !== "descriptive" ? unrankedPill(a.unranked) : ""}`;
   }
-  return `<td class="mc${tint}"><span class="bar" style="width:${Math.max(1, (a.stat.v / max) * 100).toFixed(1)}%"></span><span class="num">${esc(fmtValue(a.stat.v, unit))}</span>${ci}${r}</td>`;
+  return `<td class="mc${tint}"><span class="bar" style="width:${Math.max(1, (a.stat.v / max) * 100).toFixed(1)}%"></span><span class="num">${esc(fmtValue(a.stat.v, unit))}</span>${marker}${ci}${r}</td>`;
 }
 
 export function matrix(model) {
@@ -200,10 +226,11 @@ export function matrix(model) {
         .map((w) => {
           const r = model.row(id, w, m.id);
           const max = Math.max(1e-12, r.ax.stat?.v ?? 0, ...r.peers.map((p) => p.stat?.v ?? 0));
-          return `<tr data-wl="${esc(w.id)}" data-group="${w.group}" tabindex="0"><th scope="row">${esc(w.id)}${r.metric !== m.id ? ` <small>${esc(r.metric)}</small>` : ""}</th>${matrixCell(r.ax, r.unit, max)}${r.peers.map((p) => matrixCell(p, r.unit, max, p.ratio, p.peer)).join("")}</tr>`;
+          return `<tr data-wl="${esc(w.id)}" data-group="${w.group}" tabindex="0"><th scope="row">${esc(w.id)}${r.metric !== m.id ? ` <small>${esc(r.metric)}</small>` : ""}</th>${matrixCell(r.ax, r.metric, r.unit, max)}${r.peers.map((p) => matrixCell(p, r.metric, r.unit, max, p.ratio, p.peer)).join("")}</tr>`;
         })
         .join("");
-      return `<table class="matrix" data-metric="${m.id}"><caption>${esc(m.label)} · ${esc(L.label)} · ratio = ${RATIO_DIRECTION}</caption><thead><tr><th scope="col">Workload</th>${L.arms.map((a) => `<th scope="col">${armTag(a)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
+      const tally = model.summary(id, m.id);
+      return `<table class="matrix" data-metric="${m.id}"><caption>${esc(m.label)} · ${esc(L.label)} · ratio = ${RATIO_DIRECTION} · <span class="tally">${tally.pairs ? `${tally.wins} wins / ${tally.losses} losses over ${tally.pairs} ranked pairs` : "descriptive only, no ranked pairs"}${tally.excluded ? ` · ${tally.excluded} unranked` : ""}</span></caption><thead><tr><th scope="col">Workload</th>${L.arms.map((a) => `<th scope="col">${armTag(a)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
     }).join(""),
   );
   return section(
@@ -280,24 +307,36 @@ export function retina(model) {
 }
 
 export function bundle(model) {
-  const groups = new Set(
-    [...model.sizes.values()].flatMap((s) => s.recipes.map((r) => r.bundleGroup)),
-  );
-  const want = [
-    ["Line", (g) => g === "line"],
-    ["Mixed Dashboard", (g) => g === "area+bar+donut+line"],
-    ["Specialty", (g) => g.startsWith("candlestick+")],
-    ["Package-wide", (g) => /^(package|root|all|auto)/.test(g)],
+  const all = [...model.sizes.values()];
+  const groupsOf = (scope) => [
+    ...new Set(
+      all
+        .filter((s) => sizeScope(s) === scope)
+        .flatMap((s) => s.recipes.map((r) => r.bundleGroup ?? null)),
+    ),
   ];
-  const recipes = want
-    .map(([label, test]) => ({ label, group: [...groups].find(test) }))
-    .filter((r) => r.group);
-  const missing = want.filter(([, test]) => ![...groups].some(test)).map(([l]) => l);
+  const groups = groupsOf(model.defaultScope);
+  // A missing bundle group is the package-wide entry; it must never print as "None".
+  const matches = (test) => (g) => (g == null ? test("package") : test(String(g)));
+  const want = BUNDLE_GROUPS;
+  const recipesFor = (scope) =>
+    want
+      .map(([label, test]) => ({ label, found: groupsOf(scope).filter(matches(test)) }))
+      .filter((r) => r.found.length)
+      .map((r) => ({ label: r.label, group: r.found[0] }));
+  const recipes = recipesFor(model.defaultScope);
+  const missing = want.filter(([, test]) => !groups.some(matches(test))).map(([l]) => l);
+  const scoped = model.hasConsumerSizes
+    ? `<div class="size-scope" data-scope="consumer"><h3>${SIZE_SCOPES.consumer}</h3><p class="muted">What an application ships: the library import alone, without the bench adapter.</p>${perLens(model, (id) => fig.bundleFigure(model, id, recipes, "consumer"))}</div>` +
+      (recipesFor("harness").length
+        ? `<details class="size-scope" data-scope="harness"><summary>${SIZE_SCOPES.harness} artifacts (library + bench adapter, as measured in the timing runs)</summary>${perLens(model, (id) => fig.bundleFigure(model, id, recipesFor("harness"), "harness"))}</details>`
+        : "")
+    : `<div class="size-scope" data-scope="harness"><p class="muted">${SIZE_SCOPES.harness} artifacts: library + bench adapter. This receipt has no adapter-free consumer bundles.</p>${perLens(model, (id) => fig.bundleFigure(model, id, recipes, "harness"))}</div>`;
   const rows = [...model.sizes.values()]
     .filter((s) => s.recipes.some((r) => r.arm !== "null"))
     .map(
       (s) =>
-        `<tr><td>${[...new Set(s.recipes.map((r) => ARMS[r.arm]?.label ?? r.arm))].join(", ")}</td><td>${esc([...new Set(s.recipes.map((r) => r.config))].join(", "))}</td><td>${esc([...new Set(s.recipes.map((r) => r.bundleGroup))].join(", "))}</td><td class="num" data-v="${s.totalGzipBytes}">${fmtBytes(s.totalGzipBytes)}</td><td class="num" data-v="${s.totalBrotliBytes}">${fmtBytes(s.totalBrotliBytes)}</td><td class="num" data-v="${s.jsMinBytes}">${fmtBytes(s.jsMinBytes)}</td><td class="num" data-v="${s.v8CompileMs}">${fmtMs(s.v8CompileMs)}</td><td class="num" data-v="${s.v8EvaluateMs}">${fmtMs(s.v8EvaluateMs)}</td><td><code>${esc(s.artifactHash.slice(0, 10))}</code></td></tr>`,
+        `<tr><td>${[...new Set(s.recipes.map((r) => ARMS[r.arm]?.label ?? r.arm))].join(", ")}</td><td>${esc([...new Set(s.recipes.map((r) => r.config))].join(", "))}</td><td>${esc([...new Set(s.recipes.map((r) => bundleGroupLabel(r.bundleGroup)))].join(", "))}</td><td data-scope="${sizeScope(s)}">${SIZE_SCOPES[sizeScope(s)]}</td><td class="num" data-v="${s.totalGzipBytes}">${fmtBytes(s.totalGzipBytes)}</td><td class="num" data-v="${s.totalBrotliBytes}">${fmtBytes(s.totalBrotliBytes)}</td><td class="num" data-v="${s.jsMinBytes}">${fmtBytes(s.jsMinBytes)}</td><td class="num" data-v="${s.v8CompileMs}">${fmtMs(s.v8CompileMs)}</td><td class="num" data-v="${s.v8EvaluateMs}">${fmtMs(s.v8EvaluateMs)}</td><td><code>${esc(s.artifactHash.slice(0, 10))}</code></td></tr>`,
     )
     .join("");
   const clock = [
@@ -308,11 +347,11 @@ export function bundle(model) {
     7,
     "Bundle Size &amp; V8 Cold Startup",
     `Tree-shaken named imports per recipe, deduplicated by <code>artifactHash</code> (${model.sizes.size} distinct artifacts). V8 timing source: ${esc(clock)}.`,
-    perLens(model, (id) => fig.bundleFigure(model, id, recipes)) +
+    scoped +
       (missing.length
         ? `<p class="muted">Not in this receipt: ${missing.join(", ")} recipe.</p>`
         : "") +
-      `<details><summary>All ${model.sizes.size} deduplicated artifacts (click a header to sort)</summary><div class="scroll"><table class="plain sortable"><thead><tr>${["Arm", "Config", "Bundle group", "gzip", "brotli", "JS min", "V8 compile", "V8 evaluate", "artifact"].map((h) => `<th data-sort>${h}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div></details>`,
+      `<details><summary>All ${model.sizes.size} deduplicated artifacts (click a header to sort)</summary><div class="scroll"><table class="plain sortable"><thead><tr>${["Arm", "Config", "Bundle group", "Scope", "gzip", "brotli", "JS min", "V8 compile", "V8 evaluate", "artifact"].map((h) => `<th data-sort>${h}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div></details>`,
   );
 }
 
@@ -360,6 +399,18 @@ export function method(model) {
         "Statistical method",
         `<p>Arms are measured in blocked, interleaved pairs (seed ${esc(run.seed)}). Each ratio is <b>${RATIO_DIRECTION}</b> of block medians: below 1 means Axylo costs less. Intervals are bootstrap 95% CIs over blocks. This run: ${run.sampling?.runs} wall runs, ${run.sampling?.traceRuns} trace runs, ${run.sampling?.warmup} warm-up.${model.preview ? " <b>Quick preview:</b> fewer than 5 runs; metrics with n&lt;2 have no interval and are drawn hollow." : ""}</p>`,
       ),
+      acc(
+        "Ranking hygiene: what never counts as a win or a loss",
+        `<ul class="exc"><li><b>${esc(UNRANKED.hover.pill)}</b> · on hover workloads, a pair where either arm recorded <code>hoverActivePct = 0</code> is unranked: a chart that did nothing on hover did no comparable work.</li><li><b>${esc(UNRANKED.noise.pill)}</b> · an Off-Main GPU pair where both arms are under 1 ms is inside trace noise and is left out of win/loss counts and worst-gap headlines.</li><li><b>Wall Settled</b> · quantised to ~16 ms vsync frames, so it is descriptive only and never counted.</li></ul>`,
+      ),
+      ...(model.apiPaths.length
+        ? [
+            acc(
+              "API path per recipe",
+              `<p>The library call each recipe drives for the measured operation.</p><div class="scroll"><table class="plain api-paths"><thead><tr><th>Workload</th><th>Arm</th><th>Config</th><th>API path</th></tr></thead><tbody>${model.apiPaths.map((x) => `<tr><th scope="row">${esc(x.caseId)}</th><td>${ARMS[x.arm]?.label ?? esc(x.arm)}</td><td>${esc(x.config)}</td><td><code>${esc(x.path)}</code></td></tr>`).join("")}</tbody></table></div>`,
+            ),
+          ]
+        : []),
       acc(
         "Parity audit &amp; exceptions",
         `<p>${animated} physical cases animate by design; ${run.cases.filter((c) => c.nonRanking).length} are non-ranking controls.</p><ul class="exc">${exceptions || "<li>No timeouts or out-of-scope cases.</li>"}</ul>${(run.issues ?? []).length ? `<p class="muted">${run.issues.length} runner issue(s): ${run.issues.map((i) => esc(i.code + " " + (i.caseKey?.caseId ?? ""))).join(", ")}</p>` : ""}`,

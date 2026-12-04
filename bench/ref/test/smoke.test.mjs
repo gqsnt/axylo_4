@@ -26,7 +26,7 @@ test("spec identifies the sealed matrix and exact measurement inputs independent
     ),
     [20, 3, 5, 2],
   );
-  assert.equal(Object.keys(manifest.profiles).length, 4);
+  assert.equal(Object.keys(manifest.profiles).length, 5);
   assert.deepEqual(recipes.uplot, ["default", "crafted"]);
   assert(Object.isFrozen(workloads[0].charts));
   assert.equal(canonical({ z: 0, a: [2, 1] }), '{"a":[2,1],"z":0}');

@@ -209,6 +209,7 @@ export function client() {
               (a.c.vc[4] != null ? " · " + a.c.vc[4] + " DOM nodes" : "")
             : "") +
           (a.c.a ? " · animated by design" : "") +
+          (a.c.ap ? " · API path <code>" + esc(a.c.ap) + "</code>" : "") +
           "</p></div>";
       }
     }

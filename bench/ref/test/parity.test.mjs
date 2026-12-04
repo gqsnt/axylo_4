@@ -602,3 +602,60 @@ it("witnesses ECharts tooltip content at hover and its disappearance on leave", 
     h.destroy();
   }
 });
+
+it("builds adapter-free consumer recipes separately from the timed bytes", async () => {
+  const { bundler, consumerRecipes, sizeRow } = await import("../runtime/bundles.mjs");
+  const { fileURLToPath } = await import("node:url");
+  const dir = new URL("../../../packages/axylo/", import.meta.url);
+  const compile = bundler({
+    pkgDir: fileURLToPath(dir),
+    manifest: JSON.parse(readFileSync(new URL("package.json", dir))),
+  });
+  expect(consumerRecipes.map((r) => [r.arm, r.group])).toEqual([
+    ["axylo", "line"],
+    ["axylo", "line"],
+    ["axylo", "line+interactive+legend"],
+    ["axylo", "line+interactive+legend+stream+zoom"],
+    ["axylo", "12-mixed"],
+    ["axylo", "8-specialty"],
+    ["axylo", "package-wide"],
+    ["uplot", "line"],
+    ["chartjs", "auto"],
+    ["chartjs", "line"],
+    ["chartjs", "12-mixed"],
+    ["echarts", "package-wide"],
+    ["echarts", "line"],
+    ["echarts", "12-mixed"],
+    ["echarts", "8-specialty"],
+  ]);
+  for (const r of consumerRecipes) {
+    const b = await compile.consumer(r);
+    expect(b.entry).not.toContain("adapters/");
+    expect(b.css.toString()).not.toContain(".ref-crafted");
+    expect(b.scope).toBe("consumer");
+    expect(b.js.length).toBeGreaterThan(0);
+    if (r.arm === "axylo" || r.arm === "uplot") expect(b.css.length).toBeGreaterThan(0);
+    if (r.arm === "chartjs" && r.config === "crafted") expect(b.entry).toContain("Chart.register(");
+    if (r.arm === "echarts" && r.config === "crafted")
+      expect(b.entry).toContain('from "echarts/core"');
+  }
+  const harness = await compile("default", "axylo", { charts: ["line"] });
+  const consumer = await compile.consumer(consumerRecipes[0]);
+  expect(harness.artifactHash).not.toBe(consumer.artifactHash);
+  for (const b of [consumer, harness]) {
+    const row = sizeRow(b, { v8Clock: "thread", v8CompileMs: 0.5, v8EvaluateMs: 1.5 });
+    expect(row).toMatchObject({
+      scope: b.scope,
+      group: "line",
+      arm: "axylo",
+      config: "default",
+      artifactHash: b.artifactHash,
+      v8ClockSource: "thread",
+      v8CompileMs: 0.5,
+      v8EvaluateMs: 1.5,
+      recipes: [{ arm: "axylo", config: "default", bundleGroup: "line" }],
+    });
+    expect(row.totalGzipBytes).toBe(row.jsGzipBytes + row.cssGzipBytes);
+    expect(row.totalBrotliBytes).toBe(row.jsBrotliBytes + row.cssBrotliBytes);
+  }
+}, 120000);

@@ -1,9 +1,11 @@
 import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
 import { build, version } from "esbuild";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import { requirements } from "../adapters/axylo-compat.mjs";
 import { sha256 } from "../schema/canonical.mjs";
+import { workloads, manifest as spec } from "../spec/v3/manifest.mjs";
 import { root } from "./worktree.mjs";
 
 const bench = join(root, "bench");
@@ -36,6 +38,48 @@ const chartjs = {
   radar: ["RadarController", "RadialLinearScale", "PointElement", "LineElement", "Filler"],
 };
 export const bundleGroup = (w) => [...new Set(w.charts)].sort().join("+");
+const mixedKinds = workloads.find((w) => w.id === "multi-12x-mixed").charts;
+const specialtyKinds = workloads.find((w) => w.id === "multi-8x-niche").charts;
+const recipe = (arm, config, group, charts = ["line"]) => ({ arm, config, group, charts });
+export const consumerRecipes = [
+  recipe("axylo", "default", "line"),
+  recipe("axylo", "lean", "line"),
+  recipe("axylo", "crafted", "line+interactive+legend"),
+  recipe("axylo", "crafted", "line+interactive+legend+stream+zoom"),
+  recipe("axylo", "lean", "12-mixed", mixedKinds),
+  recipe("axylo", "lean", "8-specialty", specialtyKinds),
+  recipe("axylo", "default", "package-wide", ["package-wide"]),
+  recipe("uplot", "default", "line"),
+  recipe("chartjs", "default", "auto"),
+  recipe("chartjs", "crafted", "line"),
+  recipe("chartjs", "crafted", "12-mixed", mixedKinds),
+  recipe("echarts", "default", "package-wide", ["package-wide"]),
+  recipe("echarts", "crafted", "line"),
+  recipe("echarts", "crafted", "12-mixed", mixedKinds),
+  recipe("echarts", "crafted", "8-specialty", specialtyKinds),
+];
+
+function consumerEntry(r, manifest) {
+  const kinds = [...new Set(r.charts)].sort();
+  if (r.arm !== "axylo" || r.group === "package-wide")
+    return productEntry(r.config, r.arm, kinds, manifest);
+  const exports = kinds.map(
+    (k) =>
+      "export {" + k + '} from "' + (r.config === "default" ? "axylo" : "axylo/charts/" + k) + '";',
+  );
+  if (r.config === "crafted")
+    exports.push(
+      'export {interactive} from "axylo/features/interactive";',
+      'export {legend} from "axylo/features/chrome";',
+    );
+  if (r.group.endsWith("+stream+zoom"))
+    exports.push(
+      'export {stream} from "axylo/features/stream";',
+      'export {zoom} from "axylo/features/zoom";',
+    );
+  return ['import "axylo/style.css";', ...exports].join("\n");
+}
+
 function productEntry(config, arm, kinds, manifest) {
   if (kinds[0] === "package-wide") {
     if (arm === "axylo")
@@ -136,10 +180,7 @@ export function sizeOf(js, css) {
 }
 export function bundler({ pkgDir, manifest }) {
   const cache = new Map();
-  async function compile(config, arm, group) {
-    const product = productEntry(config, arm, group.split("+"), manifest);
-    // The exact module loaded by the driver must include adapter code and its transitive CSS.
-    const entry = product + '\nexport {prepare} from "./ref/adapters/' + arm + '.mjs";';
+  async function compile(entry, scope, config, arm, group) {
     const plugin = {
       name: "revision-exports",
       setup(b) {
@@ -176,12 +217,111 @@ export function bundler({ pkgDir, manifest }) {
       css = output(".css");
     const jsHash = sha256(js),
       cssHash = sha256(css);
-    return { entry, js, css, jsHash, cssHash, artifactHash: sha256(jsHash + "/" + cssHash), group };
+    return {
+      entry,
+      js,
+      css,
+      jsHash,
+      cssHash,
+      artifactHash: sha256(jsHash + "/" + cssHash),
+      group,
+      scope,
+      config,
+      arm,
+    };
   }
-  return (config, arm, w) => {
-    const group = bundleGroup(w),
-      key = [config, arm, group].join("/");
-    if (!cache.has(key)) cache.set(key, compile(config, arm, group));
+  function harness(config, arm, w) {
+    const group = bundleGroup(w);
+    const key = [config, arm, group].join("/");
+    if (!cache.has(key)) {
+      const entry =
+        productEntry(config, arm, group.split("+"), manifest) +
+        '\nexport {prepare} from "./ref/adapters/' +
+        arm +
+        '.mjs";';
+      cache.set(key, compile(entry, "harness", config, arm, group));
+    }
     return cache.get(key);
+  }
+  harness.consumer = (r) =>
+    compile(consumerEntry(r, manifest), "consumer", r.config, r.arm, r.group);
+  return harness;
+}
+
+export function sizeRow(b, observation = {}) {
+  const { group, scope, arm, config, artifactHash } = b;
+  return {
+    group,
+    scope,
+    arm,
+    config,
+    artifactHash,
+    recipes: [{ arm, config, bundleGroup: group }],
+    jsSha256: b.jsHash,
+    cssSha256: b.cssHash,
+    entry: b.entry,
+    ...sizeOf(b.js, b.css),
+    v8CompileMs: null,
+    v8EvaluateMs: null,
+    v8Clock: null,
+    v8Profile: null,
+    ...observation,
+    v8ClockSource: observation.v8Clock ?? "unavailable",
   };
 }
+
+// A standalone size pass can run against the same revision as a timing receipt.
+// The profile and V8 clock come from the actual cold import for each byte hash.
+export async function* sizeArtifacts(revision) {
+  const compile = bundler(revision);
+  for (const recipe of consumerRecipes) yield await compile.consumer(recipe);
+  const seen = new Set();
+  for (const w of workloads) {
+    const { support } = spec.matrix.find((r) => r.caseId === w.id);
+    for (const arm of support) {
+      for (const config of spec.recipes[arm]) {
+        if (config.startsWith("match-") && !support.includes(config.slice(6))) continue;
+        const key = [arm, config, bundleGroup(w)].join("/");
+        if (seen.has(key)) continue;
+        seen.add(key);
+        yield await compile(config, arm, w);
+      }
+    }
+  }
+}
+
+async function emitSizes() {
+  const { startServer } = await import("./server.mjs");
+  const { launchProfile } = await import("./browser.mjs");
+  const { measureV8 } = await import("../measure/v8.mjs");
+  const pkgDir = join(root, "packages/axylo");
+  const revision = { pkgDir, manifest: await json(join(pkgDir, "package.json")) };
+  const rows = new Map(),
+    profile = "desktop-gpu";
+  const versions = await packageVersions();
+  const server = await startServer();
+  try {
+    const runtime = await launchProfile(profile);
+    try {
+      for await (const b of sizeArtifacts(revision)) {
+        const previous = rows.get(b.artifactHash);
+        if (previous) {
+          if (previous.scope !== b.scope) throw new Error("Ambiguous artifact scope");
+          previous.recipes.push({ arm: b.arm, config: b.config, bundleGroup: b.group });
+          continue;
+        }
+        const { js } = server.register(b);
+        const metrics = await measureV8(runtime.browser, profile, server.url, js);
+        rows.set(b.artifactHash, sizeRow(b, { ...metrics, v8Profile: profile }));
+      }
+      console.log(
+        JSON.stringify({ profile: runtime.record, versions, sizes: [...rows.values()] }, null, 2),
+      );
+    } finally {
+      await runtime.close();
+    }
+  } finally {
+    await server.close();
+  }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await emitSizes();

@@ -314,3 +314,66 @@ it("captures the original chart after settling, then captures a trusted-move hov
     vi.unstubAllGlobals();
   }
 });
+
+it("plans the opt-in zoom stress pair on a calibrated fractional DPR", async () => {
+  const { profiles } = await import("../spec/v3/manifest.mjs");
+  const { fixtures } = await import("../spec/v3/fixtures.mjs");
+  expect(profiles["laptop-gpu"]).toEqual({
+    ...profiles["desktop-gpu"],
+    dpr: 1.5,
+    label: "NVIDIA ANGLE OpenGL, DPR 1.5",
+  });
+  const keys = plan(
+    "--preset",
+    "stress",
+    "--profiles",
+    "laptop-gpu",
+    "--arms",
+    "axylo",
+    "--lenses",
+    "default",
+  );
+  expect(keys.map((k) => [k.caseId, k.profile])).toEqual([
+    ["zoom-5x50k", "laptop-gpu"],
+    ["zoom-1x100k-gaps", "laptop-gpu"],
+  ]);
+  for (const [i, key] of keys.entries()) {
+    const w = manifest.workloads.find((w) => w.id === key.caseId);
+    expect(w).toMatchObject({ operation: "zoom", steps: 60 });
+    const [f] = fixtures(w);
+    expect(f.ys.length).toBe(i === 0 ? 5 : 1);
+    expect(f.x.length).toBe(i === 0 ? 50000 : 100000);
+    for (const y of f.ys) {
+      expect(y.length).toBe(f.x.length);
+      expect(
+        y.every((v, i) =>
+          w.id === "zoom-1x100k-gaps" && i % 10 === 7 ? Number.isNaN(v) : Number.isFinite(v),
+        ),
+      ).toBe(true);
+    }
+  }
+});
+
+it("selects either stress workload directly with --only", () => {
+  for (const id of manifest.presets.stress)
+    expect(parseArgs(["--only", id]).selection.caseIds).toEqual([id]);
+});
+
+it("pairs seven hover repetitions and crosses stroke width and snapping at fractional DPR", async () => {
+  const { probePlan, summarizeRuns } = await import("../measure/c8-probes.mjs");
+  const plan = probePlan(["snap", "hover", "stream", "leak"]);
+  expect(plan.filter((c) => c.probe === "hover").map((c) => c.n)).toEqual([7, 7, 7, 7]);
+  expect(
+    plan.filter((c) => c.probe === "snap" && c.dpr === 1.5).map((c) => [c.width, c.snap]),
+  ).toEqual([
+    [2, false],
+    [2, true],
+    [0.66, false],
+    [0.66, true],
+  ]);
+  expect(plan.filter((c) => c.probe === "stream")).toHaveLength(4);
+  expect(plan.filter((c) => c.probe === "leak")).toHaveLength(3);
+  expect(summarizeRuns([0, 2, 4, 6, 8].map((x) => ({ x })))).toEqual({
+    x: { median: 4, iqr: 4, n: 5 },
+  });
+});

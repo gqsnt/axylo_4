@@ -12,14 +12,19 @@ import {
   profiles,
   lenses,
   presets,
-  workloads,
   arms,
   metricIds,
   units,
 } from "./spec/v3/manifest.mjs";
 import { canonical, canonicalHash, sha256, parseStrict, validateRun } from "./schema/canonical.mjs";
 import { pairedRatio, pooled, quantile, summarize } from "./measure/stats.mjs";
-import { bundler, bundleGroup, packageVersions, sizeOf } from "./runtime/bundles.mjs";
+import {
+  bundler,
+  bundleGroup,
+  consumerRecipes,
+  packageVersions,
+  sizeRow,
+} from "./runtime/bundles.mjs";
 import { root, resolveRef, withRevision } from "./runtime/worktree.mjs";
 import { machine, launchProfile, newPage, telemetry } from "./runtime/browser.mjs";
 import { startServer } from "./runtime/server.mjs";
@@ -32,7 +37,7 @@ import { generateReport } from "./report/index.mjs";
 import { measureV8 } from "./measure/v8.mjs";
 
 export const help = `node bench/ref/run.mjs [--profiles ${Object.keys(profiles)}] [--lenses ${Object.keys(lenses)}]
-  [--arms ${arms}] [--preset pilot|core|full] [--only caseId,...] [--runs 7] [--warmup 2]
+  [--arms ${arms}] [--preset ${Object.keys(presets).join("|")}] [--only caseId,...] [--runs 7] [--warmup 2]
   [--trace-runs 3] [--quick] [--axylo-ref HEAD] [--gallery inline|sidecar|none]
   [--retina FILE] [--baseline FILE] [--no-report] [--out NEW.json]`;
 export function list(value, available) {
@@ -89,7 +94,13 @@ export function parseArgs(args) {
       profiles: list(v.profiles ?? "desktop-gpu", Object.keys(profiles)),
       lenses: list(v.lenses, Object.keys(lenses)),
       arms: list(v.arms, arms),
-      caseIds: v.only === undefined ? [...presets[preset]] : list(v.only, presets.full),
+      caseIds:
+        v.only === undefined
+          ? [...presets[preset]]
+          : list(
+              v.only,
+              manifest.workloads.map((w) => w.id),
+            ),
     },
     gallery,
     retina: v.retina && resolve(v.retina),
@@ -164,7 +175,7 @@ function empty(id) {
   return { unit: units[id], status: "unavailable", samples: [], blocks: [], summary: null };
 }
 function newCell(key) {
-  const w = workloads.find((w) => w.id === key.caseId);
+  const w = manifest.workloads.find((w) => w.id === key.caseId);
   return {
     w,
     config: key.config,
@@ -448,15 +459,17 @@ export function compareRatios(cases, selected = Object.keys(lenses)) {
 export function compareBundles(sizes, selected) {
   const aliases = new Map(),
     rows = new Map();
+  const alias = (scope, arm, config, group) => [scope ?? "harness", arm, config, group].join("/");
   for (const size of sizes)
-    for (const r of size.recipes) aliases.set([r.arm, r.config, r.bundleGroup].join("/"), size);
+    for (const r of size.recipes)
+      aliases.set(alias(size.scope, r.arm, r.config, r.bundleGroup), size);
   for (const lensId of selected) {
     const { recipes } = lenses[lensId];
     for (const a of sizes) {
       for (const r of a.recipes.filter((r) => r.arm === "axylo" && r.config === recipes.axylo)) {
         for (const [peer, config] of Object.entries(recipes)) {
           if (peer === "null" || peer === "axylo") continue;
-          const b = aliases.get([peer, config, r.bundleGroup].join("/"));
+          const b = aliases.get(alias(a.scope, peer, config, r.bundleGroup));
           if (!b) continue;
           const key = [lensId, peer, a.artifactHash, b.artifactHash].join("/");
           if (!rows.has(key)) {
@@ -496,6 +509,9 @@ export function compareBundles(sizes, selected) {
   return [...rows.values()];
 }
 
+// Match the manifest's fractional DPR encoding for the canonical receipt hash.
+const profileRecord = (profile, record) => ({ ...record, dpr: manifest.profiles[profile].dpr });
+
 export async function run(options, rev) {
   const { selection } = options;
   const startedAt = new Date().toISOString(),
@@ -532,33 +548,26 @@ export async function run(options, rev) {
   const artifacts = new Map(),
     bundles = new Map(),
     inline = inlineBudget();
+  async function registerArtifact(b) {
+    const previous = artifacts.get(b.artifactHash);
+    if (previous) {
+      if (previous.size.scope !== b.scope) throw new Error("Ambiguous artifact scope");
+      previous.size.recipes.push({ arm: b.arm, config: b.config, bundleGroup: b.group });
+      return;
+    }
+    await save(b.jsHash, b.js);
+    if (b.css.length) await save(b.cssHash, b.css);
+    const size = sizeRow(b);
+    artifacts.set(b.artifactHash, { size, files: server.register(b) });
+    sizes.push(size);
+  }
   try {
     for (const c of cells) {
-      const group = bundleGroup(c.w),
-        recipe = { arm: c.arm, config: c.config, bundleGroup: group };
-      const identity = [recipe.arm, recipe.config, group].join("/");
+      const identity = [c.arm, c.config, bundleGroup(c.w)].join("/");
       try {
         if (!bundles.has(identity)) {
           const b = await compile(c.config, c.arm, c.w);
-          if (!artifacts.has(b.artifactHash)) {
-            const size = {
-              artifactHash: b.artifactHash,
-              recipes: [],
-              ...sizeOf(b.js, b.css),
-              v8CompileMs: null,
-              v8EvaluateMs: null,
-              v8Clock: null,
-              v8Profile: null,
-              jsSha256: b.jsHash,
-              cssSha256: b.cssHash,
-              entry: b.entry,
-            };
-            sizes.push(size);
-            artifacts.set(b.artifactHash, { size, files: server.register(b) });
-            await save(b.jsHash, b.js);
-            if (b.css.length) await save(b.cssHash, b.css);
-          }
-          artifacts.get(b.artifactHash).size.recipes.push(recipe);
+          await registerArtifact(b);
           bundles.set(identity, b.artifactHash);
         }
         c.row.artifactHash = bundles.get(identity);
@@ -567,20 +576,31 @@ export async function run(options, rev) {
         reject(c, e);
       }
     }
+    for (const recipe of consumerRecipes) {
+      if (!selection.arms.includes(recipe.arm)) continue;
+      try {
+        await registerArtifact(await compile.consumer(recipe));
+      } catch (e) {
+        issues.push({
+          code: "BUNDLE_ERROR",
+          message: [recipe.arm, recipe.config, recipe.group].join("/") + ": " + e.message,
+        });
+      }
+    }
 
     for (const profile of selection.profiles) {
       const cohort = cells.filter((c) => c.row.key.profile === profile);
       let runtime;
       try {
         runtime = await launchProfile(profile);
-        env.profiles[profile] = runtime.record;
+        env.profiles[profile] = profileRecord(profile, runtime.record);
         observations[profile] = { cadenceMs: runtime.cadence, before: await telemetry() };
         for (const { size, files } of artifacts.values()) {
           if (size.v8Profile !== null) continue;
           size.v8Profile = profile;
           try {
             const m = await timed(() => measureV8(runtime.browser, profile, server.url, files.js));
-            Object.assign(size, m);
+            Object.assign(size, m, { v8ClockSource: m.v8Clock ?? "unavailable" });
             if (m.v8CompileMs === null || m.v8EvaluateMs === null)
               issues.push({
                 code: "V8_UNAVAILABLE",
@@ -600,7 +620,9 @@ export async function run(options, rev) {
           try {
             if (job.phase === "cold") {
               cold = await launchProfile(profile);
-              if (canonical(cold.record) !== canonical(runtime.record))
+              if (
+                canonical(profileRecord(profile, cold.record)) !== canonical(env.profiles[profile])
+              )
                 throw new Error("Cold profile did not match warm profile");
             }
             await withTarget(cold ?? runtime, c, server, (ctx) =>
@@ -615,7 +637,7 @@ export async function run(options, rev) {
         observations[profile].after = await telemetry();
       } catch (e) {
         env.profiles[profile] ??= {
-          ...profiles[profile],
+          ...manifest.profiles[profile],
           renderer: "unavailable",
           featureStatus: {},
           admissionError: e.message,
