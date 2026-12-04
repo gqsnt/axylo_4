@@ -2,6 +2,8 @@
 import { line, zoom, tooltip, stream, type LineOptions, type ShellChart, type LinePoint } from '../../packages/axylo/src/index';
 import { syncCharts } from '../../packages/axylo/src/sync';
 import { toCsv } from '../../packages/axylo/src/export';
+import { line as leanLine } from '../../packages/axylo/src/charts/line';
+import { interactive, legend, caption, sync } from '../../packages/axylo/src/features/external-css';
 
 // --- the first chart: columns in, a chart out
 declare const host: HTMLElement;
@@ -18,6 +20,21 @@ const stored: ShellChart<LineOptions, LinePoint> = chart;
 syncCharts([stored, zoomed]).destroy();
 toCsv(stored);
 chart.destroy();
+
+// --- external CSS for a chart with hover and a legend
+// Link the stylesheet from 'axylo/style.css' (also published as 'axylo/axylo.css') in the host document.
+// For an isolated ShadowRoot, link or adopt the same stylesheet in that root.
+// Use 'axylo/charts/line' for the chart and 'axylo/features/external-css' for the features below.
+declare const linkedHost: HTMLElement;
+const styled = leanLine(host, options, {
+  features: [...interactive(), legend(), caption('Monthly totals')],
+});
+const linked = leanLine(linkedHost, options);
+const group = sync([styled, linked]);
+styled.legend.setVisible(0, false);
+group.destroy();
+styled.destroy();
+linked.destroy();
 
 // --- performance: live data appends, it does not update
 // stream({ keep }) holds the newest `keep` points in a sliding window. append() hands the chart only the

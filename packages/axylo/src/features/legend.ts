@@ -1,7 +1,7 @@
 // Shared legend controls. Each chart adapter supplies its swatches and mark traversal.
-import { color, nameOf } from "../charts/basic-core.js";
-import type { LineOptions } from "../charts/line.js";
-import type { ChromeHost } from "./chrome.js";
+import { elementRoot } from "../theme/root.js";
+import { color } from "../charts/basic-core.js";
+import type { ChromeHost } from "./chrome-core.js";
 import { internalsOf, setAttr, svgNode, svgOf, type MountInternals } from "../shell/runtime.js";
 import {
   clearSeriesVisibility,
@@ -9,7 +9,6 @@ import {
   isSeriesVisible,
   setSeriesVisible,
 } from "../inspection/visibility.js";
-import { adoptFeelCss, AXYLO_FEEL_LEGEND_CSS, feelRoot } from "../theme/feel-css.js";
 import {
   emphasizeSeries,
   htmlEl,
@@ -129,7 +128,7 @@ export function setupLegend(
   let active = 0,
     reset: HTMLButtonElement | null = null,
     svg = host.svg ?? inner?.svg;
-  const focused = () => feelRoot(container!).activeElement;
+  const focused = () => elementRoot(container!).activeElement;
   let container: HTMLDivElement | undefined = htmlEl(
     host.element.ownerDocument,
     "div",
@@ -368,38 +367,3 @@ export function setupLegend(
     },
   };
 }
-
-function lineItems(raw: unknown): Item[] {
-  return (raw as LineOptions).data.series.map((s, index) => ({
-    source: s,
-    name: nameOf(s.name, index),
-    index,
-    kind: 0,
-    visible: true,
-    color: s.color ?? color(index),
-    dash: s.dash,
-  }));
-}
-
-function lineSwatch(doc: Document, item: Item): SVGElement {
-  const svg = swatchSvg(doc, 18);
-  item.shape = lineShape(doc, item.color);
-  dashSwatch(item);
-  svg.append(item.shape);
-  return svg;
-}
-
-function lineMarks(svg: SVGSVGElement, items: Item[]): void {
-  for (const mark of svg.children[4]?.children ?? []) {
-    const index = mark.getAttribute("data-series");
-    if (index !== null) paintVisible(mark, items[+index]);
-  }
-}
-
-export const lineLegend = {
-  id: "legend",
-  setup(host: ChromeHost) {
-    adoptFeelCss(feelRoot(host.element), AXYLO_FEEL_LEGEND_CSS);
-    return setupLegend(host, 2, lineItems, lineSwatch, lineMarks);
-  },
-} as const;

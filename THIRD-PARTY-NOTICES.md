@@ -88,6 +88,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/dev/features/brush.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/chrome.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/crosshair.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/features/external-css.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/interactive.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/regular-x.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/features/rows.js` | built from `packages/axylo/src` | MIT |
@@ -111,8 +112,10 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/export.d.ts` | emitted from `packages/axylo/src/export.ts` | MIT |
 | `axylo` | `dist/features/animate.d.ts` | emitted from `packages/axylo/src/features/animate.ts` | MIT |
 | `axylo` | `dist/features/brush.d.ts` | emitted from `packages/axylo/src/features/brush.ts` | MIT |
+| `axylo` | `dist/features/chrome-core.d.ts` | emitted from `packages/axylo/src/features/chrome-core.ts` | MIT |
 | `axylo` | `dist/features/chrome.d.ts` | emitted from `packages/axylo/src/features/chrome.ts` | MIT |
 | `axylo` | `dist/features/crosshair.d.ts` | emitted from `packages/axylo/src/features/crosshair.ts` | MIT |
+| `axylo` | `dist/features/external-css.d.ts` | emitted from `packages/axylo/src/features/external-css.ts` | MIT |
 | `axylo` | `dist/features/interactive.d.ts` | emitted from `packages/axylo/src/features/interactive.ts` | MIT |
 | `axylo` | `dist/features/legend.d.ts` | emitted from `packages/axylo/src/features/legend.ts` | MIT |
 | `axylo` | `dist/features/pointer-frame.d.ts` | emitted from `packages/axylo/src/features/pointer-frame.ts` | MIT |
@@ -121,6 +124,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/features/rows.d.ts` | emitted from `packages/axylo/src/features/rows.ts` | MIT |
 | `axylo` | `dist/features/stream.d.ts` | emitted from `packages/axylo/src/features/stream.ts` | MIT |
 | `axylo` | `dist/features/styles.d.ts` | emitted from `packages/axylo/src/features/styles.ts` | MIT |
+| `axylo` | `dist/features/sync-core.d.ts` | emitted from `packages/axylo/src/features/sync-core.ts` | MIT |
 | `axylo` | `dist/features/time.d.ts` | emitted from `packages/axylo/src/features/time.ts` | MIT |
 | `axylo` | `dist/features/tooltip.d.ts` | emitted from `packages/axylo/src/features/tooltip.ts` | MIT |
 | `axylo` | `dist/features/zoom.d.ts` | emitted from `packages/axylo/src/features/zoom.ts` | MIT |
@@ -168,6 +172,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/prod/features/brush.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/chrome.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/crosshair.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/features/external-css.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/interactive.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/regular-x.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/features/rows.js` | built from `packages/axylo/src` | MIT |

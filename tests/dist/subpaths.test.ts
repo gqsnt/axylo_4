@@ -20,7 +20,7 @@ const cwd = fixture('npm');
 const KiB = 1024;
 
 const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph', 'parallel'];
-const FEATURES = ['tooltip', 'interactive', 'zoom', 'stream', 'time', 'rows', 'styles'];
+const FEATURES = ['tooltip', 'interactive', 'external-css', 'zoom', 'stream', 'time', 'rows', 'styles'];
 /** Export key -> its source base under dist/<flavour>/ and dist/ (declarations). */
 const SUBPATHS: Record<string, { js: string; types: string }> = {
   '.': { js: 'index', types: 'index' },
@@ -62,7 +62,9 @@ const CAPS: Record<string, number> = {
   'axylo/charts/parallel': 16 * KiB,
   'axylo/parallel': 16 * KiB,
   axylo: 102.0 * KiB,
+  'axylo/features/tooltip': 5.625 * KiB,
   'axylo/features/interactive': 6.375 * KiB,
+  'axylo/features/chrome': 5.625 * KiB,
   'axylo/stats': 3.5 * KiB,
   'axylo/sync': 3.5 * KiB,
   'axylo/export': 3.5 * KiB,

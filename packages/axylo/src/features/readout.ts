@@ -1,4 +1,5 @@
 // Shared readout for default and opt-in mounts.
+import { elementRoot } from "../theme/root.js";
 import type {
   FeaturePlugin,
   FocusCoords,
@@ -17,7 +18,6 @@ import {
   type MountInternals,
   type HoverPayload,
 } from "../shell/runtime.js";
-import { adoptFeelCss, AXYLO_FEEL_READOUT_CSS, feelRoot } from "../theme/feel-css.js";
 import { hasHiddenSeries, isSeriesVisible } from "../inspection/visibility.js";
 import {
   captureDatum,
@@ -35,6 +35,7 @@ import {
   listen,
 } from "./pointer-frame.js";
 import type { PointerHost, TooltipOptions } from "./tooltip.js";
+import { crosshair, type CrosshairOptions } from "./crosshair.js";
 
 const within = (target: Element | null, related: Node | null): boolean =>
   !!related && (target === related || !!target?.contains?.(related));
@@ -69,11 +70,14 @@ function paintHover(
   } else if (inner.guides) setAttrs(mark, { class: "", fill: "none" });
 }
 
-export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, void, "tooltip"> {
+export function createTooltip(
+  opts: TooltipOptions = {},
+  adoptCss?: (element: HTMLElement) => void,
+): FeaturePlugin<PointerHost, void, "tooltip"> {
   return {
     id: "tooltip",
     setup(host) {
-      adoptFeelCss(feelRoot(host.element), AXYLO_FEEL_READOUT_CSS);
+      adoptCss?.(host.element);
       const inner = internalsOf(host.chart);
       const shared: PointerReadout = {};
       readouts.set(host, shared);
@@ -106,15 +110,22 @@ export function tooltip(opts: TooltipOptions = {}): FeaturePlugin<PointerHost, v
   };
 }
 
-export const lineReadout: FeaturePlugin<PointerHost, void, "tooltip"> = {
-  id: "tooltip",
-  setup(host) {
-    adoptFeelCss(feelRoot(host.element), AXYLO_FEEL_READOUT_CSS);
-    return bindReadout(host, host.svg!, internalsOf(host.chart), "x", Infinity);
-  },
-};
+export interface InteractiveOptions {
+  readonly tooltip?: TooltipOptions;
+  readonly crosshair?: CrosshairOptions;
+}
 
-function bindReadout(
+export function createInteractive(
+  opts: InteractiveOptions = {},
+  adoptCss?: (element: HTMLElement) => void,
+) {
+  return [
+    createTooltip(opts.tooltip, adoptCss),
+    crosshair({ snap: true, ...opts.crosshair }),
+  ] as const;
+}
+
+export function bindReadout(
   host: PointerHost,
   svg: SVGSVGElement,
   inner: MountInternals | null,
@@ -535,7 +546,7 @@ function bindReadout(
   });
   const offFocus = chart.on?.("focus", (detail) => {
     const reading = detail as KeyboardReading<unknown> | null;
-    if (!reading || !inner || feelRoot(svg).activeElement !== svg) return;
+    if (!reading || !inner || elementRoot(svg).activeElement !== svg) return;
     if (pinned) unpin();
     const coords = driver?.focusCoords?.(inner.state(), reading.index);
     if (coords) {

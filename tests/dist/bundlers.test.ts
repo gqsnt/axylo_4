@@ -179,12 +179,18 @@ describe('Rollup 4 with @rollup/plugin-node-resolve', () => {
     }
   });
 
-  it('tree-shakes a bare import of axylo, axylo/spatial or axylo/hierarchy to no code at all', async () => {
-    const bare = { 'bare-root': "import 'axylo';\n", 'bare-spatial': "import 'axylo/spatial';\n", 'bare-hierarchy': "import 'axylo/hierarchy';\n" };
+  it('tree-shakes bare imports to no code at all', async () => {
+    const cases = [
+      ['bare-root', 'axylo', 'index'],
+      ['bare-spatial', 'axylo/spatial', 'spatial'],
+      ['bare-hierarchy', 'axylo/hierarchy', 'hierarchy'],
+      ['bare-external-css', 'axylo/features/external-css', 'features/external-css'],
+    ] as const;
+    const bare = Object.fromEntries(cases.map(([name, specifier]) => [name, `import '${specifier}';`]));
     const { output, resolved, warnings } = await bundle(bare);
     // Rollup reports each empty chunk; any other warning (an unresolved import, say) fails.
     expect(warnings.filter(w => w.code !== 'EMPTY_BUNDLE').map(w => `${w.code}: ${w.message}`)).toEqual([]);
-    for (const [name, specifier, base] of [['bare-root', 'axylo', 'index'], ['bare-spatial', 'axylo/spatial', 'spatial'], ['bare-hierarchy', 'axylo/hierarchy', 'hierarchy']] as const) {
+    for (const [name, specifier, base] of cases) {
       // The import resolved to the packed file (so the empty output is tree-shaking, not a missing module) …
       expect([...new Set(resolved.filter(r => r.source === specifier).map(r => r.id))], specifier).toEqual([file(base)]);
       const chunk = output.find((c): c is OutputChunk => c.type === 'chunk' && c.isEntry && c.name === name)!;
@@ -228,7 +234,7 @@ describe('webpack 5 with css-loader and mini-css-extract-plugin', () => {
     return map;
   }
 
-  async function compile(name: string, mode: 'production' | 'development', entries: Record<string, string>): Promise<Built> {
+  async function compile(name: string, mode: 'production' | 'development', entries: Record<string, string>, minimize = false): Promise<Built> {
     const dir = path.join(work, `webpack-${name}`);
     fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
     const entry: Record<string, string> = {};
@@ -245,9 +251,8 @@ describe('webpack 5 with css-loader and mini-css-extract-plugin', () => {
       resolve: { modules: [path.join(root, 'node_modules')], symlinks: true },
       module: { rules: [{ test: /\.css$/, use: [MiniCssExtractPlugin.loader, cssLoader] }] },
       plugins: [new MiniCssExtractPlugin({ filename: '[name].css' }), new Recorder(resolved)],
-      // Production keeps sideEffects, usedExports and concatenation on; the minifier is off to stay fast, and
-      // the pruning checked here is done by those flags, not by the minifier.
-      optimization: { minimize: false },
+      // The sideEffects test also checks the minified byte count, after webpack strips its own wrapper.
+      optimization: { minimize },
       performance: false, cache: false, stats: 'none', infrastructureLogging: { level: 'none' },
     };
     const compiler = webpack(config);
@@ -308,6 +313,15 @@ describe('webpack 5 with css-loader and mini-css-extract-plugin', () => {
     expect(squash(css)).toContain(squash(packedCss));
   }, 20_000);
 
+  it('production: a bare external-css import emits 0 B', async () => {
+    const b = await compile('bare-external-css', 'production', {
+      bare: "import 'axylo/features/external-css';",
+    }, true);
+    expect(resourceOf(b, 'axylo/features/external-css')).toEqual([file('features/external-css')]);
+    expect((b.chunks.get('bare') ?? []).filter(f => inside(pkg, f))).toEqual([]);
+    expect(Buffer.byteLength(read(b, 'bare.js'))).toBe(0);
+  });
+
   it('development resolves the development files and production the default files of the same imports', async () => {
     const entries = { root: using('axylo', 'line'), spatial: using('axylo/spatial', 'heatmap') };
     const dev = await compile('development', 'development', entries);
@@ -329,6 +343,7 @@ describe('webpack 5 with css-loader and mini-css-extract-plugin', () => {
 describe('Vite, production build', () => {
   it('bundles axylo, axylo/spatial, axylo/hierarchy and axylo/axylo.css from the npm fixture root, every module from the packed files', async () => {
     const entry = path.join(root, '__vite_consumer.js');
+    const bare = path.join(root, '__vite_bare_external_css.js');
     const code = [
       "import { line } from 'axylo';",
       "import { heatmap } from 'axylo/spatial';",
@@ -341,14 +356,18 @@ describe('Vite, production build', () => {
       name: 'axylo-consumer',
       enforce: 'pre',
       async resolveId(source, importer, options) {
-        if (source === entry) return entry;
+        if (source === entry || source === bare) return source;
         if (source !== 'axylo' && !source.startsWith('axylo/')) return null;
         const r = await this.resolve(source, importer, { ...options, skipSelf: true });
         if (!r || r.external) throw new Error(`${source} did not resolve to a bundled file`);
         resolved.push({ source, id: r.id });
         return r;
       },
-      load: id => (id === entry ? code : null),
+      load(id) {
+        if (id === entry) return code;
+        if (id === bare) return "import 'axylo/features/external-css';";
+        return null;
+      },
     };
     // Vite 8 preserves a preexisting NODE_ENV (Vitest sets NODE_ENV=test) even with mode: 'production',
     // and derives isProduction—and thus its 'development|production' export condition—from NODE_ENV.
@@ -363,7 +382,7 @@ describe('Vite, production build', () => {
         plugins: [consumer],
         build: {
           write: false, outDir: path.join(work, 'vite-out'), emptyOutDir: false, minify: false, copyPublicDir: false,
-          rolldownOptions: { input: entry },
+          rolldownOptions: { input: { consumer: entry, bare } },
         },
       });
     } finally {
@@ -371,14 +390,15 @@ describe('Vite, production build', () => {
       else process.env.NODE_ENV = prevNodeEnv;
     }
     const outputs = (Array.isArray(result) ? result : [result as Rollup.RollupOutput]).flatMap(r => r.output);
-    for (const [specifier, target] of [['axylo', file('index')], ['axylo/spatial', file('spatial')], ['axylo/hierarchy', file('hierarchy')], ['axylo/axylo.css', path.join(pkg, 'dist/axylo.css')]] as const) {
+    for (const [specifier, target] of [['axylo', file('index')], ['axylo/spatial', file('spatial')], ['axylo/hierarchy', file('hierarchy')], ['axylo/axylo.css', path.join(pkg, 'dist/axylo.css')], ['axylo/features/external-css', file('features/external-css')]] as const) {
       const ids = [...new Set(resolved.filter(r => r.source === specifier).map(r => r.id))];
       expect(ids, specifier).toEqual([target]);
       expectPacked(ids[0]!, specifier);
     }
     const chunks = outputs.filter((o): o is Rollup.OutputChunk => o.type === 'chunk');
+    expect(Buffer.byteLength(chunks.find(c => c.facadeModuleId === bare)!.code)).toBe(0);
     // Module ids that name files (bundler runtimes are virtual ids, not paths): the entry and packed files only.
-    const modules = chunks.flatMap(c => c.moduleIds).map(id => id.replace(/\?.*$/, '')).filter(id => id !== entry && path.isAbsolute(id));
+    const modules = chunks.flatMap(c => c.moduleIds).map(id => id.replace(/\?.*$/, '')).filter(id => id !== entry && id !== bare && path.isAbsolute(id));
     expect(modules.length, 'bundled packed modules').toBeGreaterThan(0);
     for (const id of modules) expectPacked(id, 'module');
     expect(modules.filter(id => packedFlavour(id, true))).toEqual([]);

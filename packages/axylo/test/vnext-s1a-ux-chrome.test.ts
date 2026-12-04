@@ -12,6 +12,9 @@ import { candlestick, type CandlestickOptions } from "../src/charts/candlestick"
 import { cartesian, type CartesianOptions } from "../src/charts/cartesian";
 import { tooltip, type HoverDetail } from "../src/features/tooltip";
 import { crosshair } from "../src/features/crosshair";
+import { interactive } from "../src/features/interactive";
+import * as externalCss from "../src/features/external-css";
+import { syncCharts } from "../src/sync";
 import { zoom, onZoomDomain } from "../src/features/zoom";
 import { brush, type BrushRange } from "../src/features/brush";
 import { legend, title, annotations, type ChromeHost } from "../src/features/chrome";
@@ -1370,6 +1373,136 @@ describe("root chart legend defaults", () => {
   });
 });
 
+describe("external CSS and default feel adoption", () => {
+  class Sheet {
+    text = "";
+    replaceSync(text: string) {
+      this.text = text;
+    }
+  }
+
+  const options = {
+    data: {
+      x: [0, 10, 20],
+      series: [
+        { name: "Revenue", values: [2, 5, 8] },
+        { name: "Cost", values: [1, 3, 5] },
+      ],
+    },
+    yDomain: [0, 10] as const,
+  };
+  const nearest = { mode: "nearest", radius: 40 } as const;
+  const moveToRevenue = (el: DomNode) =>
+    el.querySelector("svg.axylo-svg")!.dispatch("pointermove", {
+      clientX: 338, // The middle datum sits halfway across the 48..628 plot.
+      clientY: 140,
+    });
+
+  function setup(inShadow: boolean) {
+    const doc = new FakeDoc();
+    doc.defaultView.CSSStyleSheet = Sheet;
+    const sheets: Sheet[] = [];
+    const adopted = vi.fn(() => sheets);
+    const root = inShadow ? { nodeType: 11, ownerDocument: doc, host: doc.createElement("section") } : doc;
+    Object.defineProperty(root, "adoptedStyleSheets", { get: adopted });
+    if (inShadow) Object.defineProperty(doc, "adoptedStyleSheets", {
+      get() {
+        throw new Error("ShadowRoot adoption reached the document");
+      },
+    });
+    function host() {
+      return Object.assign(doc.createElement("div"), { getRootNode: () => root });
+    }
+    return { adopted, host, sheets };
+  }
+
+  it.each([false, true])("renders and links a chart without reading adoptedStyleSheets (ShadowRoot = %s)", async (shadow) => {
+    const { adopted, host } = setup(shadow);
+    const el = host();
+    const peerEl = host();
+    const source = line(asEl(el), options, {
+      features: [
+        ...externalCss.interactive({ tooltip: nearest }),
+        externalCss.legend(),
+        externalCss.title({ title: "Quarterly results" }),
+        externalCss.caption("Amounts in euros"),
+        externalCss.annotations({ items: [{ kind: "line", axis: "x", value: 10 }] }),
+      ],
+    });
+    const peer = line(asEl(peerEl), options, { features: [externalCss.tooltip(nearest)] });
+    const group = externalCss.sync([source, peer]);
+    try {
+      await Promise.all([source.ready, peer.ready]);
+      const hover = vi.fn();
+      peer.on("hover", hover);
+      moveToRevenue(el);
+      const tip = el.querySelector(".axylo-tooltip")!;
+      expect(tip.hidden).toBe(false);
+      expect(tip.textContent).toContain("Revenue");
+      const guide = el.querySelector(".axylo-crosshair")!;
+      expect(guide.getAttribute("display")).not.toBe("none");
+      expect(guide.getAttribute("x1")).toBe("338");
+      expect(el.querySelector(".axylo-hover") ?? el.querySelector(".axylo-hover-dot")).toBeTruthy();
+      expect(hover).toHaveBeenCalledWith(expect.objectContaining({ index: 1 }));
+      expect(el.querySelector(".axylo-title")?.textContent).toBe("Quarterly results");
+      expect(el.querySelector("figcaption")?.textContent).toBe("Amounts in euros");
+      expect(el.querySelector(".axylo-annotation-line")?.getAttribute("x1")).toBe("338");
+      const item = el.querySelector(".axylo-legend")!.querySelector("button")!;
+      item.dispatch("click");
+      expect(item.getAttribute("aria-pressed")).toBe("false");
+      expect(el.querySelector("style")).toBeNull();
+      expect(peerEl.querySelector("style")).toBeNull();
+      expect(adopted).not.toHaveBeenCalled();
+    } finally {
+      group.destroy();
+      source.destroy();
+      peer.destroy();
+    }
+    expect(adopted).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("keeps every default entry self-adopting (ShadowRoot = %s)", async (shadow) => {
+    const mounts = [
+      { mount: (el: HTMLElement) => line(el, options, { features: [tooltip()] }), css: [".axylo-tooltip"] },
+      { mount: (el: HTMLElement) => line(el, options, { features: interactive() }), css: [".axylo-tooltip"] },
+      { mount: (el: HTMLElement) => line(el, options, { features: [legend(), title({ title: "Results" })] }), css: [".axylo-legend", ".axylo-title"] },
+      { mount: (el: HTMLElement) => rootLine(el, options), css: [".axylo-tooltip", ".axylo-legend"] },
+    ];
+    for (const { mount, css } of mounts) {
+      const { adopted, host, sheets } = setup(shadow);
+      const el = host();
+      const chart = mount(asEl(el));
+      try {
+        await chart.ready;
+        expect(adopted).toHaveBeenCalled();
+        expect(sheets).toHaveLength(css.length);
+        for (const rule of css) expect(sheets.some(({ text }) => text.includes(rule))).toBe(true);
+        expect(el.querySelector("style")).toBeNull();
+      } finally {
+        chart.destroy();
+      }
+    }
+
+    const sourceEl = new FakeDoc().createElement("div");
+    const { adopted, host, sheets } = setup(shadow);
+    const peerEl = host();
+    const source = line(asEl(sourceEl), options, { features: [externalCss.tooltip(nearest)] });
+    const peer = line(asEl(peerEl), options);
+    const group = syncCharts([source, peer]);
+    try {
+      await Promise.all([source.ready, peer.ready]);
+      expect(adopted).not.toHaveBeenCalled();
+      moveToRevenue(sourceEl);
+      expect(sheets.map(({ text }) => text)).toEqual([AXYLO_FEEL_READOUT_CSS]);
+      expect(peerEl.querySelector("style")).toBeNull();
+    } finally {
+      group.destroy();
+      source.destroy();
+      peer.destroy();
+    }
+  });
+});
+
 describe("S1-A bundle hygiene: 0 B bare imports & gzip-9 budgets", () => {
   const root = path.resolve(__dirname, "..", "..", "..");
   const bundleOf = async (code: string, production: boolean): Promise<string> => {
@@ -1392,6 +1525,7 @@ describe("S1-A bundle hygiene: 0 B bare imports & gzip-9 budgets", () => {
     "features/zoom",
     "features/brush",
     "features/chrome",
+    "features/external-css",
   ];
   for (const production of [false, true]) {
     for (const entry of NEW_ENTRIES) {

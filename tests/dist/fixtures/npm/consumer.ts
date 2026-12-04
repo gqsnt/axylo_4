@@ -11,6 +11,10 @@ import type {
   Diagnostic, LineOptions, LinePoint, RowColumns, ShellChart, ShellChartBase,
 } from 'axylo';
 
+import { line as leanLine } from 'axylo/charts/line';
+import { annotations, caption, interactive, legend, sync, title } from 'axylo/features/external-css';
+import type { SyncGroup } from 'axylo/sync';
+
 const host = document.createElement('div');
 const lineData = { x: [1, 2, 3], series: [{ name: 'Direct', values: [31713, 30211, 32400] }] };
 
@@ -52,6 +56,16 @@ line(host, { label: 'Rows', data: rows });
 const timeAxisFeature = time({ timeZone: 'UTC', locale: 'en-GB' });
 void mount;
 void timeAxisFeature;
+
+const styled = leanLine(host, options, {
+  features: [...interactive(), legend(), title({ title: 'Sessions' }), caption('Daily totals'), annotations()],
+});
+styled.legend.toggle(0);
+styled.title.setTitle('Sessions by day');
+styled.annotations.set([{ kind: 'line', axis: 'x', value: 2 }]);
+const group: SyncGroup = sync([base, styled]);
+group.destroy();
+styled.destroy();
 
 // @ts-expect-error target must be an HTMLElement, not a CSS selector string
 line('#sessions', options);

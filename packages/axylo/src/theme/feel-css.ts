@@ -1,3 +1,6 @@
+import { elementRoot } from "./root.js";
+export { elementRoot as feelRoot } from "./root.js";
+
 /**
  * The feel stylesheet: rules only an interaction feature needs. They are apart from theme/css.ts so a chart
  * mounted without features ships none of them, and split so each feature carries only the rules it uses.
@@ -31,11 +34,6 @@ export function feelCss(): string {
 // Sheet identity survives reordering; document entries cache the last negative stylesheet probe.
 const adopted = new WeakMap<CSSStyleSheet | Document, string | number>();
 
-export function feelRoot(element: Element): Document | ShadowRoot {
-  const root = element.getRootNode?.();
-  return root?.nodeType === 11 && "host" in root ? (root as ShadowRoot) : element.ownerDocument;
-}
-
 /**
  * Adopts one part of the feel sheet into `doc` once, as a constructable stylesheet: no <style> element, so it
  * passes `style-src 'self'`. Returns false where constructable sheets are unavailable; a page there loads
@@ -67,4 +65,8 @@ export function adoptFeelCss(doc: Document | ShadowRoot | null | undefined, css:
   adopted.set(sheet, css);
   sheets.push(sheet);
   return true;
+}
+
+export function adoptReadoutCss(element: HTMLElement): void {
+  adoptFeelCss(elementRoot(element), AXYLO_FEEL_READOUT_CSS);
 }

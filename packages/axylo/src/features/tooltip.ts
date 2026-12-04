@@ -1,6 +1,11 @@
 // axylo/features/tooltip
 import type { ChartGeometry, LookupIndex, LookupMode, ShellEvent } from "../shell/contracts.js";
-export { tooltip } from "./readout.js";
+import { adoptReadoutCss } from "../theme/feel-css.js";
+import { createTooltip } from "./readout.js";
+
+export function tooltip(opts?: TooltipOptions): ReturnType<typeof createTooltip> {
+  return createTooltip(opts, adoptReadoutCss);
+}
 
 export interface TooltipOptions {
   /** Text for a hit; defaults to the lookup's reader, else the chart driver's keyboard reading of the point. */

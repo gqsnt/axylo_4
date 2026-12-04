@@ -289,6 +289,11 @@
       "development": "./dist/dev/features/chrome.js",
       "default": "./dist/prod/features/chrome.js"
     },
+    "./features/external-css": {
+      "types": "./dist/features/external-css.d.ts",
+      "development": "./dist/dev/features/external-css.js",
+      "default": "./dist/prod/features/external-css.js"
+    },
     "./features/stream": {
       "types": "./dist/features/stream.d.ts",
       "development": "./dist/dev/features/stream.js",
