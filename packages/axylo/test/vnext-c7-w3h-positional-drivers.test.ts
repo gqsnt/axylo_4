@@ -6,6 +6,7 @@ import { funnel } from "../src/charts/funnel";
 import { gauge } from "../src/charts/gauge";
 import { histogram } from "../src/charts/histogram";
 import { polarBar } from "../src/charts/polar-bar";
+import { cursorPass, open as openCursor, put } from "../src/charts/polar-core";
 import { radar } from "../src/charts/radar";
 import { internalsOf } from "../src/shell/runtime";
 import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
@@ -336,4 +337,124 @@ describe("C7 W3H positional drivers adopt the shared SVG cursor", () => {
       );
     });
   }
+});
+
+describe("C8 P2 the polar cursor slot is released after every pass", () => {
+  const env = {} as never;
+  const svgOf = () =>
+    new FakeDocument().createElementNS(
+      "http://www.w3.org/2000/svg",
+      "svg",
+    ) as unknown as SVGSVGElement;
+  const tags = (svg: SVGSVGElement) =>
+    (svg as unknown as FakeElement).children.map((node) => node.tagName);
+  // put() writes through the module slot, so it can only fail this way when no cursor (and no svg) is held.
+  const expectReleased = () => expect(() => put("g", {})).toThrow(TypeError);
+
+  it("holds no cursor after a normal draw", () => {
+    const svg = svgOf();
+    cursorPass(
+      () => {
+        openCursor(svg, 10, 10);
+        put("g", {});
+        put("path", {});
+      },
+      0,
+      env,
+      svg,
+      0,
+    );
+    expect(tags(svg)).toEqual(["g", "path"]);
+    expectReleased();
+  });
+
+  it("gives the outer pass its own cursor back after a nested pass", () => {
+    const outer = svgOf();
+    const inner = svgOf();
+    cursorPass(
+      () => {
+        openCursor(outer, 10, 10);
+        put("g", {});
+        cursorPass(
+          () => {
+            openCursor(inner, 10, 10);
+            put("rect", {});
+          },
+          0,
+          env,
+          inner,
+          0,
+        );
+        put("path", {});
+      },
+      0,
+      env,
+      outer,
+      0,
+    );
+    expect(tags(outer)).toEqual(["g", "path"]);
+    expect(tags(inner)).toEqual(["rect"]);
+    expectReleased();
+  });
+
+  it("holds no cursor after a draw that throws, alone or nested", () => {
+    const svg = svgOf();
+    const boom = new Error("draw failed");
+    const failing = () => {
+      openCursor(svg, 10, 10);
+      put("g", {});
+      throw boom;
+    };
+    expect(() => cursorPass(failing, 0, env, svg, 0)).toThrow(boom);
+    expectReleased();
+
+    const outer = svgOf();
+    cursorPass(
+      () => {
+        openCursor(outer, 10, 10);
+        put("g", {});
+        expect(() => cursorPass(failing, 0, env, svg, 0)).toThrow(boom);
+        put("path", {});
+      },
+      0,
+      env,
+      outer,
+      0,
+    );
+    expect(tags(outer)).toEqual(["g", "path"]);
+    expectReleased();
+  });
+
+  it("holds no cursor when removing a stale mark throws in finish()", () => {
+    const svg = svgOf();
+    const marks: Element[] = [];
+    cursorPass(
+      () => {
+        openCursor(svg, 10, 10);
+        marks.push(put("g", {}), put("path", {}));
+      },
+      0,
+      env,
+      svg,
+      0,
+    );
+    const boom = new Error("remove failed");
+    (marks[1] as unknown as FakeElement).remove = () => {
+      throw boom;
+    };
+    // The second pass writes one mark, so finish() has to remove the stale path.
+    expect(() =>
+      cursorPass(
+        () => {
+          openCursor(svg, 10, 10);
+          put("g", {});
+        },
+        0,
+        env,
+        svg,
+        0,
+      ),
+    ).toThrow(boom);
+    expectReleased();
+  });
 });

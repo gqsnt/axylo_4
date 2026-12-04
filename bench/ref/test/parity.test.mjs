@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, it, expect, vi } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import * as shipped from "axylo";
 import { line } from "axylo/charts/line";
+import { area } from "axylo/charts/area";
 import { donut } from "axylo/charts/donut";
 import { candlestick } from "axylo/charts/candlestick";
 import { interactive } from "axylo/features/interactive";
@@ -11,6 +12,7 @@ import { fixture, fixtures } from "../spec/v3/fixtures.mjs";
 import { workloads } from "../spec/v3/manifest.mjs";
 import { CRAFTED_DESIGN as design, UPLOT_STROKES, lenses } from "../spec/v3/design.mjs";
 import { prepare, axyloOptions } from "../adapters/axylo.mjs";
+import { pointSymbols } from "../adapters/axylo-features.mjs";
 import { prepare as prepareUplot, uplotOptions } from "../adapters/uplot.mjs";
 import { chartJsConfig } from "../adapters/chartjs.mjs";
 import { prepare as prepareEcharts, echartsOptions } from "../adapters/echarts.mjs";
@@ -148,6 +150,9 @@ class Element extends FakeElement {
       (!cls || this.className.split(/\s+/).includes(cls))
     );
   }
+  closest(selector) {
+    return this.matches(selector) ? this : (this.parentElement?.closest?.(selector) ?? null);
+  }
   querySelectorAll(selector) {
     const matchesChain = (node, chain) => {
       if (!node.matches(chain.at(-1))) return false;
@@ -165,12 +170,29 @@ class Element extends FakeElement {
     return this.querySelectorAll(selector)[0] ?? null;
   }
 }
+class Text extends Element {
+  nodeType = 3;
+  get data() {
+    return this.textContent;
+  }
+  set data(value) {
+    this.textContent = value;
+  }
+  matches() {
+    return false;
+  }
+}
 class Document extends FakeDocument {
   createElement(tag) {
     return new Element(this, tag);
   }
   createElementNS(ns, tag) {
     return new Element(this, tag, ns);
+  }
+  createTextNode(value) {
+    const text = new Text(this, "#text");
+    text.data = value;
+    return text;
   }
   getElementById(id) {
     return this.documentElement.find((n) => n.id === id);
@@ -186,10 +208,164 @@ function mount(lens, workload = {}, data = f) {
   };
   const host = doc.createElement("section");
   doc.body.append(host);
-  const api = lens === "default" ? shipped : { line, donut, candlestick, interactive, legend };
+  const api =
+    lens === "default" ? shipped : { line, area, donut, candlestick, interactive, legend };
   const handle = prepare(api, data, lens, box, workload)(host);
   return { host, handle };
 }
+
+async function nextRender(handle, update) {
+  const before = handle.renderCount();
+  update();
+  await vi.waitFor(() => expect(handle.renderCount()).toBeGreaterThan(before));
+}
+
+it.each([
+  ["match-chartjs", "line"],
+  ["match-echarts", "line"],
+  ["match-chartjs", "area"],
+  ["match-echarts", "area"],
+])("draws all 120 vertices in one clipped symbol path per %s %s series", async (lens, kind) => {
+  const data = fixture(kind, 120, 3);
+  const { host, handle } = mount(lens, {}, data);
+  let svg;
+  try {
+    await handle.ready;
+    svg = host.querySelector(".axylo-svg");
+    const marks = svg.querySelector(".axylo-series");
+    const group = svg.querySelector(".axylo-point-symbols");
+    const layers = group.querySelectorAll("path.axylo-symbol-layer");
+    expect(svg.querySelectorAll("marker")).toHaveLength(0);
+    expect(group.getAttribute("clip-path")).toBe(marks.getAttribute("clip-path"));
+    expect(layers).toHaveLength(3);
+    expect(group.children).toEqual(layers);
+    const { series } = axyloOptions(data, lens).data;
+    layers.forEach((layer, i) => {
+      const line = marks.children[i].querySelector(".axylo-area-line") ?? marks.children[i];
+      const { color } = series[i];
+      for (const pos of ["start", "mid", "end"])
+        expect(line.hasAttribute("marker-" + pos)).toBe(false);
+      expect(layer.getAttribute("data-series")).toBe(String(i));
+      expect(layer.getAttribute("fill")).toBe(lens === "match-echarts" ? "#fff" : color);
+      expect(layer.getAttribute("stroke")).toBe(color);
+      expect(layer.getAttribute("stroke-width")).toBe("1");
+      expect(layer.getAttribute("fill-opacity")).toBe("1");
+      const d = layer.getAttribute("d");
+      expect(d.match(/Z/g)).toHaveLength(120);
+      const [, x, y] = line.getAttribute("d").match(/^M([^,]+),([^ML]+)/);
+      expect(d.startsWith(`M${Number(x) - 3},${y}a3,3 0 1,0 6,0a3,3 0 1,0 -6,0Z`)).toBe(true);
+    });
+
+    const legend = host.querySelector(".axylo-legend");
+    const button = legend?.querySelectorAll("button")[1];
+    if (lens === "match-chartjs") {
+      expect(button).toBeDefined();
+      legend.dispatch("click", { target: button });
+      expect(button.getAttribute("aria-pressed")).toBe("false");
+      expect(layers.map((path) => path.getAttribute("display"))).toEqual([null, "none", null]);
+    }
+
+    const original = layers[0].getAttribute("d");
+    await nextRender(handle, () => handle.resize(640, 320));
+    expect(layers[0].getAttribute("d")).not.toBe(original);
+    group.querySelectorAll("path").forEach((path, i) => expect(path).toBe(layers[i]));
+    expect(group.children).toHaveLength(3);
+    if (lens === "match-chartjs") {
+      expect(layers[1].getAttribute("display")).toBe("none");
+      legend.dispatch("click", { target: button });
+      expect(button.getAttribute("aria-pressed")).toBe("true");
+      expect(layers[1].getAttribute("display")).toBeNull();
+    }
+  } finally {
+    handle.destroy();
+  }
+  expect(svg.querySelector(".axylo-point-symbols")).toBeNull();
+});
+
+it("deduplicates rounded pixels for dense opaque symbols while preserving separate path runs", () => {
+  const doc = new Document();
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = doc.createElementNS(ns, "svg");
+  const marks = doc.createElementNS(ns, "g");
+  marks.className = "axylo-series";
+  marks.setAttribute("clip-path", "url(#plot)");
+  const line = doc.createElementNS(ns, "path");
+  line.className = "axylo-line";
+  line.setAttribute("data-series", "0");
+  line.setAttribute("d", "M10,20L10.1,20.2M10,21L-10,-2.5e1");
+  marks.append(line);
+  svg.append(marks);
+  const series = [{ color: "#5070dd" }];
+  const off = vi.fn();
+  let paint;
+  const cleanup = pointSymbols("match-echarts").setup({
+    svg,
+    element: svg,
+    options: () => ({ data: { x: new Float64Array(100_000), series } }),
+    chart: {
+      on(event, listener) {
+        expect(event).toBe("render");
+        paint = listener;
+        return off;
+      },
+    },
+  });
+  try {
+    paint();
+    const d = svg.querySelector(".axylo-symbol-layer").getAttribute("d");
+    expect(d.match(/M[^a]+/g)).toEqual(["M7,20", "M7,21", "M-13,-25"]);
+  } finally {
+    cleanup();
+  }
+  expect(off).toHaveBeenCalledOnce();
+  expect(svg.querySelector(".axylo-point-symbols")).toBeNull();
+});
+
+it("retains the uPlot legend text and vertical grid across unchanged frames", async () => {
+  const { host, handle } = mount("match-uplot");
+  try {
+    await handle.ready;
+    const svg = host.querySelector(".axylo-svg");
+    const row = host.querySelector(".ref-inline-legend");
+    const textNodes = row.querySelectorAll("span").map((span) => span.firstChild);
+    const textWrites = textNodes.map((node) => vi.spyOn(node, "data", "set"));
+    expect(textNodes.map((node) => node.data)).toEqual(["x: --", "--", "--", "--"]);
+
+    const grid = svg.querySelector(".axylo-grid");
+    const verticalPaths = () =>
+      grid
+        .querySelectorAll("path")
+        .filter((path) => path.getAttribute("stroke") === "var(--axylo-grid)");
+    expect(verticalPaths()).toHaveLength(1);
+    const [path] = verticalPaths();
+    const ticks = svg.querySelectorAll(".axylo-x text");
+    const { top, height } = handle.bounds();
+    expect(path.getAttribute("d")).toBe(
+      ticks.map((t) => `M${t.getAttribute("x")},${top}v${height}`).join(""),
+    );
+    const gridWrites = vi.spyOn(path, "setAttribute");
+    const queries = vi.spyOn(svg, "querySelectorAll");
+
+    await nextRender(handle, () => handle.zoom(0, 119));
+    svg.dispatch("pointerleave", {});
+    expect(textWrites.every((write) => write.mock.calls.length === 0)).toBe(true);
+    expect(queries.mock.calls.some(([selector]) => selector.startsWith(".axylo-series"))).toBe(
+      false,
+    );
+    expect(gridWrites).not.toHaveBeenCalled();
+
+    await nextRender(handle, () => handle.resize(640, 320));
+    expect(verticalPaths()).toHaveLength(1);
+    expect(verticalPaths()[0]).toBe(path);
+    expect(gridWrites).toHaveBeenCalledWith("d", expect.any(String));
+    expect(textNodes.every((node, i) => row.querySelectorAll("span")[i].firstChild === node)).toBe(
+      true,
+    );
+  } finally {
+    handle.destroy();
+  }
+});
+
 const methods = [
   "bounds",
   "resize",

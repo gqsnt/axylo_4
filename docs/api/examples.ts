@@ -1,5 +1,5 @@
 // The vNext examples, type-checked against the package's real root entry point.
-import { line, zoom, tooltip, type LineOptions, type ShellChart, type LinePoint } from '../../packages/axylo/src/index';
+import { line, zoom, tooltip, stream, type LineOptions, type ShellChart, type LinePoint } from '../../packages/axylo/src/index';
 import { syncCharts } from '../../packages/axylo/src/sync';
 import { toCsv } from '../../packages/axylo/src/export';
 
@@ -18,6 +18,20 @@ const stored: ShellChart<LineOptions, LinePoint> = chart;
 syncCharts([stored, zoomed]).destroy();
 toCsv(stored);
 chart.destroy();
+
+// --- performance: live data appends, it does not update
+// stream({ keep }) holds the newest `keep` points in a sliding window. append() hands the chart only the
+// new points; chart.update() re-reads every column, so calling it on each tick repeats work that is already done.
+const live = line(host, options, { features: [stream({ keep: 600 })] });
+live.stream.append(5, 5240); // one x, then one y per series
+live.stream.appendBatch([6, 7], [[5311, 5298]]); // several ticks that arrived together
+live.destroy();
+
+// --- performance: keep page CSS from widening dense lines
+// A line with far more points than pixels is drawn one pixel wide, which browsers rasterise on a much faster
+// path than a wide stroke. A page rule such as `.axylo-line { stroke-width: 2 }` wins over that and makes every
+// repaint of a dense line slower, most of all on high-density screens. Style sparse lines only:
+//   .axylo-line:not([data-axylo-dense]) { stroke-width: 2 }
 
 // ===== mistakes that must not compile =====
 // @ts-expect-error a selector is not an element

@@ -128,6 +128,8 @@ function bindReadout(
   const driver = inner?.driver;
   if (inner) inner.paintHover = paintHover;
   const stage = svg.parentElement ?? host.figure ?? host.element;
+  // Readings resolve from pointer coordinates on the svg, so the sheet may skip hit-testing dense paths here.
+  setAttr(stage, "data-axylo-coord", "");
   let tip: HTMLDivElement | null = null,
     rect: DOMRect | undefined,
     gone = false,
@@ -317,7 +319,10 @@ function bindReadout(
     // Tabular digits usually change the value without changing the box. Browsers report the
     // actual border box asynchronously, including font and wrapping changes of equal-length text.
     if (!observer && old?.length !== text.length) tipWidth = 0;
-    el.textContent = text;
+    // Rewriting the one Text node in place saves a node removal and insertion per pointer move.
+    const first = el.firstChild as Text | null;
+    if (first?.nodeType === 3 && !first.nextSibling) first.data = text;
+    else el.textContent = text;
   };
   const render = (header: string, rows: readonly ColumnRow[]): void => {
     const el = tip!;
@@ -546,6 +551,7 @@ function bindReadout(
     if (inner) inner.legendChanged = inner.paintHover = undefined;
     off();
     offFocus?.();
+    setAttr(stage, "data-axylo-coord", null);
     if (tip) {
       if (showing) show(false);
       tip.removeEventListener?.("pointerleave", leave);

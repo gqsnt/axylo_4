@@ -53,18 +53,25 @@ const size = { width: 360, height: 240 };
 
 it.each([
   [500, 2, "2"],
+  [600, 1, "2"],
+  [1999, 1.5, "2"],
   [1999, 2, "2"],
   [2000, 2, "1"],
-  [100_000, 1, "2"],
-  [100_000, 1.5, "2"],
+  [100_000, 1, "1"],
+  [100_000, 1.25, "0.8"],
+  [100_000, 1.5, "0.66"],
   [100_000, 2, "1"],
+  [100_000, 3, "1"],
 ] as const)("paints %i solid samples at DPR %f with width %s", async (n, dpr, expected) => {
   const doc = new Doc(dpr);
   const x = ranks(n);
   const chart = line(target(doc), { data: { x, series: [{ values: x }] } }, { size });
   try {
     await chart.ready;
-    expect(widthOf(marks(chart).children[0]!)).toBe(expected);
+    const path = marks(chart).children[0]!;
+    expect(widthOf(path)).toBe(expected);
+    expect(path.getAttribute("data-axylo-dense")).toBe(n >= 2000 ? "" : null);
+    if (n >= 2000 && dpr < 2) expect(Number(widthOf(path)) * dpr).toBeLessThanOrEqual(1);
   } finally {
     chart.destroy();
   }
@@ -88,6 +95,7 @@ it("recomputes the retained path width on fast zoom and full data or dash update
     ] as const) {
       expect(view([1000, hi])).toBe(true);
       expect(widthOf(path)).toBe(expected);
+      expect(path.hasAttribute("data-axylo-dense")).toBe(hi === 2999);
     }
 
     chart.update({ ...options, data: { x, series: [{ values: y, dash: "4 2" }, { values: y }] } });
@@ -97,7 +105,7 @@ it("recomputes the retained path width on fast zoom and full data or dash update
     gapped[55_555] = NaN;
     chart.update({ ...options, data: { x, series: [{ values: gapped }] } });
     doc.frame();
-    expect(widthOf(path)).toBe("2");
+    expect(widthOf(path)).toBe("1");
     expect(path.getAttribute("d")!.match(/M/g)).toHaveLength(2);
     chart.update(options);
     doc.frame();
@@ -106,13 +114,13 @@ it("recomputes the retained path width on fast zoom and full data or dash update
     Object.assign(doc.defaultView!, { devicePixelRatio: 1 });
     chart.focus(100);
     doc.frame();
-    expect(widthOf(path)).toBe("2");
+    expect(widthOf(path)).toBe("1");
   } finally {
     chart.destroy();
   }
 });
 
-it("snaps only the qualified Retina dense solid gap-free path to device-column centers", async () => {
+it("snaps dense solid Retina paths across gaps and keeps dashed and low-density coordinates exact", async () => {
   const xsOf = (d: string) => [...d.matchAll(/[ML](-?[\d.]+),/g)].map((m) => Number(m[1]));
   // A center (col + 0.5) / 2 is an odd number of quarter pixels.
   const centered = (d: string) => xsOf(d).filter((v) => Math.abs((v * 4) % 2) === 1).length;
@@ -145,14 +153,11 @@ it("snaps only the qualified Retina dense solid gap-free path to device-column c
     const [solid, dashed] = marks(chart).children.map((p) => p.getAttribute("d")!);
     const holed = marks(holes).children[0]!.getAttribute("d")!;
     expect(marks(chart).children.map(widthOf)).toEqual(["1", "2"]);
-    expect(widthOf(marks(holes).children[0]!)).toBe("2");
-    const all = xsOf(solid!);
+    expect(widthOf(marks(holes).children[0]!)).toBe("1");
     // Every vertex except the clip-neighbor ends sits on a physical column center.
-    expect(centered(solid!)).toBeGreaterThanOrEqual(all.length - 4);
-    for (const d of [dashed!, holed]) {
-      expect(xsOf(d).every((v) => Math.round(v * 10) / 10 === v)).toBe(true);
-      expect(centered(d)).toBeLessThan(xsOf(d).length / 2);
-    }
+    for (const d of [solid!, holed]) expect(centered(d)).toBeGreaterThanOrEqual(xsOf(d).length - 4);
+    expect(xsOf(dashed!).every((v) => Math.round(v * 10) / 10 === v)).toBe(true);
+    expect(centered(dashed!)).toBeLessThan(xsOf(dashed!).length / 2);
     const thinD = marks(thin).children[0]!.getAttribute("d")!;
     expect(widthOf(marks(thin).children[0]!)).toBe("2");
     expect(xsOf(thinD).every((v) => Math.round(v * 10) / 10 === v)).toBe(true);
@@ -160,7 +165,7 @@ it("snaps only the qualified Retina dense solid gap-free path to device-column c
     chart.focus(100);
     doc.frame();
     const flat = marks(chart).children[0]!.getAttribute("d")!;
-    expect(widthOf(marks(chart).children[0]!)).toBe("2");
+    expect(widthOf(marks(chart).children[0]!)).toBe("1");
     expect(xsOf(flat).every((v) => Math.round(v * 10) / 10 === v)).toBe(true);
     expect(centered(flat)).toBeLessThan(xsOf(flat).length / 2);
   } finally {
@@ -216,7 +221,8 @@ it("takes dense streams through the encoder and restores width 2 on every reused
     chart.stream.append(2000, 3);
     expect(group.children.map(widthOf)).toEqual(["1"]);
     chart.stream.append(2001, NaN);
-    expect(group.children.map(widthOf)).toEqual(["2"]);
+    expect(group.children.map(widthOf)).toEqual(["1"]);
+    expect(group.getAttribute("stroke-linecap")).toBe("round");
     chart.stream.appendBatch(
       x.map((i) => i + 2002),
       [y],
@@ -307,6 +313,48 @@ const diagonals = (points: Vertex[]) =>
   points.filter(
     ([cmd, x, y], i) => cmd === "L" && x !== points[i - 1]![1] && y !== points[i - 1]![2],
   ).length;
+
+it.each([1, 1.5, 2])(
+  "preserves each finite run and paints each isolated sample at DPR %f",
+  async (dpr) => {
+    const x = ranks(10_001);
+    const y = x.map((i) => (i % 10 === 7 ? NaN : (i * 13) % 31));
+    // Isolate both endpoints and one interior sample. The longer gap spans several columns.
+    y[1] = y[9999] = NaN;
+    y.fill(NaN, 4980, 5090);
+    y[5000] = 31;
+    const xd = [0, 10_000] as const;
+    const yd = [0, 31] as const;
+    const chart = line(
+      target(new Doc(dpr)),
+      {
+        data: { x, series: [{ values: y }, { values: y, dash: "4 2" }] },
+        xDomain: xd,
+        yDomain: yd,
+      },
+      { size },
+    );
+    try {
+      await chart.ready;
+      const group = marks(chart);
+      const plot = internalsOf(chart)!.host.geometry!()!.plot;
+      const { snapped, original } = envelope(x, y, xd, yd, plot, dpr);
+      expect(group.getAttribute("stroke-linecap")).toBe("round");
+      for (const [index, path] of group.children.entries()) {
+        const expected = original.flatMap((vertex, i): Vertex[] => {
+          if (vertex[0] === "M" && original[i + 1]?.[0] !== "L")
+            return [vertex, ["L", vertex[1], vertex[2]]];
+          return [index === 0 && dpr > 1 ? snapped[i]! : vertex];
+        });
+        expect(path.getAttribute("data-axylo-dense")).toBe("");
+        expect(widthOf(path)).toBe(index === 1 ? "2" : dpr === 1.5 ? "0.66" : "1");
+        expect(vertices(path.getAttribute("d")!)).toEqual(expected);
+      }
+    } finally {
+      chart.destroy();
+    }
+  },
+);
 
 it("keeps every selected rank in order across gaps and clipped edges at device-column centers", () => {
   const x = ranks(100_000);

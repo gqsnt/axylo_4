@@ -76,54 +76,31 @@ export function scanColumn(
     superGaps = 0;
   let lastX = -Infinity,
     sorted = true;
-  function checkX(xv: number) {
-    if (!(xv > lastX)) sorted = false;
-    lastX = xv;
-  }
   const size = index ? 32 : n;
   for (let start = 0; start < n; start += size) {
     const end = Math.min(start + size, n),
       before = gaps;
-    // Seed from the first sample, retaining its zero sign and its index on ties.
     let low = start,
       high = start,
-      lo = values[start]!,
-      hi = lo;
-    if (!Number.isFinite(lo)) {
-      gaps++;
-      lo = Infinity;
+      lo = Infinity,
       hi = -Infinity;
-    }
-    if (x) {
-      checkX(x[start]!);
-      for (let i = start + 1; i < end; i++) {
-        checkX(x[i]!);
-        const v = values[i]!;
-        if (!Number.isFinite(v)) gaps++;
-        else {
-          if (v < lo) {
-            lo = v;
-            low = i;
-          }
-          if (v > hi) {
-            hi = v;
-            high = i;
-          }
-        }
+    // Read each x alongside its y so validating borrowed columns takes one ordered pass.
+    for (let i = start; i < end; i++) {
+      if (x) {
+        const xv = x[i]!;
+        if (!(xv > lastX)) sorted = false;
+        lastX = xv;
       }
-    } else {
-      for (let i = start + 1; i < end; i++) {
-        const v = values[i]!;
-        if (!Number.isFinite(v)) gaps++;
-        else {
-          if (v < lo) {
-            lo = v;
-            low = i;
-          }
-          if (v > hi) {
-            hi = v;
-            high = i;
-          }
+      const v = values[i]!;
+      if (!Number.isFinite(v)) gaps++;
+      else {
+        if (v < lo) {
+          lo = v;
+          low = i;
+        }
+        if (v > hi) {
+          hi = v;
+          high = i;
         }
       }
     }
@@ -379,36 +356,39 @@ function encodePath(
   noGaps: boolean,
   snap: boolean,
   { lo, hi, projectedX, start, end, bucketScale }: ReturnType<typeof lineWindow>,
+  paintDots = false,
 ): string {
   const bottom = plot.top + plot.height;
   const ky = plot.height / (y1 - y0);
   let d = "";
   const readY = (k: number) => y[order ? order[k]! : k]!;
   noGaps = noGaps && !order;
-  let pen = "M";
-  function put(rank: number, v: number, center?: string) {
-    let prefix: string;
-    if (center) prefix = pen + center;
-    else {
+  let move = true;
+  function put(rank: number, v: number, prefix?: string) {
+    // A lone sample's round cap belongs at its exact x, even inside a snapped column.
+    const dot = move && paintDots && (rank + 1 === end || !Number.isFinite(readY(rank + 1)));
+    if (!prefix || dot) {
       const t = Math.round(projectedX(rank) * 10);
-      prefix =
-        pen === "L" && t >= 0 && t < 16384
-          ? (lineXs[t] ??= "L" + t / 10 + ",")
-          : pen + t / 10 + ",";
+      prefix = t >= 0 && t < 16384 ? (lineXs[t] ??= "L" + t / 10 + ",") : "L" + t / 10 + ",";
     }
-    d += prefix + coordinate(bottom - (v - y0) * ky);
-    pen = "L";
+    const py = coordinate(bottom - (v - y0) * ky);
+    if (move) {
+      d += "M" + prefix.slice(1) + py;
+      move = false;
+      if (!dot) return;
+    }
+    d += prefix + py;
   }
   if (!bucketScale) {
     for (let k = start; k < end; k++) {
       const v = readY(k);
       if (noGaps || Number.isFinite(v)) put(k, v);
-      else pen = "M";
+      else move = true;
     }
     return d;
   }
   const column = (rank: number) => Math.floor(projectedX(rank) * bucketScale);
-  let center: string;
+  let centerPrefix: string;
   if (order || n < 4096) cache = undefined;
   let blocks = cache?.indices?.[series];
   let first: number, low: number, high: number;
@@ -419,17 +399,23 @@ function encodePath(
     for (let rank = first; rank <= last;) {
       const next = rank < a ? a : rank < b ? b : Math.max(last, rank + 1);
       // When a clip neighbor shares a bucket, keep the other end of its segment exact too.
-      // Only qualified Retina hairlines snap; every other caller keeps exact 0.1 px x.
-      put(rank, readY(rank), snap && previous >= lo && next < hi ? center : undefined);
+      put(rank, readY(rank), snap && previous >= lo && next < hi ? centerPrefix : undefined);
       previous = rank;
       rank = next;
     }
   }
   for (let k = start; k < end;) {
     const col = column(k);
-    center = (col + 0.5) / bucketScale + ",";
-    // Forward projection also resolves exact ties at floating-point pixel boundaries.
-    const stop = lowerBound(end, col, column, true, k + 1);
+    centerPrefix = "L" + (col + 0.5) / bucketScale + ",";
+    // Most columns fit in one superblock. Wider columns still search the full window.
+    const probe = k + 1024;
+    const stop = lowerBound(
+      probe < end && column(probe) > col ? probe : end,
+      col,
+      column,
+      true,
+      k + 1,
+    );
     first = low = high = k;
     let min = Infinity,
       max = -Infinity;
@@ -486,7 +472,7 @@ function encodePath(
             first = k + 1;
             min = Infinity;
             max = -Infinity;
-            pen = "M";
+            move = true;
           }
         }
       }
@@ -706,7 +692,8 @@ export function renderLinePaths(state: LineState, group: Element, plot: Plot): v
   const visible = view.hi - view.lo;
   const dense = visible > plot.width;
   const noGaps = !gaps;
-  const hairline = view.bucketScale >= 2 && visible >= 2000 && noGaps;
+  const scale = view.bucketScale;
+  const denseLine = scale > 0 && visible >= 2000;
   const cache = state.indices !== null && (state.spec || state.indices) ? state : undefined;
   setAttr(group, "stroke-linecap", dense && noGaps && n > 1 ? "butt" : "round");
   // child inserts canonical paths ahead of any chunk groups; trim then removes those groups.
@@ -720,16 +707,29 @@ export function renderLinePaths(state: LineState, group: Element, plot: Plot): v
         if (Number.isFinite(y[order?.[k] ?? k])) count++;
     }
     const dash = options.data.series[i]!.dash;
-    let d = encodePath(y, order, n, ...yDomain, plot, cache, i, noGaps, hairline && !dash, view);
-    // A round cap paints a dot only when the isolated sample has a zero-length segment.
-    if (!noGaps || n === 1) d = d.replace(/M([^ML]+)(?=M|$)/g, "$&L$1");
+    const hairline = denseLine && !dash;
+    // DPR 1 keeps exact extrema; fractional DPRs round the CSS stroke down to a device hairline.
+    const d = encodePath(
+      y,
+      order,
+      n,
+      ...yDomain,
+      plot,
+      cache,
+      i,
+      noGaps,
+      hairline && scale > 1,
+      view,
+      true,
+    );
     updateSvg(frameChild(group, "path", i, "axylo-line"), {
       "data-series": i,
+      "data-axylo-dense": denseLine ? "" : null,
       d,
       fill: "none",
       stroke: colors[i]!,
       "stroke-dasharray": dash || null,
-      "stroke-width": hairline && !dash ? 1 : 2,
+      "stroke-width": hairline ? (scale < 2 ? Math.floor(100 / scale) / 100 : 1) : 2,
       "stroke-linejoin": count > plot.width ? "bevel" : "round",
     });
   }

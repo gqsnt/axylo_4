@@ -125,6 +125,8 @@ export function validateRun(run) {
   const sizes = new Set(),
     recipeKeys = new Set();
   for (const r of run.sizes) {
+    const scope = r.scope ?? "harness";
+    requireValue(scope === "harness" || scope === "consumer", "size scope");
     requireValue(
       hash(r.jsSha256) &&
         hash(r.cssSha256) &&
@@ -138,12 +140,14 @@ export function validateRun(run) {
         r.recipes.length > 0 &&
         r.recipes.every(
           ({ arm, config, bundleGroup }) =>
-            run.spec.recipes[arm]?.includes(config) && str(bundleGroup),
+            str(bundleGroup) &&
+            (run.spec.recipes[arm]?.includes(config) ||
+              (scope === "consumer" && arm === "axylo" && config === "lean")),
         ),
       "size recipes",
     );
     for (const recipe of r.recipes) {
-      const key = [recipe.arm, recipe.config, recipe.bundleGroup].join("/");
+      const key = [scope, recipe.arm, recipe.config, recipe.bundleGroup].join("/");
       requireValue(!recipeKeys.has(key), "duplicate bundle recipe");
       recipeKeys.add(key);
     }

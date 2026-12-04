@@ -7,8 +7,31 @@ import { internalsOf, lookupOf, type ColumnReading } from "../src/shell/runtime"
 import { adoptFeelCss, AXYLO_FEEL_CHROME_CSS, AXYLO_FEEL_READOUT_CSS } from "../src/theme/feel-css";
 import { FakeDocument, FakeElement, FakeStyle } from "./hierarchy/fake-dom";
 
+// The shared fake keeps text as a string; the readout's in-place write needs the one Text child a browser keeps.
+class TextNode {
+  readonly nodeType = 3;
+  readonly nextSibling = null;
+  constructor(public data: string) {}
+}
+
 class Box extends FakeElement {
   override readonly style = Object.assign(new FakeStyle(), { transform: "" });
+  private textNode: TextNode | null = null;
+  override get firstChild(): FakeElement | null {
+    return this.children[0] ?? (this.textNode as unknown as FakeElement | null);
+  }
+  override get textContent(): string {
+    return this.children.length ? super.textContent : (this.textNode?.data ?? "");
+  }
+  // As in a browser, assigning textContent drops the old Text child and makes a new one.
+  override set textContent(value: string) {
+    super.textContent = value;
+    this.textNode = value ? new TextNode(value) : null;
+  }
+  override replaceChildren(...nodes: FakeElement[]): void {
+    this.textNode = null;
+    super.replaceChildren(...nodes);
+  }
   override get id() {
     return super.id;
   }
@@ -317,6 +340,86 @@ describe("Wave 1B tooltip", () => {
     } finally {
       chart.destroy();
     }
+  });
+
+  it("rewrites the one Text child in place while a single-series reading changes", async () => {
+    const { chart, move, tip } = await mount(motion);
+    try {
+      // The plot starts at x=48 with one unit per CSS pixel: 48, 68 and 88 are x = 0, 20 and 40.
+      move(48);
+      const text = tip().firstChild as unknown as TextNode;
+      expect(text.nodeType).toBe(3);
+      expect(text.data).toBe("A, 0: 5");
+      move(68);
+      expect(tip().firstChild).toBe(text);
+      expect(text.data).toBe("A, 20: 5");
+      move(88);
+      expect(tip().firstChild).toBe(text);
+      expect(tip().textContent).toBe("A, 40: 5");
+    } finally {
+      chart.destroy();
+    }
+  });
+
+  it("keeps row Text children across columns and rebuilds cleanly between rows and plain text", async () => {
+    const { chart, move, tip } = await mount(multi);
+    try {
+      const shown = () =>
+        tip()
+          .children.filter((node) => !node.hidden)
+          .map((node) => node.textContent);
+      // Ranks 0, 1 and 2 sit at x=48, 338 and 628.
+      move(338, 220);
+      expect(shown()).toEqual(["1", "A2", "B5", "C8"]);
+      const head = tip().children[0]!;
+      const headText = head.firstChild as unknown as TextNode;
+      const cells = tip().children[1]!.children;
+      const nameText = cells[1]!.firstChild;
+      const valueText = cells[2]!.firstChild;
+      expect(headText.nodeType).toBe(3);
+      move(628, 220);
+      expect(shown()).toEqual(["2", "A2", "B5", "C8"]);
+      expect(tip().children[0]).toBe(head);
+      expect(head.firstChild).toBe(headText);
+      expect(headText.data).toBe("2");
+      expect(cells[1]!.firstChild).toBe(nameText);
+      expect(cells[2]!.firstChild).toBe(valueText);
+
+      // One visible series leaves no column to list: the readout becomes that point's plain text.
+      setSeriesVisible(chart, 1, false);
+      setSeriesVisible(chart, 2, false);
+      move(338, 220);
+      expect(tip().children).toHaveLength(0);
+      expect(tip().textContent).toBe("A, 1: 2");
+      const plain = tip().firstChild as unknown as TextNode;
+      expect(plain.nodeType).toBe(3);
+      move(628, 220);
+      expect(tip().firstChild).toBe(plain);
+      expect(plain.data).toBe("A, 2: 2");
+
+      // Back to rows: no stray text survives beside the row elements.
+      setSeriesVisible(chart, 1, true);
+      setSeriesVisible(chart, 2, true);
+      move(338, 220);
+      expect(shown()).toEqual(["1", "A2", "B5", "C8"]);
+      expect(tip().children[0]).toBe(head);
+      expect(tip().textContent).toBe("1A2B5C8");
+    } finally {
+      chart.destroy();
+    }
+  });
+
+  it("marks the stage for coordinate readout only while the tooltip is bound", async () => {
+    expect(AXYLO_FEEL_READOUT_CSS).toContain(
+      "[data-axylo-coord] .axylo-line[data-axylo-dense]{pointer-events:none}",
+    );
+    // Sparse marks keep native hit-testing, so listeners a page puts on them still fire.
+    expect(AXYLO_FEEL_READOUT_CSS.match(/pointer-events/g)).toHaveLength(1);
+    const { chart, byClass } = await mount(motion);
+    const stage = byClass("axylo-stage");
+    expect(stage.getAttribute("data-axylo-coord")).toBe("");
+    chart.destroy();
+    expect(stage.getAttribute("data-axylo-coord")).toBeNull();
   });
 
   it("keeps nearest-mode emphasis and the active reading in step", async () => {

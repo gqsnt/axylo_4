@@ -36,9 +36,15 @@ export const open = (svg: SVGSVGElement, w: number, h: number): boolean => {
 
 /** Runs a positional draw and removes the marks it did not write this pass. Draws are synchronous, so one cursor slot serves every driver. */
 export function cursorPass<S>(draw: (s: S, env: RenderEnv, svg: SVGSVGElement, dirty: number) => void, s: S, env: RenderEnv, svg: SVGSVGElement, dirty: number): void {
+  // The slot is restored, not left set: a kept cursor holds its svg (and the marks cached for it) past destroy().
+  const prev = cur;
   cur = null;
-  draw(s, env, svg, dirty);
-  (cur as SvgCursor | null)?.finish();
+  try {
+    draw(s, env, svg, dirty);
+    (cur as SvgCursor | null)?.finish();
+  } finally {
+    cur = prev;
+  }
 }
 
 export const isFullTurn = (from: number, to: number): boolean => to - from >= TURN - 1e-9;
