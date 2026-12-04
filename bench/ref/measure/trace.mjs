@@ -232,8 +232,21 @@ function presentation(events, start, end, layerTreeId) {
   };
 }
 export function extractTrace(events, tag, frameId) {
-  const { start, end } = traceWindow(events, tag),
-    threads = new Map(),
+  const { start, end: confirmed } = traceWindow(events, tag);
+  // The two subsequent quiet frames confirm the last settled candidate retrospectively.
+  const end =
+    events
+      .filter(
+        (e) =>
+          e.pid === start.pid &&
+          e.tid === start.tid &&
+          e.cat?.split(",").includes("blink.user_timing") &&
+          e.name === tag + ":settled-frame" &&
+          e.ts >= start.ts &&
+          e.ts <= confirmed.ts,
+      )
+      .sort((a, b) => b.ts - a.ts)[0] ?? confirmed;
+  const threads = new Map(),
     gpu = new Set();
   for (const e of events) {
     if (e.ph === "M" && e.name === "thread_name") threads.set(e.pid + "/" + e.tid, e.args.name);
@@ -316,11 +329,32 @@ export function extractTrace(events, tag, frameId) {
       )
       .map((e) => e.args.data.layerTreeId),
   );
+  const first = events.filter(
+    (e) =>
+      e.pid === start.pid &&
+      e.tid === start.tid &&
+      e.cat?.split(",").includes("blink.user_timing") &&
+      e.name === tag + ":first-data" &&
+      e.ts >= start.ts &&
+      e.ts <= end.ts,
+  );
+  const firstDataCpuMs =
+    first.length === 1
+      ? account(groups.get(start.pid + "/" + start.tid) ?? [], start, first[0], true).total
+      : null;
+  const offMainCpuMs = (compositor || raster || gpuCpu) && !unknown ? off : null;
+  const buckets = Object.values(main.buckets);
   return {
     mainThreadTaskElapsedMs: elapsedMain.length ? elapsed / 1000 : null,
     mainThreadCpuMs: main.total,
     ...main.buckets,
-    offMainCpuMs: (compositor || raster || gpuCpu) && !unknown ? off : null,
+    otherMainMs:
+      main.total !== null && buckets.every(Number.isFinite)
+        ? Math.max(0, main.total - buckets.reduce((sum, n) => sum + n, 0))
+        : null,
+    offMainCpuMs,
+    firstDataCpuMs,
+    totalCpuMs: main.total !== null && offMainCpuMs !== null ? main.total + offMainCpuMs : null,
     ...presentation(events, start, end, layers.size === 1 ? [...layers][0] : undefined),
   };
 }

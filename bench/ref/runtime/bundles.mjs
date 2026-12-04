@@ -36,7 +36,7 @@ const chartjs = {
   radar: ["RadarController", "RadialLinearScale", "PointElement", "LineElement", "Filler"],
 };
 export const bundleGroup = (w) => [...new Set(w.charts)].sort().join("+");
-function productEntry(tier, arm, kinds, manifest) {
+function productEntry(config, arm, kinds, manifest) {
   if (kinds[0] === "package-wide") {
     if (arm === "axylo")
       return [
@@ -54,28 +54,25 @@ function productEntry(tier, arm, kinds, manifest) {
           ),
       ].join("\n");
     if (arm === "chartjs") return 'export * from "chart.js/auto";';
-    if (arm.startsWith("echarts-")) return 'export * from "echarts";';
+    if (arm === "echarts") return 'export * from "echarts";';
   }
   if (arm === "null") return "export {};";
   if (arm === "uplot")
     return 'import "uplot/dist/uPlot.min.css";export {default as UPlot} from "uplot";';
   if (arm === "chartjs") {
-    if (tier === "default") return 'export {default as Chart} from "chart.js/auto"';
+    if (config === "default") return 'export {default as Chart} from "chart.js/auto"';
     const names = [
       ...new Set([
         ...kinds.flatMap((k) => chartjs[k]),
-        ...(tier === "polished" ? ["Legend", "Tooltip"] : []),
-        ...(tier === "raw" && kinds.some((k) => k === "area" || k === "line")
-          ? ["Decimation"]
-          : []),
+        ...(config === "crafted" ? ["Legend", "Tooltip"] : []),
       ]),
     ].join(",");
     return (
       "import {Chart," + names + '} from "chart.js";Chart.register(' + names + ");export {Chart}"
     );
   }
-  if (arm.startsWith("echarts-")) {
-    if (tier === "default") return 'export {init} from "echarts"';
+  if (arm === "echarts") {
+    if (config === "default") return 'export {init} from "echarts"';
     const names = [
       ...new Set(
         kinds.map(
@@ -93,8 +90,8 @@ function productEntry(tier, arm, kinds, manifest) {
     )
       components.push("GridComponent");
     if (kinds.includes("heatmap")) components.push("VisualMapContinuousComponent");
-    if (tier === "polished") components.push("LegendComponent", "TooltipComponent");
-    const renderer = arm === "echarts-svg" ? "SVGRenderer" : "CanvasRenderer";
+    if (config === "crafted") components.push("LegendComponent", "TooltipComponent");
+    const renderer = "CanvasRenderer";
     return [
       'import {init,use} from "echarts/core";',
       "import {" + names + '} from "echarts/charts";',
@@ -103,15 +100,15 @@ function productEntry(tier, arm, kinds, manifest) {
       "use([" + [...names, ...components, renderer] + "]);export {init}",
     ].join("\n");
   }
-  const availability = requirements(manifest, tier, kinds);
+  const availability = requirements(manifest, config, kinds);
   if (availability.status !== "ok")
     throw Object.assign(new Error(availability.reason), { status: availability.status });
   return [
     'import "axylo/style.css";',
-    tier === "default"
+    config === "default"
       ? "export {" + kinds + '} from "axylo";'
       : kinds.map((k) => "export {" + k + '} from "axylo/charts/' + k + '";').join("\n"),
-    tier === "polished"
+    config === "crafted" || config.startsWith("match-") || config === "polished"
       ? 'export {interactive} from "axylo/features/interactive";export {legend} from "axylo/features/chrome";'
       : "",
   ].join("\n");
@@ -139,8 +136,10 @@ export function sizeOf(js, css) {
 }
 export function bundler({ pkgDir, manifest }) {
   const cache = new Map();
-  async function compile(tier, arm, group) {
-    const entry = productEntry(tier, arm, group.split("+"), manifest);
+  async function compile(config, arm, group) {
+    const product = productEntry(config, arm, group.split("+"), manifest);
+    // The exact module loaded by the driver must include adapter code and its transitive CSS.
+    const entry = product + '\nexport {prepare} from "./ref/adapters/' + arm + '.mjs";';
     const plugin = {
       name: "revision-exports",
       setup(b) {
@@ -175,12 +174,14 @@ export function bundler({ pkgDir, manifest }) {
       Buffer.from(result.outputFiles.find((f) => f.path.endsWith(ext))?.contents ?? []);
     const js = output(".js"),
       css = output(".css");
-    return { entry, js, css, jsHash: sha256(js), cssHash: sha256(css), group };
+    const jsHash = sha256(js),
+      cssHash = sha256(css);
+    return { entry, js, css, jsHash, cssHash, artifactHash: sha256(jsHash + "/" + cssHash), group };
   }
-  return (tier, arm, w) => {
+  return (config, arm, w) => {
     const group = bundleGroup(w),
-      key = [tier, arm, group].join("/");
-    if (!cache.has(key)) cache.set(key, compile(tier, arm, group));
+      key = [config, arm, group].join("/");
+    if (!cache.has(key)) cache.set(key, compile(config, arm, group));
     return cache.get(key);
   };
 }

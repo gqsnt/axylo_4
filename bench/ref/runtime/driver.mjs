@@ -1,4 +1,4 @@
-import { fixtures, perturb } from "../spec/v2/fixtures.mjs";
+import { fixtures, perturb } from "../spec/v3/fixtures.mjs";
 import { frame, timeMount } from "../measure/wall.mjs";
 
 let cfg,
@@ -17,11 +17,9 @@ const main = () => document.querySelector("main");
 
 export async function load(config) {
   cfg = config;
-  const name = cfg.arm.startsWith("echarts-") ? "echarts" : cfg.arm;
-  [adapter, product] = await Promise.all([
-    import("../adapters/" + name + ".mjs"),
-    import(cfg.files.js),
-  ]);
+  product = await import(cfg.files.js);
+  // Certified bundles used by the C7 structural probe predate the embedded adapter.
+  adapter = cfg.config ? product : await import("../adapters/" + cfg.arm + ".mjs");
   const css = document.createElement("link");
   css.rel = "stylesheet";
   css.href = cfg.files.css;
@@ -55,7 +53,7 @@ export async function prepare(alternate = false) {
     return { width: r.width, height: r.height };
   });
   constructors = inputs.map((fix, i) =>
-    adapter.prepare(product, fix, cfg.tier, boxes[i], w, cfg.arm),
+    adapter.prepare(product, fix, cfg.config ?? cfg.tier, boxes[i], w, cfg.arm),
   );
   await document.fonts.ready;
   await frame();
@@ -64,9 +62,13 @@ export async function prepare(alternate = false) {
 export async function mount(tag) {
   if (tag) performance.mark(tag + ":start");
   try {
-    const metrics = await timeMount(() => {
-      for (let i = 0; i < hosts.length; i++) handles.push(constructors[i](hosts[i]));
-    }, handles);
+    const metrics = await timeMount(
+      () => {
+        for (let i = 0; i < hosts.length; i++) handles.push(constructors[i](hosts[i]));
+      },
+      handles,
+      tag,
+    );
     if (tag) performance.mark(tag + ":end");
     for (const h of handles) h.check?.();
     if (cfg.workload.operation === "resize") {
@@ -155,25 +157,99 @@ export function startOperations(tag) {
     missed: [],
     latencies: [],
     states: [],
+    activeSteps: 0,
     tag,
   };
   if (tag) performance.mark(tag + ":start");
 }
 export function endOperations() {
   if (sequence.tag) performance.mark(sequence.tag + ":end");
+  if (cfg.workload.operation === "hover")
+    sequence.hoverActivePct = (100 * sequence.activeSteps) / sequence.submitted.length;
   return sequence;
 }
 function commit(id, start, end) {
   sequence.committed.push(id);
   sequence.latencies.push(end - start);
 }
-export function hoverPoints() {
-  const b = geometry()[0],
-    n = cfg.workload.steps;
-  return Array.from({ length: n }, (_, i) => ({
-    x: b.x + (b.right - b.x) * (0.08 + (0.84 * i) / (n - 1)),
-    y: b.y + (b.bottom - b.y) * (0.52 + 0.06 * Math.sin(i)),
-  }));
+export function hoverPoints(n = cfg.workload.steps) {
+  const fix = inputs[0],
+    plot = geometry()[0],
+    project = handles[0].projection?.();
+  if (!project && cfg.arm !== "null") throw new Error("Missing adapter datum projection");
+  const count = fix.count;
+  // Wrap the sweep on short series so consecutive trusted moves hit distinct data.
+  const span = Math.max(2, Math.floor(count * 0.84)),
+    steps = Math.min(n, span);
+  return Array.from({ length: n }, (_, i) => {
+    const fraction = steps === 1 ? 0.5 : (i % steps) / (steps - 1);
+    const index = Math.round((count - 1) * (0.08 + 0.84 * fraction));
+    const x = project
+      ? project.x(fix.x[index])
+      : plot.x + (plot.right - plot.x) * (index / (count - 1));
+    const y = project ? project.y(fix.ys[0][index]) : (plot.y + plot.bottom) / 2;
+    if (
+      ![x, y].every(Number.isFinite) ||
+      x < plot.x ||
+      x > plot.right ||
+      y < plot.y ||
+      y > plot.bottom
+    )
+      throw new Error("Projected datum outside plot at index " + index);
+    return { x, y, index };
+  });
+}
+export function hoverProbePoints() {
+  const plot = geometry()[0],
+    fix = inputs[0],
+    project = handles[0].projection?.();
+  const point = hoverPoints(1)[0];
+  const ys = project ? fix.ys.map((col) => project.y(col[point.index])) : [point.y];
+  const top = plot.y + 2,
+    bottom = plot.bottom - 2;
+  const clearance = (y) => Math.min(...ys.map((v) => Math.abs(v - y)));
+  const box = hosts[0].getBoundingClientRect();
+  return {
+    miss: { x: point.x, y: clearance(top) > clearance(bottom) ? top : bottom },
+    leave: {
+      x: Math.min(innerWidth - 1, box.right + 4),
+      y: Math.min(innerHeight - 1, box.bottom + 4),
+    },
+  };
+}
+
+export function parity() {
+  const handle = handles[0],
+    content = handle.content?.() ?? {};
+  const state = handle.hoverState?.(),
+    witness = handle.hoverWitness?.() ?? {};
+  const chart = product.Chart?.getChart(hosts[0].querySelector("canvas"));
+  const legend = hosts[0].querySelector(".u-legend");
+  const guide = hosts[0].querySelector(".u-cursor-x");
+  const visibleGuide =
+    guide &&
+    guide.checkVisibility() &&
+    guide.getBoundingClientRect().left >= hosts[0].getBoundingClientRect().left;
+  const count = Array.isArray(state) ? state.length : state != null && state !== false ? 1 : 0;
+  return {
+    tooltipVisible:
+      witness.tooltipVisible ??
+      content.tooltipVisible ??
+      (chart ? (chart.tooltip?.opacity ?? 0) > 0 : cfg.arm === "null" ? false : null),
+    guideVisible:
+      witness.guideVisible ??
+      (Number.isFinite(witness.guides)
+        ? witness.guides > 0
+        : (content.guideVisible ?? visibleGuide ?? (cfg.arm === "null" ? false : null))),
+    legendItems:
+      content.legendItems ??
+      (legend
+        ? legend.querySelectorAll(".u-series .u-marker").length
+        : (chart?.legend?.legendItems?.length ??
+          (content.legend === false || cfg.arm === "null" ? 0 : null))),
+    activeValues: witness.activeValues ?? witness.tooltipRows ?? content.activeValues ?? count,
+    animatedObserved: content.animatedObserved ?? null,
+  };
 }
 export function armHover(id, point) {
   const grid = main();
@@ -199,11 +275,20 @@ export function armHover(id, point) {
         commit(id, start, end);
         const state = handles[0].hoverState();
         sequence.states.push(state);
+        const live = Array.isArray(state) ? state.length > 0 : state != null && state !== false;
+        const witness = live ? null : handles[0].hoverWitness?.();
+        const active =
+          live ||
+          witness?.tooltipVisible === true ||
+          witness?.guideVisible === true ||
+          witness?.guides > 0;
+        sequence.activeSteps += Number(active);
         if (
-          cfg.tier === "polished" &&
-          (state == null || (Array.isArray(state) && state.length === 0))
+          (cfg.config === "crafted" || cfg.tier === "polished") &&
+          cfg.arm !== "null" &&
+          !active
         ) {
-          fail(new Error("Missing polished hover response at " + id));
+          fail(new Error("Missing required hover response at " + id));
           return;
         }
         ok();

@@ -18,12 +18,14 @@ export function moduleCpu(events, url, tag) {
   const cold =
     compile.length === 1 &&
     !/consumeCodeCache[^,}]*true|cacheHit[^,}]*true/i.test(JSON.stringify(compile[0].args));
-  const cpu = (e) =>
-    Number.isFinite(e.tdur) && e.tdur >= 0 ? e.tdur / 1000 : Number.isFinite(e.dur) && e.dur >= 0 ? e.dur / 1000 : null;
-  const compileParts = [...compile, ...stream].map(cpu);
+  const evidence = [...compile, ...stream, ...evaluate];
+  // Use one clock throughout a sample even when Chrome omitted tdur on just one slice.
+  const clock = evidence.every((e) => Number.isFinite(e.tdur) && e.tdur >= 0) ? "thread" : "wall";
+  const duration = (e) => e[clock === "thread" ? "tdur" : "dur"] / 1000;
   return {
-    v8CompileMs: cold && compileParts.every((x) => x !== null) ? compileParts.reduce((a, b) => a + b, 0) : null,
-    v8EvaluateMs: cold && evaluate.length === 1 ? cpu(evaluate[0]) : null,
+    v8Clock: cold ? clock : null,
+    v8CompileMs: cold ? [...compile, ...stream].reduce((n, e) => n + duration(e), 0) : null,
+    v8EvaluateMs: cold && evaluate.length === 1 ? duration(evaluate[0]) : null,
   };
 }
 export async function measureV8(browser, profile, origin, path) {

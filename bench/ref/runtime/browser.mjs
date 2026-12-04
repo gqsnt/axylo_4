@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join } from "node:path";
 import { state } from "./worktree.mjs";
-import { profiles } from "../spec/v2/manifest.mjs";
+import { profiles } from "../spec/v3/manifest.mjs";
 
 const read = async (p) => (await readFile(p, "utf8")).trim();
 const optional = async (fn) => {

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { collectTrace, traceWindow } from "./trace.mjs";
+import { protocol } from "../spec/v3/manifest.mjs";
 import { theilSen } from "./stats.mjs";
 
 async function identity(session, page) {
@@ -96,11 +97,11 @@ export async function memoryPass({ session, page, cdp }, w, cycle) {
   const checkpoints = {},
     metrics = {};
   if (w.operation === "leak") {
-    for (let i = 0; i < 10; i++) await cycle();
+    for (let i = 0; i < protocol.leakWarmup; i++) await cycle();
     checkpoints[0] = await sample();
-    for (let n = 1; n <= 100; n++) {
+    for (let n = 1; n <= protocol.leakCycles; n++) {
       await cycle();
-      if ([10, 25, 50, 75, 100].includes(n)) checkpoints[n] = await sample();
+      if (protocol.checkpoints.includes(n)) checkpoints[n] = await sample();
       else if (n % 10 === 0) await gc(cdp);
     }
     const slope = Object.entries(checkpoints).map(([n, s]) => [Number(n), s.jsHeapRetainedBytes]);

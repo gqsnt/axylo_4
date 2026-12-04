@@ -69,6 +69,9 @@ export async function visualPass(page, cdp, control, save) {
   const variant = await replay();
   const alternative = await capture(cdp);
   const perChart = regions.map((r) => ({
+    animatedObserved: initial.witnessed
+      ? pixelDiff(initial.first.image, rendered.image, r, shotScale) > 0
+      : null,
     firstDataPixels: pixelDiff(initial.first.image, variant.first.image, r, shotScale),
     nonBgPixels: pixelDiff(blank.image, rendered.image, r, shotScale),
     dataPixels: pixelDiff(rendered.image, alternative.image, r, shotScale),

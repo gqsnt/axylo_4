@@ -42,6 +42,7 @@ export function bootstrapCI(
   const rng = random(seed);
   if (!samples.length || !Number.isSafeInteger(iterations) || iterations < 1)
     throw new RangeError("Invalid bootstrap design");
+  if (samples.length < 2) return null;
   const estimates = sorted(
     Array.from({ length: iterations }, () =>
       statistic(samples.map(() => samples[Math.floor(rng() * samples.length)])),
@@ -81,4 +82,27 @@ export function theilSen(points) {
     }
   }
   return quantile(slopes, 0.5);
+}
+
+// Within-replay medians keep a 200-event hover sweep from becoming 200 independent pairs.
+export function pairedRatio(axyloBlocks, peerBlocks) {
+  const peer = new Map(peerBlocks.map(({ blockId, value }) => [blockId, value]));
+  const pairs = [];
+  for (const { blockId, value } of axyloBlocks) {
+    const denominator = peer.get(blockId);
+    if (!peer.has(blockId)) continue;
+    // Signed PSS deltas and zero denominators cannot express a multiplicative cost.
+    // Dropping just the inconvenient repetitions would bias the paired estimate.
+    if (!(Number.isFinite(value) && value >= 0 && denominator > 0 && Number.isFinite(denominator)))
+      return null;
+    pairs.push(value / denominator);
+  }
+  if (!pairs.length) return null;
+  const ratio = quantile(pairs, 0.5);
+  return {
+    ratio,
+    speedup: ratio > 0 ? 1 / ratio : null,
+    n: pairs.length,
+    ci95: pairs.length < 2 ? null : bootstrapCI(pairs),
+  };
 }

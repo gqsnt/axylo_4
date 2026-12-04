@@ -1,3 +1,4 @@
+import { caseKey, physicalPlan } from "../runtime/schedule.mjs";
 import { createHash } from "node:crypto";
 
 export function canonical(value) {
@@ -43,7 +44,7 @@ export function parseStrict(text) {
 }
 export const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 export function canonicalHash(domain, value) {
-  return sha256("axylo-ref/" + domain + "/2\n" + canonical(value));
+  return sha256("axylo-ref/" + domain + "/3\n" + canonical(value));
 }
 function requireValue(condition, path) {
   if (!condition) throw new TypeError("Invalid axylo-ref/run field " + path);
@@ -57,12 +58,13 @@ const uniqueStrings = (a) => Array.isArray(a) && a.every(str) && new Set(a).size
 const finite = Number.isFinite;
 export function validateRun(run) {
   requireValue(
-    obj(run) && run.schema === "axylo-ref/run" && run.specVersion === 2,
+    obj(run) && run.schema === "axylo.ref-bench.v3" && run.specVersion === 3,
     "schema/specVersion",
   );
   requireValue(hash(run.specHash) && hash(run.envHash) && commit(run.runnerCommit), "hashes");
   requireValue(obj(run.env) && canonicalHash("env", run.env) === run.envHash, "envHash");
-  if (run.spec) requireValue(canonicalHash("spec", run.spec) === run.specHash, "specHash");
+  requireValue(run.spec?.specVersion === 3, "spec");
+  requireValue(canonicalHash("spec", run.spec) === run.specHash, "specHash");
   requireValue(
     ["startedAt", "finishedAt"].every((k) => str(run[k]) && finite(Date.parse(run[k]))) &&
       Date.parse(run.finishedAt) >= Date.parse(run.startedAt),
@@ -92,8 +94,13 @@ export function validateRun(run) {
   );
   requireValue(
     obj(s) &&
-      ["profiles", "tiers", "caseIds"].every((k) => uniqueStrings(s[k]) && s[k].length > 0) &&
-      (s.arms === undefined || (uniqueStrings(s.arms) && s.arms.length > 0)),
+      ["profiles", "lenses", "caseIds", "arms"].every(
+        (k) => uniqueStrings(s[k]) && s[k].length > 0,
+      ) &&
+      s.lenses.every((id) => Object.hasOwn(run.spec.lenses, id)) &&
+      s.arms.every((id) => run.spec.arms.includes(id)) &&
+      s.caseIds.every((id) => run.spec.matrix.some((w) => w.caseId === id)) &&
+      Object.hasOwn(run.spec.presets, s.preset),
     "selection",
   );
   for (const name of s.profiles) {
@@ -115,11 +122,36 @@ export function validateRun(run) {
     Array.isArray(run.sizes) && Array.isArray(run.cases) && Array.isArray(run.issues),
     "rows",
   );
-  const sizes = new Set();
+  const sizes = new Set(),
+    recipeKeys = new Set();
   for (const r of run.sizes) {
-    const key = JSON.stringify([r.workload, r.tier, r.arm]);
-    requireValue(!sizes.has(key) && [r.workload, r.tier, r.arm].every(str), "size key");
-    sizes.add(key);
+    requireValue(
+      hash(r.jsSha256) &&
+        hash(r.cssSha256) &&
+        r.artifactHash === sha256(r.jsSha256 + "/" + r.cssSha256) &&
+        !sizes.has(r.artifactHash),
+      "artifactHash",
+    );
+    sizes.add(r.artifactHash);
+    requireValue(
+      Array.isArray(r.recipes) &&
+        r.recipes.length > 0 &&
+        r.recipes.every(
+          ({ arm, config, bundleGroup }) =>
+            run.spec.recipes[arm]?.includes(config) && str(bundleGroup),
+        ),
+      "size recipes",
+    );
+    for (const recipe of r.recipes) {
+      const key = [recipe.arm, recipe.config, recipe.bundleGroup].join("/");
+      requireValue(!recipeKeys.has(key), "duplicate bundle recipe");
+      recipeKeys.add(key);
+    }
+    requireValue(
+      (r.v8Clock === null && r.v8CompileMs === null && r.v8EvaluateMs === null) ||
+        ["wall", "thread"].includes(r.v8Clock),
+      "v8Clock",
+    );
     requireValue(
       [
         "jsMinBytes",
@@ -138,31 +170,47 @@ export function validateRun(run) {
       "size",
     );
   }
-  const keys = new Set();
+  const expected = new Map(physicalPlan(s, run.spec).map((k) => [caseKey(k), k]));
+  const keys = new Set(),
+    samples = new Map();
+  requireValue(Array.isArray(run.order), "order");
+  for (const [index, job] of run.order.entries()) {
+    const k = caseKey(job.key);
+    requireValue(
+      expected.has(k) &&
+        job.order === index &&
+        nat(job.rep) &&
+        ["cold", "visual", "wall", "trace", "memory"].includes(job.phase) &&
+        job.blockId === [job.key.profile, job.key.caseId, job.phase, job.rep].join("/"),
+      "block order",
+    );
+    const id = job.blockId + "/" + k;
+    requireValue(!samples.has(id), "duplicate block job");
+    samples.set(id, index);
+  }
   for (const row of run.cases) {
     const k = row.key,
-      w = run.spec?.workloads.find((w) => w.id === k.caseId);
+      key = caseKey(k),
+      planned = expected.get(key);
     requireValue(
-      ["speed", "memory"].includes(k.family) &&
-        ["single", "multi", "interactive", "memory"].includes(k.category) &&
-        (k.family === "memory") === (k.category === "memory") &&
-        s.profiles.includes(k.profile) &&
-        s.tiers.includes(k.tier) &&
-        s.caseIds.includes(k.caseId) &&
-        str(k.arm) &&
-        (!s.arms || s.arms.includes(k.arm)),
+      planned && ["family", "category", "group"].every((field) => k[field] === planned[field]),
       "case key",
     );
-    if (run.spec)
-      requireValue(
-        w?.category === k.category && run.spec.arms[k.tier]?.includes(k.arm),
-        "catalog key",
-      );
-    const key = JSON.stringify([k.profile, k.tier, k.caseId, k.arm]);
     requireValue(!keys.has(key), "duplicate " + key);
     keys.add(key);
+    if (row.artifactHash !== undefined) requireValue(sizes.has(row.artifactHash), "case artifact");
+    requireValue(typeof row.animatedByDesign === "boolean", "animatedByDesign");
+    const requiredMetrics = run.spec.matrix.find((m) => m.caseId === k.caseId).metrics;
     requireValue(
-      ["ok", "partial", "unsupported", "not-in-rev", "timeout", "error"].includes(row.status) &&
+      obj(row.metrics) &&
+        requiredMetrics.length === Object.keys(row.metrics).length &&
+        requiredMetrics.every((m) => Object.hasOwn(row.metrics, m)),
+      "case metrics",
+    );
+    requireValue(
+      ["ok", "partial", "out-of-scope", "unsupported", "not-in-rev", "timeout", "error"].includes(
+        row.status,
+      ) &&
         (row.status === "ok" ? row.reason === null : str(row.reason)) &&
         obj(row.metrics),
       "status/reason",
@@ -177,12 +225,15 @@ export function validateRun(run) {
       );
     for (const [id, m] of Object.entries(row.metrics)) {
       requireValue(
-        str(m.unit) && Array.isArray(m.samples) && m.samples.every(finite),
+        m.unit === run.spec.units[id] &&
+          Array.isArray(m.blocks) &&
+          Array.isArray(m.samples) &&
+          m.samples.every(finite),
         "samples " + id,
       );
       if (m.status === "unavailable") {
         requireValue(
-          !m.samples.length && m.summary === null && row.status !== "ok",
+          !m.blocks.length && !m.samples.length && m.summary === null && row.status !== "ok",
           "unavailable " + id,
         );
         continue;
@@ -191,6 +242,9 @@ export function validateRun(run) {
       requireValue(
         m.status === "ok" &&
           m.samples.length &&
+          m.blocks.length &&
+          new Set(m.blocks.map((b) => b.blockId)).size === m.blocks.length &&
+          m.blocks.every((b) => finite(b.value) && samples.has(b.blockId + "/" + key)) &&
           q?.n === m.samples.length &&
           ["min", "median", "p95", "max", "iqr"].every((k) => finite(q[k])) &&
           q.iqr >= 0,
@@ -219,26 +273,128 @@ export function validateRun(run) {
         "empty result",
       );
   }
-  for (const profile of s.profiles)
-    for (const tier of s.tiers)
-      for (const id of s.caseIds) {
-        if (run.spec)
-          for (const arm of run.spec.arms[tier].filter((a) => !s.arms || s.arms.includes(a)))
-            requireValue(
-              keys.has(JSON.stringify([profile, tier, id, arm])),
-              "missing case " + id + "/" + arm,
-            );
-        else
+  for (const key of expected.keys()) requireValue(keys.has(key), "missing case " + key);
+  for (const row of run.cases) {
+    const e = row.evidence,
+      key = caseKey(row.key);
+    requireValue(
+      obj(e) && ["wall", "trace", "memory"].every((phase) => Array.isArray(e[phase])),
+      "evidence",
+    );
+    for (const phase of ["cold", "wall", "trace", "memory"]) {
+      const entries = phase === "cold" ? (e.cold ? [e.cold] : []) : e[phase];
+      for (const v of entries) {
+        const job = run.order[v.order];
+        requireValue(
+          job &&
+            job.phase === phase &&
+            job.rep === v.rep &&
+            job.blockId === v.blockId &&
+            caseKey(job.key) === key,
+          "evidence block",
+        );
+        if (phase === "memory" && row.key.caseId === "leak-100x-line-3x120")
           requireValue(
-            run.cases.some(
-              (r) => r.key.profile === profile && r.key.tier === tier && r.key.caseId === id,
+            run.spec.protocol.checkpoints.every((n) =>
+              finite(v.checkpoints[n]?.jsHeapRetainedBytes),
             ),
-            "missing case " + id,
+            "leak checkpoints",
           );
+        if (phase === "trace") {
+          const m = v.metrics;
+          requireValue(
+            hash(v.traceGzipSha256) &&
+              (m.totalCpuMs === null
+                ? m.mainThreadCpuMs === null || m.offMainCpuMs === null
+                : finite(m.totalCpuMs) && m.totalCpuMs === m.mainThreadCpuMs + m.offMainCpuMs),
+            "trace CPU",
+          );
+        }
       }
+    }
+  }
+  requireValue(
+    Array.isArray(run.gallery) && ["none", "inline", "sidecar"].includes(run.galleryMode),
+    "gallery",
+  );
+  const captures = new Set();
+  for (const image of run.gallery) {
+    const capture = caseKey(image.key) + "/" + image.state;
+    requireValue(
+      !captures.has(capture) &&
+        keys.has(caseKey(image.key)) &&
+        ["mounted", "hover"].includes(image.state) &&
+        hash(image.sha256) &&
+        image.path === "evidence/" + image.sha256 &&
+        ["image/png", "image/webp"].includes(image.mime) &&
+        [image.width, image.height, image.bytes].every((n) => nat(n) && n > 0) &&
+        typeof image.stable === "boolean" &&
+        obj(image.parity) &&
+        ["tooltipVisible", "guideVisible", "animatedObserved"].every(
+          (k) => image.parity[k] === null || typeof image.parity[k] === "boolean",
+        ),
+      "gallery entry",
+    );
+    captures.add(capture);
+    if (image.dataUri !== undefined) {
+      const prefix = "data:" + image.mime + ";base64,";
+      requireValue(image.dataUri.startsWith(prefix), "gallery data URI");
+      const bytes = Buffer.from(image.dataUri.slice(prefix.length), "base64");
+      requireValue(
+        bytes.length === image.bytes && sha256(bytes) === image.sha256,
+        "gallery digest",
+      );
+    }
+  }
+  requireValue(
+    Array.isArray(run.bundleRatios) &&
+      run.bundleRatios.every(
+        (r) =>
+          s.lenses.includes(r.lens) &&
+          sizes.has(r.axyloArtifact) &&
+          sizes.has(r.peerArtifact) &&
+          uniqueStrings(r.bundleGroups) &&
+          r.bundleGroups.length &&
+          obj(r.costs) &&
+          Object.values(r.costs).every((n) => finite(n) && n >= 0),
+      ),
+    "bundle ratios",
+  );
+  requireValue(Array.isArray(run.ratios), "ratios");
+  for (const r of run.ratios) {
+    const lens = run.spec.lenses[r.lens];
+    requireValue(
+      s.lenses.includes(r.lens) &&
+        r.key.arm === "axylo" &&
+        lens.recipes.axylo === r.key.config &&
+        lens.recipes[r.peer] === r.peerConfig &&
+        keys.has(caseKey(r.key)) &&
+        keys.has(caseKey({ ...r.key, arm: r.peer, config: r.peerConfig })) &&
+        str(r.metric) &&
+        finite(r.ratio) &&
+        r.ratio >= 0 &&
+        r.speedup === (r.ratio ? 1 / r.ratio : null) &&
+        nat(r.n) &&
+        r.n > 0 &&
+        (r.n === 1
+          ? r.ci95 === null
+          : Array.isArray(r.ci95) &&
+            r.ci95.length === 2 &&
+            r.ci95.every(finite) &&
+            r.ci95[0] <= r.ci95[1]),
+      "paired ratio",
+    );
+  }
   requireValue(
     run.issues.every((i) => str(i.code) && str(i.message)),
     "issues",
   );
+  if (run.retina !== undefined) {
+    requireValue(
+      run.retina.selection?.profiles.includes("retina-gpu") && run.retina.retina === undefined,
+      "retina",
+    );
+    validateRun(run.retina);
+  }
   return run;
 }
