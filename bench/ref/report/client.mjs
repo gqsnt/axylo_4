@@ -18,8 +18,9 @@ export function client() {
     );
   const num = (v) =>
     Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2);
+  const fmtRatio = (v) => (Number.isFinite(v) ? v.toFixed(3) : "—");
   const fmt = (v, unit) => {
-    if (typeof v !== "number") return "—";
+    if (!Number.isFinite(v)) return "—";
     if (unit === "ms") return num(v) + " ms";
     if (unit === "bytes" || unit === "bytes/cycle") {
       const a = Math.abs(v);
@@ -35,9 +36,6 @@ export function client() {
     }
     return num(v) + (unit ? " " + unit : "");
   };
-  const label = (r) =>
-    r < 0.98 ? (1 / r).toFixed(1) + "× faster" : r > 1.02 ? r.toFixed(1) + "× slower" : "parity";
-
   function setState(lens, metric, push) {
     if (lenses.includes(lens)) body.dataset.lens = lens;
     if (metrics.includes(metric)) body.dataset.metric = metric;
@@ -54,19 +52,23 @@ export function client() {
         "",
         "#lens=" + body.dataset.lens + "&metric=" + body.dataset.metric,
       );
-    if (!drawer.hidden && drawer.dataset.wl) openDrawer(drawer.dataset.wl);
+    if (!drawer.hidden && drawer.dataset.wl)
+      openDrawer(
+        drawer.dataset.wl,
+        drawer.dataset.source === "matrix" ? body.dataset.metric : null,
+      );
   }
   function fromHash() {
     const p = new URLSearchParams(location.hash.slice(1));
     setState(p.get("lens") || body.dataset.lens, p.get("metric") || body.dataset.metric, false);
   }
 
-  function openDrawer(id) {
+  function openDrawer(id, matrixMetric) {
     const lens = body.dataset.lens;
     const L = model.lenses[lens];
     const w = model.workloads.find((x) => x.id === id);
     if (!w || !L) return;
-    const metric = w.primary;
+    const metric = w.group === "memory" ? w.primary : (matrixMetric ?? w.primary);
     const unit = model.units[metric] || "";
     const arms = ["axylo"]
       .concat(L.peers)
@@ -116,10 +118,12 @@ export function client() {
       const A = model.arms[a.arm];
       const s = a.c && a.c.m[metric];
       h += '<div class="d-arm"><b style="color:' + A[2] + '">' + A[1] + "</b> " + esc(A[0]);
-      if (!a.c)
+      if (!a.c) {
         h +=
           ' <span class="pill pill-missing">Missing</span><p class="muted">No evidence in this receipt.</p></div>';
-      else if (a.c.s !== "ok")
+        continue;
+      }
+      if (a.c.s !== "ok") {
         h +=
           ' <span class="pill pill-' +
           (a.c.s === "timeout" ? "timeout" : "scope") +
@@ -127,94 +131,99 @@ export function client() {
           esc(a.c.s) +
           '</span><p class="muted">' +
           esc(a.c.r || "") +
-          "</p></div>";
-      else {
-        const r =
-          a.arm === "axylo" ? null : (model.ratios[lens + "|" + id + "|" + a.arm] || {})[metric];
-        h +=
-          ' <span class="num">' +
-          fmt(s && s[0], unit) +
-          (s && s[1] != null
-            ? " [" + fmt(s[1], unit) + " – " + fmt(s[2], unit) + "]"
-            : " (no CI, n<2)") +
-          "</span>";
-        if (r)
-          h +=
-            ' <span class="pill o-' +
-            (r[4] ? "none" : r[0] < 0.98 ? "win" : r[0] > 1.02 ? "loss" : "parity") +
-            '" title="' +
-            esc(model.direction) +
-            " = " +
-            r[0].toFixed(3) +
-            '">' +
-            label(r[0]) +
-            " · " +
-            r[0].toFixed(3) +
-            (r[4] ? " · motion diff" : "") +
-            "</span>";
-        h +=
-          '<div class="d-bar"><i style="width:' +
-          (s ? Math.max(1, (s[0] / max) * 100) : 0) +
-          "%;background:" +
-          A[2] +
-          '"></i></div>';
-        const ph = phases.map((p) => (a.c.m[p[0]] ? a.c.m[p[0]][0] : 0));
-        const sum = ph.reduce((x, y) => x + y, 0);
-        if (sum > 0)
-          h +=
-            '<div class="d-stack">' +
-            phases
-              .map(
-                (p, i) =>
-                  '<i title="' +
-                  p[1] +
-                  " " +
-                  fmt(ph[i], "ms") +
-                  '" style="width:' +
-                  (ph[i] / sum) * 100 +
-                  "%;background:" +
-                  p[2] +
-                  '"></i>',
-              )
-              .join("") +
-            "</div>";
-        if (a.c.smp.length) {
-          const lo = Math.min(...a.c.smp);
-          const hi = Math.max(...a.c.smp);
-          h +=
-            '<div class="d-strip" title="raw samples (n=' +
-            a.c.smp.length +
-            ')">' +
-            a.c.smp
-              .map(
-                (v) =>
-                  '<i style="left:' + (hi > lo ? ((v - lo) / (hi - lo)) * 100 : 50) + '%"></i>',
-              )
-              .join("") +
-            "</div>";
+          "</p>";
+        if (a.c.s !== "partial" || !s) {
+          h += "</div>";
+          continue;
         }
-        h +=
-          '<p class="muted">Bundle ' +
-          fmt(a.c.gz, "bytes") +
-          " gzip" +
-          (a.c.vc
-            ? " · visual check " +
-              esc(a.c.vc[0]) +
-              (a.c.vc[1] ? " (first witness ✓)" : "") +
-              " · " +
-              a.c.vc[2] +
-              " canvas, " +
-              fmt(a.c.vc[3], "bytes") +
-              " backing" +
-              (a.c.vc[4] != null ? " · " + a.c.vc[4] + " DOM nodes" : "")
-            : "") +
-          (a.c.a ? " · animated by design" : "") +
-          (a.c.ap ? " · API path <code>" + esc(a.c.ap) + "</code>" : "") +
-          "</p></div>";
       }
+      const r =
+        a.arm === "axylo" ? null : (model.ratios[lens + "|" + id + "|" + a.arm] || {})[metric];
+      h +=
+        ' <span class="num">' +
+        fmt(s && s[0], unit) +
+        (s?.[1] != null
+          ? " [" + fmt(s[1], unit) + " – " + fmt(s[2], unit) + "]"
+          : s
+            ? " (no CI)"
+            : "") +
+        "</span>";
+      if (r)
+        h +=
+          ' <span class="pill o-' +
+          r.outcome +
+          '" title="' +
+          esc(model.direction) +
+          " = " +
+          fmtRatio(r.v) +
+          (r.reason ? " · " + esc(r.reason) : "") +
+          '">' +
+          esc(r.label) +
+          (r.reason ? "" : " · " + fmtRatio(r.v)) +
+          "</span>";
+      h +=
+        '<div class="d-bar"><i style="width:' +
+        (s ? Math.max(1, (s[0] / max) * 100) : 0) +
+        "%;background:" +
+        A[2] +
+        '"></i></div>';
+      const ph = phases.map((p) => (a.c.m[p[0]] ? a.c.m[p[0]][0] : 0));
+      const sum = ph.reduce((x, y) => x + y, 0);
+      if (sum > 0)
+        h +=
+          '<div class="d-stack">' +
+          phases
+            .map(
+              (p, i) =>
+                '<i title="' +
+                p[1] +
+                " " +
+                fmt(ph[i], "ms") +
+                '" style="width:' +
+                (ph[i] / sum) * 100 +
+                "%;background:" +
+                p[2] +
+                '"></i>',
+            )
+            .join("") +
+          "</div>";
+      const samples = a.c.smp[metric];
+      if (samples?.length) {
+        const lo = Math.min(...samples);
+        const hi = Math.max(...samples);
+        h +=
+          '<div class="d-strip" title="raw samples (n=' +
+          samples.length +
+          ')">' +
+          samples
+            .map(
+              (v) => '<i style="left:' + (hi > lo ? ((v - lo) / (hi - lo)) * 100 : 50) + '%"></i>',
+            )
+            .join("") +
+          "</div>";
+      }
+      h +=
+        '<p class="muted">Bundle ' +
+        fmt(a.c.gz, "bytes") +
+        " gzip" +
+        (a.c.vc
+          ? " · visual check " +
+            esc(a.c.vc[0]) +
+            (a.c.vc[1] ? " (first witness ✓)" : "") +
+            " · " +
+            a.c.vc[2] +
+            " canvas, " +
+            fmt(a.c.vc[3], "bytes") +
+            " backing" +
+            (a.c.vc[4] != null ? " · " + a.c.vc[4] + " DOM nodes" : "")
+          : "") +
+        (a.c.a ? " · animated by design" : "") +
+        (a.c.ap ? " · API path <code>" + esc(a.c.ap) + "</code>" : "") +
+        "</p></div>";
     }
     doc.getElementById("drawer-body").innerHTML = h;
     drawer.dataset.wl = id;
+    drawer.dataset.source = matrixMetric ? "matrix" : "overview";
     drawer.hidden = false;
     body.classList.add("drawer-open");
   }
@@ -259,13 +268,14 @@ export function client() {
         .forEach((r) => tb.appendChild(r));
       return;
     }
-    if ((el = t.closest("[data-wl]")) && !el.closest("#gallery")) openDrawer(el.dataset.wl);
+    if ((el = t.closest("[data-wl]")) && !el.closest("#gallery"))
+      openDrawer(el.dataset.wl, el.closest(".matrix")?.dataset.metric);
   });
   doc.addEventListener("keydown", (e) => {
     if (e.target.matches("input,textarea,select") || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "Escape") return closeAll();
     if (e.key === "Enter" && e.target.dataset && e.target.dataset.wl)
-      return openDrawer(e.target.dataset.wl);
+      return openDrawer(e.target.dataset.wl, e.target.closest(".matrix")?.dataset.metric);
     if (e.key >= "1" && e.key <= "5" && lenses[e.key - 1]) return setState(lenses[e.key - 1]);
     if (e.key === "m")
       return setState(null, metrics[(metrics.indexOf(body.dataset.metric) + 1) % metrics.length]);

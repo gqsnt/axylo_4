@@ -30,11 +30,15 @@ export type { InteractiveOptions } from "./readout.js";
 export type { SyncGroup, SyncKey, SyncMember, SyncOptions } from "./sync-core.js";
 export type { HoverDetail, PointerHost, TooltipOptions } from "./tooltip.js";
 
-export const tooltip: typeof import("./tooltip.js").tooltip = createTooltip;
-export const interactive: typeof import("./interactive.js").interactive = createInteractive;
-export const legend: typeof import("./chrome.js").legend = createLegend;
-export const title: typeof import("./chrome.js").title = createTitle;
-export const sync: typeof import("../sync.js").syncCharts = syncCharts;
+// Wrappers forward only the public arguments, so `.map(tooltip)` cannot pass an index into the
+// internal stylesheet-adoption parameter.
+export const tooltip: typeof import("./tooltip.js").tooltip = (options) => createTooltip(options);
+export const interactive: typeof import("./interactive.js").interactive = (options) =>
+  createInteractive(options);
+export const legend: typeof import("./chrome.js").legend = (options) => createLegend(options);
+export const title: typeof import("./chrome.js").title = (options) => createTitle(options);
+export const sync: typeof import("../sync.js").syncCharts = (charts, options) =>
+  syncCharts(charts, options);
 
 /** Adds a visible figure caption with plain text. */
 export function caption(text: string): FeaturePlugin<ChromeHost, void, "caption"> {

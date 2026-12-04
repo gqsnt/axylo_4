@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateReport } from "./index.mjs";
 import * as fig from "./figures.mjs";
 import { buildModel } from "./model.mjs";
+import { consumerRecipes } from "../runtime/bundles.mjs";
 import {
   FOREST_TICKS,
   bundleGroupLabel,
@@ -26,6 +27,41 @@ const sectionOf = (html, id) => {
   expect(start, "section " + id).toBeGreaterThan(-1);
   return html.slice(start, html.indexOf("</section>", start));
 };
+
+function matrixDrawer(html, caseId, metric) {
+  const drawer = { hidden: true, dataset: {} };
+  const drawerBody = {};
+  const nodes = {
+    drawer,
+    "drawer-body": drawerBody,
+    "report-model": {
+      textContent: html.match(/id="report-model">([\s\S]*?)<\/script>/)[1],
+    },
+    "theme-toggle": { addEventListener() {} },
+  };
+  const handlers = {};
+  const doc = {
+    body: { dataset: { lens: "default", metric }, classList: { add() {} } },
+    querySelectorAll: () => [],
+    getElementById: (id) => nodes[id],
+    addEventListener: (type, handler) => {
+      handlers[type] = handler;
+    },
+  };
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  new Function("document", "location", "addEventListener", script)(doc, { hash: "" }, () => {});
+  const row = {
+    dataset: { wl: caseId },
+    closest(selector) {
+      if (selector === "[data-wl]") return this;
+      if (selector === ".matrix") return { dataset: { metric } };
+      return null;
+    },
+  };
+  handlers.click({ target: row });
+  expect(drawer.hidden).toBe(false);
+  return drawerBody.innerHTML;
+}
 
 let dir;
 let seq = 0;
@@ -176,6 +212,8 @@ describe("generateReport against the v3 fixture", () => {
   });
   it("renders a measured metric and its ratio for a partial case", async () => {
     const run = fixture();
+    setRatio(run, "default", "line-3x120", "uplot", "mainThreadCpuMs", 4 / 3);
+    setMedian(run, "line-3x120", "uplot", "default", "totalCpuMs", 13.125);
     const peer = caseOf(run, "line-3x120", "uplot", "default");
     peer.status = "partial";
     peer.reason = "Evidence unavailable for offMainCpuMs";
@@ -185,7 +223,8 @@ describe("generateReport against the v3 fixture", () => {
       blocks: [],
       summary: null,
     });
-    const s = sectionOf((await render(run)).html, "matrix");
+    const { html } = await render(run);
+    const s = sectionOf(html, "matrix");
     const row = (metric) =>
       s.split(`data-metric="${metric}"`)[1].match(/<tr data-wl="line-3x120".*?<\/tr>/)[0];
     expect(row("mainThreadCpuMs")).toMatch(
@@ -194,6 +233,16 @@ describe("generateReport against the v3 fixture", () => {
     expect(row("offMainCpuMs")).toContain(
       '<td class="mc"><span class="pill pill-missing" title="Evidence unavailable for offMainCpuMs">partial</span></td>',
     );
+    const selected = matrixDrawer(html, "line-3x120", "totalCpuMs").split('<div class="d-arm">')[2];
+    expect(selected).toContain("Evidence unavailable for offMainCpuMs");
+    expect(selected).toContain("13.1 ms [13.1 ms – 13.1 ms]");
+    expect(selected).toContain('title="raw samples (n=3)"');
+    expect(selected).toContain("visual check");
+    const unavailable = matrixDrawer(html, "line-3x120", "offMainCpuMs").split(
+      '<div class="d-arm">',
+    )[2];
+    expect(unavailable).toContain("Evidence unavailable for offMainCpuMs");
+    expect(unavailable).not.toContain('class="num"');
   });
   it("renders phase stacks in both modes for the hard workloads", () => {
     const s = sectionOf(out.html, "phases");
@@ -248,6 +297,18 @@ describe("generateReport against the v3 fixture", () => {
     expect(m).not.toContain("API path per recipe");
     expect(m).not.toMatch(/<details[^>]* open/);
     expect(m).toContain(fixture().specHash);
+  });
+  it("labels the actual 1.5 DPR baseline and the 2 DPR companion", async () => {
+    const run = fixture();
+    run.selection.profiles = ["laptop-gpu"];
+    run.env.profiles["laptop-gpu"] = { dpr: 1.5 };
+    for (const c of run.cases) c.key.profile = "laptop-gpu";
+    for (const r of run.ratios) r.key.profile = "laptop-gpu";
+    const retina = sectionOf((await render(run)).html, "retina");
+    expect(retina).toContain("at DPR 1.5 and DPR 2");
+    expect(retina).toContain('aria-label="Retina scaling from DPR 1.5 to DPR 2');
+    expect(count(retina, />1\.5×<\/text>/g)).toBe(3);
+    expect(count(retina, />2×<\/text>/g)).toBe(3);
   });
 });
 
@@ -308,7 +369,11 @@ function setMedian(run, caseId, arm, config, metric, v) {
   const c = caseOf(run, caseId, arm, config);
   expect(c, `${caseId} ${arm} ${config}`).toBeDefined();
   c.status = "ok";
-  c.metrics[metric] = { summary: { median: v, n: 3, ci95: [v, v] }, samples: [v, v, v] };
+  c.metrics[metric] = {
+    status: "ok",
+    summary: { median: v, n: 3, ci95: [v, v] },
+    samples: [v, v, v],
+  };
 }
 function setRatio(run, lens, caseId, peer, metric, ratio) {
   let r = run.ratios.find(
@@ -399,6 +464,53 @@ describe("logarithmic overview forest (100× faster … 2× slower)", () => {
 });
 
 describe("ranking hygiene", () => {
+  it("keeps all quick-run ratios descriptive in the forest, tally and drawer", async () => {
+    const run = fixture();
+    run.sampling.runs = 1;
+    run.sampling.traceRuns = 1;
+    for (const r of run.ratios) r.n = 1;
+    const model = buildModel(run);
+    expect(model.summary("default", "mainThreadCpuMs")).toMatchObject({
+      pairs: 0,
+      wins: 0,
+      losses: 0,
+    });
+    const { html } = await render(run);
+    expect(sectionOf(html, "overview")).toContain("n&lt;2 preview · not ranked");
+    expect(sectionOf(html, "matrix")).toContain("descriptive only, no ranked pairs");
+    expect(sectionOf(html, "matrix")).not.toMatch(/\d+ wins \/ \d+ losses/);
+    const drawer = matrixDrawer(html, "line-3x120", "mainThreadCpuMs");
+    expect(drawer).toContain(
+      'class="pill o-none" title="Axylo / Peer = 1.333 · Fewer than two paired samples; descriptive only">n&lt;2 preview',
+    );
+    expect(drawer).not.toMatch(/class="pill o-(win|loss)"/);
+  });
+
+  it("leaves a motion-mismatched ratio hollow and out of the tally and drawer colors", async () => {
+    const run = fixture();
+    setRatio(run, "default", "line-3x120", "uplot", "mainThreadCpuMs", 0.5);
+    const before = buildModel(run).summary("default", "mainThreadCpuMs");
+    const pair = run.ratios.find(
+      (r) =>
+        r.lens === "default" &&
+        r.key.caseId === "line-3x120" &&
+        r.peer === "uplot" &&
+        r.metric === "mainThreadCpuMs",
+    );
+    pair.motionMismatch = true;
+    const model = buildModel(run);
+    expect(peerOf(model, "default", "line-3x120", "uplot")).toMatchObject({
+      unranked: "motion",
+      hollow: true,
+      outcome: "none",
+    });
+    expect(model.summary("default", "mainThreadCpuMs").wins).toBe(before.wins - 1);
+    const { html } = await render(run);
+    expect(matrixDrawer(html, "line-3x120", "mainThreadCpuMs")).toContain(
+      'class="pill o-none" title="Axylo / Peer = 0.500 · Mount motion differs between arms; descriptive only">Motion diff',
+    );
+  });
+
   it("never ranks a hover pair where an arm recorded 0% hover activity", async () => {
     const active = fixture();
     setRatio(active, "default", "hover-1x100k", "echarts", "mainThreadCpuMs", 0.5);
@@ -422,6 +534,9 @@ describe("ranking hygiene", () => {
     expect(sectionOf(html, "matrix")).toContain('pill-unranked" title="Hover never activated');
     expect(sectionOf(html, "matrix")).toContain(">0% hover</span>");
     expect(sectionOf(html, "overview")).toMatch(/ECharts 0% hover|0% hover · not ranked/);
+    expect(matrixDrawer(html, "hover-1x100k", "mainThreadCpuMs")).toContain(
+      'class="pill o-none" title="Axylo / Peer = 0.500 · Hover never activated for one arm (0% active); not ranked">0% hover',
+    );
     // Missing evidence elsewhere in the case does not change the hover ranking rule.
     const partial = structuredClone(idle);
     caseOf(partial, "hover-1x100k", "echarts", "default").status = "partial";
@@ -438,7 +553,7 @@ describe("ranking hygiene", () => {
     setMedian(run, "line-3x120", "uplot", "default", "hoverActivePct", 0);
     expect(peerOf(buildModel(run), "default", "line-3x120", "uplot").unranked).toBeNull();
   });
-  it("drops sub-1 ms off-main pairs from win/loss counts and the worst gap", () => {
+  it("drops sub-1 ms off-main pairs from win/loss counts and the worst gap", async () => {
     const noise = fixture();
     setMedian(noise, "line-3x120", "axylo", "default", "offMainCpuMs", 0.11);
     setMedian(noise, "line-3x120", "uplot", "default", "offMainCpuMs", 0.06);
@@ -458,6 +573,9 @@ describe("ranking hygiene", () => {
     expect(sn.excluded).toBe(sr.excluded + 1);
     const isPair = (x) => x?.w.id === "line-3x120" && x?.peer === "uplot";
     expect(isPair(sn.worst)).toBe(false);
+    expect(matrixDrawer((await render(noise)).html, "line-3x120", "offMainCpuMs")).toContain(
+      'class="pill o-none" title="Axylo / Peer = 1.833 · Both arms under 1 ms off-main; inside noise, not ranked">&lt; 1 ms noise',
+    );
     // One side at or above 1 ms is still measured work, so it stays ranked.
     const half = structuredClone(noise);
     setMedian(half, "line-3x120", "axylo", "default", "offMainCpuMs", 1);
@@ -477,6 +595,59 @@ describe("ranking hygiene", () => {
 });
 
 describe("consumer vs harness bundle sizes", () => {
+  it("finds the actual consumer recipes for crafted line, mixed and specialty", async () => {
+    const run = fixture();
+    run.sizes.push(
+      ...consumerRecipes.map(({ arm, config, group }, i) => ({
+        ...run.sizes[0],
+        scope: "consumer",
+        artifactHash: String(i).padStart(64, "0"),
+        recipes: [{ arm, config, bundleGroup: group }],
+        totalGzipBytes:
+          group === "12-mixed"
+            ? 1400
+            : group === "8-specialty"
+              ? 1500
+              : group === "line+interactive+legend"
+                ? 1300
+                : 1000,
+      })),
+    );
+    const { html } = await render(run);
+    const bundle = sectionOf(html, "bundle");
+    const consumers = bundle.split('<details class="size-scope" data-scope="harness">')[0];
+    expect(bundle).not.toContain("Not in this receipt:");
+    expect(consumers).toContain(">Mixed Dashboard</text>");
+    expect(consumers).toContain(">Specialty</text>");
+    expect(consumers).toContain(fmtBytes(1400));
+    expect(consumers).toContain(fmtBytes(1500));
+    expect(bundleGroupLabel("12-mixed")).toBe("Mixed Dashboard");
+    expect(bundleGroupLabel("8-specialty")).toBe("Specialty");
+    const craftedHero = sectionOf(html, "hero").split('data-lenses="crafted"')[1];
+    expect(craftedHero).toContain(`class="big">${fmtBytes(1300)}`);
+    const craftedBundle = consumers.split('data-lenses="crafted"')[1];
+    expect(craftedBundle).toContain(fmtBytes(1300));
+  });
+
+  it.each([
+    [null, null],
+    [null, 2],
+    [1, Infinity],
+  ])(
+    "shows missing V8 startup evidence when the fields are %s and %s",
+    async (v8CompileMs, v8EvaluateMs) => {
+      const run = fixture();
+      const size = buildModel(run).sizeFor("axylo", "default", "line");
+      run.sizes = [{ ...size, scope: "consumer", v8CompileMs, v8EvaluateMs }];
+      const { html } = await render(run);
+      expect(sectionOf(html, "hero")).toContain("V8 cold startup —");
+      const bundle = sectionOf(html, "bundle");
+      expect(bundle).toContain('class="f-num" text-anchor="start">—</text>');
+      expect(bundle).not.toContain("0.000 ms");
+      expect(bundle.split("</svg>")[0]).not.toMatch(/<circle|NaN|Infinity/);
+    },
+  );
+
   it("treats a legacy receipt without scope as harness artifacts", () => {
     expect(fixture().sizes.every((s) => s.scope === undefined)).toBe(true);
     const m = buildModel(fixture());

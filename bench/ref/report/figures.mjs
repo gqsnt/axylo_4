@@ -6,12 +6,14 @@ import {
   FOREST_TICKS,
   HARD_WORKLOADS,
   PHASES,
+  coldStartupMs,
   esc,
   fmtBytes,
   fmtMs,
   fmtRatio,
   fmtValue,
   forestX,
+  lineBundle,
   mark,
   outcome,
   ratioLabel,
@@ -58,13 +60,16 @@ export function forest(model, lensId) {
     y += 20;
     for (const w of model.workloads.filter((x) => x.group === g.id)) {
       const r = model.row(lensId, w, w.primary);
-      const rated = r.peers.filter((p) => p.ratio && p.ratio.ratio > 0);
+      const rated = r.peers.filter((p) => Number.isFinite(p.ratio?.ratio) && p.ratio.ratio > 0);
       // The tightest peer is the one closest to (or furthest ahead of) Axylo: the largest ratio.
       // Unranked pairs (0% hover, noise floor) stay visible as hollow marks but never headline.
       const tight = rated
-        .filter((p) => !p.unranked)
+        .filter((p) => p.outcome !== "none")
         .reduce((a, p) => (!a || p.ratio.ratio > a.ratio.ratio ? p : a), null);
-      const idle = rated.find((p) => p.unranked);
+      const idle =
+        rated.find((p) => p.unranked === "hover") ??
+        rated.find((p) => p.unranked === "noise") ??
+        rated.find((p) => p.unranked);
       const parts = [
         `<rect class="f-hit" x="0" y="${y - 12}" width="${W}" height="24" rx="4"/>`,
         text(8, y + 4, w.id, "f-name"),
@@ -72,6 +77,8 @@ export function forest(model, lensId) {
       for (const p of rated) {
         const hot = p === tight;
         const v = p.ratio.ratio;
+        const title =
+          ratioTitle(v, p.peer) + (p.unranked ? " · " + UNRANKED[p.unranked].title : "");
         const off = v < FOREST_MIN || v > FOREST_MAX;
         if (hot && p.ratio.ci95)
           parts.push(
@@ -81,7 +88,7 @@ export function forest(model, lensId) {
           const left = v < FOREST_MIN;
           const ax = left ? x0 - 6 : x1 + 6;
           parts.push(
-            `<path class="f-over" d="M${ax} ${y}l${left ? 7 : -7} -4v8z" fill="${ARMS[p.peer].color}"><title>${esc(ratioTitle(v, p.peer))}</title></path>`,
+            `<path class="f-over" d="M${ax} ${y}l${left ? 7 : -7} -4v8z" fill="${p.hollow ? "var(--panel)" : ARMS[p.peer].color}" stroke="${ARMS[p.peer].color}"><title>${esc(title)}</title></path>`,
             hot
               ? text(
                   left ? x0 + 6 : x1 - 6,
@@ -94,7 +101,7 @@ export function forest(model, lensId) {
           );
         } else
           parts.push(
-            `<g><title>${esc(ratioTitle(v, p.peer) + (p.hollow ? " (descriptive: " + (p.unranked ? UNRANKED[p.unranked].title : p.ratio.motionMismatch ? "motion mismatch" : "n<2 preview") + ")" : ""))}</title>${mark(p.peer, X(v), y, hot ? 5.5 : 4.2, { hollow: p.hollow, opacity: hot ? 1 : 0.5 })}</g>`,
+            `<g><title>${esc(title)}</title>${mark(p.peer, X(v), y, hot ? 5.5 : 4.2, { hollow: p.hollow, opacity: hot ? 1 : 0.5 })}</g>`,
           );
       }
       let read;
@@ -109,14 +116,15 @@ export function forest(model, lensId) {
           : bad
             ? statusWord(bad.cell)
             : "no paired ratio";
+        if (L.kind === "1v1" && idle && !["hover", "noise"].includes(idle.unranked))
+          read = `${fmtValue(r.ax.stat?.v, r.unit)} vs ${fmtValue(idle.stat?.v, r.unit)} · ${ratioLabel(idle.ratio.ratio)} · ${read}`;
       } else {
-        cls = tight.ratio.motionMismatch ? "none" : outcome(tight.ratio.ratio);
+        cls = tight.outcome;
         const lab = ratioLabel(tight.ratio.ratio);
         read =
           L.kind === "1v1"
             ? `${fmtValue(r.ax.stat?.v, r.unit)} vs ${fmtValue(tight.stat?.v, r.unit)} · ${lab}`
             : `${lab} vs ${ARMS[tight.peer].label}`;
-        if (tight.ratio.motionMismatch) read += " · motion diff";
         if (idle) read += ` · ${ARMS[idle.peer].label} ${UNRANKED[idle.unranked].pill}`;
         const bad = r.peers.find((p) => p.cell && p.cell.status !== "ok" && !p.cell.stub);
         if (bad) read += ` · ${ARMS[bad.peer].label} ${bad.cell.status}`;
@@ -387,7 +395,7 @@ export function leakChart(model, lensId) {
   );
 }
 
-/* 6. Retina slopegraph: 1x to 2x per arm, three panels */
+/* 6. Retina slopegraph: baseline to Retina per arm, three panels */
 export function retinaSlope(model) {
   const byArm = new Map();
   for (const p of model.retina) if (!byArm.has(p.c2.key.arm)) byArm.set(p.c2.key.arm, p);
@@ -411,8 +419,8 @@ export function retinaSlope(model) {
     const Y = (v) => 222 - (v / hi) * 180;
     out.push(
       text(px + 8, 14, p.label, "f-group"),
-      text(xa, 242, "1×", "f-tick", "middle"),
-      text(xb, 242, "2×", "f-tick", "middle"),
+      text(xa, 242, model.baselineDpr == null ? "—" : model.baselineDpr + "×", "f-tick", "middle"),
+      text(xb, 242, model.retinaDpr == null ? "—" : model.retinaDpr + "×", "f-tick", "middle"),
       `<line class="f-grid" x1="${xa}" x2="${xa}" y1="30" y2="226"/><line class="f-grid" x1="${xb}" x2="${xb}" y1="30" y2="226"/>`,
     );
     const labs = rows
@@ -442,7 +450,7 @@ export function retinaSlope(model) {
     "retina",
     W,
     H,
-    "Retina 1× to 2× scaling: off-main GPU, main CPU, canvas backing",
+    `Retina scaling from DPR ${model.baselineDpr ?? "—"} to DPR ${model.retinaDpr ?? "—"}: off-main GPU, main CPU, canvas backing`,
     out.join(""),
   );
 }
@@ -456,10 +464,21 @@ export function bundleFigure(model, lensId, recipes, scope = model.defaultScope)
   const vx = 760;
   const vw = 170;
   const rows = recipes.flatMap((rc) =>
-    L.arms.map((arm) => ({ rc, arm, s: model.sizeFor(arm, L.spec.recipes[arm], rc.group, scope) })),
+    L.arms.map((arm) => {
+      const lean =
+        scope === "consumer" &&
+        arm === "axylo" &&
+        (rc.label === "Mixed Dashboard" || rc.label === "Specialty");
+      const config = lean ? "lean" : L.spec.recipes[arm];
+      const s =
+        rc.label === "Line"
+          ? lineBundle(model, L, arm, scope)
+          : rc.groups.map((group) => model.sizeFor(arm, config, group, scope)).find(Boolean);
+      return { rc, arm, s, lean, v: coldStartupMs(s) };
+    }),
   );
   const maxB = Math.max(1, ...rows.map((r) => r.s?.totalGzipBytes ?? 0));
-  const maxV = Math.max(1e-9, ...rows.map((r) => (r.s ? r.s.v8CompileMs + r.s.v8EvaluateMs : 0)));
+  const maxV = Math.max(1e-9, ...rows.map((r) => r.v ?? 0));
   const out = [
     text(x0, 14, "Transfer size (JS + CSS, gzip)", "f-tick"),
     text(vx, 14, "V8 cold compile + evaluate", "f-tick"),
@@ -468,18 +487,24 @@ export function bundleFigure(model, lensId, recipes, scope = model.defaultScope)
   for (const rc of recipes) {
     out.push(text(8, y + 4, rc.label, "f-name"));
     for (const r of rows.filter((x) => x.rc === rc)) {
-      out.push(text(x0 - 8, y + 4, ARMS[r.arm].glyph + " " + ARMS[r.arm].label, "f-arm", "end"));
+      out.push(
+        text(
+          x0 - 8,
+          y + 4,
+          ARMS[r.arm].glyph + " " + ARMS[r.arm].label + (r.lean && r.s ? " · lean" : ""),
+          "f-arm",
+          "end",
+        ),
+      );
       if (!r.s) out.push(text(x0, y + 4, "no bundle for this recipe", "f-read o-none"));
       else {
         const w = Math.max(2, (r.s.totalGzipBytes / maxB) * bw);
-        const v = r.s.v8CompileMs + r.s.v8EvaluateMs;
-        const X = vx + (v / maxV) * vw;
         out.push(
           `<rect class="bn-bar" x="${x0}" y="${y - 6}" width="${f(w)}" height="12" rx="2" fill="${ARMS[r.arm].color}"><title>${esc(`${fmtBytes(r.s.totalGzipBytes)} gzip · ${fmtBytes(r.s.totalBrotliBytes)} brotli · artifact ${r.s.artifactHash.slice(0, 10)}`)}</title></rect>`,
           text(x0 + w + 6, y + 4, fmtBytes(r.s.totalGzipBytes), "f-num"),
           `<line class="m-track" x1="${vx}" x2="${vx + vw}" y1="${y}" y2="${y}"/>`,
-          mark(r.arm, X, y, 4.5),
-          text(vx + vw + 10, y + 4, fmtMs(v), "f-num"),
+          r.v == null ? "" : mark(r.arm, vx + (r.v / maxV) * vw, y, 4.5),
+          text(vx + vw + 10, y + 4, fmtMs(r.v), "f-num"),
         );
       }
       y += 18;

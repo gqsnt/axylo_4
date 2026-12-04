@@ -9,16 +9,37 @@ import {
   OFF_MAIN_NOISE_FLOOR_MS,
   PEERS,
   PHASES,
+  UNRANKED,
   geomean,
+  outcome,
+  ratioLabel,
   sizeScope,
 } from "./shared.mjs";
 
 const key = (...parts) => parts.join("|");
 const stat = (c, m) => {
-  const s = c?.metrics?.[m]?.summary;
-  if (!s || typeof s.median !== "number") return null;
+  const metric = c?.metrics?.[m];
+  if (c?.status === "partial" && metric?.status !== "ok") return null;
+  const s = metric?.summary;
+  if (!Number.isFinite(s?.median)) return null;
   return { v: s.median, lo: s.ci95?.[0] ?? null, hi: s.ci95?.[1] ?? null, n: s.n ?? 0 };
 };
+
+function unrankedReason(ratio, metric, ax, peer, axStat, peerStat, hoverInactive) {
+  if (!ratio) return null;
+  if (hoverInactive) return "hover";
+  if (
+    metric === "offMainCpuMs" &&
+    axStat?.v < OFF_MAIN_NOISE_FLOOR_MS &&
+    peerStat?.v < OFF_MAIN_NOISE_FLOOR_MS
+  )
+    return "noise";
+  if (DESCRIPTIVE_METRICS.has(metric)) return "descriptive";
+  if (ratio.motionMismatch) return "motion";
+  if (ratio.n < 2) return "preview";
+  if (ax?.nonRanking || peer?.nonRanking) return "control";
+  return null;
+}
 
 // The recipe's API path (update() vs stream() / zoom()) may sit on the case, its recipe
 // metadata, or the spec; an object form is flattened to "operation: call" pairs.
@@ -54,6 +75,10 @@ export function buildModel(run, extra = {}) {
   const retinaRun = extra.retina ?? run.retina ?? null;
   const profiles = run.selection?.profiles ?? [];
   const profile = profiles.find((p) => p !== "retina-gpu") ?? profiles[0];
+  const profileDpr = (receipt, id) =>
+    receipt.env?.profiles?.[id]?.dpr ?? receipt.spec?.profiles?.[id]?.dpr ?? null;
+  const baselineDpr = profileDpr(run, profile);
+  const retinaDpr = profileDpr(retinaRun ?? run, "retina-gpu");
   const units = run.spec?.units ?? {};
   const cases = new Map();
   for (const c of run.cases)
@@ -99,6 +124,27 @@ export function buildModel(run, extra = {}) {
     (implemented.has(key(caseId, arm)) ? null : NO_ADAPTER);
 
   const isHover = (w) => w.operation === "hover" || /^hover-/.test(w.id);
+  function comparison(lensId, w, peer, metric, ax = cell(lensId, w.id, "axylo")) {
+    const c = cell(lensId, w.id, peer);
+    const st = stat(c, metric);
+    const axStat = stat(ax, metric);
+    const unavailable = (ax?.status === "partial" && !axStat) || (c?.status === "partial" && !st);
+    const ratio = unavailable ? null : (ratios.get(key(lensId, w.id, peer, metric)) ?? null);
+    const hoverInactive =
+      isHover(w) && (stat(ax, "hoverActivePct")?.v === 0 || stat(c, "hoverActivePct")?.v === 0);
+    const unranked = unrankedReason(ratio, metric, ax, c, axStat, st, hoverInactive);
+    return {
+      peer,
+      cell: c,
+      stat: st,
+      ratio,
+      hoverInactive,
+      unranked,
+      hollow: !!unranked,
+      outcome: unranked ? "none" : outcome(ratio?.ratio),
+    };
+  }
+
   // One row = one workload under one lens and metric: Axylo, each peer, and Axylo / Peer.
   function row(lensId, w, metricId) {
     const metric = w.family === "memory" ? w.primary : metricId;
@@ -109,37 +155,7 @@ export function buildModel(run, extra = {}) {
       metric,
       unit: units[metric] ?? "",
       ax: { cell: ax, stat: stat(ax, metric) },
-      peers: L.peers.map((peer) => {
-        const c = cell(lensId, w.id, peer);
-        const r = ratios.get(key(lensId, w.id, peer, metric)) ?? null;
-        const st = stat(c, metric);
-        // A chart that did nothing on hover did no comparable work, whichever arm it was.
-        const hoverInactive =
-          isHover(w) && (stat(ax, "hoverActivePct")?.v === 0 || stat(c, "hoverActivePct")?.v === 0);
-        const axStat = stat(ax, metric);
-        const unranked = !r
-          ? null
-          : hoverInactive
-            ? "hover"
-            : metric === "offMainCpuMs" &&
-                axStat &&
-                st &&
-                axStat.v < OFF_MAIN_NOISE_FLOOR_MS &&
-                st.v < OFF_MAIN_NOISE_FLOOR_MS
-              ? "noise"
-              : DESCRIPTIVE_METRICS.has(metric)
-                ? "descriptive"
-                : null;
-        return {
-          peer,
-          cell: c,
-          stat: st,
-          ratio: r,
-          hoverInactive,
-          unranked,
-          hollow: !!r && (r.motionMismatch || r.n < 2 || !!ax?.nonRanking || !!unranked),
-        };
-      }),
+      peers: L.peers.map((peer) => comparison(lensId, w, peer, metric, ax)),
     };
   }
 
@@ -152,20 +168,18 @@ export function buildModel(run, extra = {}) {
       const r = row(lensId, w, metricId ?? w.primary);
       if (metricId && r.metric !== metricId) continue;
       excluded += r.peers.filter((p) => p.unranked).length;
-      const ps = r.peers.filter(
-        (p) => p.ratio && !p.ratio.motionMismatch && p.ratio.ratio > 0 && !p.unranked,
-      );
+      const ps = r.peers.filter((p) => p.outcome !== "none");
       if (ps.length) ranked.push({ w, ps });
     }
     const flat = ranked.flatMap((x) =>
-      x.ps.map((p) => ({ w: x.w, peer: p.peer, r: p.ratio.ratio })),
+      x.ps.map((p) => ({ w: x.w, peer: p.peer, r: p.ratio.ratio, outcome: p.outcome })),
     );
     const sorted = [...flat].sort((a, b) => a.r - b.r);
     return {
       ranked: ranked.length,
       leads: ranked.filter((x) => x.ps.every((p) => p.ratio.ratio < 1)).length,
-      wins: flat.filter((x) => x.r < 0.98).length,
-      losses: flat.filter((x) => x.r > 1.02).length,
+      wins: flat.filter((x) => x.outcome === "win").length,
+      losses: flat.filter((x) => x.outcome === "loss").length,
       excluded,
       geomean: Object.fromEntries(
         lens(lensId).peers.map((p) => [
@@ -194,7 +208,7 @@ export function buildModel(run, extra = {}) {
         ),
     ) ?? null;
 
-  // Retina pairs a 1x case with the DPR 2 companion case of the same arm and config.
+  // Pair the selected baseline with the Retina companion for the same arm and recipe.
   const retinaCases = retinaRun
     ? retinaRun.cases.filter((c) => c.key.profile === "retina-gpu")
     : run.cases.filter((c) => c.key.profile === "retina-gpu");
@@ -224,9 +238,14 @@ export function buildModel(run, extra = {}) {
     if (c.key.arm === "null") continue;
     const w = workloads.find((x) => x.id === c.key.caseId);
     const m = {};
+    const smp = {};
     for (const id of new Set([...clientMetrics, w?.primary])) {
       const s = stat(c, id);
-      if (s) m[id] = [s.v, s.lo, s.hi, s.n];
+      if (s) {
+        m[id] = [s.v, s.lo, s.hi, s.n];
+        const samples = c.metrics[id].samples;
+        if (samples?.length) smp[id] = samples.slice(0, 60);
+      }
     }
     const inv = c.visualCheck?.inventory;
     client.cells[k] = {
@@ -235,7 +254,7 @@ export function buildModel(run, extra = {}) {
       a: c.animatedByDesign || undefined,
       ap: apiPathOf(run, c, w) ?? undefined,
       m,
-      smp: (c.metrics?.[w?.primary]?.samples ?? []).slice(0, 60),
+      smp,
       gz: sizes.get(c.artifactHash)?.totalGzipBytes,
       vc: c.visualCheck
         ? [
@@ -250,15 +269,17 @@ export function buildModel(run, extra = {}) {
   }
   for (const [k, r] of ratios) {
     const [l, id, peer, metric] = k.split("|");
-    if (!clientMetrics.includes(metric) && workloads.find((w) => w.id === id)?.primary !== metric)
+    const w = workloads.find((w) => w.id === id);
+    if (!w || !run.spec?.lenses?.[l] || (!clientMetrics.includes(metric) && w.primary !== metric))
       continue;
-    (client.ratios[key(l, id, peer)] ??= {})[metric] = [
-      r.ratio,
-      r.ci95?.[0] ?? null,
-      r.ci95?.[1] ?? null,
-      r.n,
-      r.motionMismatch ? 1 : 0,
-    ];
+    const pair = comparison(l, w, peer, metric);
+    if (!pair.ratio) continue;
+    (client.ratios[key(l, id, peer)] ??= {})[metric] = {
+      v: r.ratio,
+      outcome: pair.outcome,
+      label: pair.unranked ? UNRANKED[pair.unranked].pill : ratioLabel(r.ratio),
+      reason: pair.unranked ? UNRANKED[pair.unranked].title : undefined,
+    };
   }
 
   const apiPaths = [];
@@ -278,6 +299,8 @@ export function buildModel(run, extra = {}) {
     defaultScope,
     run,
     profile,
+    baselineDpr,
+    retinaDpr,
     units,
     workloads,
     groups: GROUPS.filter((g) => workloads.some((w) => w.group === g.id)),

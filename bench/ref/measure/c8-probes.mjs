@@ -26,7 +26,7 @@ export function probePlan(selected) {
   for (const dpr of [1, 1.5])
     for (const width of [2, dpr === 1 ? 1 : 0.66])
       for (const snap of [false, true])
-        add("snap", "zoom-1x100k", width + (snap ? " snapped" : " unsnapped"), {
+        add("snap", "zoom-1x100k", width + (snap ? " recentered" : " native coordinates"), {
           dpr,
           width,
           snap,
@@ -49,30 +49,14 @@ export function probePlan(selected) {
 
 // Serve a fixed allowlist. Hash the exact bytes that the samples share, including chunks.
 async function assets(plan) {
-  const routes = new Map(),
-    defaults = {};
+  const routes = new Map();
   async function file(url) {
     routes.set(url, await readFile(join(root, url)));
   }
   for (const dir of ["", "chunks/", "charts/", "features/"]) {
     for (const name of (await readdir(join(root, prod, dir))).sort()) {
       if (!name.endsWith(".js")) continue;
-      const url = prod + dir + name;
-      await file(url);
-      // The root line wrapper replaces its defaults when passed features. Locate
-      // its actual three singleton plugins in the shipped ESM for the append arm.
-      if (dir === "chunks/" && plan.some((c) => c.probe === "stream")) {
-        const chunk = await import(pathToFileURL(join(root, url)));
-        for (const [key, plugin] of Object.entries(chunk)) {
-          if (
-            typeof plugin?.setup !== "function" ||
-            !["tooltip", "crosshair", "legend"].includes(plugin.id)
-          )
-            continue;
-          if (defaults[plugin.id]) throw new Error("Ambiguous default line plugin " + plugin.id);
-          defaults[plugin.id] = { url, key };
-        }
-      }
+      await file(prod + dir + name);
     }
   }
   await file(css);
@@ -91,7 +75,7 @@ async function assets(plan) {
       routes.set(base + ".js", b.js);
       routes.set(base + ".css", b.css);
       c.files = { js: base + (c.variant === "symbols on" ? ".js" : "-off.js"), css: base + ".css" };
-      // Keep the entire match recipe. Omit only the marker plugin during setup.
+      // Keep the match recipe and omit only the point-symbol plugin during setup.
       const wrap = (kind) =>
         "export const " +
         kind +
@@ -134,7 +118,6 @@ async function assets(plan) {
   });
   return {
     origin: "http://127.0.0.1:" + server.address().port,
-    defaults,
     digest: digest.digest("hex"),
     close: () =>
       new Promise((ok) => {
@@ -145,13 +128,11 @@ async function assets(plan) {
 }
 
 // This function executes in the page. All charts, data and prototypes die with the context.
-async function preparePage({ c, w, seed, prod, defaults }) {
+async function preparePage({ c, w, seed, prod }) {
   const frame = () => new Promise(requestAnimationFrame);
   const { fixtures, fixture } = await import("/bench/ref/spec/v3/fixtures.mjs");
   const lean = await import(prod + "charts/line.js");
   const root = await import(prod + "index.js");
-  const { zoom } = await import(prod + "features/zoom.js");
-  const { stream } = await import(prod + "features/stream.js");
   const geo = { id: "geometryProbe", setup: (host) => ({ capability: () => host.geometry() }) };
   const host = document.createElement("section");
   host.style.cssText = "width:720px;height:360px";
@@ -163,21 +144,27 @@ async function preparePage({ c, w, seed, prod, defaults }) {
     await driver.load({ workload: w, arm: "axylo", config: "match-chartjs", files: c.files, seed });
     await driver.prepare();
     await driver.mount();
-    const markers = () =>
-      document.querySelectorAll(".axylo-line[marker-mid],.axylo-area-line[marker-mid]").length;
-    const expected =
-      c.variant === "symbols off"
-        ? 0
-        : w.charts.filter((k) => ["area", "line"].includes(k)).length * (w.series ?? 3);
-    if (markers() !== expected)
-      throw new Error("Initial marker count " + markers() + " expected " + expected);
+    const sourceCount =
+      w.charts.filter((k) => ["area", "line"].includes(k)).length * (w.series ?? 3);
+    const expected = c.variant === "symbols on" ? sourceCount : 0;
+    const checkSymbols = () => {
+      const source = document.querySelectorAll(
+        ".axylo-series .axylo-line, .axylo-series .axylo-area-line",
+      );
+      const layers = [...document.querySelectorAll("path.axylo-symbol-layer")];
+      if (source.length !== sourceCount)
+        throw new Error("Line and area path count " + source.length + " expected " + sourceCount);
+      if (layers.length !== expected || layers.some((p) => !p.getAttribute("d")?.endsWith("Z")))
+        throw new Error("Missing or unexpected compound symbol paths in " + c.variant);
+      return layers.length;
+    };
+    const initialSymbolPaths = checkSymbols();
     api.run = async () => {
       driver.startOperations();
       await driver.updates();
       const seq = driver.endOperations();
-      if (seq.committed.length !== w.steps || markers() !== expected)
-        throw new Error("Incomplete point-symbol ablation");
-      return { commits: seq.committed.length, markedPaths: markers() };
+      if (seq.committed.length !== w.steps) throw new Error("Incomplete point-symbol ablation");
+      return { commits: seq.committed.length, initialSymbolPaths, symbolPaths: checkSymbols() };
     };
     return;
   }
@@ -215,6 +202,7 @@ async function preparePage({ c, w, seed, prod, defaults }) {
   const f = fixtures(w, seed)[0];
   const options = f.axylo;
   if (c.probe === "stream") {
+    const { stream } = await import(prod + "features/stream.js");
     const windowAt = (i) => ({
       data: {
         x: f.x.subarray(i, i + 600),
@@ -223,16 +211,18 @@ async function preparePage({ c, w, seed, prod, defaults }) {
     });
     const features = [];
     if (c.chrome === "default") {
-      for (const id of ["tooltip", "crosshair", "legend"]) {
-        const { url, key } = defaults[id];
-        features.push((await import(url))[key]);
-      }
+      const { tooltip } = await import(prod + "features/tooltip.js");
+      const { crosshair } = await import(prod + "features/crosshair.js");
+      const { legend } = await import(prod + "features/chrome.js");
+      features.push(tooltip({ mode: "x" }), crosshair({ axis: "x", snap: true }), legend());
     }
     // Both arms seed the same plugin and wait for the same committed data before timing.
     features.push(stream({ keep: 600 }));
     const chart = lean.line(host, windowAt(0), { features });
     await chart.ready;
     const svg = host.querySelector(".axylo-stage > svg");
+    if (!!host.querySelector(".axylo-legend") !== (c.chrome === "default"))
+      throw new Error("Incorrect stream chrome for " + c.chrome);
     const check = (i) => {
       const data = lean.acceptedData(svg);
       if (
@@ -253,54 +243,82 @@ async function preparePage({ c, w, seed, prod, defaults }) {
         await frame();
         check(i);
       }
-      return { commits: 300, samples: 600, firstX: 300, lastX: 899 };
+      return {
+        commits: 300,
+        samples: 600,
+        firstX: 300,
+        lastX: 899,
+        features: features.map((f) => f.id),
+      };
     };
     return;
   }
   if (c.probe === "snap" || c.probe === "multi") {
+    const { zoom } = await import(prod + "features/zoom.js");
     const chart = lean.line(host, options, { features: [zoom(), geo] });
     await chart.ready;
     const paths = [...host.querySelectorAll(".axylo-line")];
     if (paths.length !== w.series) throw new Error("Unexpected line count " + paths.length);
     if (c.width && c.variant !== "native snapped") {
       const style = document.createElement("style");
-      style.textContent = ".axylo-line{stroke-width:" + c.width + "px}";
+      style.textContent = ".axylo-line{stroke-width:" + c.width + "px!important}";
       host.append(style);
     }
     const checkWidth = () => {
+      const widths = paths.map((p) => parseFloat(getComputedStyle(p).strokeWidth));
       if (
-        c.width &&
-        paths.some((p) => Math.abs(parseFloat(getComputedStyle(p).strokeWidth) - c.width) > 0.0001)
+        widths.some(
+          (width) => !Number.isFinite(width) || (c.width && Math.abs(width - c.width) > 0.0001),
+        )
       )
         throw new Error("Effective stroke width differs from requested width");
+      return widths;
     };
     checkWidth();
     api.run = async () => {
-      let rewritten = 0;
+      let nativePathsDiffering = 0,
+        rewritten = 0;
       for (let i = 1; i <= w.steps; i++) {
         const lo = Math.round(f.count * (0.05 + (0.3 * i) / w.steps)),
           hi = f.count - 1 - lo;
         chart.zoom.setDomain([lo, hi]);
         const actual = chart.geometryProbe().xDomain;
         if (actual[0] !== lo || actual[1] !== hi) throw new Error("Missing zoom commit " + i);
-        // Control for parsing/serialization on both arms. Only x is snapped, to
-        // the centre of its device pixel. The native Retina and gap arms are untouched.
+        // The product can already center dense paths at fractional DPR. Preserve
+        // equivalent coordinates at its two-decimal precision.
         if (typeof c.snap === "boolean") {
           for (const path of paths) {
             const d = path.getAttribute("d");
-            const changed = d.replace(/([ML])(-?[\d.]+),/g, (original, pen, x) =>
-              c.snap ? pen + (Math.floor(Number(x) * c.dpr) + 0.5) / c.dpr + "," : original,
-            );
-            if (changed !== d) rewritten++;
-            path.setAttribute("d", changed);
+            if (!d?.startsWith("M")) throw new Error("Missing committed line path");
+            const centered = d.replace(/([ML])(-?[\d.]+),/g, (original, pen, x) => {
+              const center = (Math.floor(Number(x) * c.dpr) + 0.5) / c.dpr;
+              return Math.abs(center - Number(x)) < 0.0051
+                ? original
+                : pen + Math.round(center * 100) / 100 + ",";
+            });
+            if (centered !== d) nativePathsDiffering++;
+            const expected = c.snap ? centered : d;
+            path.setAttribute("d", expected);
+            const rendered = path.getAttribute("d");
+            if (rendered !== expected)
+              throw new Error("Rendered path differs from the selected arm");
+            if (rendered !== d) rewritten++;
           }
         }
         await frame();
       }
-      checkWidth();
-      if (c.snap && rewritten !== w.steps)
-        throw new Error("Snap treatment did not change each path");
-      return { commits: w.steps, paths: paths.length, rewritten };
+      const strokeWidths = checkWidth();
+      if (
+        rewritten !== (c.snap ? nativePathsDiffering : 0) ||
+        (c.snap && c.dpr === 1 && !rewritten)
+      )
+        throw new Error("Unexpected difference from the native path");
+      return {
+        commits: w.steps,
+        paths: paths.length,
+        strokeWidths,
+        ...(typeof c.snap === "boolean" && { nativePathsDiffering, rewritten }),
+      };
     };
     return;
   }
@@ -308,10 +326,18 @@ async function preparePage({ c, w, seed, prod, defaults }) {
   await chart.ready;
   const svg = host.querySelector(".axylo-stage > svg"),
     clip = svg.querySelector("clipPath rect");
-  if (c.variant === "pointer-events:none") {
+  if (c.probe === "hover") {
+    const expected = c.variant === "baseline" ? "auto" : "none";
     const style = document.createElement("style");
-    style.textContent = "main .axylo-line{pointer-events:none}";
+    style.textContent = ".axylo-line{pointer-events:" + expected + " !important}";
     host.append(style);
+    api.pointerEvents = () => {
+      const paths = [...svg.querySelectorAll(".axylo-line")];
+      if (!paths.length || paths.some((p) => getComputedStyle(p).pointerEvents !== expected))
+        throw new Error("Line paths did not use pointer-events: " + expected);
+      return expected;
+    };
+    api.pointerEvents();
   }
   let index = null,
     responses = 0;
@@ -346,18 +372,19 @@ async function preparePage({ c, w, seed, prod, defaults }) {
     api.observe = () => {
       const tip = host.querySelector(".axylo-tooltip");
       if (!tip) throw new Error("Warm hover did not create tooltip");
-      const desc = Object.getOwnPropertyDescriptor(Node.prototype, "textContent");
-      if (c.variant === "Text.data") {
-        for (const el of [tip, ...tip.querySelectorAll("*")]) {
-          Object.defineProperty(el, "textContent", {
-            ...desc,
-            set(value) {
-              if (this.childNodes.length === 1 && this.firstChild instanceof Text)
-                this.firstChild.data = value;
-              else desc.set.call(this, value);
-            },
-          });
-        }
+      if (c.variant === "textContent") {
+        // The warmed product already writes Text.data. Restore replacement only
+        // for its tooltip labels in the control arm.
+        const desc = Object.getOwnPropertyDescriptor(CharacterData.prototype, "data");
+        Object.defineProperty(CharacterData.prototype, "data", {
+          ...desc,
+          set(value) {
+            const label = this.parentElement;
+            if (this instanceof Text && label?.childNodes.length === 1 && tip.contains(label))
+              label.textContent = value;
+            else desc.set.call(this, value);
+          },
+        });
       }
       const counts = { childList: 0, characterData: 0 };
       const count = (records) => {
@@ -368,7 +395,19 @@ async function preparePage({ c, w, seed, prod, defaults }) {
       api.mutations = () => {
         count(obs.takeRecords());
         obs.disconnect();
-        return counts;
+        const native = c.variant === "Text.data";
+        if (
+          native
+            ? !counts.characterData || counts.childList
+            : !counts.childList || counts.characterData
+        )
+          throw new Error(
+            "Tooltip mutation witness disagrees with " + c.variant + ": " + JSON.stringify(counts),
+          );
+        const textBehavior = native
+          ? "Product updates warmed labels with Text.data"
+          : "Forced textContent replacement";
+        return { ...counts, textBehavior };
       };
     };
   }
@@ -481,7 +520,7 @@ async function sample(runtime, profile, server, c) {
     )
       throw new Error("Missing product stylesheet or incorrect page DPR");
     const w = manifest.workloads.find((w) => w.id === c.workload);
-    await page.evaluate(preparePage, { c, w, seed, prod, defaults: server.defaults });
+    await page.evaluate(preparePage, { c, w, seed, prod });
     if (c.probe === "leak") return lifecycle(page, cdp, c.variant);
     const hover = c.probe === "hover" || c.probe === "text";
     const moves = hover ? await page.evaluate(() => window.probe.moves) : [];
@@ -521,6 +560,8 @@ async function sample(runtime, profile, server, c) {
         ? [...categories, "disabled-by-default-skia", "disabled-by-default-skia.gpu"]
         : categories,
     );
+    if (c.probe === "hover")
+      value.pointerEvents = await page.evaluate(() => window.probe.pointerEvents());
     if (c.probe === "text")
       Object.assign(value, await page.evaluate(() => window.probe.mutations()), {
         nodesBefore,

@@ -82,12 +82,15 @@ export const UNRANKED = {
   hover: { pill: "0% hover", title: "Hover never activated for one arm (0% active); not ranked" },
   noise: { pill: "< 1 ms noise", title: "Both arms under 1 ms off-main; inside noise, not ranked" },
   descriptive: { pill: "descriptive", title: "Vsync-quantised wall time; descriptive, not ranked" },
+  motion: { pill: "Motion diff", title: "Mount motion differs between arms; descriptive only" },
+  preview: { pill: "n<2 preview", title: "Fewer than two paired samples; descriptive only" },
+  control: { pill: "Control", title: "A non-ranking control; descriptive only" },
 };
 
 const BUNDLE_GROUP_LABELS = [
-  ["Line", (g) => g === "line"],
-  ["Mixed Dashboard", (g) => g === "area+bar+donut+line"],
-  ["Specialty", (g) => g.startsWith("candlestick+")],
+  ["Line", (g) => g === "line" || g === "line+interactive+legend"],
+  ["Mixed Dashboard", (g) => g === "12-mixed" || g === "area+bar+donut+line"],
+  ["Specialty", (g) => g === "8-specialty" || g.startsWith("candlestick+")],
   ["Package-wide", (g) => /^(package|root|all|auto)/.test(g)],
 ];
 export const BUNDLE_GROUPS = BUNDLE_GROUP_LABELS;
@@ -108,6 +111,20 @@ export const SIZE_SCOPES = {
 };
 // Receipts written before scopes existed bundle the bench adapter: that is the harness scope.
 export const sizeScope = (s) => (s?.scope === "consumer" ? "consumer" : "harness");
+
+export function lineBundle(model, lens, arm, scope = model.defaultScope) {
+  const config = lens.spec.recipes[arm];
+  const group =
+    scope === "consumer" && arm === "axylo" && config === "crafted"
+      ? "line+interactive+legend"
+      : "line";
+  return model.sizeFor(arm, config, group, scope);
+}
+
+export function coldStartupMs(size) {
+  if (!Number.isFinite(size?.v8CompileMs) || !Number.isFinite(size?.v8EvaluateMs)) return null;
+  return size.v8CompileMs + size.v8EvaluateMs;
+}
 
 const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ESCAPES[c]);

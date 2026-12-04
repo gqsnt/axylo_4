@@ -20,6 +20,36 @@ import { prepare as nullPrepare } from "../adapters/null.mjs";
 
 const box = { width: 720, height: 360 };
 const f = fixture("line", 120, 3);
+
+it("passes null gaps to uPlot and borrows finite typed columns in every window", () => {
+  const data = fixture("line", 4, 2, 1);
+  const [gaps, finite] = data.ys;
+  gaps.set([10, NaN, 30, Infinity, -Infinity]);
+  const windows = [];
+  class UPlot {
+    constructor(_, input) {
+      windows.push(input);
+    }
+    setData(input) {
+      windows.push(input);
+    }
+  }
+  const handle = prepareUplot({ UPlot }, data, "default", box)({});
+  handle.append(1);
+  expect(windows.map(([, gapped]) => gapped)).toEqual([
+    [10, null, 30, null],
+    [null, 30, null, null],
+  ]);
+  for (const [i, [x, , y]] of windows.entries()) {
+    expect(x).toBeInstanceOf(Float64Array);
+    expect(x.buffer).toBe(data.x.buffer);
+    expect(y).toBeInstanceOf(Float64Array);
+    expect(y.buffer).toBe(finite.buffer);
+    expect(y.byteOffset).toBe(finite.byteOffset + i * Float64Array.BYTES_PER_ELEMENT);
+  }
+  expect(gaps[1]).toBeNaN();
+});
+
 it("enforces the line default allowlists before adding lifecycle witnesses", () => {
   expect(axyloOptions(f, "default")).toEqual({ data: f.axylo.data });
   expect(uplotOptions(f, "default", box)).toEqual({

@@ -1,10 +1,10 @@
 {
- "date": "2026-12-04T05:09:02.609Z",
+ "date": "2026-12-04T05:35:36.014Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-04T05:09:00.604Z",
-  "axylo": "sha512-PXKRhGrVs0TkKP51HRYAHpCgiidlA/Hl37PX9v+O+4ZN3N70GqbetWfjidHqU6CUIxZU8u2MTEeStoIUby5vpQ==",
-  "commit": "a151dae6320317937e8795eb0ab4ab56e0c6d78d",
+  "at": "2026-12-04T05:35:33.998Z",
+  "axylo": "sha512-J5PKoJE+V/zbXOL7R6kWR5gsCgrmR56A+3Zu+znsU724lL2dQX11qGb9SVYcIcO4kaXtDzGH3Bku0FkwCD3YCQ==",
+  "commit": "9afc2676c0bab9a3a7c8cb84c3ff149262a3e1ed",
   "dirty": true
  },
  "cssFileBytes": 9583,

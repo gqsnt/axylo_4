@@ -40,8 +40,21 @@ export function uplotOptions(fix, config, box) {
 export function prepare({ UPlot }, fix, config, box) {
   const crafted = config === "crafted";
   const options = uplotOptions(fix, config, box);
-  const cols = [fix.x, ...fix.ys];
-  const windowAt = (i) => cols.map((c) => c.subarray(i, i + fix.count));
+  // uPlot's line paths break on null. Keep the finite columns borrowed.
+  const cols = [
+    fix.x,
+    ...fix.ys.map((col) =>
+      col.every(Number.isFinite) ? col : Array.from(col, (v) => (Number.isFinite(v) ? v : null)),
+    ),
+  ];
+  const windowAt = (i) =>
+    cols.map((c) =>
+      Array.isArray(c)
+        ? i === 0 && c.length === fix.count
+          ? c
+          : c.slice(i, i + fix.count)
+        : c.subarray(i, i + fix.count),
+    );
   const initial = windowAt(0);
   return (host) => {
     const signal = signals();
@@ -87,9 +100,10 @@ export function prepare({ UPlot }, fix, config, box) {
             bounds.left - outer.left + left,
             bounds.top - outer.top + top,
             formatAxis(u.data[0][idx]),
-            u.series
-              .slice(1)
-              .flatMap((s, i) => (s.show ? [s.label + "  " + formatAxis(u.data[i + 1][idx])] : [])),
+            u.series.slice(1).flatMap((s, i) => {
+              const v = u.data[i + 1][idx];
+              return s.show ? [s.label + "  " + (v == null ? "—" : formatAxis(v))] : [];
+            }),
           );
         },
       ];

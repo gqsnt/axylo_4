@@ -1501,6 +1501,28 @@ describe("external CSS and default feel adoption", () => {
       peer.destroy();
     }
   });
+
+  it("maps public factories without leaking the array index into stylesheet adoption", async () => {
+    const { host } = setup(true);
+    const el = host();
+    // interactive() already carries a tooltip, so the mapped tooltip gets its own chart.
+    const tipped = line(asEl(host()), options, { features: [...[{}].map(externalCss.tooltip)] });
+    const chart = line(asEl(el), options, {
+      features: [
+        ...[{}].map(externalCss.interactive).flat(),
+        ...[{}].map(externalCss.legend),
+        ...[{ title: "Mapped" }].map(externalCss.title),
+      ],
+    });
+    try {
+      await Promise.all([chart.ready, tipped.ready]);
+      expect(el.querySelector(".axylo-title")?.textContent).toBe("Mapped");
+      expect(el.querySelector(".axylo-legend")).toBeTruthy();
+    } finally {
+      chart.destroy();
+      tipped.destroy();
+    }
+  });
 });
 
 describe("S1-A bundle hygiene: 0 B bare imports & gzip-9 budgets", () => {

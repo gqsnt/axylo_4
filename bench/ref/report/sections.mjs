@@ -13,10 +13,12 @@ import {
   UNRANKED,
   armTag,
   bundleGroupLabel,
+  coldStartupMs,
   esc,
   fmtBytes,
   fmtMs,
   fmtValue,
+  lineBundle,
   outcome,
   ratioLabel,
   ratioTitle,
@@ -57,10 +59,10 @@ export function hero(model) {
     const gm = L.peers.map((p) => [p, s.geomean[p]]).filter((x) => x[1]);
     const mem = (arm, m) => model.stat(model.cell(id, "memory-24x-line", arm), m)?.v ?? null;
     const peerBacking = Math.max(0, ...L.peers.map((p) => mem(p, "canvasBackingBytes") ?? 0));
-    const szEntry = (arm) => model.sizeFor(arm, L.spec.recipes[arm], "line");
+    const szEntry = (arm) => lineBundle(model, L, arm);
     const sz = (arm) => szEntry(arm)?.totalGzipBytes ?? null;
     const axSize = szEntry("axylo");
-    const v8 = axSize ? axSize.v8CompileMs + axSize.v8EvaluateMs : null;
+    const v8 = coldStartupMs(axSize);
     const one = (x) =>
       x ? `${ratioLabel(x.r)} <small>${esc(x.w.id)} vs ${ARMS[x.peer].label}</small>` : "—";
     return `<div class="hero">${[
@@ -116,7 +118,7 @@ export function hero(model) {
 }
 
 export function overview(model) {
-  const legend = `<p class="legend">${["uplot", "chartjs", "echarts"].map(armTag).join("")}<span>solid = ranked</span><span>hollow = descriptive (motion mismatch or n&lt;2 preview)</span><span>whisker = bootstrap 95% CI</span><span>ratio = ${RATIO_DIRECTION}</span><span>log scale 100× faster … 2× slower; arrow = beyond the scale</span><span>${UNRANKED.hover.pill} = hover never activated, not ranked</span></p>`;
+  const legend = `<p class="legend">${["uplot", "chartjs", "echarts"].map(armTag).join("")}<span>solid = ranked</span><span>hollow = unranked</span><span>whisker = bootstrap 95% CI</span><span>ratio = ${RATIO_DIRECTION}</span><span>log scale 100× faster … 2× slower; arrow = beyond the scale</span><span>${UNRANKED.hover.pill} = hover never activated, not ranked</span></p>`;
   return section(
     "overview",
     1,
@@ -189,11 +191,9 @@ export function gallery(model) {
 const unrankedPill = (why) =>
   `<span class="pill pill-motion pill-unranked" title="${esc(UNRANKED[why].title)}">${esc(UNRANKED[why].pill)}</span>`;
 
-function matrixCell(a, metric, unit, max, ratio, peer) {
-  const partial =
-    a.cell?.status === "partial" &&
-    a.cell.metrics?.[metric]?.status === "ok" &&
-    Number.isFinite(a.stat?.v);
+function matrixCell(a, unit, max) {
+  const partial = a.cell?.status === "partial" && a.stat;
+  const { ratio, peer, outcome: result, unranked } = a;
   const pill = partial ? "" : fig.statusPill(a.cell);
   if (pill)
     return `<td class="mc">${pill}${ratio && a.unranked && a.unranked !== "descriptive" ? unrankedPill(a.unranked) : ""}</td>`;
@@ -205,14 +205,11 @@ function matrixCell(a, metric, unit, max, ratio, peer) {
       : `<i class="ci ci-none" title="No CI: n=${a.stat.n} (&lt; 2)">·</i>`;
   let r = "";
   let tint = "";
-  if (ratio && a.unranked === "hover") {
-    // No win/loss wording at all: a chart that ignored the pointer was not measured hovering.
-    tint = " t-none";
-    r = unrankedPill("hover");
-  } else if (ratio) {
-    const o = ratio.motionMismatch || a.unranked ? "none" : outcome(ratio.ratio);
-    tint = " t-" + o;
-    r = `<span class="rl o-${o}" title="${esc(ratioTitle(ratio.ratio, peer))}">${ratioLabel(ratio.ratio)}</span>${ratio.motionMismatch ? '<span class="pill pill-motion" title="Peer animates on mount by design; descriptive only">Motion diff</span>' : ""}${a.unranked && a.unranked !== "descriptive" ? unrankedPill(a.unranked) : ""}`;
+  if (ratio) {
+    tint = " t-" + result;
+    if (unranked !== "hover")
+      r = `<span class="rl o-${result}" title="${esc(ratioTitle(ratio.ratio, peer))}">${ratioLabel(ratio.ratio)}</span>`;
+    if (unranked) r += unrankedPill(unranked);
   }
   return `<td class="mc${tint}"><span class="bar" style="width:${Math.max(1, (a.stat.v / max) * 100).toFixed(1)}%"></span><span class="num">${esc(fmtValue(a.stat.v, unit))}</span>${marker}${ci}${r}</td>`;
 }
@@ -226,7 +223,7 @@ export function matrix(model) {
         .map((w) => {
           const r = model.row(id, w, m.id);
           const max = Math.max(1e-12, r.ax.stat?.v ?? 0, ...r.peers.map((p) => p.stat?.v ?? 0));
-          return `<tr data-wl="${esc(w.id)}" data-group="${w.group}" tabindex="0"><th scope="row">${esc(w.id)}${r.metric !== m.id ? ` <small>${esc(r.metric)}</small>` : ""}</th>${matrixCell(r.ax, r.metric, r.unit, max)}${r.peers.map((p) => matrixCell(p, r.metric, r.unit, max, p.ratio, p.peer)).join("")}</tr>`;
+          return `<tr data-wl="${esc(w.id)}" data-group="${w.group}" tabindex="0"><th scope="row">${esc(w.id)}${r.metric !== m.id ? ` <small>${esc(r.metric)}</small>` : ""}</th>${matrixCell(r.ax, r.unit, max)}${r.peers.map((p) => matrixCell(p, r.unit, max)).join("")}</tr>`;
         })
         .join("");
       const tally = model.summary(id, m.id);
@@ -295,13 +292,13 @@ export function memory(model) {
 export function retina(model) {
   const cfg = model.retina[0]?.c2.key;
   const body = model.retina.length
-    ? `<p class="legend"><span>${esc(cfg.caseId)} · ${esc(cfg.config)} recipe · same arm and config at DPR 1 and DPR 2</span>${[...new Set(model.retina.map((p) => p.c2.key.arm))].map(armTag).join("")}</p>${fig.retinaSlope(model)}`
+    ? `<p class="legend"><span>${esc(cfg.caseId)} · ${esc(cfg.config)} recipe · same arm and config at DPR ${esc(model.baselineDpr ?? "—")} and DPR ${esc(model.retinaDpr ?? "—")}</span>${[...new Set(model.retina.map((p) => p.c2.key.arm))].map(armTag).join("")}</p>${fig.retinaSlope(model)}`
     : `<p class="callout">No Retina companion attached. Run the <code>retina-gpu</code> profile and attach it: <code>node bench/ref/report/index.mjs run.json --retina retina-gpu.json</code></p>`;
   return section(
     "retina",
     6,
     "Retina 2× High-DPI Scaling",
-    "What doubling the device pixel ratio costs each renderer.",
+    "What a higher device pixel ratio costs each renderer.",
     body,
   );
 }
@@ -323,7 +320,7 @@ export function bundle(model) {
     want
       .map(([label, test]) => ({ label, found: groupsOf(scope).filter(matches(test)) }))
       .filter((r) => r.found.length)
-      .map((r) => ({ label: r.label, group: r.found[0] }));
+      .map(({ label, found: groups }) => ({ label, groups }));
   const recipes = recipesFor(model.defaultScope);
   const missing = want.filter(([, test]) => !groups.some(matches(test))).map(([l]) => l);
   const scoped = model.hasConsumerSizes

@@ -40,6 +40,8 @@ linked.destroy();
 // stream({ keep }) holds the newest `keep` points in a sliding window. append() hands the chart only the
 // new points; chart.update() re-reads every column, so calling it on each tick repeats work that is already done.
 const live = line(host, options, { features: [stream({ keep: 600 })] });
+// The window starts empty: seed it with the mounted points first, or the first append replaces them.
+live.stream.appendBatch([1, 2, 3, 4], [[4210, 4685, 5302, 5127]]);
 live.stream.append(5, 5240); // one x, then one y per series
 live.stream.appendBatch([6, 7], [[5311, 5298]]); // several ticks that arrived together
 live.destroy();

@@ -99,7 +99,7 @@ export function renderMarkdown(model) {
     const val = (a) =>
       !a.cell ? "missing" : a.cell.status !== "ok" ? a.cell.status : fmtValue(a.stat?.v, r.unit);
     out.push(
-      `| ${w.id} | ${val(r.ax)} | ${r.peers.map((p) => `${val(p)} | ${p.ratio ? p.ratio.ratio.toFixed(3) + " (" + ratioLabel(p.ratio.ratio) + (p.ratio.motionMismatch ? ", motion diff" : "") + (p.unranked ? ", unranked: " + UNRANKED[p.unranked].pill : "") + ")" : "—"}`).join(" | ")} |`,
+      `| ${w.id} | ${val(r.ax)} | ${r.peers.map((p) => `${val(p)} | ${p.ratio ? p.ratio.ratio.toFixed(3) + " (" + ratioLabel(p.ratio.ratio) + ")" + (p.unranked ? " · " + UNRANKED[p.unranked].pill : "") : "—"}`).join(" | ")} |`,
     );
   }
   const bad = run.cases.filter((c) => c.status !== "ok");
