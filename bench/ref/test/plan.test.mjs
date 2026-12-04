@@ -80,6 +80,20 @@ describe("Bench v3 physical case plan", () => {
     );
   });
 
+  it("includes mount comparisons in every lens without a motion mismatch", () => {
+    for (const lens of Object.values(manifest.lenses)) {
+      expect(lens).toMatchObject({
+        entry: "animations disabled",
+        animatedByDesign: [],
+        motionMismatch: false,
+        motionPolicy: manifest.motionPolicy,
+      });
+    }
+    const ratios = compareRatios(fixture.cases).filter((r) => r.key.category === "single");
+    expect(new Set(ratios.map((r) => r.lens))).toEqual(new Set(Object.keys(manifest.lenses)));
+    expect(ratios.filter((r) => r.motionMismatch)).toEqual([]);
+  });
+
   it("resolves presets, workload overrides, profiles and quick repetitions", () => {
     for (const [preset, n] of [
       ["pilot", 4],
@@ -218,7 +232,9 @@ it("validates the frozen full receipt, companions, block estimates and visual ev
   expect(validateRun(fixture)).toBe(fixture);
   expect(fixture.cases).toHaveLength(267);
   expect(fixture.retina.selection.profiles).toContain("retina-gpu");
-  expect(fixture.ratios).toEqual(compareRatios(fixture.cases, fixture.selection.lenses));
+  expect(fixture.ratios).toEqual(
+    compareRatios(fixture.cases, fixture.selection.lenses, fixture.spec.lenses),
+  );
   expect(new Set(fixture.ratios.map((r) => r.lens))).toEqual(new Set(Object.keys(manifest.lenses)));
   expect(fixture.ratios.some((r) => r.motionMismatch)).toBe(true);
   expect(

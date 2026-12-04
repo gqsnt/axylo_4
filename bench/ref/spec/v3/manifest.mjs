@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { canonicalHash, sha256 } from "../../schema/canonical.mjs";
 
-import { CRAFTED_DESIGN, lenses } from "./design.mjs";
+import { CRAFTED_DESIGN, MOTION_POLICY, lenses } from "./design.mjs";
 export { lenses };
 const gpu = ["--use-gl=angle", "--use-angle=gl"];
 export const profiles = Object.fromEntries(
@@ -268,9 +268,8 @@ export const protocol = {
     "exclusive thread-clock CPU, renderer main and off-main reported separately; linked presentation only",
   memory: "mounted minus fixture-only, two GCs at each checkpoint; process PSS in bytes",
   stats: "linear quantiles; bootstrap median by repetition; individual operations pooled",
-  motionPolicy: "2.A",
-  ranking:
-    "median of matched block cost ratios (Axylo / peer); descriptive mount comparisons for animated match peers",
+  motionPolicy: MOTION_POLICY,
+  ranking: "median of matched block cost ratios (Axylo / peer)",
 };
 const inputs = [
   "bench/ref/spec/v3/manifest.mjs",
@@ -307,7 +306,7 @@ function freeze(value) {
 }
 export const manifest = freeze({
   specVersion: 3,
-  motionPolicy: "2.A",
+  motionPolicy: MOTION_POLICY,
   lenses,
   recipes,
   arms,

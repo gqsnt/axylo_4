@@ -60,6 +60,7 @@ export const CRAFTED_DESIGN = Object.freeze({
 });
 
 const peers = ["uplot", "chartjs", "echarts"];
+export const MOTION_POLICY = "no-entry-animation";
 const fourWay = (config) =>
   Object.fromEntries(
     ["axylo", ...peers, "null"].map((arm) => [arm, arm === "null" ? "default" : config]),
@@ -67,9 +68,6 @@ const fourWay = (config) =>
 export const lenses = {
   default: {
     recipes: fourWay("default"),
-    entry: "shipped",
-    update: "shipped",
-    motionMismatch: false,
   },
   ...Object.fromEntries(
     peers.map((peer) => [
@@ -77,25 +75,19 @@ export const lenses = {
       {
         peer,
         recipes: { axylo: "match-" + peer, [peer]: "default" },
-        entry: "immediate Axylo, shipped peer",
-        update: "shipped peer",
-        motionMismatch: peer !== "uplot",
       },
     ]),
   ),
   crafted: {
     recipes: fourWay("crafted"),
-    entry: "immediate",
-    update: "immediate",
-    motionMismatch: false,
   },
 };
 for (const lens of Object.values(lenses)) {
-  lens.motionPolicy = "2.A";
-  lens.animatedByDesign = Object.keys(lens.recipes).filter(
-    (arm) => ["chartjs", "echarts"].includes(arm) && lens.recipes[arm] === "default",
-  );
-  Object.freeze(lens.animatedByDesign);
+  lens.entry = "animations disabled";
+  lens.update = "series animations disabled";
+  lens.motionMismatch = false;
+  lens.motionPolicy = MOTION_POLICY;
+  lens.animatedByDesign = Object.freeze([]);
   Object.freeze(lens.recipes);
   Object.freeze(lens);
 }

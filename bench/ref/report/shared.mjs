@@ -1,7 +1,20 @@
 // Formatting, escaping, units and the single ratio direction used by every report section.
 // Ratio direction is always Axylo / Peer: below 1 means Axylo costs less.
 
+import { MOTION_POLICY } from "../spec/v3/design.mjs";
+
 export const RATIO_DIRECTION = "Axylo / Peer";
+
+export function entryMotionNote(spec) {
+  if (spec.motionPolicy === MOTION_POLICY)
+    return (
+      "All lenses disable entry animation (animation: false) and ECharts update animation (animationDurationUpdate: 0) " +
+      "for every peer, so timings, the default lens included, exclude peer entry and update motion rather than measuring animation frames."
+    );
+  if (spec.motionPolicy === "2.A")
+    return "Mount comparisons flagged for different animation policies are shown hollow and excluded from leads, geometric means and extremes.";
+  return "";
+}
 
 export const ARMS = {
   axylo: { label: "Axylo", glyph: "●", color: "#34d399" },

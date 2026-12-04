@@ -14,6 +14,7 @@ import {
   armTag,
   bundleGroupLabel,
   coldStartupMs,
+  entryMotionNote,
   esc,
   fmtBytes,
   fmtMs,
@@ -137,7 +138,7 @@ function parityPills(p, state) {
     pills.push((p.guideVisible ? "✓ Crosshair" : "○ No crosshair") + atRest);
   if (p.legendItems != null)
     pills.push(p.legendItems > 0 ? `✓ Legend (${p.legendItems})` : "○ No legend");
-  if (p.animatedObserved) pills.push("≈ Entry motion differs");
+  if (p.animatedObserved) pills.push("≈ First and settled frames differ");
   return pills;
 }
 
@@ -355,6 +356,7 @@ export function bundle(model) {
 export function method(model) {
   const { run } = model;
   const e = run.env ?? {};
+  const motionNote = entryMotionNote(run.spec);
   const lensRows = model.lensIds
     .map((id) => {
       const s = run.spec.lenses[id];
@@ -389,8 +391,8 @@ export function method(model) {
     "Everything needed to audit or reproduce the numbers above.",
     [
       acc(
-        "Lens definitions &amp; motion policy 2.A",
-        `<div class="scroll"><table class="plain"><thead><tr><th>Lens</th><th>Recipes</th><th>Entry</th><th>Update</th><th>Animated-mount pairs</th></tr></thead><tbody>${lensRows}</tbody></table></div><p>Policy ${esc(run.spec.motionPolicy)}: a pair where one arm animates on mount by design is shown hollow and excluded from leads, geometric means and extremes.</p>`,
+        "Lens definitions &amp; motion policy",
+        `${motionNote ? `<p>${esc(motionNote)}</p>` : ""}<div class="scroll"><table class="plain"><thead><tr><th>Lens</th><th>Recipes</th><th>Entry</th><th>Update</th><th>Mount ranking</th></tr></thead><tbody>${lensRows}</tbody></table></div>`,
       ),
       acc(
         "Statistical method",
@@ -398,7 +400,7 @@ export function method(model) {
       ),
       acc(
         "Ranking hygiene: what never counts as a win or a loss",
-        `<ul class="exc"><li><b>${esc(UNRANKED.hover.pill)}</b> · on hover workloads, a pair where either arm recorded <code>hoverActivePct = 0</code> is unranked: a chart that did nothing on hover did no comparable work.</li><li><b>${esc(UNRANKED.noise.pill)}</b> · an Off-Main GPU pair where both arms are under 1 ms is inside trace noise and is left out of win/loss counts and worst-gap headlines.</li><li><b>Wall Settled</b> · quantised to ~16 ms vsync frames, so it is descriptive only and never counted.</li></ul>`,
+        `<ul class="exc"><li><b>${esc(UNRANKED.hover.pill)}</b> · on hover workloads, a pair where either arm recorded <code>hoverActivePct = 0</code> is unranked: a chart that did nothing on hover did no comparable work.</li><li><b>${esc(UNRANKED.noise.pill)}</b> · an Off-Main GPU pair where both arms are under 1 ms is inside trace noise and is left out of win/loss counts and worst-gap headlines.</li><li><b>Wall Settled</b> · measured at a frame checkpoint after render completion and confirmed by two quiet frames. It is descriptive only.</li></ul>`,
       ),
       ...(model.apiPaths.length
         ? [

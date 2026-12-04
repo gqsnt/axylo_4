@@ -502,4 +502,61 @@ describe("Wave 1B tooltip", () => {
     expect(root.adoptedStyleSheets).toHaveLength(2);
     expect(root.createElement).not.toHaveBeenCalled();
   });
+
+  it("caches the positive link probe and rechecks it when the sheet count changes", () => {
+    class Sheet {
+      replaceSync(_text: string) {}
+    }
+    const root = {
+      documentElement: {},
+      styleSheets: [new Sheet()] as Sheet[],
+      adoptedStyleSheets: [] as Sheet[],
+      defaultView: {
+        CSSStyleSheet: Sheet,
+        getComputedStyle: vi.fn(() => ({
+          getPropertyValue: () => (root.styleSheets.length === 1 ? " 1 " : ""),
+        })),
+      },
+    };
+    const document = root as unknown as Document;
+    for (let i = 0; i < 24; i++) expect(adoptFeelCss(document, AXYLO_FEEL_READOUT_CSS)).toBe(false);
+    expect(root.defaultView.getComputedStyle).toHaveBeenCalledTimes(1);
+    expect(root.adoptedStyleSheets).toHaveLength(0);
+    // A second linked sheet expires the positive probe; here the marker is gone, so ours is adopted once.
+    root.styleSheets.push(new Sheet());
+    expect(adoptFeelCss(document, AXYLO_FEEL_READOUT_CSS)).toBe(true);
+    expect(adoptFeelCss(document, AXYLO_FEEL_READOUT_CSS)).toBe(true);
+    expect(root.defaultView.getComputedStyle).toHaveBeenCalledTimes(2);
+    expect(root.adoptedStyleSheets).toHaveLength(1);
+  });
+
+  it("writes the tip class, guide span and dot paints only when they change", async () => {
+    const { chart, move, tip, byClass } = await mount(multi);
+    try {
+      move(338, 220);
+      const el = tip();
+      const guide = byClass("axylo-scrub-guide");
+      const scrub = byClass("axylo-scrub");
+      const circles = (scrub.children as Box[]).slice(1);
+      expect(circles).toHaveLength(6);
+      const tipWrites = vi.spyOn(el, "setAttribute");
+      const guideWrites = vi.spyOn(guide, "setAttribute");
+      const scrubWrites = vi.spyOn(scrub, "setAttribute");
+      const paintWrites = circles.map((c) => vi.spyOn(c, "setAttribute"));
+      const xs = new Set<string | null>();
+      for (let i = 0; i < 12; i++) {
+        move([48, 338, 628][i % 3]!, 142);
+        xs.add(guide.getAttribute("x1"));
+      }
+      expect(xs.size).toBe(3);
+      expect(el.className).toBe(snap);
+      expect(tipWrites.mock.calls.filter(([name]) => name === "class")).toEqual([]);
+      expect(guideWrites.mock.calls.filter(([name]) => name === "y1" || name === "y2")).toEqual([]);
+      expect(scrubWrites.mock.calls.filter(([name]) => name === "display")).toEqual([]);
+      for (const spy of paintWrites)
+        expect(spy.mock.calls.filter(([name]) => name === "fill" || name === "stroke")).toEqual([]);
+    } finally {
+      chart.destroy();
+    }
+  });
 });

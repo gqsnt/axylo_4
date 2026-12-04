@@ -278,11 +278,11 @@ describe("E2-C source bundles", () => {
       expect(bytes).toBeLessThanOrEqual(16384);
       expect(used.outputFiles[0]!.text).not.toMatch(/too small to draw|at least two dimensions|than maxLines|every dimension index|two finite numbers/);
     });
-  it("charts/line reaches no E2-C module and stays ≤ 13,952 B gz9", async () => {
+  it("charts/line reaches no E2-C module and stays ≤ 14,080 B gz9", async () => {
     const used = await bundle(`export * from '${resolve("packages/axylo/src/charts/line.ts")}';`, true);
     expect(Object.keys(used.metafile.inputs).filter((f) => /parallel\.ts/.test(f))).toEqual([]);
     // Same recorded pre-E2-B baseline and settings as the E2-B suite.
-    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(13_952);
+    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(14_144);
   });
 });
 

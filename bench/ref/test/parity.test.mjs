@@ -65,10 +65,13 @@ it("enforces the line default allowlists before adding lifecycle witnesses", () 
         data: Array.from(f.x, (x, j) => ({ x, y: f.ys[i][j] })),
       })),
     },
-    options: { scales: { x: { type: "linear" } } },
+    options: { animation: false, scales: { x: { type: "linear" } } },
   });
   const ec = echartsOptions(f, "default");
   expect(ec).toEqual({
+    animation: false,
+    animationDurationUpdate: 0,
+    axisPointer: { animation: false },
     xAxis: { type: "value" },
     yAxis: { type: "value" },
     series: f.labels.map((name, i) => ({
@@ -81,6 +84,39 @@ it("enforces the line default allowlists before adding lifecycle witnesses", () 
   expect(echartsOptions(fixture("area", 4, 1), "default").series[0].areaStyle).toEqual({});
   expect(echartsOptions(fixture("pie"), "default").series[0]).not.toHaveProperty("radius");
   expect(chartJsConfig(fixture("area", 4, 1), "default").data.datasets[0].fill).toBe("origin");
+});
+
+it.each(Object.keys(lenses))("disables entry animation in the %s lens", async (lens) => {
+  const { recipes } = lenses[lens];
+  for (const [arm, configure] of [
+    ["chartjs", (fix, config) => chartJsConfig(fix, config).options],
+    ["echarts", echartsOptions],
+  ]) {
+    // Match lenses reuse the peer's default recipe. The adapter also accepts a match name.
+    if (!recipes[arm]) continue;
+    for (const config of new Set([lens, recipes[arm]])) {
+      for (const kind of ["line", "donut"]) {
+        const options = configure(fixture(kind), config);
+        expect(options.animation).toBe(false);
+        if (arm === "echarts") {
+          expect(options.animationDurationUpdate).toBe(0);
+          if (kind === "line") expect(options.axisPointer.animation).toBe(false);
+        }
+      }
+      if (arm === "echarts")
+        expect(configure(fixture("treemap"), config).series[0]).toMatchObject({
+          animation: false,
+          animationDurationUpdate: 0,
+        });
+    }
+  }
+  const { handle } = mount(lens);
+  try {
+    await handle.ready;
+    expect(handle.content().animation).toBe(false);
+  } finally {
+    handle.destroy();
+  }
 });
 
 it("limits Axylo dependencies to declared public entry points and ECharts to canvas", () => {
@@ -492,7 +528,7 @@ it("implements the null control with no hover or projection", () => {
   h.destroy();
 });
 
-it("mounts both peer recipes with the driver's constructor signature and retains shipped updates", async () => {
+it("mounts both peer recipes with the driver's constructor signature and updates the chart", async () => {
   const { prepare: mountUplot } = await import("../adapters/uplot.mjs");
   const { prepare: mountChart } = await import("../adapters/chartjs.mjs");
   const { prepare: mountEcharts } = await import("../adapters/echarts.mjs");
@@ -512,6 +548,9 @@ it("mounts both peer recipes with the driver's constructor signature and retains
         this.data = initial;
         this.scales = { x: {} };
         this.series = options.series;
+        this.axes = [];
+        this.cursor = {};
+        this.legend = {};
         this.setSize(options);
         options.hooks.drawSeries[0](this, 1);
         options.hooks.ready[0]();
@@ -533,12 +572,13 @@ it("mounts both peer recipes with the driver's constructor signature and retains
       constructor(_, options) {
         this.data = options.data;
         this.options = options.options;
-        this.scales = { x: {} };
+        this.scales = { x: { ticks: [], options: { grid: { display: true } } } };
         this.resize(box.width, box.height);
         options.plugins[0].afterDraw(this);
         options.plugins[0].afterRender();
         if (config === "default")
-          expect(this.options).toEqual({ scales: { x: { type: "linear" } } });
+          expect(this.options).toEqual({ animation: false, scales: { x: { type: "linear" } } });
+        this.options.plugins ??= {};
       }
       getDatasetMeta() {
         return { data: [{ hasValue: () => true }] };
@@ -559,6 +599,10 @@ it("mounts both peer recipes with the driver's constructor signature and retains
         range,
         size = box;
       const model = {
+        get: (name) => option[name],
+        // Series options inherit the global ones, as in ECharts.
+        getSeries: () =>
+          option.series.map((series) => ({ get: (name) => series[name] ?? option[name] })),
         getSeriesByIndex: () => ({
           getData: () => ({ count: () => 6, getItemGraphicEl: () => null }),
           getRawData: () => ({
@@ -566,7 +610,10 @@ it("mounts both peer recipes with the driver's constructor signature and retains
             get: (_, i) => option.series[0].data[i][0],
           }),
         }),
-        getComponent: () => ({ axis: { scale: { getExtent: () => range } } }),
+        getComponent: (name) =>
+          ["xAxis", "yAxis"].includes(name)
+            ? { axis: { scale: { getExtent: () => range, getTicks: () => [] } }, get: () => false }
+            : null,
       };
       return {
         on: (name, fn) => events.set(name, fn),
@@ -604,6 +651,7 @@ it("mounts both peer recipes with the driver's constructor signature and retains
       try {
         expect(await h.signal.first).toBe(true);
         await h.signal.done;
+        expect(h.content().animation).toBe(false);
         for (const k of methods) expect(typeof h[k]).toBe("function");
         h.resize(470, 250);
         expect(h.dimensions()).toEqual([470, 250]);
@@ -795,7 +843,7 @@ it("witnesses ECharts tooltip content at hover and its disappearance on leave", 
     on() {},
     setOption() {},
     dispose() {},
-    getModel: () => ({ getComponent: () => null, get: () => false }),
+    getModel: () => ({ getComponent: () => null, get: () => false, getSeries: () => [] }),
   });
   const h = prepareEcharts({ init }, f, "crafted", box)(host);
   try {
@@ -865,3 +913,33 @@ it("builds adapter-free consumer recipes separately from the timed bytes", async
     expect(row.totalBrotliBytes).toBe(row.jsBrotliBytes + row.cssBrotliBytes);
   }
 }, 120000);
+
+it("audits series-level ECharts animation against the locked ECharts build", async () => {
+  const echarts = await import("echarts");
+  const host = { querySelector: () => null };
+  // Real ECharts model behind the adapter: SSR renders synchronously in Node, so content() reads live options.
+  const audit = (fix, series) => {
+    const init = () => {
+      const chart = echarts.init(null, null, { renderer: "svg", ssr: true, ...box });
+      const setOption = chart.setOption.bind(chart);
+      chart.setOption = (option, ...rest) =>
+        setOption(
+          series ? { ...option, series: option.series.map((s) => ({ ...s, ...series })) } : option,
+          ...rest,
+        );
+      return chart;
+    };
+    const h = prepareEcharts({ init }, fix, "default", box)(host);
+    try {
+      return h.content().animation;
+    } finally {
+      h.destroy();
+    }
+  };
+  // Treemap defaults to animation: true at series level; the adapter's override must win.
+  expect(audit(fixture("treemap"))).toBe(false);
+  expect(audit(fixture("line"))).toBe(false);
+  // A series that opts back in under global animation: false is motion and must be reported.
+  expect(audit(fixture("line"), { animation: true })).toBe(true);
+  expect(audit(fixture("treemap"), { animation: true })).toBe(true);
+});

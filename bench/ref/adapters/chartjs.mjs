@@ -51,13 +51,12 @@ export function chartJsConfig(fix, config) {
       };
     });
   }
-  const options = line ? { scales: { x: { type: "linear" } } } : {};
+  const options = { animation: false, ...(line && { scales: { x: { type: "linear" } } }) };
   if (crafted) {
     const font = { family: design.fontFamily, size: design.axisFontSize };
     Object.assign(options, {
       responsive: false,
       maintainAspectRatio: false,
-      animation: false,
       font,
       color: design.ink,
       interaction: aligned(kind)

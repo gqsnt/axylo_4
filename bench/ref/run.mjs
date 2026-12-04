@@ -343,19 +343,12 @@ async function sample(ctx, c, phase, rep, options, save) {
       check.hoverWitness = probe;
     }
     for (const [i, content] of check.inventory.content.entries()) {
+      if (content.animation !== false)
+        throw new Error("Content manifest: every recipe must disable entrance animation");
       if (c.arm !== "null" && c.w.charts[i] === "line" && content.axes < 2)
         throw new Error("Content manifest: required Cartesian axes missing");
-      if (
-        c.arm !== "null" &&
-        c.w.charts[i] === "line" &&
-        c.config === "crafted" &&
-        (!content.legend || content.animation === true)
-      )
-        throw new Error(
-          "Content manifest: crafted line requires a legend and disabled entrance animation",
-        );
-      if (c.config === "crafted" && content.animation === true)
-        throw new Error("Content manifest: crafted animation enabled");
+      if (c.arm !== "null" && c.w.charts[i] === "line" && c.config === "crafted" && !content.legend)
+        throw new Error("Content manifest: crafted line requires a legend");
     }
     return;
   }
@@ -408,11 +401,11 @@ async function sample(ctx, c, phase, rep, options, save) {
     });
   }
 }
-export function compareRatios(cases, selected = Object.keys(lenses)) {
+export function compareRatios(cases, selected = Object.keys(lenses), lensDefinitions = lenses) {
   const result = [],
     byKey = new Map(cases.map((r) => [caseKey(r.key), r]));
   for (const lensId of selected) {
-    const lens = lenses[lensId];
+    const lens = lensDefinitions[lensId];
     for (const a of cases.filter(
       (r) => r.key.arm === "axylo" && r.key.config === lens.recipes.axylo,
     )) {

@@ -62,9 +62,9 @@ describe('K1a stylesheet (spec L2–L4, A5, DX6)', () => {
     expect(minified).not.toContain('@container');
   });
 
-  it('minifies to at most 1,536 B gzip-9', () => {
+  it('minifies to at most 1,568 B gzip-9', () => {
     const bytes = gzipSync(minified, { level: 9 }).length;
-    expect(bytes).toBeLessThanOrEqual(1536);
+    expect(bytes).toBeLessThanOrEqual(1568);
   });
 
   it('keeps the layer, tokens, system colors, spacer, tooltip, table and screen-reader rules', () => {

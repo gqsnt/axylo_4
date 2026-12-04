@@ -7,7 +7,7 @@ const tooltipValue = (v) => (typeof v === "number" ? formatAxis(v) : String(v ??
 export function echartsOptions(fix, config, operation) {
   const { kind, axylo } = fix;
   const crafted = config === "crafted";
-  const option = {};
+  const option = { animation: false, animationDurationUpdate: 0 };
   let series;
   if (fix.ys) {
     const bar = kind === "bar",
@@ -88,7 +88,14 @@ export function echartsOptions(fix, config, operation) {
       },
     ];
   } else if (["tree", "treemap", "sunburst"].includes(kind)) {
-    series = [{ type: kind, data: [axylo.data] }];
+    series = [
+      {
+        type: kind,
+        data: [axylo.data],
+        // Treemap sets its own animation defaults ahead of the global options.
+        ...(kind === "treemap" && { animation: false, animationDurationUpdate: 0 }),
+      },
+    ];
   } else if (kind === "sankey") {
     series = [{ type: kind, data: axylo.nodes, links: axylo.links }];
   } else if (kind === "gauge") {
@@ -102,12 +109,11 @@ export function echartsOptions(fix, config, operation) {
     series = [{ type: kind, data: fix.rows }];
   } else throw new Error("Missing ECharts encoding for " + kind);
   option.series = series;
+  if (option.xAxis || kind === "parallel") option.axisPointer = { animation: false };
   if (!crafted) return option;
   Object.assign(option, {
     color: [...design.palette],
     backgroundColor: design.surface,
-    animation: false,
-    animationDurationUpdate: 0,
     textStyle: { fontFamily: design.fontFamily, fontSize: design.axisFontSize, color: design.ink },
     legend: {
       bottom: 0,
@@ -167,8 +173,7 @@ export function echartsOptions(fix, config, operation) {
   return option;
 }
 
-// Look only at series geometry. Axes, legends and backgrounds are already visible
-// during the initial animation and cannot witness a data-bearing frame.
+// Decorative elements can be painted before progressive series have produced visible marks.
 function hasMark(chart, kind, box) {
   const model = chart.getModel()?.getSeriesByIndex(0);
   if (!model) return false;
@@ -295,7 +300,10 @@ export function prepare({ init }, fix, tier, box, w = {}) {
           tooltipVisible,
           guideVisible: option.tooltip?.trigger === "axis" && hoverState().length > 0,
           activeValues: tooltipVisible ? hoverState().length : 0,
-          animation: model.get("animation"),
+          // Series options override the global switch (treemap ships its own default), so audit each one.
+          animation:
+            Boolean(model.get("animation")) ||
+            model.getSeries().some((s) => s.get("animation") !== false),
           decimation: option.series[0].sampling ?? "none",
         };
       },

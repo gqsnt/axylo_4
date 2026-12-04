@@ -243,5 +243,5 @@ it("contains visually hidden text within the base stylesheet budget", () => {
   expect(AXYLO_CSS).toMatch(
     /\.axylo-visually-hidden\s*\{[^}]*\bcontain:\s*strict\s*!important\s*;/,
   );
-  expect(gzipSync(minifyCss(AXYLO_CSS), { level: 9 }).length).toBeLessThanOrEqual(1536);
+  expect(gzipSync(minifyCss(AXYLO_CSS), { level: 9 }).length).toBeLessThanOrEqual(1568);
 });

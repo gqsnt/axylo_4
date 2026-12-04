@@ -14,6 +14,7 @@ import {
   METRICS,
   RATIO_DIRECTION,
   UNRANKED,
+  entryMotionNote,
   esc,
   fmtValue,
   ratioLabel,
@@ -60,11 +61,13 @@ ${sections.overlays()}
 
 export function renderMarkdown(model) {
   const { run } = model;
+  const motionNote = entryMotionNote(run.spec);
   const out = [
     "# Axylo Bench v3",
     "",
     `- Axylo commit: \`${run.axylo?.commit}\` (${run.axylo?.subject ?? ""})`,
     `- Profile: ${model.profile} · sampling n=${run.sampling?.runs} runs / ${run.sampling?.traceRuns} traces${model.preview ? " (**preview**, n<5)" : ""} · motion policy ${run.spec.motionPolicy}`,
+    ...(motionNote ? [`- ${motionNote}`] : []),
     `- Ratio direction everywhere: **${RATIO_DIRECTION}** (below 1 = Axylo faster / lower cost)`,
     `- Retina companion: ${model.retina.length ? "attached" : "none"} · gallery captures: ${(run.gallery ?? []).length}`,
     "",

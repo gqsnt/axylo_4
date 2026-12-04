@@ -163,7 +163,9 @@ export function bindReadout(
     lastSide = -1,
     lastPlaceMs = 0,
     keyboard = false,
-    visibleRows = 0;
+    visibleRows = 0,
+    // The class this module last wrote, so steady hover moves skip reading the attribute back.
+    tipClass = TIP;
   let columnLookup: Readable | null | undefined;
   let column: ColumnReading | null | undefined;
   let displayed: readonly ColumnRow[] | undefined;
@@ -182,7 +184,7 @@ export function bindReadout(
     );
   const snap = (): void => {
     lastSide = -1;
-    if (tip) setAttr(tip, "class", TIP);
+    if (tip && tipClass !== TIP) tip.setAttribute("class", (tipClass = TIP));
   };
   const place = (): void => {
     const el = tip!;
@@ -197,17 +199,15 @@ export function bindReadout(
     const side = +(x > anchorX) + 2 * +(y > anchorY);
     const now = performance.now();
     const moved = x !== lastX || y !== lastY;
-    setAttr(
-      el,
-      "class",
+    const name =
       moved &&
-        !pinned &&
-        side === lastSide &&
-        Math.max(Math.abs(x - lastX), Math.abs(y - lastY)) <= 24 &&
-        now - lastPlaceMs >= 100
+      !pinned &&
+      side === lastSide &&
+      Math.max(Math.abs(x - lastX), Math.abs(y - lastY)) <= 24 &&
+      now - lastPlaceMs >= 100
         ? TIP + " axylo-tip-glide"
-        : TIP,
-    );
+        : TIP;
+    if (name !== tipClass) el.setAttribute("class", (tipClass = name));
     lastSide = side;
     lastPlaceMs = now;
     lastX = x;

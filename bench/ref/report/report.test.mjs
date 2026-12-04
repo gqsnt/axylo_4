@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { generateReport } from "./index.mjs";
+import { generateReport, renderHtml, renderMarkdown } from "./index.mjs";
 import * as fig from "./figures.mjs";
 import { buildModel } from "./model.mjs";
 import { consumerRecipes } from "../runtime/bundles.mjs";
+import { manifest } from "../spec/v3/manifest.mjs";
 import {
   FOREST_TICKS,
   bundleGroupLabel,
@@ -297,6 +298,25 @@ describe("generateReport against the v3 fixture", () => {
     expect(m).not.toContain("API path per recipe");
     expect(m).not.toMatch(/<details[^>]* open/);
     expect(m).toContain(fixture().specHash);
+  });
+  it("describes the entry motion policy recorded in the receipt", () => {
+    const historicalMethod = sectionOf(out.html, "method");
+    expect(historicalMethod).toContain(
+      "Mount comparisons flagged for different animation policies",
+    );
+    expect(historicalMethod).not.toContain("All lenses disable entry animation");
+
+    const run = fixture();
+    const model = buildModel({
+      ...run,
+      spec: { ...run.spec, motionPolicy: manifest.motionPolicy, lenses: manifest.lenses },
+    });
+    const method = sectionOf(renderHtml(model), "method");
+    const note = "All lenses disable entry animation (animation: false)";
+    expect(method).toContain(note);
+    expect(renderMarkdown(model)).toContain(note);
+    expect(method).toContain("confirmed by two quiet frames");
+    expect(count(method, /<td>animations disabled<\/td>/g)).toBe(model.lensIds.length);
   });
   it("labels the actual 1.5 DPR baseline and the 2 DPR companion", async () => {
     const run = fixture();

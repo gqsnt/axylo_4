@@ -84,26 +84,90 @@ export function scanColumn(
       high = start,
       lo = Infinity,
       hi = -Infinity;
-    // Read each x alongside its y so validating borrowed columns takes one ordered pass.
-    for (let i = start; i < end; i++) {
+    // Only full blocks pre-read their lead, so a finite column is still read exactly once per value.
+    // The compare chain relies on IEEE-754 reads: a plain or sparse Array coerces null, holes and strings, so
+    // only typed arrays take it. Checked once per full block rather than hoisted, which fits the line size cap.
+    let v0: number;
+    if (end - start === 32 && ArrayBuffer.isView(values) && (v0 = values[start]!) - v0 === 0) {
+      // Finite lead: seeding lo/hi lets one compare chain classify each value; NaN fails every compare and
+      // lands in the gap branch, while an infinity widens lo/hi and is caught by the rescan below.
       if (x) {
-        const xv = x[i]!;
-        if (!(xv > lastX)) sorted = false;
-        lastX = xv;
+        const x0 = x[start]!;
+        if (!(x0 > lastX)) sorted = false;
+        lastX = x0;
       }
-      const v = values[i]!;
-      if (!Number.isFinite(v)) gaps++;
-      else {
-        if (v < lo) {
-          lo = v;
-          low = i;
+      lo = v0;
+      hi = v0;
+      // Separate loops so V8 compiles each without a per-step x check; x stays read alongside its y.
+      if (x) {
+        for (let i = start + 1; i < end; i++) {
+          const xv = x[i]!;
+          if (!(xv > lastX)) sorted = false;
+          lastX = xv;
+          const v = values[i]!;
+          if (v < lo) {
+            lo = v;
+            low = i;
+          } else if (v > hi) {
+            hi = v;
+            high = i;
+          } else if (v !== v) gaps++;
         }
-        if (v > hi) {
-          hi = v;
-          high = i;
+      } else {
+        for (let i = start + 1; i < end; i++) {
+          const v = values[i]!;
+          if (v < lo) {
+            lo = v;
+            low = i;
+          } else if (v > hi) {
+            hi = v;
+            high = i;
+          } else if (v !== v) gaps++;
         }
       }
-    }
+      if (lo === -Infinity || hi === Infinity) {
+        // Rare: an infinity is a gap, so redo this block's y exactly; x was already validated above.
+        gaps = before;
+        low = start;
+        high = start;
+        lo = Infinity;
+        hi = -Infinity;
+        for (let i = start; i < end; i++) {
+          const v = values[i]!;
+          if (!Number.isFinite(v)) gaps++;
+          else {
+            if (v < lo) {
+              lo = v;
+              low = i;
+            }
+            if (v > hi) {
+              hi = v;
+              high = i;
+            }
+          }
+        }
+      }
+    } else
+      // Read each x alongside its y so validating borrowed columns takes one ordered pass.
+      for (let i = start; i < end; i++) {
+        if (x) {
+          const xv = x[i]!;
+          if (!(xv > lastX)) sorted = false;
+          lastX = xv;
+        }
+        const v = values[i]!;
+        if (!Number.isFinite(v)) gaps++;
+        else {
+          if (v < lo) {
+            lo = v;
+            low = i;
+          }
+          if (v > hi) {
+            hi = v;
+            high = i;
+          }
+        }
+      }
     if (lo < min) min = lo;
     if (hi > max) max = hi;
     if (!index || end - start < 32) break;
@@ -706,19 +770,7 @@ export function renderLinePaths(state: LineState, group: Element, plot: Plot): v
     const dash = options.data.series[i]!.dash;
     const hairline = denseLine && !dash;
     // Every DPR snaps hairlines to column centers; fractional DPRs also round the stroke down.
-    const d = encodePath(
-      y,
-      order,
-      n,
-      ...yDomain,
-      plot,
-      cache,
-      i,
-      noGaps,
-      hairline,
-      view,
-      true,
-    );
+    const d = encodePath(y, order, n, ...yDomain, plot, cache, i, noGaps, hairline, view, true);
     updateSvg(frameChild(group, "path", i, "axylo-line"), {
       "data-series": i,
       "data-axylo-dense": denseLine ? "" : null,

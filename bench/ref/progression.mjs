@@ -83,7 +83,7 @@ export function mergeRounds(parts, requestedRef) {
     row.status = missing.length ? "partial" : "ok";
     if (row.reason) out.issues.push({ code: "PARTIAL", caseKey: row.key, message: row.reason });
   }
-  out.ratios = compareRatios(out.cases);
+  out.ratios = compareRatios(out.cases, out.selection.lenses, out.spec.lenses);
   return validateRun(out);
 }
 async function runBlock(args, env) {

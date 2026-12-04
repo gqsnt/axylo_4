@@ -140,7 +140,8 @@ export function wrapHandle(chart, host, fix, config, windowOptions, cleanup = ()
         activeValues: chart.inlineLegend.values().length,
       }),
       tooltip: !!host.querySelector(".axylo-tooltip, [role=tooltip]"),
-      animation: "revision default",
+      // Entrance motion is opt-in and the adapter never registers that feature.
+      animation: false,
       decimation: "revision driver",
     }),
     projection() {

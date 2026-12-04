@@ -31,7 +31,8 @@ export function feelCss(): string {
   return AXYLO_FEEL_READOUT_CSS + AXYLO_FEEL_CHROME_CSS;
 }
 
-// Sheet identity survives reordering; document entries cache the last negative stylesheet probe.
+// Sheets map to the css they carry, so identity survives reordering. Documents map to the last stylesheet
+// probe, keyed by sheet count: count means dist/axylo.css was absent, ~count means it was present.
 const adopted = new WeakMap<CSSStyleSheet | Document, string | number>();
 
 /**
@@ -48,17 +49,24 @@ export function adoptFeelCss(doc: Document | ShadowRoot | null | undefined, css:
   const Sheet = view?.CSSStyleSheet;
   if (!Sheet) return false;
   const count = root.styleSheets?.length ?? 0;
-  // A changed sheet count expires the negative probe. styles() also sets the marker,
+  // A changed sheet count expires either probe: count caches "no external sheet", ~count caches "present",
+  // so dashboards probe computed style once rather than per mount. styles() also sets the marker,
   // so only trust it when any adopted sheets are ours.
-  if (root.documentElement && adopted.get(root) !== count && sheets.every(adopted.has, adopted)) {
-    if (
-      view
-        .getComputedStyle?.(root.documentElement)
-        ?.getPropertyValue("--axylo-stylesheet")
-        .trim() === "1"
-    )
-      return false;
-    adopted.set(root, count);
+  if (root.documentElement && sheets.every(adopted.has, adopted)) {
+    const cached = adopted.get(root);
+    if (cached === ~count) return false;
+    if (cached !== count) {
+      if (
+        view
+          .getComputedStyle?.(root.documentElement)
+          ?.getPropertyValue("--axylo-stylesheet")
+          .trim() === "1"
+      ) {
+        adopted.set(root, ~count);
+        return false;
+      }
+      adopted.set(root, count);
+    }
   }
   const sheet = new Sheet();
   sheet.replaceSync(css);

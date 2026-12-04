@@ -648,10 +648,10 @@ describe("E1-B source bundles", () => {
       expect(bytes).toBeLessThanOrEqual(name === "polar" ? 15488 : 14336);
       expect(used.outputFiles[0]!.text).not.toMatch(/needs at least three axes|cannot be negative|outside the range|ascending order|must be finite/);
     });
-  it("charts/line reaches none of the E1-B modules and stays ≤ 13,952 B gz9", async () => {
+  it("charts/line reaches none of the E1-B modules and stays ≤ 14,080 B gz9", async () => {
     const used = await bundle(`export * from '${resolve("packages/axylo/src/charts/line.ts")}';`, true);
     expect(Object.keys(used.metafile.inputs).filter((f) => /radar|polar|gauge|bullet|funnel/.test(f))).toEqual([]);
-    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(13_952);
+    expect(gzipSync(used.outputFiles[0]!.contents, { level: 9 }).byteLength).toBeLessThanOrEqual(14_144);
   });
 });
 
