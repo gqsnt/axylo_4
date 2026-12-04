@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { afterAll, beforeAll, describe, it, expect, vi } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import * as shipped from "axylo";
 import { line } from "axylo/charts/line";
@@ -7,12 +7,13 @@ import { candlestick } from "axylo/charts/candlestick";
 import { interactive } from "axylo/features/interactive";
 import { legend } from "axylo/features/chrome";
 import { FakeDocument, FakeElement } from "../../../packages/axylo/test/hierarchy/fake-dom.ts";
-import { fixture } from "../spec/v3/fixtures.mjs";
+import { fixture, fixtures } from "../spec/v3/fixtures.mjs";
+import { workloads } from "../spec/v3/manifest.mjs";
 import { CRAFTED_DESIGN as design, UPLOT_STROKES, lenses } from "../spec/v3/design.mjs";
 import { prepare, axyloOptions } from "../adapters/axylo.mjs";
-import { uplotOptions } from "../adapters/uplot.mjs";
+import { prepare as prepareUplot, uplotOptions } from "../adapters/uplot.mjs";
 import { chartJsConfig } from "../adapters/chartjs.mjs";
-import { echartsOptions } from "../adapters/echarts.mjs";
+import { prepare as prepareEcharts, echartsOptions } from "../adapters/echarts.mjs";
 import { prepare as nullPrepare } from "../adapters/null.mjs";
 
 const box = { width: 720, height: 360 };
@@ -430,5 +431,174 @@ it.each([
     if (kind === "donut" && lens !== "default") expect(handle.content().legendItems).toBe(8);
   } finally {
     handle.destroy();
+  }
+});
+
+describe("uPlot first commit with the installed peer", () => {
+  // uPlot runs its own sizing, data paths and microtask hooks. Only browser primitives are stubbed.
+  class Path {
+    moveTo() {}
+    lineTo() {}
+    rect() {}
+    arc() {}
+  }
+  const context = Object.fromEntries(
+    [
+      "beginPath",
+      "clearRect",
+      "clip",
+      "fill",
+      "fillText",
+      "lineTo",
+      "moveTo",
+      "restore",
+      "save",
+      "setLineDash",
+      "stroke",
+      "translate",
+    ].map((method) => [method, () => {}]),
+  );
+  class PlotDocument extends Document {
+    createElement(tag) {
+      const el = super.createElement(tag);
+      el.classList.contains = (c) => el.matches("." + c);
+      el.childNodes = el.children;
+      if (tag === "td") Object.defineProperty(el, "firstChild", { value: { nodeValue: "--" } });
+      if (tag === "canvas") el.getContext = () => context;
+      el.getBoundingClientRect = () => ({
+        left: 0,
+        top: 0,
+        width: parseFloat(el.style.width) || 0,
+        height: el.style.height ? parseFloat(el.style.height) : el.matches(".u-legend") ? 186 : 0,
+      });
+      return el;
+    }
+  }
+  const doc = new PlotDocument();
+  let Peer;
+  beforeAll(async () => {
+    vi.stubGlobal("document", doc);
+    vi.stubGlobal("window", new EventTarget());
+    vi.stubGlobal("HTMLElement", Element);
+    vi.stubGlobal("devicePixelRatio", 1);
+    vi.stubGlobal("matchMedia", () => new EventTarget());
+    vi.stubGlobal("Path2D", Path);
+    Peer = (await import("uplot")).default;
+  });
+  afterAll(() => vi.unstubAllGlobals());
+
+  for (const tier of ["default", "crafted"]) {
+    it.each([
+      ["line-3x120", 720, 360],
+      ["hover-3x120-multi", 720, 360],
+      ["memory-24x-line", 350, 200],
+      ["memory-24x-line", 240, 120],
+    ])(tier + " %s at %i×%i", async (id, width, height) => {
+      const w = workloads.find((w) => w.id === id);
+      const data = fixtures(w);
+      const charts = [];
+      function UPlot(...args) {
+        const chart = new Peer(...args);
+        vi.spyOn(chart, "setSize");
+        charts.push(chart);
+        return chart;
+      }
+      const hosts = data.map(() => doc.body.appendChild(doc.createElement("section")));
+      const handles = data.map((fix, i) =>
+        prepareUplot({ UPlot }, fix, tier, { width, height }, w)(hosts[i]),
+      );
+      try {
+        // Both signals must resolve before the next task, independent of CI clock speed.
+        const commits = Promise.all(
+          handles.map(({ signal }) => Promise.all([signal.first, signal.done])),
+        );
+        expect(await Promise.race([commits, new Promise((ok) => setImmediate(ok))])).toEqual(
+          Array(data.length).fill([true, undefined]),
+        );
+        expect(charts).toHaveLength(data.length);
+        for (const [i, h] of handles.entries()) {
+          expect(charts[i].setSize).not.toHaveBeenCalled();
+          const canvas = hosts[i].querySelector("canvas");
+          expect([canvas.width, canvas.height]).toEqual([width, height - 32]);
+          expect(h.bounds().height).toBeGreaterThan(0);
+          expect(h.dimensions()).toEqual([width, height]);
+          expect(h.signal.revision).toBe(3);
+        }
+        if (w.operation === "hover") {
+          charts[0].setCursor({ left: 80, top: 50 });
+          expect(handles[0].hoverState()).toHaveLength(3);
+          expect(handles[0].content().tooltipVisible).toBe(tier === "crafted");
+        }
+        handles[0].resize(240, 120);
+        await Promise.resolve();
+        expect(hosts[0].querySelector("canvas").height).toBe(88);
+        expect(handles[0].dimensions()).toEqual([240, 120]);
+      } finally {
+        handles.forEach((h) => h.destroy());
+        hosts.forEach((host) => host.remove());
+      }
+    });
+  }
+
+  it("settles an empty first commit without reporting a data draw", async () => {
+    const host = doc.createElement("section");
+    const handle = prepareUplot({ UPlot: Peer }, fixture("line", 0, 3), "default", box)(host);
+    try {
+      expect(await Promise.all([handle.signal.first, handle.signal.done])).toEqual([
+        false,
+        undefined,
+      ]);
+    } finally {
+      handle.destroy();
+    }
+  });
+});
+
+it("formats crafted ECharts values and keeps pie and donut labels inside the legend", () => {
+  for (const kind of ["pie", "donut"]) {
+    const data = fixture(kind);
+    const option = echartsOptions(data, "crafted");
+    expect(option.series[0]).toMatchObject({ label: { show: false }, labelLine: { show: false } });
+    expect(option.legend.bottom).toBe(0);
+    expect(echartsOptions(data, "default").series[0]).not.toHaveProperty("label");
+  }
+  const format = echartsOptions(f, "crafted").tooltip.valueFormatter;
+  expect([44.93417514193832, 68.1234, 83.79999, "Series 1", null].map(format)).toEqual([
+    "44.9",
+    "68.1",
+    "83.8",
+    "Series 1",
+    "",
+  ]);
+  expect(format([44.93417514193832, 68.1234])).toBe("44.9  68.1");
+});
+
+it("witnesses ECharts tooltip content at hover and its disappearance on leave", () => {
+  const doc = new Document();
+  const host = doc.createElement("section");
+  const tip = doc.createElement("div");
+  tip.className = "ref-echarts-tip";
+  host.append(tip);
+  let visible = true;
+  tip.checkVisibility = () => visible;
+  Object.defineProperties(tip, {
+    offsetWidth: { get: () => 110 },
+    offsetHeight: { get: () => 60 },
+  });
+  const init = () => ({
+    on() {},
+    setOption() {},
+    dispose() {},
+    getModel: () => ({ getComponent: () => null, get: () => false }),
+  });
+  const h = prepareEcharts({ init }, f, "crafted", box)(host);
+  try {
+    expect(h.content().tooltipVisible).toBe(false);
+    tip.textContent = "Series 1  44.9";
+    expect(h.content().tooltipVisible).toBe(true);
+    visible = false;
+    expect(h.content().tooltipVisible).toBe(false);
+  } finally {
+    h.destroy();
   }
 });

@@ -37,6 +37,14 @@
   font: inherit;
   text-align: center;
 }
+.uplot {
+  width: 100%;
+}
+.uplot .u-legend.u-inline {
+  white-space: nowrap;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
 .ref-crafted .u-cursor-x {
   border-right: 1px solid var(--ref-muted);
 }

@@ -47,13 +47,34 @@ export function prepare({ UPlot }, fix, config, box) {
     const signal = signals();
     const cleanup = crafted && craftedSurface(host);
     const card = crafted && readoutCard(host);
+    let legend;
+    const plotHeight = (height) => {
+      if (!legend) return height;
+      const plot = Math.max(40, height - Math.min(32, Math.floor(height * 0.4)));
+      legend.style.height = Math.max(0, height - plot) + "px";
+      return plot;
+    };
     const hooks = {
+      // uPlot creates the legend before init, then uses these dimensions for its
+      // first commit. Measuring the native legend earlier can count wrapped rows.
+      init: [
+        (u, opts) => {
+          legend = u.root.querySelector(".u-legend");
+          opts.height = plotHeight(opts.height);
+        },
+      ],
       drawSeries: [
         (_, i) => {
           if (i > 0) signal.draw();
         },
       ],
-      ready: [() => signal.complete()],
+      ready: [
+        () => {
+          signal.complete();
+          // The first commit has finished. A missing series draw is an absent witness.
+          signal.unwitnessed();
+        },
+      ],
     };
     if (card)
       hooks.setCursor = [
@@ -72,12 +93,7 @@ export function prepare({ UPlot }, fix, config, box) {
           );
         },
       ];
-    // uPlot's height covers the plot and axes. The native HTML legend is outside that box.
     const chart = new UPlot({ ...options, hooks }, initial, host);
-    const legend = chart.root.querySelector(".u-legend");
-    const legendHeight = () => legend?.getBoundingClientRect().height ?? 0;
-    const resize = (width, height) => chart.setSize({ width, height: height - legendHeight() });
-    resize(box.width, box.height);
     const active = () =>
       chart.cursor.idx != null && chart.cursor.left >= 0 && chart.cursor.top >= 0;
     const state = () =>
@@ -88,9 +104,9 @@ export function prepare({ UPlot }, fix, config, box) {
         : [];
     return {
       signal,
-      resize,
+      resize: (width, height) => chart.setSize({ width, height: plotHeight(height) }),
       bounds: () => chart.over.getBoundingClientRect(),
-      dimensions: () => [chart.width, chart.height + legendHeight()],
+      dimensions: () => [chart.width, chart.height + (legend?.getBoundingClientRect().height ?? 0)],
       zoom: (min, max) => chart.setScale("x", { min, max }),
       domain: () => [chart.scales.x.min, chart.scales.x.max],
       append: (i) => chart.setData(windowAt(i)),

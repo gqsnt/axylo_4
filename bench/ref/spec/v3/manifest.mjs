@@ -258,9 +258,17 @@ const inputs = [
   "bench/ref/spec/v3/fixtures.mjs",
   "bench/ref/run.mjs",
   "bench/ref/spec/v3/design.mjs",
-  ...["axylo", "axylo-compat", "chartjs", "echarts", "uplot", "null", "shared"].map(
-    (n) => "bench/ref/adapters/" + n + ".mjs",
-  ),
+  "bench/ref/adapters/crafted.css",
+  ...[
+    "axylo",
+    "axylo-compat",
+    "axylo-features",
+    "chartjs",
+    "echarts",
+    "uplot",
+    "null",
+    "shared",
+  ].map((n) => "bench/ref/adapters/" + n + ".mjs"),
   ...["browser", "bundles", "server", "worktree", "driver", "schedule"].map(
     (n) => "bench/ref/runtime/" + n + ".mjs",
   ),

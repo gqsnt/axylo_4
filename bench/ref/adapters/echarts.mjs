@@ -2,6 +2,8 @@ import "./crafted.css";
 import { CRAFTED_DESIGN as design } from "../spec/v3/design.mjs";
 import { aligned, formatAxis, signals, craftedSurface } from "./shared.mjs";
 
+const tooltipValue = (v) => (typeof v === "number" ? formatAxis(v) : String(v ?? ""));
+
 export function echartsOptions(fix, config, operation) {
   const { kind, axylo } = fix;
   const crafted = config === "crafted";
@@ -46,6 +48,7 @@ export function echartsOptions(fix, config, operation) {
       {
         type: "pie",
         ...(kind === "donut" && { radius: ["37.5%", "75%"] }),
+        ...(crafted && { label: { show: false }, labelLine: { show: false } }),
         data: fix.slices.map(({ label, value }) => ({ name: label, value })),
       },
     ];
@@ -115,6 +118,7 @@ export function echartsOptions(fix, config, operation) {
     },
     tooltip: {
       trigger: aligned(kind) ? "axis" : "item",
+      valueFormatter: (v) => (Array.isArray(v) ? v.map(tooltipValue).join("  ") : tooltipValue(v)),
       ...(aligned(kind) && {
         axisPointer: {
           type: "line",
@@ -272,9 +276,13 @@ export function prepare({ init }, fix, tier, box, w = {}) {
       },
       hoverState,
       content() {
-        const tooltipVisible = !!host
-          .querySelector(".ref-echarts-tip")
-          ?.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+        // ECharts inserts an empty, displayed div before the first hover.
+        const tip = host.querySelector(".ref-echarts-tip");
+        const tooltipVisible =
+          !!tip?.textContent.trim() &&
+          tip.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
+          tip.offsetWidth > 0 &&
+          tip.offsetHeight > 0;
         const model = chart.getModel(),
           axes = ["xAxis", "yAxis"].map((k) => model.getComponent(k)).filter(Boolean);
         return {

@@ -113,12 +113,18 @@ export function overview(model) {
   );
 }
 
-const PARITY = (p) => [
-  p.tooltipVisible ? "✓ Tooltip" : "○ No tooltip",
-  p.guideVisible ? "✓ Crosshair" : "○ No crosshair",
-  p.legendItems > 0 ? `✓ Legend (${p.legendItems})` : "○ No legend",
-  ...(p.animatedObserved ? ["≈ Entry motion differs"] : []),
-];
+function parityPills(p, state) {
+  const pills = [];
+  const atRest = state === "mounted" ? " at rest" : "";
+  if (p.tooltipVisible != null)
+    pills.push((p.tooltipVisible ? "✓ Tooltip" : "○ No tooltip") + atRest);
+  if (p.guideVisible != null)
+    pills.push((p.guideVisible ? "✓ Crosshair" : "○ No crosshair") + atRest);
+  if (p.legendItems != null)
+    pills.push(p.legendItems > 0 ? `✓ Legend (${p.legendItems})` : "○ No legend");
+  if (p.animatedObserved) pills.push("≈ Entry motion differs");
+  return pills;
+}
 
 export function gallery(model) {
   const shots = (model.run.gallery ?? []).filter(
@@ -135,8 +141,9 @@ export function gallery(model) {
       const tiles = mine
         .map((g) => {
           const cap = `${ARMS[g.key.arm].label} (${g.key.config}) · ${g.state}`;
-          return `<figure class="tile" data-wl="${esc(id)}" data-arm="${g.key.arm}" data-state="${esc(g.state)}" data-lenses="${lensesFor(g).join(" ")}" data-cap="${esc(cap)}"><div class="stage"><img data-zoom loading="lazy" width="${g.width}" height="${g.height}" src="${esc(g.dataUri)}" alt="${esc(id + " — " + cap)}"></div><figcaption>${armTag(g.key.arm)} <small>${esc(g.key.config)}</small><span class="pills">${PARITY(
+          return `<figure class="tile" data-wl="${esc(id)}" data-arm="${g.key.arm}" data-state="${esc(g.state)}" data-lenses="${lensesFor(g).join(" ")}" data-cap="${esc(cap)}"><div class="stage"><img data-zoom loading="lazy" width="${g.width}" height="${g.height}" src="${esc(g.dataUri)}" alt="${esc(id + " — " + cap)}"></div><figcaption>${armTag(g.key.arm)} <small>${esc(g.key.config)}</small><span class="pills">${parityPills(
             g.parity ?? {},
+            g.state,
           )
             .map((t) => `<span class="pill pill-parity">${t}</span>`)
             .join(
@@ -156,7 +163,7 @@ export function gallery(model) {
     "gallery",
     2,
     "Visual Parity Gallery",
-    "Real captures on a fixed white stage, so chart colours are never tinted by the report theme. Pills are witnessed in the page, not assumed.",
+    "Pills show what was visible when each screenshot was taken. Select Hover to see how each chart responded to the pointer.",
     toggle("state", [
       ["mounted", "Mounted"],
       ["hover", "Hover"],
