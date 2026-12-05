@@ -307,6 +307,8 @@ export function xValueText(v: number, numberText: (v: number) => string): string
 
 export function fitTick(label: string, pixels: number): string {
   const chars = Math.floor(pixels / 7);
+  // A year or an id often arrives as a number from JSON; the DOM would print it, so the fit must not throw.
+  label = String(label);
   if (label.length <= chars) return label;
   const head = chars >> 1;
   return chars > 1

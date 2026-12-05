@@ -12,15 +12,16 @@ const VOID_HTML = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|sourc
 // character makes the whole standalone SVG ill-formed, which an image decoder or rasterizer rejects outright.
 // Vertical tab and form feed are how office suites store a soft line break, so they keep the words apart.
 const SWAP: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '\v': ' ', '\f': ' ' };
-const swap = (c: string): string => SWAP[c] ?? '';
 
-export function escapeText(value: string): string {
-  return value.replace(/[&<>\0-\x08\v\f\x0E-\x1F\uFFFE\uFFFF]/g, swap);
-}
+// A table cell is the driver's data: a series named 2024 arrives as a number, which the DOM would print.
+const escaper =
+  (unsafe: RegExp) =>
+  (value: string): string =>
+    ('' + value).replace(unsafe, (c) => SWAP[c] ?? '');
 
-export function escapeAttr(value: string): string {
-  return value.replace(/[&<>"'\0-\x08\v\f\x0E-\x1F\uFFFE\uFFFF]/g, swap);
-}
+export const escapeText = escaper(/[&<>\0-\x08\v\f\x0E-\x1F\uFFFE\uFFFF]/g);
+
+export const escapeAttr = escaper(/[&<>"'\0-\x08\v\f\x0E-\x1F\uFFFE\uFFFF]/g);
 
 export interface VirtualStyle {
   [property: string]: unknown;
@@ -198,7 +199,7 @@ export class VirtualElement {
   setAttribute(name: string, value: string): void {
     if (!VALID_ATTR.test(name)) throw new Error(`@axylo/ssr: invalid attribute name "${name}"`);
     if (name.toLowerCase() === 'style') return;
-    this._attrs.set(name, String(value));
+    this._attrs.set(name, '' + value);
   }
 
   getAttribute(name: string): string | null {

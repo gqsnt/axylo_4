@@ -160,7 +160,8 @@ export function axes(
       label: opt?.label,
       ticks,
       format: categories
-        ? (v) => categories[v] ?? ""
+        ? // A year or an id given as a number is measured and drawn as its text, as the DOM would print it.
+          (v) => "" + (categories[v] ?? "")
         : safeFormat(opt?.format, sink, field, (v) => tickText(v, env.locale, formatSig6)),
     };
   };

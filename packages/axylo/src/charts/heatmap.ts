@@ -279,7 +279,7 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
     const rowLabels = s.options.yLabels;
     if (rowLabels) {
       let chars = 0;
-      for (const label of rowLabels) chars = Math.max(chars, label.length);
+      for (const label of rowLabels) chars = Math.max(chars, ("" + label).length);
       fitLeft(plot, env.width, chars);
     }
     const group = gridLayer(svg, GRID),

@@ -436,7 +436,7 @@ export function polarRender(
       const chord = 2 * at * Math.sin(Math.min(to - from, Math.PI) / 2);
       // Seven estimated pixels per code point and at most two code units per point make
       // the chord a conservative prefix limit, even if it cuts a surrogate pair.
-      const label = (s.slices[i]?.label ?? s.other!.label).slice(0, chord);
+      const label = ("" + (s.slices[i]?.label ?? s.other!.label)).slice(0, chord);
       const text = fitSlice(label, (w) => w <= chord && inRing(g, from, to, lx, ly, w));
       if (!text) return;
       const color = paintOf(s, i),

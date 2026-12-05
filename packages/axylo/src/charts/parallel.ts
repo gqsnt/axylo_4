@@ -321,7 +321,7 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       };
       // A header centres on its axis and slides inward only as far as the viewBox edge needs; past 20% condensed
       // it is cut with an ellipsis, so "Displacement" never runs over "Horsepower" on a narrow tile.
-      const label = one.label;
+      const label = "" + one.label;
       fit("axylo-label axylo-header", label.length * 5.6 > available ? label.slice(0, Math.max(1, available / 5.6 - 1)).trimEnd() + "\u2026" : label, plot.top - 18, x, 0.5);
       const magnitude = Math.max(Math.abs(lo), Math.abs(hi));
       const notation = magnitude >= 1e15 || (magnitude > 0 && magnitude < 1e-3) ? "scientific"

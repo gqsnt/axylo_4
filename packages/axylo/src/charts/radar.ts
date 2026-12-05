@@ -104,9 +104,9 @@ export function prepareRadar(options: RadarOptions, sink: DiagnosticSink): Radar
     clipped = 0,
     firstClipped = -1;
   for (let a = 0; a < n; a++) {
-    const axis = options.axes[a]!,
-      spec = typeof axis === "string" ? undefined : axis;
-    names.push(typeof axis === "string" ? axis : axis.name);
+    // A bare axis is its own name: a string, or a year or an id that arrived as a number from JSON.
+    const spec = options.axes[a] as RadarAxis;
+    names.push("" + (spec.name ?? spec));
     const angle = (a * TURN) / n;
     spokes[a * 2] = Math.sin(angle);
     spokes[a * 2 + 1] = Math.cos(angle);
@@ -117,8 +117,8 @@ export function prepareRadar(options: RadarOptions, sink: DiagnosticSink): Radar
       if (finite(v)) high = Math.max(high, v);
       else if (a < vals.length && !bad++) first = s;
     }
-    const lo = (min[a] = spec?.min ?? 0),
-      hi = (max[a] = spec?.max ?? (high > lo ? high : lo + 1));
+    const lo = (min[a] = spec.min ?? 0),
+      hi = (max[a] = spec.max ?? (high > lo ? high : lo + 1));
     if (!(finite(lo) && finite(hi) && hi > lo))
       return (
         report(
