@@ -52,8 +52,7 @@ export function attachDetachSentinel(doc: Document, figure: HTMLElement, onDetac
   const hook = Symbol.for(SENTINEL);
   try {
     if (!elements.get(SENTINEL)) {
-      const Base = (view as Window & typeof globalThis).HTMLElement;
-      elements.define(SENTINEL, class extends Base {
+      elements.define(SENTINEL, class extends (view as Window & typeof globalThis).HTMLElement {
         declare [hook]?: () => void;
         disconnectedCallback(): void {
           if (!this[hook]) return;

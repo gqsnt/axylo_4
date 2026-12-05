@@ -11,14 +11,10 @@ import type {
 import { mountCssChart as mount } from "./basic-core.js";
 import type { TableDriver } from "../shell/runtime.js";
 import {
-  COMPOUND_THRESHOLD,
-  PALETTE,
   SEPARATOR,
   addLabel,
-  emitBatchedPaths,
   fillForSlot,
   fitLabel,
-  labelInks,
   hierarchyFocusCoords,
   hierarchyGeometry,
   hierarchyKeyOf,
@@ -47,15 +43,12 @@ export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, Sunburs
   defaultLookupMode: "nearest",
   prepare: prepareHierarchy,
   measureAndRender: (state, env, svg, dirtyMask) =>
-    renderHierarchy(state, env, svg, dirtyMask, (s, e, out, m, root, end, drawn, slots) => {
+    renderHierarchy(state, env, svg, dirtyMask, "axylo-arc", (s, e, out, m, cache, paths, inks) => {
+      const { root, end, drawn, slots } = cache;
       const cx = e.width / 2,
         cy = e.height / 2,
         rad = Math.min(cx, cy);
       const g = layoutSunburst(m, root, cx, cy, rad);
-      const paths =
-        end - root > COMPOUND_THRESHOLD ? new Array<string>(PALETTE.length + 1).fill("") : null;
-      // Dense compound views stay label-free. Sectors never overlap, so a label can follow its own sector.
-      const inks = !paths && s.options.labels !== "none" && labelInks();
       for (let i = root; i < end; i++) {
         const a0 = g.a0[i]!,
           a1 = g.a1[i]!,
@@ -114,7 +107,6 @@ export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, Sunburs
           transform: `rotate(${+deg.toFixed(2)} ${+x.toFixed(2)} ${+y.toFixed(2)})`,
         });
       }
-      if (paths) emitBatchedPaths(out, paths, "axylo-arc");
       if (drawn[0]) s.plot = { left: cx - rad, top: cy - rad, width: rad * 2, height: rad * 2 };
       s.focusAt = (i) => {
         if (!drawn[i - root]) return null;

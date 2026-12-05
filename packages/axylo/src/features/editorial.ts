@@ -16,7 +16,7 @@ export function compactNumber(v: number, unit = ""): string {
     a = Math.abs(v);
   while (a >= 1e3 && e < 4) ((a /= 1e3), e++);
   const sign = v < 0 ? "-" : "",
-    text = +a.toPrecision(12) + ["", "K", "M", "B", "T"][e]!;
+    text = +a.toPrecision(12) + (e ? "KMBT"[e - 1]! : "");
   return /^[$€£¥]$/.test(unit)
     ? sign + unit + text
     : sign + text + (unit === "%" ? unit : unit && " " + unit);
@@ -99,8 +99,7 @@ function positionLabels(ys: number[] | Float64Array, gap: number, top: number, b
   const n = ys.length;
   if (n * gap > bottom - top) return false;
   if (n === 1) {
-    const y = Math.max(ys[0]!, top);
-    ys[0] = y > bottom ? y - (y - bottom) : y;
+    ys[0] = Math.min(bottom, Math.max(top, ys[0]!));
   } else if (n > 1) {
     const order = [...ys.keys()].sort((a, b) => ys[a]! - ys[b]!);
     let y = -Infinity;
@@ -118,11 +117,14 @@ function positionLabels(ys: number[] | Float64Array, gap: number, top: number, b
 
 export const EDITORIAL_CSS =
   ".axylo-grid line{vector-effect:non-scaling-stroke;shape-rendering:crispEdges}" +
-  ".axylo-ed-title{font-weight:700;margin:0}.axylo-ed-sub,.axylo-ed-source{opacity:.75;margin:0 0 .4em}" +
-  ".axylo-ed-source{font-size:.8em;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent)}" +
+  // Long words, including source URLs, need to wrap within narrow figures.
+  ".axylo-ed-title{font-weight:700;margin:0;overflow-wrap:anywhere}.axylo-ed-sub,.axylo-ed-source{opacity:.75;margin:0 0 .4em;overflow-wrap:anywhere}" +
+  // At the minimum figure size, .8em alone leaves the source below the text size floor.
+  ".axylo-ed-source{font-size:max(11px,.8em);padding-top:.3em;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent)}" +
   // Tabular digits already come from .axylo-tooltip; only the weight is new here.
   ".axylo-tooltip b,.axylo-ed-label{font-weight:700}" +
-  ".axylo-ed-label{paint-order:stroke;stroke:var(--axylo-background,#fff);stroke-width:3px;font-size:11px}" +
+  // Canvas follows the page scheme when base.css is absent. Round joins keep halos clear of sharp glyph corners.
+  ".axylo-ed-label{paint-order:stroke;stroke:var(--axylo-background,var(--axylo-backdrop,var(--axylo-default-background,Canvas)));stroke-width:3px;stroke-linejoin:round;font-size:11px}" +
   "[data-axylo-size=l] .axylo-ed-label{font-size:13px}";
 
 interface EditorialText {
@@ -197,7 +199,9 @@ export function editorial(text: EditorialText) {
           );
           shown.push(i);
         }
-        if (!shown.length || !positionLabels(ys, 13, plot.top + 10, plot.top + plot.height)) {
+        // The large bucket needs more room for its 13 px labels and their halos.
+        const gap = size === "l" ? 16 : 13;
+        if (!shown.length || !positionLabels(ys, gap, plot.top + gap - 3, plot.top + plot.height)) {
           removeGroup();
           return;
         }

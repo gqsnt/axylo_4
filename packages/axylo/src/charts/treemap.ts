@@ -12,14 +12,10 @@ import { mountCssChart as mount } from "./basic-core.js";
 import type { TableDriver } from "../shell/runtime.js";
 import { boxPath } from "./basic-core.js";
 import {
-  COMPOUND_THRESHOLD,
-  PALETTE,
   SEPARATOR,
   addLabel,
-  emitBatchedPaths,
   fillForSlot,
   fitLabel,
-  labelInks,
   hierarchyFocusCoords,
   hierarchyGeometry,
   hierarchyKeyOf,
@@ -48,18 +44,14 @@ export const treemapDriver: TableDriver<TreemapOptions, TreemapState, TreemapPoi
   defaultLookupMode: "nearest",
   prepare: prepareHierarchy,
   measureAndRender: (state, env, svg, dirtyMask) =>
-    renderHierarchy(state, env, svg, dirtyMask, (s, e, out, m, root, end, drawn, slots) => {
+    renderHierarchy(state, env, svg, dirtyMask, "axylo-tile", (s, e, out, m, cache, paths, inks) => {
+      const { root, end, drawn, slots } = cache;
       const g = layoutTreemap(
         m,
         root,
         { x: 0, y: 0, width: e.width, height: e.height },
         { header: 16, padding: 2 },
       );
-      const paths =
-        end - root > COMPOUND_THRESHOLD ? new Array<string>(PALETTE.length + 1).fill("") : null;
-      // Dense compound views stay label-free. Children start below a branch header strip and siblings never overlap,
-      // so a label can follow its own tile.
-      const inks = !paths && s.options.labels !== "none" && labelInks();
       for (let i = root; i < end; i++) {
         const x = g.x[i]!,
           y = g.y[i]!,
@@ -108,7 +100,6 @@ export const treemapDriver: TableDriver<TreemapOptions, TreemapState, TreemapPoi
             );
         }
       }
-      if (paths) emitBatchedPaths(out, paths, "axylo-tile");
       if (drawn[0]) s.plot = { left: 0, top: 0, width: e.width, height: e.height };
       s.focusAt = (i) =>
         drawn[i - root] ? { x: g.x[i]!, y: g.y[i]!, width: g.w[i]!, height: g.h[i]! } : null;

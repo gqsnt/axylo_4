@@ -8,33 +8,80 @@ import type {
   ShellChartBase,
   ShellEvent,
 } from "../shell/contracts.js";
-import { attachDetachSentinel, createSkeleton, isSsrChild } from "../shell/dom.js";
+import { attachDetachSentinel } from "../shell/dom.js";
 
 import { openTable, TABLE_PAGE_SIZE, type OpenTable } from "../shell/table.js";
-import { setAttr, updateSvg, svgNode } from "../shell/runtime.js";
-import { clearSvg, color, nameOf, pageOf, report } from "./basic-core.js";
-import {
-  fitYAxis,
-  formatNumber,
-  linearTicks,
-  lowerBound,
-  project,
-  fitTick,
-  type FrameAxis,
-  validDomain,
-  niceDomain,
-  xOrder,
-  type Domain,
-  type Plot,
-} from "./cartesian-core.js";
-import { isRegularX } from "../features/regular-x.js";
+import { report } from "./basic-core.js";
+import { linearTicks, lowerBound, fitTick, niceDomain, type Domain } from "./cartesian-core.js";
+import type { RegularX } from "../features/regular-x.js";
 
+const finite = (value: number) => Number.isFinite(value);
 type BaseOptions = Pick<MountOptions<LineOptions>, "size" | "focusable" | "sink">;
 type BaseChart = ShellChartBase<LineOptions, LinePoint>;
 
+const formats = new Map<string, (value: number) => string>();
+
+function numberFormat(locale: string) {
+  let format = formats.get(locale);
+  if (!format) {
+    const english = /^en(-us)?$/i.test(locale);
+    let intl: ((value: number) => string) | undefined;
+    format = (value) => {
+      if (!english || String(value).includes("e")) {
+        return (intl ??= new Intl.NumberFormat(locale, { maximumSignificantDigits: 6 }).format)(
+          value,
+        );
+      }
+      if (Object.is(value, -0)) return "-0";
+      // Match the decimal tie rule of Intl without paying for ICU on English charts.
+      const rounded = +value.toExponential().replace(/(\.\d{5})5e/, "$16e");
+      return String(+rounded.toPrecision(6))
+        .replace("1e+21", "1000000000000000000000")
+        .replace(/(?<=^-?\d+)(?=(\d{3})+\b)/g, ",");
+    };
+    if (formats.size === 64) formats.delete(formats.keys().next().value!);
+    formats.set(locale, format);
+  }
+  return format;
+}
 function padded(x: number): Domain {
   const pad = x - 1 < x + 1 ? 1 : Math.abs(x) / 10;
   return [Math.max(-Number.MAX_VALUE, x - pad), Math.min(Number.MAX_VALUE, x + pad)];
+}
+
+function sortedRanks(x: ArrayLike<number>, sink: DiagnosticSink) {
+  let unordered = false;
+  let previous = -Infinity;
+  const n = x.length;
+  for (let i = 0; i < n; i++) {
+    const value = x[i]!;
+    if (!finite(value)) {
+      report(
+        sink,
+        { code: "AX103", severity: "error", field: "x", index: i },
+        __DEV__ ? `x[${i}] is not a finite number; x positions cannot have gaps.` : "",
+      );
+      return false;
+    }
+    unordered ||= value <= previous;
+    previous = value;
+  }
+  if (!unordered) return null;
+  const order = new Uint32Array(n);
+  for (let i = 0; i < n; i++) order[i] = i;
+  order.sort((a, b) => x[a]! - x[b]!);
+  for (let i = 1; i < n; i++) {
+    const rank = order[i]!;
+    if (x[rank] === x[order[i - 1]!]) {
+      report(
+        sink,
+        { code: "AX108", severity: "error", field: "x", index: rank },
+        __DEV__ ? `x holds the value ${x[rank]} twice; a line cannot pass through both.` : "",
+      );
+      return false;
+    }
+  }
+  return order;
 }
 
 function prepare(options: LineOptions, sink: DiagnosticSink, locale: string) {
@@ -42,7 +89,8 @@ function prepare(options: LineOptions, sink: DiagnosticSink, locale: string) {
   const n = x.length;
   let invalid = false;
   for (const field of ["xDomain", "yDomain"] as const) {
-    if (options[field] && !validDomain(options[field])) {
+    const domain = options[field];
+    if (domain && !(finite(domain[0]) && finite(domain[1]) && domain[1] > domain[0])) {
       report(
         sink,
         { code: "AX199", severity: "error", field },
@@ -62,11 +110,20 @@ function prepare(options: LineOptions, sink: DiagnosticSink, locale: string) {
     }
   }
   if (invalid) return null;
-  const order = xOrder(x, sink);
+  const { start, step } = x as RegularX;
+  const regular =
+    typeof x === "object" &&
+    finite(start) &&
+    finite(step) &&
+    step > 0 &&
+    Number.isInteger(n) &&
+    n >= 0 &&
+    (!n || finite(start + (n - 1) * step));
+  const order = regular ? null : sortedRanks(x, sink);
   if (order === false) return null;
-  const index = (rank: number) => order?.[rank] ?? rank;
-  const xValue = isRegularX(x)
-    ? (rank: number) => x.start + rank * x.step
+  const index = order ? (rank: number) => order[rank]! : (rank: number) => rank;
+  const xValue = regular
+    ? (rank: number) => start + rank * step
     : (rank: number) => x[index(rank)]!;
 
   let min = Infinity,
@@ -75,7 +132,7 @@ function prepare(options: LineOptions, sink: DiagnosticSink, locale: string) {
   for (const { values } of series) {
     for (let i = 0; i < n; i++) {
       const v = values[i]!;
-      if (!Number.isFinite(v)) gaps++;
+      if (!finite(v)) gaps++;
       else {
         if (v < min) min = v;
         if (v > max) max = v;
@@ -90,21 +147,19 @@ function prepare(options: LineOptions, sink: DiagnosticSink, locale: string) {
     );
     if (options.strict) return null;
   }
-  const first = xValue(0);
-  const xDomain =
-    options.xDomain ?? ((n > 1 ? [first, xValue(n - 1)] : n ? padded(first) : [-1, 1]) as Domain);
+  const xDomain: Domain =
+    options.xDomain ?? (n > 1 ? [xValue(0), xValue(n - 1)] : n ? padded(xValue(0)) : [-1, 1]);
   const [lo, hi] = min <= max ? niceDomain(min, max, 5) : [0, 1];
-  const yDomain: Domain = options.yDomain ?? [
-    Number.isFinite(lo) ? lo : min,
-    Number.isFinite(hi) ? hi : max,
-  ];
-  const names = series.map((s, i) => nameOf(s.name, i));
+  const yDomain: Domain = options.yDomain ?? [finite(lo) ? lo : min, finite(hi) ? hi : max];
+  const names = series.map((s, i) => s.name ?? `Series ${i + 1}`);
+  const formatNumber = numberFormat(locale);
   const formatter = (axis: "x" | "y") => {
-    const field = options[`${axis}Format`] ? `${axis}Format` : `${axis}Axis.format`;
-    const fn = options[`${axis}Format`] ?? options[`${axis}Axis`]?.format;
+    const name = `${axis}Format` as const;
+    const custom = options[name];
+    const fn = custom ?? options[`${axis}Axis`]?.format;
     let warned = false;
     return (v: number) => {
-      if (!Number.isFinite(v)) return "No data";
+      if (!finite(v)) return "No data";
       if (fn) {
         try {
           return String(fn(v));
@@ -113,82 +168,115 @@ function prepare(options: LineOptions, sink: DiagnosticSink, locale: string) {
             warned = true;
             report(
               sink,
-              { code: "AX160", severity: "warning", field },
+              { code: "AX160", severity: "warning", field: custom ? name : `${axis}Axis.format` },
               __DEV__ ? "Formatter failed. Using the default number format." : "",
             );
           }
         }
       }
-      return formatNumber(v, locale);
+      return formatNumber(v);
     };
   };
-  return {
-    options,
-    xDomain,
-    yDomain,
-    n,
-    names,
-    index,
-    xValue,
-    formatX: formatter("x"),
-    formatY: formatter("y"),
+  const formatX = formatter("x"),
+    formatY = formatter("y");
+  const point = (at: number): LinePoint | null => {
+    if (!Number.isInteger(at) || at < 0 || at >= n * names.length) return null;
+    const seriesIndex = Math.floor(at / n),
+      rank = at % n,
+      pointIndex = index(rank);
+    return {
+      seriesIndex,
+      seriesName: names[seriesIndex]!,
+      pointIndex,
+      x: xValue(rank),
+      y: series[seriesIndex]!.values[pointIndex]!,
+    };
   };
+  const read = (at: number): KeyboardReading<LinePoint> | null => {
+    const p = point(at);
+    return p && { index: at, point: p, text: `${p.seriesName}, ${formatX(p.x)}: ${formatY(p.y)}` };
+  };
+  const page = (requested: number) => {
+    const page = Math.max(
+      0,
+      Math.min(Math.floor(requested) || 0, Math.ceil(n / TABLE_PAGE_SIZE) - 1),
+    );
+    const first = page * TABLE_PAGE_SIZE;
+    const rows = Array.from({ length: Math.min(TABLE_PAGE_SIZE, n - first) }, (_, i) => {
+      const rank = first + i,
+        row = index(rank);
+      return [formatX(xValue(rank)), ...series.map((s) => formatY(s.values[row]!))];
+    });
+    return { page, pageSize: TABLE_PAGE_SIZE, columns: ["X", ...names], rows, total: n };
+  };
+  const name = () => options.label?.trim() || "line";
+  const summary = () => {
+    const format = numberFormat("en");
+    const range = ([a, b]: Domain) => `${format(a)} to ${format(b)}`;
+    return `${options.label ?? "Line chart"}: ${names.length} series, ${n} points each, x from ${range(xDomain)}, y from ${range(yDomain)}.`;
+  };
+  const draw = renderer(options, n, xDomain, yDomain, index, xValue, formatX, formatY, sink);
+  return { n, seriesCount: names.length, point, read, page, name, summary, draw };
 }
-type Model = NonNullable<ReturnType<typeof prepare>>;
+
+function projector([lo, hi]: Domain, start: number, size: number) {
+  // Halving before subtraction handles a span across both ends of the double range.
+  const scale = finite(hi - lo) ? 1 : 0.5;
+  lo *= scale;
+  const span = hi * scale - lo;
+  return (value: number) => start + ((value * scale - lo) / span) * size;
+}
+type Projector = ReturnType<typeof projector>;
 
 // A bin holds four source ranks. A gap flushes the bin even if the next run is in the same pixel.
 function pathFor(
-  model: Model,
-  values: ArrayLike<number>,
-  plot: Plot,
+  coordX: Projector,
+  coordY: Projector,
+  y: (rank: number) => number,
   bucketScale: number,
   start: number,
   end: number,
 ) {
-  const { index, xValue, xDomain, yDomain } = model;
-  const coordX = (rank: number) => project(xValue(rank), xDomain, plot.left, plot.width);
-  const y = (rank: number) => values[index(rank)]!;
-  let min = Infinity,
-    max = -Infinity;
+  let min = 0,
+    max = 0;
   let path = "",
-    move = true,
-    column = 0,
+    command = "M";
+  let column = 0,
     first = -1,
-    low = -1,
-    high = -1,
-    last = -1;
+    low = 0,
+    high = 0,
+    last = 0;
   const emit = (rank: number) => {
     const value = coordX(rank);
     let px = Math.round(value * 10) / 10;
     // Rounding near a device-column boundary must not move its extrema into the next bin.
     if (bucketScale && Math.floor(px * bucketScale) !== column) px = value;
-    const py =
-      Math.round(project(y(rank), yDomain, plot.top + plot.height, -plot.height) * 10) / 10;
-    path += (move ? "M" : "L") + px + "," + py;
-    move = false;
+    path += command + px + "," + Math.round(coordY(y(rank)) * 10) / 10;
+    command = "L";
   };
-  const flush = (endRun: boolean) => {
-    if (first < 0) return;
-    const isolated = move && first === last && endRun;
-    emit(first);
-    const a = Math.min(low, high),
-      b = Math.max(low, high);
-    if (a !== first && a !== last) emit(a);
-    if (b !== a && b !== first && b !== last) emit(b);
-    if (last !== first) emit(last);
-    if (isolated) path += "h0";
-    first = -1;
-  };
-  for (let k = start; k < end; k++) {
-    const v = y(k);
-    if (!Number.isFinite(v)) {
-      flush(true);
-      move = true;
-      continue;
-    }
-    const col = bucketScale ? Math.floor(coordX(k) * bucketScale) : k;
+  // The final synthetic gap flushes the last run without reading past the visible window.
+  for (let k = start; k <= end; k++) {
+    const v = k < end ? y(k) : NaN;
+    const valid = finite(v);
+    const col = valid && bucketScale ? Math.floor(coordX(k) * bucketScale) : k;
     // Keep boundary segments exact even when the off-screen neighbor shares a device pixel.
-    if (col !== column || (bucketScale && (k === start + 1 || k === end - 1))) flush(false);
+    if (!valid || col !== column || (bucketScale && (k === start + 1 || k === end - 1))) {
+      if (first >= 0) {
+        const isolated = !valid && command === "M" && first === last;
+        emit(first);
+        const a = Math.min(low, high),
+          b = Math.max(low, high);
+        if (a > first && a < last) emit(a);
+        if (b > a && b < last) emit(b);
+        if (last > first) emit(last);
+        if (isolated) path += "h0";
+        first = -1;
+      }
+      if (!valid) {
+        command = "M";
+        continue;
+      }
+    }
     if (first < 0) {
       first = low = high = k;
       min = max = v;
@@ -205,205 +293,199 @@ function pathFor(
     }
     last = k;
   }
-  flush(true);
   return path;
 }
 
-let clipId = 0;
+let nextId = 0;
 let hinted = false;
+const noop = () => {};
 
-function child<K extends keyof SVGElementTagNameMap>(
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function setAttr(node: Element, name: string, raw: string | number | null) {
+  const value = raw === null ? null : String(raw);
+  if (node.getAttribute(name) === value) return;
+  if (value === null) node.removeAttribute(name);
+  else node.setAttribute(name, value);
+}
+
+function updateSvg(node: Element, attrs?: Record<string, string | number | null>, text?: string) {
+  for (const name in attrs) setAttr(node, name, attrs[name]!);
+  if (text !== undefined && node.textContent !== text) {
+    // Retain the text node across tick changes.
+    const child = node.firstChild as Text | null;
+    if (child?.nodeType === 3 && !child.nextSibling) child.data = text;
+    else node.textContent = text;
+  }
+}
+
+function child(
   parent: Element,
-  tag: K,
+  tag: string,
   i: number,
-  cls?: string,
+  attrs?: Record<string, string | number | null>,
+  text?: string,
 ) {
-  const prior = parent.children[i];
-  if (
-    prior &&
-    (prior.localName ?? prior.tagName) === tag &&
-    (!cls || prior.getAttribute("class") === cls)
-  )
-    return prior;
-  const node = svgNode(parent.ownerDocument, tag, cls ? { class: cls } : {});
-  parent.insertBefore(node, prior ?? null);
+  const node =
+    parent.children[i] ?? parent.appendChild(parent.ownerDocument.createElementNS(SVG_NS, tag));
+  updateSvg(node, attrs, text);
   return node;
 }
 
 function trim(parent: Element, count: number) {
-  while (parent.children.length > count) parent.children[parent.children.length - 1]!.remove();
+  while (parent.children.length > count) parent.lastElementChild!.remove();
 }
 
-function frame(svg: SVGSVGElement, plot: Plot, model: Model, x: FrameAxis, y: FrameAxis) {
-  const { left, top, width, height } = plot;
-  const defs = child(svg, "defs", 0),
-    clip = child(defs, "clipPath", 0);
-  const id = clip.getAttribute("id") ?? `axylo-base-clip-${++clipId}`;
-  setAttr(clip, "id", id);
-  updateSvg(child(clip, "rect", 0), { x: left, y: top, width, height });
-  const grid = child(svg, "g", 1, "axylo-grid");
-  const xg = child(svg, "g", 2, "axylo-axis axylo-x"),
-    yg = child(svg, "g", 3, "axylo-axis axylo-y");
-  let gridPath = "";
-  const axis = (group: Element, ticks: FrameAxis, domain: Domain, vertical: boolean) => {
-    let count = 0,
-      right = -Infinity;
-    for (let i = 0; i < ticks.ticks.length; i++) {
-      const t = ticks.ticks[i]!;
-      if (!(t >= domain[0] && t <= domain[1])) continue;
-      const label = fitTick(
-        ticks.labels?.[i] ?? ticks.format(t),
-        vertical ? left - (ticks.label ? 26 : 12) : left + width + 10,
-      );
-      let pos = project(t, domain, vertical ? top + height : left, vertical ? -height : width);
-      if (vertical) gridPath += `M${left},${pos}h${width}`;
-      else {
-        const half = label.length * 3.5;
-        pos = Math.max(half, Math.min(pos, left + width + 10 - half));
-        if (pos - half < right) continue;
-        right = pos + half + 6;
-      }
-      updateSvg(
-        child(group, "text", count++),
-        {
-          x: vertical ? left - 6 : pos,
-          y: vertical ? pos + 4 : top + height + 16,
-          "text-anchor": vertical ? "end" : "middle",
-          class: null,
-          transform: null,
-        },
-        label,
-      );
-    }
-    if (ticks.label) {
-      const cy = top + height / 2;
-      updateSvg(
-        child(group, "text", count++),
-        {
-          class: "axylo-axis-title",
-          x: vertical ? 12 : left + width / 2,
-          y: vertical ? cy : top + height + 25,
-          "text-anchor": "middle",
-          transform: vertical ? `rotate(-90 12 ${cy})` : null,
-        },
-        ticks.label,
-      );
-    }
-    trim(group, count);
-  };
-  axis(xg, x, model.xDomain, false);
-  axis(yg, y, model.yDomain, true);
-  updateSvg(child(grid, "path", 0), {
-    d: gridPath,
-    stroke: "var(--axylo-grid, var(--axylo-default-grid, #8884))",
-    fill: "none",
-  });
-  const group = child(svg, "g", 4, "axylo-series");
-  setAttr(group, "clip-path", `url(#${id})`);
-  return group;
-}
+const ink = (token: string, hex: string) =>
+  `var(--axylo-${token}, var(--axylo-default-${token}, #${hex}))`;
+const palette = ["1f77b4", "d62728", "2ca02c", "9467bd", "b65308", "087e8b", "a15186", "56602d"];
+const paintOf = (index: number) => {
+  const slot = index % palette.length;
+  return ink(`series-${slot + 1}`, palette[slot]!);
+};
 
-function draw(
-  svg: SVGSVGElement,
-  model: Model,
-  width: number,
-  height: number,
-  dpr: number,
+function renderer(
+  options: LineOptions,
+  n: number,
+  xDomain: Domain,
+  yDomain: Domain,
+  index: (rank: number) => number,
+  xValue: (rank: number) => number,
+  formatX: (value: number) => string,
+  formatY: (value: number) => string,
   sink: DiagnosticSink,
 ) {
-  const plot: Plot = { left: 48, top: 12, width: width - 60, height: height - 40 };
-  if (!(plot.width > 1 && plot.height > 1 && Number.isFinite(width + height))) {
-    clearSvg(svg);
-    return null;
-  }
-  const { options, xValue, xDomain, yDomain, n } = model;
-  const y = fitYAxis(plot, width, {
-    ticks: linearTicks(...yDomain, Math.max(2, Math.floor(plot.height / 40))),
-    format: model.formatY,
-    label: options.yAxis?.label,
-  });
-  const count = Math.max(2, Math.floor(plot.width / 80));
-  let ticks;
-  try {
-    ticks = options.xAxis?.ticks?.(...xDomain, count);
-  } catch {
-    report(
-      sink,
-      { code: "AX199", severity: "warning", field: "xAxis.ticks" },
-      __DEV__ ? "Tick callback failed. Using linear ticks." : "",
-    );
-  }
-  const x = {
-    ticks: ticks ?? linearTicks(...xDomain, count),
-    format: model.formatX,
-    label: options.xAxis?.label,
-  };
-  setAttr(svg, "viewBox", `0 0 ${width} ${height}`);
-  const marks = frame(svg, plot, model, x, y);
-  const lo = lowerBound(n, xDomain[0], xValue),
-    hi = lowerBound(n, xDomain[1], xValue, true, lo);
-  const start = lo > 0 && lo < n ? lo - 1 : lo,
-    end = hi > 0 && hi < n ? hi + 1 : hi;
-  const bucketScale = end - start > 2 * plot.width * dpr ? dpr : 0;
-  const dense = bucketScale > 0 && hi - lo >= 2000;
-  setAttr(marks, "stroke-linecap", "round");
-  options.data.series.forEach((s, i) => {
-    let path = marks.children[i];
-    if (!path) {
-      path = svgNode(svg.ownerDocument, "path", {
+  return (svg: SVGSVGElement, width: number, height: number, dpr: number) => {
+    const top = 12,
+      plotHeight = height - 40,
+      initialWidth = width - 60;
+    if (!(initialWidth > 1 && plotHeight > 1 && finite(width + height))) {
+      svg.replaceChildren();
+      return null;
+    }
+    const { xAxis, yAxis } = options;
+    const yTicks = linearTicks(...yDomain, Math.max(2, Math.floor(plotHeight / 40)));
+    let chars = 0;
+    const yLabels = yTicks.map((tick) => {
+      const label = formatY(tick);
+      chars = Math.max(chars, label.length);
+      return label;
+    });
+    const left = Math.max(48, Math.min(width * 0.35, chars * 7 + (yAxis?.label ? 26 : 12)));
+    const plotWidth = initialWidth - (left - 48);
+    const count = Math.max(2, Math.floor(plotWidth / 80));
+    let ticks;
+    try {
+      ticks = xAxis?.ticks?.(...xDomain, count);
+    } catch {
+      report(
+        sink,
+        { code: "AX199", severity: "warning", field: "xAxis.ticks" },
+        __DEV__ ? "Tick callback failed. Using linear ticks." : "",
+      );
+    }
+    setAttr(svg, "viewBox", `0 0 ${width} ${height}`);
+    const xTicks = ticks ?? linearTicks(...xDomain, count);
+    const bottom = top + plotHeight;
+    const toX = projector(xDomain, left, plotWidth),
+      toY = projector(yDomain, bottom, -plotHeight);
+    const defs = child(svg, "defs", 0),
+      clip = child(defs, "clipPath", 0);
+    const id = (clip.id ||= `axylo-base-clip-${++nextId}`);
+    child(clip, "rect", 0, { x: left, y: top, width: plotWidth, height: plotHeight });
+    const grid = child(svg, "g", 1, { class: "axylo-grid" });
+    let gridPath = "";
+    for (const vertical of [false, true]) {
+      const group = child(svg, "g", vertical ? 3 : 2, {
+        class: vertical ? "axylo-axis axylo-y" : "axylo-axis axylo-x",
+      });
+      const ticks = vertical ? yTicks : xTicks;
+      const domain = vertical ? yDomain : xDomain;
+      const project = vertical ? toY : toX;
+      const title = (vertical ? yAxis : xAxis)?.label;
+      const available = vertical ? left - (title ? 26 : 12) : left + plotWidth + 10;
+      let count = 0,
+        right = -Infinity;
+      for (let i = 0; i <= ticks.length; i++) {
+        const isTitle = i === ticks.length;
+        let x: number, y: number, label: string;
+        if (isTitle) {
+          if (!title) break;
+          label = title;
+          x = vertical ? 12 : left + plotWidth / 2;
+          y = vertical ? top + plotHeight / 2 : bottom + 25;
+        } else {
+          const t = ticks[i]!;
+          if (!(t >= domain[0] && t <= domain[1])) continue;
+          label = fitTick(vertical ? yLabels[i]! : formatX(t), available);
+          let pos = project(t);
+          if (vertical) gridPath += `M${left},${pos}h${plotWidth}`;
+          else {
+            const half = label.length * 3.5;
+            pos = Math.max(half, Math.min(pos, available - half));
+            if (pos - half < right) continue;
+            right = pos + half + 6;
+          }
+          x = vertical ? left - 6 : pos;
+          y = vertical ? pos + 4 : bottom + 16;
+        }
+        child(
+          group,
+          "text",
+          count++,
+          {
+            x,
+            y,
+            "text-anchor": vertical && !isTitle ? "end" : "middle",
+            class: isTitle ? "axylo-axis-title" : null,
+            transform: vertical && isTitle ? `rotate(-90 12 ${y})` : null,
+          },
+          label,
+        );
+      }
+      trim(group, count);
+    }
+    child(grid, "path", 0, {
+      d: gridPath,
+      stroke: ink("grid", "8884"),
+      fill: "none",
+    });
+    const marks = child(svg, "g", 4, {
+      class: "axylo-series",
+      "clip-path": `url(#${id})`,
+      "stroke-linecap": "round",
+    });
+    const lo = lowerBound(n, xDomain[0], xValue),
+      hi = lowerBound(n, xDomain[1], xValue, true, lo);
+    const start = lo > 0 && lo < n ? lo - 1 : lo,
+      end = hi > 0 && hi < n ? hi + 1 : hi;
+    const bucketScale = end - start > 2 * plotWidth * dpr ? dpr : 0;
+    const dense = bucketScale > 0 && hi - lo >= 2000;
+    const coordX = (rank: number) => toX(xValue(rank));
+    options.data.series.forEach((s, i) => {
+      child(marks, "path", i, {
         class: "axylo-line",
         "data-series": i,
         fill: "none",
+        d: pathFor(coordX, toY, (rank) => s.values[index(rank)]!, bucketScale, start, end),
+        stroke: s.color ?? paintOf(i),
+        "stroke-width": dense && !s.dash ? (dpr < 2 ? Math.floor(100 / dpr) / 100 : 1) : 2,
+        "stroke-dasharray": s.dash || null,
+        "stroke-linejoin": dense ? "bevel" : "round",
+        "data-axylo-dense": dense ? "" : null,
       });
-      marks.appendChild(path);
-    }
-    updateSvg(path, {
-      d: pathFor(model, s.values, plot, bucketScale, start, end),
-      stroke: s.color ?? color(i),
-      "stroke-width": dense && !s.dash ? (dpr < 2 ? Math.floor(100 / dpr) / 100 : 1) : 2,
-      "stroke-dasharray": s.dash || null,
-      "stroke-linejoin": dense ? "bevel" : "round",
-      "data-axylo-dense": dense ? "" : null,
     });
-  });
-  trim(marks, options.data.series.length);
-  return plot;
-}
-
-function pointAt(model: Model, index: number): LinePoint | null {
-  const { n, names } = model;
-  if (!Number.isInteger(index) || index < 0 || index >= n * names.length) return null;
-  const seriesIndex = Math.floor(index / n),
-    rank = index % n,
-    pointIndex = model.index(rank);
-  const x = model.xValue(rank),
-    y = model.options.data.series[seriesIndex]!.values[pointIndex]!;
-  const seriesName = names[seriesIndex]!;
-  return { seriesIndex, seriesName, pointIndex, x, y };
-}
-
-function read(model: Model, index: number): KeyboardReading<LinePoint> | null {
-  const point = pointAt(model, index);
-  return (
-    point && {
-      index,
-      point,
-      text: `${point.seriesName}, ${model.formatX(point.x)}: ${model.formatY(point.y)}`,
-    }
-  );
-}
-
-function description(model: Model) {
-  const range = ([a, b]: Domain) => `${formatNumber(a)} to ${formatNumber(b)}`;
-  return `${model.options.label ?? "Line chart"}: ${model.names.length} series, ${model.n} points each, x from ${range(model.xDomain)}, y from ${range(model.yDomain)}.`;
+    trim(marks, options.data.series.length);
+    return { x: toX, y: toY };
+  };
 }
 
 export function line(element: HTMLElement, options: LineOptions, extra?: BaseOptions): BaseChart {
   let doc = element.ownerDocument;
   let upstream = extra?.sink;
-  const listeners = new Map<ShellEvent, Set<(v: unknown) => void>>();
+  const listeners: Partial<Record<ShellEvent, Set<(value: unknown) => void>>> = Object.create(null);
   const emit = (event: ShellEvent, value: unknown) => {
-    for (const fn of [...(listeners.get(event) ?? [])]) fn(value);
+    for (const fn of [...(listeners[event] ?? [])]) fn(value);
   };
   const diagnostics: Diagnostic[] = [];
   const sink: DiagnosticSink = {
@@ -424,25 +506,34 @@ export function line(element: HTMLElement, options: LineOptions, extra?: BaseOpt
   const create = (o: LineOptions) => prepare(o, sink, doc.documentElement.lang || "en");
   let model = create(options);
   if (!model) throw new Error("axylo/shell: options rejected");
-  const label = () => model!.options.label?.trim() || "line";
   const focusable = extra?.focusable !== false;
-  let { figure, summary, live, stage, svg } = createSkeleton(
-    doc,
-    label(),
-    description(model),
-    focusable,
-  );
-  let frameId: number | ReturnType<typeof setTimeout> | null = null;
-  let scheduled = false;
+  const html = <K extends keyof HTMLElementTagNameMap>(tag: K, classes: string) => {
+    const node = doc.createElement(tag);
+    node.className = classes;
+    return node;
+  };
+  const hidden = "axylo-sr axylo-visually-hidden";
+  let figure = html("figure", "axylo axylo-figure"),
+    stage = html("div", "axylo-stage");
+  let summary = html("p", hidden),
+    live = html("div", hidden);
+  let svg = doc.createElementNS(SVG_NS, "svg");
+  summary.id = `axylo-base-summary-${++nextId}`;
+  updateSvg(figure, { role: "figure", "aria-describedby": summary.id });
+  updateSvg(live, { "aria-live": "polite", "aria-atomic": "true" });
+  updateSvg(svg, { class: "axylo-svg", role: focusable ? "application" : "img" });
+  if (focusable) updateSvg(svg, { tabindex: 0, "aria-roledescription": "chart" });
+  stage.append(svg);
+  figure.append(summary, stage, live);
+  let cancelPaint: (() => void) | undefined;
   let observer: ResizeObserver | undefined;
   let stopDetach: (() => void) | undefined;
   let fixedWidth = extra?.size?.width,
     fixedHeight = extra?.size?.height;
   const connected = element.isConnected;
-  let width = 0,
-    height = 0,
-    plot: Plot | null = null,
-    pendingSize = true;
+  let width: number | undefined,
+    height: number,
+    plot: ReturnType<ReturnType<typeof renderer>> = null;
   let ring: SVGElement | null = null,
     table: OpenTable | null = null;
   let focusIndex = -1,
@@ -454,44 +545,43 @@ export function line(element: HTMLElement, options: LineOptions, extra?: BaseOpt
     resolve = ok;
     reject = fail;
   });
-  ready.catch(() => {});
+  ready.catch(noop);
 
   const focusRing = () => {
-    const p = model && plot && pointAt(model, focusIndex);
-    if (!p || !Number.isFinite(p.y)) {
+    const p = plot && model?.point(focusIndex);
+    if (!p || !finite(p.y)) {
       ring?.remove();
       return;
     }
-    ring ??= svgNode(doc, "circle", {
-      r: 5,
-      "pointer-events": "none",
-      "data-axylo-transient": 1,
-      fill: "none",
-      "stroke-width": 2,
-      stroke: "var(--axylo-focus, var(--axylo-default-focus, #1f5fcc))",
-    });
-    if (ring.parentNode !== svg) svg.appendChild(ring);
+    if (!ring) {
+      ring = doc.createElementNS(SVG_NS, "circle");
+      updateSvg(ring, {
+        r: 5,
+        "pointer-events": "none",
+        "data-axylo-transient": 1,
+        fill: "none",
+        "stroke-width": 2,
+        stroke: ink("focus", "1f5fcc"),
+      });
+    }
+    if (!ring.parentNode) svg.append(ring);
     updateSvg(ring, {
-      cx: project(p.x, model!.xDomain, plot!.left, plot!.width),
-      cy: project(p.y, model!.yDomain, plot!.top + plot!.height, -plot!.height),
+      cx: plot!.x(p.x),
+      cy: plot!.y(p.y),
     });
   };
   function showTable(page = 0) {
     if (!model) return;
     const m = model;
-    const data = pageOf(["X", ...m.names], m.n, page, TABLE_PAGE_SIZE, (rank) => [
-      m.formatX(m.xValue(rank)),
-      ...m.options.data.series.map((s) => m.formatY(s.values[m.index(rank)]!)),
-    ]);
-    if (model !== m) return;
-    table = openTable(stage, "line data", data, showTable, chart.closeTable, table);
+    const data = m.page(page);
+    if (model === m)
+      table = openTable(stage, "line data", data, showTable, chart.closeTable, table);
   }
   function paint() {
-    scheduled = false;
-    frameId = null;
+    cancelPaint = undefined;
     if (!model) return;
-    if (pendingSize) {
-      const w = fixedWidth === undefined || fixedHeight === undefined ? stage.clientWidth : 0;
+    if (width === undefined) {
+      const w = fixed() ? 0 : stage.clientWidth;
       const h = w && stage.clientHeight;
       width = fixedWidth ?? (h ? w : element.clientWidth);
       height = fixedHeight ?? (h || element.clientHeight);
@@ -515,18 +605,19 @@ export function line(element: HTMLElement, options: LineOptions, extra?: BaseOpt
     }
     const m = model,
       refresh = pendingData;
-    pendingSize = pendingData = false;
-    plot = draw(svg, m, width, height, Math.max(1, doc.defaultView?.devicePixelRatio || 1), sink);
+    pendingData = false;
+    plot = m.draw(svg, width, height, Math.max(1, doc.defaultView?.devicePixelRatio || 1));
     if (!model) return;
     focusRing();
     if (refresh) {
-      setAttr(figure, "aria-label", label());
-      setAttr(svg, "aria-label", label());
-      summary.textContent = description(m);
+      const name = model.name();
+      for (const node of [figure, svg]) setAttr(node, "aria-label", name);
+      summary.textContent = m.summary();
       if (table) showTable(table.page);
     }
     if (!painted) {
-      for (const child of [...element.children]) if (isSsrChild(child)) child.remove();
+      for (const child of [...element.children])
+        if (child.hasAttribute("data-axylo-ssr")) child.remove();
       element.append(figure);
     }
     emit("render", null);
@@ -536,11 +627,18 @@ export function line(element: HTMLElement, options: LineOptions, extra?: BaseOpt
     }
   }
   const schedule = () => {
-    if (scheduled) return;
-    scheduled = true;
+    if (cancelPaint) return;
     if (painted) {
-      frameId = doc.defaultView?.requestAnimationFrame?.(paint) ?? setTimeout(paint, 16);
-    } else
+      const view = doc.defaultView;
+      if (view?.requestAnimationFrame) {
+        const id = view.requestAnimationFrame(paint);
+        cancelPaint = () => view.cancelAnimationFrame?.(id);
+      } else {
+        const timer = setTimeout(paint, 16);
+        cancelPaint = () => clearTimeout(timer);
+      }
+    } else {
+      cancelPaint = noop;
       queueMicrotask(() => {
         try {
           paint();
@@ -549,81 +647,60 @@ export function line(element: HTMLElement, options: LineOptions, extra?: BaseOpt
           chart.destroy();
         }
       });
-  };
-  const resized = () => {
-    if (model) {
-      pendingSize = true;
-      schedule();
-      emit("resize", null);
     }
   };
+  const fixed = () => fixedWidth !== undefined && fixedHeight !== undefined;
+  const resized = () => {
+    if (!model) return;
+    width = undefined;
+    schedule();
+    emit("resize", null);
+  };
   const observe = () => {
-    if (fixedWidth !== undefined && fixedHeight !== undefined) {
+    if (fixed()) {
       observer?.disconnect();
       observer = undefined;
-    } else if (!observer && doc.defaultView?.ResizeObserver) {
-      observer = new doc.defaultView.ResizeObserver(resized);
-      observer.observe(element);
-      observer.observe(stage);
+    } else {
+      const Observer = doc.defaultView?.ResizeObserver;
+      if (Observer && !observer) {
+        observer = new Observer(resized);
+        observer.observe(element);
+        observer.observe(stage);
+      }
     }
   };
   const move = (at: number) => {
-    focusIndex = at;
-    const reading = read(model!, at);
+    const reading = model!.read((focusIndex = at));
     if (!model) return null;
     live.textContent = reading?.text ?? "";
     focusRing();
     emit("focus", reading);
     return reading;
   };
-  const pointer = () => svg.focus();
-  const key = (event: KeyboardEvent) => {
+  const key = (event: Event) => {
     if (!model) return;
-    const { n, names } = model,
-      k = event.key,
+    const { n, seriesCount } = model,
+      { key: k, shiftKey } = event as KeyboardEvent,
       cur = Math.max(0, focusIndex);
-    if (event.shiftKey && (k === "ArrowLeft" || k === "ArrowRight")) return;
+    if (shiftKey && (k === "ArrowLeft" || k === "ArrowRight")) return;
+    const paging = Math.max(1, Math.floor(n / 10));
     let rank = cur % n,
       series = Math.floor(cur / n);
-    const page = Math.max(1, Math.floor(n / 10));
-    switch (k) {
-      case "ArrowRight":
-        rank += focusIndex < 0 ? 0 : 1;
-        break;
-      case "ArrowLeft":
-        rank--;
-        break;
-      case "ArrowDown":
-        series++;
-        break;
-      case "ArrowUp":
-        series--;
-        break;
-      case "Home":
-        rank = 0;
-        break;
-      case "End":
-        rank = n - 1;
-        break;
-      case "PageDown":
-        rank += page;
-        break;
-      case "PageUp":
-        rank -= page;
-        break;
-      case "Enter":
-      case " ":
-      case "Escape":
-        break;
-      default:
-        return;
-    }
+    if (k === "ArrowRight") rank += +(focusIndex >= 0);
+    else if (k === "ArrowLeft") rank--;
+    else if (k === "ArrowDown") series++;
+    else if (k === "ArrowUp") series--;
+    else if (k === "Home") rank = 0;
+    else if (k === "End") rank = n - 1;
+    else if (k === "PageDown") rank += paging;
+    else if (k === "PageUp") rank -= paging;
+    else if (k !== "Enter" && k !== " " && k !== "Escape") return;
     event.preventDefault();
     const at =
-      n && names.length
-        ? Math.min(names.length - 1, Math.max(0, series)) * n + Math.min(n - 1, Math.max(0, rank))
+      n && seriesCount
+        ? Math.min(seriesCount - 1, Math.max(0, series)) * n + Math.min(n - 1, Math.max(0, rank))
         : -1;
-    const reading = at !== focusIndex ? move(at) : read(model, at);
+    const reading = at !== focusIndex ? move(at) : model.read(at);
     if (reading && (k === "Enter" || k === " ")) emit("select", reading);
   };
 
@@ -635,70 +712,60 @@ export function line(element: HTMLElement, options: LineOptions, extra?: BaseOpt
       table = null;
     },
     focus(i) {
-      if (model) {
-        svg.focus();
-        if (model && i !== undefined) move(i);
-      }
+      if (!model) return;
+      svg.focus();
+      if (model && i !== undefined) move(i);
     },
-    readout: () => (model ? (lastReading = read(model, focusIndex)) : lastReading),
+    readout: () => (model ? (lastReading = model.read(focusIndex)) : lastReading),
     diagnostics: () => diagnostics.slice(),
     on(event, listener) {
-      if (!model) return () => {};
-      let set = listeners.get(event);
-      if (!set) listeners.set(event, (set = new Set()));
+      if (!model) return noop;
+      const set = (listeners[event] ??= new Set());
       set.add(listener);
       return () => {
         set.delete(listener);
       };
     },
     update(next) {
-      if (!model) return;
-      const prepared = create(next);
-      if (!model || !prepared) return;
+      const prepared = model && create(next);
+      if (!prepared || !model) return;
       model = prepared;
       pendingData = true;
       schedule();
     },
     resize(w, h) {
-      if (model) {
-        fixedWidth = w;
-        fixedHeight = h;
-        observe();
-        resized();
-      }
+      if (!model) return;
+      fixedWidth = w;
+      fixedHeight = h;
+      observe();
+      resized();
     },
     destroy() {
       if (!model) return;
       model = null;
-      if (frameId !== null) {
-        if (doc.defaultView?.requestAnimationFrame)
-          doc.defaultView.cancelAnimationFrame?.(frameId as number);
-        else clearTimeout(frameId);
-        frameId = null;
-      }
+      cancelPaint?.();
       observer?.disconnect();
-      observer = undefined;
       stopDetach?.();
-      if (focusable) {
-        svg.removeEventListener("keydown", key);
-        svg.removeEventListener("pointerdown", pointer);
-      }
+      listen(false);
       table?.close();
       figure.remove();
-      for (const set of listeners.values()) set.clear();
-      listeners.clear();
+      for (const set of Object.values(listeners)) set.clear();
       if (!painted) reject(new Error("axylo/shell: destroyed before ready"));
       table = plot = ring = null;
-      upstream = stopDetach = undefined;
+      upstream = stopDetach = observer = cancelPaint = undefined;
       // A caller may retain the destroyed handle and its methods.
       svg = figure = live = stage = summary = doc = element = undefined as never;
     },
   };
+  const pointer = () => svg.focus();
+  function listen(attach: boolean) {
+    if (!focusable) return;
+    const method = attach ? "addEventListener" : "removeEventListener";
+    svg[method]("keydown", key);
+    svg[method]("pointerdown", pointer);
+  }
   try {
-    if (focusable) {
-      svg.addEventListener("keydown", key);
-      svg.addEventListener("pointerdown", pointer);
-    }
+    listen(true);
     observe();
     stopDetach = attachDetachSentinel(doc, figure, chart.destroy);
     const Observer = doc.defaultView?.MutationObserver;
@@ -711,13 +778,14 @@ export function line(element: HTMLElement, options: LineOptions, extra?: BaseOpt
           chart.destroy();
       });
       stopDetach = () => watch.disconnect();
-      watch.observe(doc, { subtree: true, childList: true });
+      const options = { subtree: true, childList: true };
+      watch.observe(doc, options);
       for (
         let root = element.getRootNode();
         "host" in root;
         root = (root as ShadowRoot).host.getRootNode()
       )
-        watch.observe(root, { subtree: true, childList: true });
+        watch.observe(root, options);
     }
     schedule();
   } catch (error) {

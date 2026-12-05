@@ -121,14 +121,15 @@ export function prepareSankey(options: SankeyOptions, sink: DiagnosticSink): San
     total += l.value;
   }
   if (!finite(total)) return fail(sink, "AX103", -1, __DEV__ ? "The total Sankey flow overflows." : "");
-  const depth = new Int32Array(count), height = new Int32Array(count), order = new Int32Array(count);
-  let head = 0, tail = 0;
+  const column = new Int32Array(count), order = new Int32Array(count);
+  let head = 0, tail = 0, maxDepth = 0;
   for (let v = 0; v < count; v++) if (!degree[v]) order[tail++] = v;
   while (head < tail) {
     const v = order[head++]!;
+    maxDepth = Math.max(maxDepth, column[v]!);
     for (const i of outs[v]!) {
       const t = target[i]!;
-      depth[t] = Math.max(depth[t]!, depth[v]! + 1);
+      column[t] = Math.max(column[t]!, column[v]! + 1);
       if (!--degree[t]!) order[tail++] = t;
     }
   }
@@ -137,17 +138,18 @@ export function prepareSankey(options: SankeyOptions, sink: DiagnosticSink): San
     while (at < m && !degree[target[at]!]) at++;
     return fail(sink, "AX199", at, __DEV__ ? "Sankey links form a cycle; a Sankey diagram needs flows that never return." : "", options.strict ? "error" : "warning");
   }
-  let maxDepth = 0;
-  for (let k = count; k--; ) {
+  // Right alignment only needs the columns of already placed successors.
+  if (options.align === "right") for (let k = count; k--; ) {
     const v = order[k]!;
-    for (const i of outs[v]!) height[v] = Math.max(height[v]!, height[target[i]!]! + 1);
-    maxDepth = Math.max(maxDepth, depth[v]!);
+    let c = maxDepth;
+    for (const i of outs[v]!) c = Math.min(c, column[target[i]!]! - 1);
+    column[v] = c;
   }
-  const column = new Int32Array(count), byColumn = lists(maxDepth + 1), sums = new Float64Array(maxDepth + 1);
+  const byColumn = lists(maxDepth + 1), sums = new Float64Array(maxDepth + 1);
   let peak = 0;
   for (let v = 0; v < count; v++) {
-    const c = column[v] =
-      options.align === "left" ? depth[v]! : options.align === "right" ? maxDepth - height[v]! : !outs[v]!.length && inflow[v]! + outflow[v]! > 0 ? maxDepth : depth[v]!;
+    if (options.align !== "left" && !outs[v]!.length && inflow[v]! > 0) column[v] = maxDepth;
+    const c = column[v]!;
     byColumn[c]!.push(v);
     sums[c]! += Math.max(inflow[v]!, outflow[v]!);
     peak = Math.max(peak, sums[c]!);
@@ -223,10 +225,17 @@ function verticalLayout(s: SankeyState, y0: number, H: number): VerticalLayout |
     }
   };
   const iterations = clamp(Math.floor(s.options.iterations ?? 16), 0, 64);
-  const centre = new Float64Array(n), middle = new Float64Array(n);
-  let it = 0;
+  // Node boxes have no screen coordinates until the bands settle.
+  const centre = box.subarray(n, n * 2), middle = box.subarray(n * 2, n * 3);
+  let remaining = iterations;
   do {
     if (iterations) {
+      // Relaxation can alternate between two orders. Compare whole pairs so an
+      // exact repeat skips only an even number of passes, also for odd budgets.
+      if (remaining % 2 === 0) {
+        if (remaining + 1 < iterations && y.every((v, i) => v === box[i])) break;
+        box.set(y);
+      }
       centre.fill(0);
       for (let v = 0; v < n; v++) middle[v] = y[v]! + tall[v]! / 2;
       for (let i = 0; i < m; i++) {
@@ -237,18 +246,25 @@ function verticalLayout(s: SankeyState, y0: number, H: number): VerticalLayout |
       for (let v = 0; v < n; v++) if (mass[v]! > 0) y[v] = centre[v]! / mass[v]! - tall[v]! / 2;
     }
     byColumn.forEach(settle);
-  } while (++it < iterations);
+  } while (--remaining > 0);
   const ribbon = new Float64Array(m * 5);
   for (let i = 0; i < m; i++) ribbon[i * 5 + 4] = px(s.weight[i]!);
   for (let v = 0; v < n; v++) {
     const b = v * 4, top = (box[b + 1] = y0 + y[v]!);
     box[b + 3] = top + tall[v]!;
-    outs[v]!.sort((a, b) => y[s.target[a]!]! - y[s.target[b]!]! || a - b);
-    ins[v]!.sort((a, b) => y[s.source[a]!]! - y[s.source[b]!]! || a - b);
-    let o = top, p = top;
-    for (const i of outs[v]!) ((ribbon[i * 5 + 1] = o), (o += ribbon[i * 5 + 4]!));
-    for (const i of ins[v]!) ((ribbon[i * 5 + 3] = p), (p += ribbon[i * 5 + 4]!));
   }
+  const placeBands = (links: number[][], opposite: Int32Array, side: number): void => {
+    const byPosition = (a: number, b: number) => y[opposite[a]!]! - y[opposite[b]!]! || a - b;
+    for (let v = 0; v < n; v++) {
+      let edge = box[v * 4 + 1]!;
+      for (const i of links[v]!.sort(byPosition)) {
+        ribbon[i * 5 + side] = edge;
+        edge += ribbon[i * 5 + 4]!;
+      }
+    }
+  };
+  placeBands(outs, s.target, 1);
+  placeBands(ins, s.source, 3);
   return { height: H, top: y0, box, ribbon };
 }
 
@@ -273,6 +289,9 @@ export function ribbonPath(xs: number, ys: number, xt: number, yt: number, t: nu
   return `M${xs},${ys}C${xm},${ys} ${xm},${yt} ${xt},${yt}L${xt},${tb}C${xm},${tb} ${xm},${sb} ${xs},${sb}Z`;
 }
 
+const linkPath = (rb: Float64Array, o: number) =>
+  ribbonPath(rb[o]!, rb[o + 1]!, rb[o + 2]!, rb[o + 3]!, rb[o + 4]!);
+
 export function sankeyRender(s: SankeyState, env: RenderEnv, svg: SVGSVGElement, dirty: number): void {
   cursorPass(sankeyDraw, s, env, svg, dirty);
 }
@@ -291,7 +310,7 @@ function sankeyDraw(s: SankeyState, { width, height }: RenderEnv, svg: SVGSVGEle
     if (!(rb[o + 4]! > 0)) continue;
     const paint = s.options.links[i]!.color ?? s.colors[s.source[i]!] ?? color(s.source[i]!);
     put("path", {
-      d: ribbonPath(rb[o]!, rb[o + 1]!, rb[o + 2]!, rb[o + 3]!, rb[o + 4]!),
+      d: linkPath(rb, o),
       class: "axylo-ribbon axylo-area", "data-index": s.labels.length + i, "data-source": s.source[i]!, "data-target": s.target[i]!,
       fill: paint, "fill-opacity": 0.45, stroke: paint, "stroke-opacity": 0.6,
     });
@@ -349,20 +368,18 @@ export const sankeyRead = (s: SankeyState, index: number): KeyboardReading<Sanke
   readOf(s.labels.length + s.weight.length, index, s, pointOf, text);
 export function sankeyNavigate(s: SankeyState, index: number, key: NavigationKey): number {
   const n = s.labels.length, total = n + s.weight.length;
-  if (index < 0 || index >= total || (key !== "ArrowUp" && key !== "ArrowDown" && !(index < n && (key === "ArrowLeft" || key === "ArrowRight"))))
+  const horizontal = key === "ArrowLeft" || key === "ArrowRight";
+  if (index < 0 || index >= total || (key !== "ArrowUp" && key !== "ArrowDown" && !(index < n && horizontal)))
     return navigateIndex(total, index, key);
   const dir = key === "ArrowUp" || key === "ArrowLeft" ? -1 : 1;
-  if (index < n) {
-    const c = s.column[index]!;
-    if (key === "ArrowUp" || key === "ArrowDown") {
-      for (let v = index + dir; v >= 0 && v < n; v += dir) if (s.column[v] === c) return v;
-      return index;
-    }
-    for (let k = c + dir; k >= 0 && k < s.columns; k += dir) for (let v = 0; v < n; v++) if (s.column[v] === k) return v;
-    return index;
+  const groups = index < n ? s.column : s.source, row = index < n ? index : index - n;
+  if (horizontal) {
+    // A longest path spans every column under all three alignments.
+    const next = s.column.indexOf(groups[row]! + dir);
+    return next >= 0 ? next : index;
   }
-  const src = s.source[index - n]!;
-  for (let i = index - n + dir; i >= 0 && i < s.weight.length; i += dir) if (s.source[i] === src) return n + i;
+  for (let i = row + dir; i >= 0 && i < groups.length; i += dir)
+    if (groups[i] === groups[row]) return index + (i - row);
   return index;
 }
 export function sankeyTable(s: SankeyState, page: number, size: number, format?: NumberText): TablePage {
@@ -429,7 +446,7 @@ export const sankeyDriver: TableDriver<SankeyOptions, SankeyState, SankeyPoint> 
     const rb = s.ribbon, o = (index - s.labels.length) * 5;
     // A node or out-of-range index reads undefined and fails the width test.
     return rb && rb[o + 4]! > 0
-      ? ribbonPath(...(rb.subarray(o, o + 5) as unknown as [number, number, number, number, number]))
+      ? linkPath(rb, o)
       : null;
   },
   keyOf: edgeKeyOf,

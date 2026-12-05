@@ -13,7 +13,7 @@ import type {
   SyncKey,
   TablePage,
 } from "../shell/contracts.js";
-import type { NumberText } from "../shell/runtime.js";
+import { setAttrs, type NumberText } from "../shell/runtime.js";
 import type { DiagnosticInput } from "../hierarchy/types.js";
 import {
   BRANCH,
@@ -21,7 +21,6 @@ import {
   LEAF_MISSING,
   buildHierarchy,
   isPositive,
-  pathOf,
   ratio,
   restoreIndex,
   subtreeEnd,
@@ -160,18 +159,35 @@ const shareOf = (state: HierarchyState, i: number): string => {
   return r === null ? "—" : formatPercent1(r, state.options.locale ?? "en");
 };
 
+// A rendered subtree already owns its exclusive end. The whole tree also has a known end
+// before the first paint. A just-drilled root can be read before its new draw cache exists.
+function viewEnd(s: HierarchyState): number {
+  return s.rootIndex === 0
+    ? s.model.count
+    : s.drawCache?.root === s.rootIndex
+      ? s.drawCache.end
+      : subtreeEnd(s.model, s.rootIndex);
+}
+
+// Readouts need a string; preorder parent links let us write it without a reversed label array.
+function pathText(m: HierarchyModel, i: number): string {
+  let text = m.labels[i]!;
+  while ((i = m.parent[i]!) >= 0) text = m.labels[i] + " / " + text;
+  return text;
+}
+
 export function hierarchySummary(kind: string, state: HierarchyState): string {
   const m = state.model,
     root = state.rootIndex;
   if (!m.count) return `${kind}: 0 nodes, 0 leaves, total 0.`;
-  const end = subtreeEnd(m, root);
+  const end = viewEnd(state);
   let leaves = 0;
   for (let i = root; i < end; i++) if (m.childStart[i + 1] === m.childStart[i]) leaves++;
-  return `${kind}: ${end - root} nodes, ${leaves} leaves, total ${valueText(state, root)}, root ${pathOf(m, root).join(" / ") || m.labels[root]}.`;
+  return `${kind}: ${end - root} nodes, ${leaves} leaves, total ${valueText(state, root)}, root ${pathText(m, root)}.`;
 }
 
 const inSubtree = (s: HierarchyState, i: number): boolean =>
-  s.model.count > 0 && inRange(i, subtreeEnd(s.model, s.rootIndex)) && i >= s.rootIndex;
+  i >= s.rootIndex && inRange(i, viewEnd(s));
 
 export function hierarchyPoint(
   state: HierarchyState,
@@ -179,7 +195,7 @@ export function hierarchyPoint(
 ): KeyboardReading<HierarchyPoint> | null {
   if (!inSubtree(state, i)) return null;
   const m = state.model,
-    path = pathOf(m, i).join(" / ");
+    path = pathText(m, i);
   return {
     index: i,
     point: {
@@ -234,21 +250,15 @@ export function hierarchyTable(
 ): TablePage {
   const m = state.model,
     root = state.rootIndex;
-  return pageOf(
-    ["Path", "Label", "Value", "Share"],
-    m.count ? subtreeEnd(m, root) - root : 0,
-    page,
-    pageSize,
-    (k) => {
-      const i = root + k;
-      return [
-        pathOf(m, i).join(" / "),
-        m.labels[i]!,
-        format ? format(m.value[i]!) : valueText(state, i),
-        format ? format(ratio(m, i, root) ?? NaN) : shareOf(state, i),
-      ];
-    },
-  );
+  return pageOf(["Path", "Label", "Value", "Share"], viewEnd(state) - root, page, pageSize, (k) => {
+    const i = root + k;
+    return [
+      pathText(m, i),
+      m.labels[i]!,
+      format ? format(m.value[i]!) : valueText(state, i),
+      format ? format(ratio(m, i, root) ?? NaN) : shareOf(state, i),
+    ];
+  });
 }
 
 export const hierarchyLookup = (state: HierarchyState): LookupIndex => ({
@@ -283,7 +293,7 @@ export function hierarchyResolveKey(state: HierarchyState, key: SyncKey): number
   if (k?.root !== root) {
     // Ids win over labels, each on first match in preorder: ids fill the map first, labels only fill gaps.
     const map = new Map<string, number>(),
-      end = subtreeEnd(m, root);
+      end = viewEnd(state);
     for (const names of [m.ids, m.labels])
       for (let i = root; i < end; i++) if (!map.has(names[i]!)) map.set(names[i]!, i);
     k = state.keyMap = { root, map };
@@ -309,9 +319,7 @@ export function colorSlots(m: HierarchyModel, root: number, end: number): Uint8A
 export const fillForSlot = (slot: number): string => (slot ? SERIES_PAINT[slot - 1]! : ROOT_FILL);
 
 export function prepareSvg(svg: SVGSVGElement, width: number, height: number): SvgCursor {
-  svg.setAttribute("width", `${width}`);
-  svg.setAttribute("height", `${height}`);
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  setAttrs(svg, { width, height, viewBox: `0 0 ${width} ${height}` });
   // Minimal SVG hosts without parent links cannot reconcile retained nodes.
   if (!("parentNode" in svg)) clearSvg(svg);
   return beginCursor(svg);
@@ -416,25 +424,20 @@ export function renderEmpty(out: SvgCursor, width: number, height: number): void
   out.write("text", emptyAttrs(width, height), EMPTY_TEXT);
 }
 
-function makeDrawCache(m: HierarchyModel, root: number) {
-  const end = subtreeEnd(m, root);
-  return { root, end, slots: colorSlots(m, root, end), drawn: new Uint8Array(end - root) };
-}
-
 export function renderHierarchy(
   state: HierarchyState,
   env: { readonly width: number; readonly height: number },
   svg: SVGSVGElement,
   dirtyMask: number,
+  markClass: string,
   draw: (
     state: HierarchyState,
     env: { readonly width: number; readonly height: number },
     out: SvgCursor,
     m: HierarchyModel,
-    root: number,
-    end: number,
-    drawn: Uint8Array,
-    slots: Uint8Array,
+    cache: NonNullable<HierarchyState["drawCache"]>,
+    paths: string[] | null,
+    inks: readonly string[] | false,
   ) => void,
 ): void {
   if (!(dirtyMask & 3) && state.pick) return;
@@ -449,10 +452,21 @@ export function renderHierarchy(
   const out = prepareSvg(svg, width, height);
   if (isEmptyView(m, root)) renderEmpty(out, width, height);
   else if (width > 0 && height > 0 && Number.isFinite(width + height)) {
-    const cache =
-      state.drawCache?.root === root ? state.drawCache : (state.drawCache = makeDrawCache(m, root));
-    cache.drawn.fill(0);
-    draw(state, env, out, m, root, cache.end, cache.drawn, cache.slots);
+    let cache = state.drawCache;
+    if (cache?.root !== root) {
+      const end = viewEnd(state);
+      cache = state.drawCache = {
+        root,
+        end,
+        slots: colorSlots(m, root, end),
+        drawn: new Uint8Array(end - root),
+      };
+    } else cache.drawn.fill(0);
+    const paths =
+      cache.end - root > COMPOUND_THRESHOLD ? new Array<string>(PALETTE.length + 1).fill("") : null;
+    const inks = !paths && state.options.labels !== "none" && labelInks();
+    draw(state, env, out, m, cache, paths, inks);
+    if (paths) emitBatchedPaths(out, paths, markClass);
   }
   out.finish();
 }

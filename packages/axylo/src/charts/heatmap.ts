@@ -7,26 +7,19 @@ import type {
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
-import type { NumberText, TableDriver } from "../shell/runtime.js";
+import { setAttr, type NumberText, type TableDriver } from "../shell/runtime.js";
 import { mountCssChart as mount } from "./basic-core.js";
 import {
   navigateIndex,
   luminance,
   noHit,
   pageOf,
+  plotOf,
   report,
   resolveKeyMap,
   type BasicOptions,
 } from "./basic-core.js";
-import {
-  clampIndex,
-  inRange,
-  numberText,
-  plotFor,
-  plotGeometry,
-  reuseLayer,
-  round,
-} from "./basic-cartesian.js";
+import { clampIndex, inRange, numberText, plotFor, reuseLayer, round } from "./basic-cartesian.js";
 import { fitLeft, fitTick, type Plot } from "./cartesian-core.js";
 import { adoptCursors, beginCursor } from "./cursor.js";
 
@@ -90,18 +83,13 @@ const PALETTES = [
 export function heatmapBucket(value: number, low: number, high: number, mid?: number): number {
   if (!(high > low)) return BUCKETS >> 1;
   // Diverging scales pin the neutral colour to mid even when the domain is asymmetric about it.
-  const t = Math.min(
-    1,
-    Math.max(
-      0,
-      mid === undefined || !(mid > low && mid < high)
-        ? (value - low) / (high - low)
-        : value < mid
-          ? (0.5 * (value - low)) / (mid - low)
-          : 0.5 + (0.5 * (value - mid)) / (high - mid),
-    ),
-  );
-  return Math.min(BUCKETS - 1, Math.floor(t * BUCKETS));
+  const t =
+    mid === undefined || !(mid > low && mid < high)
+      ? (value - low) / (high - low)
+      : value < mid
+        ? (0.5 * (value - low)) / (mid - low)
+        : 0.5 + (0.5 * (value - mid)) / (high - mid);
+  return Math.max(0, Math.min(BUCKETS - 1, Math.floor(t * BUCKETS)));
 }
 
 function paint(bucket: number, stops: readonly (readonly number[])[]): string {
@@ -274,10 +262,7 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
       mid = s.diverging ? s.mid : undefined,
       fin = Number.isFinite,
       // Shared rounded edges: neighbours meet on the same coordinate, so no hairline seam opens between them.
-      xs = new Float64Array(cols + 1),
-      ys = new Float64Array(rows + 1);
-    for (let c = 0; c <= cols; c++) xs[c] = round(plot.left + c * w);
-    for (let r = 0; r <= rows; r++) ys[r] = round(plot.top + r * h);
+      edge = (c: number) => round(plot.left + c * w);
     if (w < 1 || h < 1)
       report(
         s.sink,
@@ -286,34 +271,36 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
       );
     const values = s.options.values,
       dense = values.length > 500,
-      paths = new Array<string>(BUCKETS).fill("");
+      paths = new Array<string>(BUCKETS).fill(""),
+      // Reuse serialized column edges across adjacent runs and rows.
+      edges: string[] = [];
     let crossed = "",
-      batched = 0;
+      batched = 0,
+      nextY = round(plot.top);
     for (let r = 0, i = 0; r < rows; r++) {
-      const y0 = ys[r]!,
-        y1 = ys[r + 1]!,
+      const y0 = nextY,
+        y1 = (nextY = round(plot.top + (r + 1) * h)),
         ch = round(y1 - y0);
       for (let c = 0; c < cols; c++, i++) {
         const v = values[i]!;
         if (Number.isNaN(v)) continue;
-        const x0 = xs[c]!,
-          cw = round(xs[c + 1]! - x0);
-        if (!fin(v)) {
-          crossed += `M${x0},${y0}l${cw},${ch}m0,${-ch}l${-cw},${ch}`;
+        const valid = fin(v);
+        if (!dense || !valid) {
+          const x = edge(c),
+            width = round(edge(c + 1) - x);
+          if (valid)
+            out.write("rect", {
+              class: "axylo-cell",
+              x,
+              y: y0,
+              width,
+              height: ch,
+              fill: s.palette[heatmapBucket(v, low, high, mid)]!,
+            });
+          else crossed += `M${x},${y0}l${width},${ch}m0,${-ch}l${-width},${ch}`;
           continue;
         }
         const bucket = heatmapBucket(v, low, high, mid);
-        if (!dense) {
-          out.write("rect", {
-            class: "axylo-cell",
-            x: x0,
-            y: y0,
-            width: cw,
-            height: ch,
-            fill: s.palette[bucket]!,
-          });
-          continue;
-        }
         // A same-colour run along the row is one subpath; missing, invalid or differently coloured cells end it.
         let e = c + 1;
         while (
@@ -322,7 +309,8 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
           heatmapBucket(values[i + 1]!, low, high, mid) === bucket
         )
           (e++, i++);
-        paths[bucket] += `M${x0},${y0}H${xs[e]}V${y1}H${x0}Z`;
+        const x = (edges[c] ??= String(edge(c)));
+        paths[bucket] += `M${x},${y0}H${(edges[e] ??= String(edge(e)))}V${y1}H${x}Z`;
         batched += e - c;
         c = e - 1;
       }
@@ -388,8 +376,7 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
       }
     }
     out.finish();
-    if (heavy) group.setAttribute("data-axylo-dense", "");
-    else group.removeAttribute("data-axylo-dense");
+    setAttr(group, "data-axylo-dense", heavy ? "" : null);
   },
   summary: (s) =>
     `${s.options.label ?? "Heatmap"}: ${s.rows} rows by ${s.cols} columns, values from ${numberText(s.low)} to ${numberText(s.high)}.`,
@@ -433,7 +420,7 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
       },
     };
   },
-  geometry: (s) => plotGeometry(s.plot),
+  geometry: plotOf,
   focusCoords(s, i) {
     const p = s.plot;
     if (!p || !inRange(i, s.options.values.length)) return null;
