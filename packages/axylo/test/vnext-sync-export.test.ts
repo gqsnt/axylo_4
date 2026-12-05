@@ -4,7 +4,7 @@ import fc from 'fast-check';
 import { mount } from '../src/shell/index';
 import type { ChartDriver, KeyboardReading, ShellChartBase } from '../src/shell/contracts';
 import { createSyncGroup, syncCharts } from '../src/sync';
-import { toCsv, toSvgString } from '../src/export';
+import { exportPng, toCsv, toSvgString } from '../src/export';
 import { zoom, type ZoomCapability } from '../src/features/zoom';
 import type { LineOptions } from '../src/charts/line';
 import * as root from '../src/index';
@@ -378,5 +378,62 @@ describe('axylo/export toSvgString url() and clip-path', () => {
 
   it('bakes inherited computed paint over an inline style', () => {
     expect(run({ fill: 'rgb(1, 2, 3)' })).toContain('fill=rgb(1, 2, 3)');
+  });
+});
+
+// A chart in a hidden tab or a collapsed panel has no layout box (`display: none` measures 0 x 0). Drivers
+// write `viewBox="0 0 width height"` when they draw, and the ones that keep their last paint at 0 x 0 still
+// carry it. Export uses the box when there is one and that drawn size when there is none.
+describe('axylo/export size of a chart without layout', () => {
+  const run = async (box: { width: number; height: number }, viewBox: string | null, scale?: number) => {
+    const doc = new FakeDocument();
+    const host = el(doc);
+    const chart = mount(host, alignedDriver, { options: aligned([1], [1]) });
+    const svg = internalsOf(chart)!.svg;
+    if (viewBox !== null) svg.setAttribute('viewBox', viewBox);
+    const out = new Map<string, string>();
+    const copy = { getAttribute: (k: string) => out.get(k) ?? null, setAttribute: (k: string, v: string) => out.set(k, v), removeAttribute: () => {}, style: { length: 0, removeProperty: () => {} }, querySelectorAll: () => [] };
+    Object.assign(svg, { cloneNode: () => copy, querySelectorAll: () => [], getBoundingClientRect: () => box });
+    const canvas = { width: 0, height: 0, drawn: [] as number[], getContext: () => ({ drawImage: (_i: unknown, ...at: number[]) => { canvas.drawn = at; } }), toBlob: (done: (b: Blob) => void) => done(new Blob(['png'])) };
+    const urls: string[] = [];
+    Object.assign(doc, { createElement: (tag: string) => (tag === 'canvas' ? canvas : new FakeNode(tag, doc)) });
+    Object.assign(doc.defaultView, {
+      getComputedStyle: () => ({ getPropertyValue: () => '' }),
+      XMLSerializer: class { serializeToString() { return ''; } },
+      URL: { createObjectURL: () => { urls.push('blob:1'); return 'blob:1'; }, revokeObjectURL: () => { urls.pop(); } },
+      Image: class { onload: (() => void) | null = null; onerror: (() => void) | null = null; set src(v: string) { if (v) queueMicrotask(() => this.onload?.()); } },
+    });
+    try {
+      await exportPng(chart, scale === undefined ? {} : { scale });
+      toSvgString(chart);
+      return { canvas: [canvas.width, canvas.height], drawn: canvas.drawn, width: out.get('width'), height: out.get('height'), urls: urls.length };
+    } finally {
+      chart.destroy();
+    }
+  };
+
+  it('a hidden chart exports at the size it was drawn at, not as a 1 x 1 image', async () => {
+    const hidden = await run({ width: 0, height: 0 }, '0 0 640 360');
+    // Default scale is 2 device pixels per CSS pixel.
+    expect(hidden.canvas).toEqual([1280, 720]);
+    expect(hidden.drawn).toEqual([0, 0, 1280, 720]);
+    // The standalone file states its size, so an image decoder has intrinsic dimensions to rasterise.
+    expect([hidden.width, hidden.height]).toEqual(['640', '360']);
+    expect(hidden.urls).toBe(0);
+    expect((await run({ width: 0, height: 0 }, '0,0,300.5,150', 1)).canvas).toEqual([301, 150]);
+  });
+
+  it('a laid-out chart keeps exporting its CSS box', async () => {
+    const shown = await run({ width: 400, height: 300 }, '0 0 640 360');
+    expect(shown.canvas).toEqual([800, 600]);
+    expect([shown.width, shown.height]).toEqual(['400', '300']);
+  });
+
+  it('a chart with neither a box nor a drawn size still resolves, at the 1 px floor, and writes no size', async () => {
+    for (const viewBox of [null, '', '0 0 0 0', '0 0 NaN 10', 'none']) {
+      const none = await run({ width: 0, height: 0 }, viewBox);
+      expect(none.canvas, String(viewBox)).toEqual([1, 1]);
+      expect([none.width, none.height], String(viewBox)).toEqual([undefined, undefined]);
+    }
   });
 });

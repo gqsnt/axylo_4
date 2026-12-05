@@ -32,7 +32,7 @@ import {
   sourceIndex,
   type AlignedState,
 } from "./aligned-core.js";
-import { encodeBandPath } from "./band-path.js";
+import { bandWindow, encodeBand, indexBand } from "./band-path.js";
 import { alignedColumn, createAlignedLookup, groupedGrids, project } from "./cartesian-core.js";
 
 export interface AreaOptions extends CartesianOptions {
@@ -43,6 +43,7 @@ export interface AreaOptions extends CartesianOptions {
 export type AreaPoint = AlignedPoint;
 interface AreaState extends AlignedState {
   readonly options: AreaOptions;
+  blocks?: Uint16Array[];
 }
 
 let gradients = 0;
@@ -110,20 +111,29 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
     if (groupedGrids.get(svg)?.(plotGroup, flat ? plot : null, state, dirty === 2)) return;
     const defs = retainSvg(svg.children[0]!, 1);
     const marks = retainSvg(plotGroup);
+    const window = flat ? null : bandWindow(x, order, xDomain, yDomain, plot, ratio);
+    // A complete nonnegative stack uses its unused negative total as the first, flat baseline.
+    const shared = bands[0]?.start === state.negative && state.negative;
+    // The prepared boundaries survive size changes. Index only views dense enough to reuse full blocks.
+    const blocks =
+      shared &&
+      !order &&
+      window?.stops &&
+      window.end - window.start > Math.max(n / 2, plot.width * ratio * 512)
+        ? (state.blocks ??= [])
+        : undefined;
     bands.forEach(({ start, end }, i) => {
-      let d = flat
-        ? ""
-        : encodeBandPath(
-            x,
-            start,
+      const upperBlocks = blocks && (blocks[i] ??= indexBand(end));
+      let d = window
+        ? encodeBand(
+            window,
+            shared && !i ? null : start,
             end,
-            order,
-            xDomain,
-            yDomain,
-            plot,
-            ratio,
-            state.positive ? state.ys[i] : undefined,
-          );
+            !shared && state.positive ? state.ys[i] : undefined,
+            upperBlocks,
+            blocks?.[i - 1],
+          )
+        : "";
       if (!flat && !d) return;
       let top = "",
         lo = Infinity,

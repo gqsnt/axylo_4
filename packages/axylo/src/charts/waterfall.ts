@@ -67,6 +67,14 @@ interface WaterfallState extends ExtensionState {
   readonly dense: boolean;
 }
 
+const DOWN_STROKE = 1.5;
+// Null clears what a retained node carried when its step changed direction.
+const outlinePaint = (outlined: boolean, fill: string) => ({
+  "fill-opacity": outlined ? 0.28 : null,
+  stroke: outlined ? fill : null,
+  "stroke-width": outlined ? DOWN_STROKE : null,
+});
+
 const pointOf = (s: WaterfallState, index: number): WaterfallPoint => ({
   index,
   label: s.labels[index]!,
@@ -188,7 +196,8 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
       band = (0.7 * along) / Math.max(1, n),
       layers = beginMarks(group),
       marks = beginMarks(layers.write("g", { class: "axylo-series", "data-series": 0 })),
-      paths = s.dense ? new Map<string, string>() : null;
+      // Solid and outlined batches stay apart so a dense waterfall keeps the decrease cue too.
+      paths = s.dense ? [new Map<string, string>(), new Map<string, string>()] : null;
     let connectors = "";
     for (let i = 0; i < n; i++) {
       const c = project(i, categoryDomain, catStart, along),
@@ -219,14 +228,23 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
       s.cx[i] = horizontal ? mid : c;
       s.cy[i] = horizontal ? c : mid;
       setBox(s.bounds, i, rx, ry, rx + rw, ry + rh);
-      const fill =
-          s.colors[i] ?? SERIES_PAINT[s.kinds[i] !== "delta" ? 2 : s.delta[i]! < 0 ? 1 : 0],
-        x = round(rx),
-        y = round(ry),
-        width = round(rw),
-        height = round(rh);
-      if (paths) paths.set(fill, (paths.get(fill) ?? "") + boxPath(x, y, width, height));
-      else
+      // Colour alone does not tell a fall from a rise (WCAG 1.4.1): the default blue and orange share a
+      // luminance, so they merge in grayscale, and forced colours paint every bar CanvasText. A decrease is
+      // therefore drawn as an outline over a light tint. Its value edges stay on the values, so the stroke is
+      // centred on the connector and the entrance still grows from the previous total; across the band it is
+      // inset by half the stroke, so it looks as wide as a solid bar. Bars too thin for an outline stay solid.
+      const down = s.kinds[i] === "delta" && s.delta[i]! < 0,
+        inset = down && band > 3 * DOWN_STROKE && size > 2 * DOWN_STROKE ? DOWN_STROKE / 2 : 0,
+        fill = s.colors[i] ?? SERIES_PAINT[s.kinds[i] !== "delta" ? 2 : down ? 1 : 0],
+        x = round(horizontal ? rx : rx + inset),
+        y = round(horizontal ? ry + inset : ry),
+        width = round(horizontal ? rw : rw - 2 * inset),
+        height = round(horizontal ? rh - 2 * inset : rh),
+        outlined = inset > 0;
+      if (paths) {
+        const batch = paths[+outlined]!;
+        batch.set(fill, (batch.get(fill) ?? "") + boxPath(x, y, width, height));
+      } else
         marks.write("rect", {
           class: "axylo-bar",
           "data-index": i,
@@ -235,18 +253,21 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
           width,
           height,
           fill,
+          ...outlinePaint(outlined, fill),
         });
     }
     if (paths)
-      for (const [fill, d] of paths)
-        marks.write("path", {
-          class: "axylo-bar",
-          d,
-          fill,
-          stroke: null,
-          "stroke-dasharray": null,
-          "stroke-opacity": null,
-        });
+      paths.forEach((batch, outlined) => {
+        for (const [fill, d] of batch)
+          marks.write("path", {
+            class: "axylo-bar",
+            d,
+            fill,
+            "stroke-dasharray": null,
+            "stroke-opacity": null,
+            ...outlinePaint(outlined > 0, fill),
+          });
+      });
     if (connectors)
       marks.write("path", {
         class: "axylo-connector",

@@ -190,7 +190,12 @@ function mountCurrent(el: HTMLElement, s: State): ShellChartBase<unknown, unknow
   let attached = false;
   const chart = mount(mountTarget(el, s), s.d!, {
     options: s.o,
-    features: s.f,
+    // The shell also destroys a chart by itself: a first frame that throws, or a figure that leaves the document
+    // while this element stays (a DOM morph, replaceChildren()). A feature cleanup is the one public signal of
+    // that, so the element drops the dead handle and the next options or reconnect mounts again. The element
+    // destroys the old chart before it mounts the next, so this cleanup only ever sees its own chart (or none).
+    // `never`: the list is typed for any driver Delta, the mount below for none; the outer cast cannot bridge them.
+    features: (s.f ?? []).concat({ id: 'axylo-chart', setup: () => () => teardown(s) }) as never,
     theme: s.t as ThemeRoot | undefined,
     focusable: s.k,
     size: w !== undefined && h !== undefined ? { width: w, height: h } : undefined,

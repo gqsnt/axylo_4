@@ -17,7 +17,8 @@ export interface AnimateOptions {
   readonly stagger?: boolean | number;
 }
 
-const bars = "bar bin stem target range connector wick candle-up candle-down volume-up volume-down";
+const bars =
+  "bar bin stem target range connector wick candle-up candle-down candle-hollow volume-up volume-down";
 const others =
   " line area area-line slice arc point cell tile node edge ribbon band needle track zone";
 const scale = (n: number, axis = "") => `scale${axis}(${n})`;

@@ -1,12 +1,168 @@
-// Band (area) path encoding lives in its own module so entries that never draw bands (line, bar,
-// scatter, histogram, candlestick) do not carry it through a shared cartesian chunk.
+// Keep band geometry out of entries that do not draw areas.
 import { lowerBound, project, type Domain, type Plot } from "./cartesian-core.js";
 
-/**
- * Each run keeps both boundaries' extrema in each device column. A shared list of witnesses
- * makes the closing boundary trace the same x positions in reverse order.
- * A missing `low` (null/undefined) is a constant zero baseline, read without allocating a column.
- */
+/** All bands share one window over the x-sorted ranks, including the clip neighbours. */
+export function bandWindow(
+  x: ArrayLike<number>,
+  order: Uint32Array | null,
+  xDomain: Domain,
+  yDomain: Domain,
+  plot: Plot,
+  pixelRatio: number,
+) {
+  const at = order ? (rank: number) => order[rank]! : (rank: number) => rank;
+  const readX = (rank: number): number => x[at(rank)]!;
+  const px = (i: number): number => project(x[i]!, xDomain, plot.left, plot.width);
+  const py = (v: number): number => project(v, yDomain, plot.top + plot.height, -plot.height);
+  const start = Math.max(0, lowerBound(x.length, xDomain[0], readX) - 1);
+  const end = Math.min(x.length, lowerBound(x.length, xDomain[1], readX, true) + 1);
+  const width = plot.width * pixelRatio;
+  let stops: Uint32Array | null = null;
+  if (end - start > 2 * width && width > 0) {
+    // Allow the inclusive right edge, rounding at fractional origins, and both clip neighbours.
+    stops = new Uint32Array(Math.min(end - start, Math.ceil(width) + 4));
+    const column = (rank: number) => Math.floor(px(at(rank)) * pixelRatio);
+    let span = 1;
+    for (let rank = start, count = 0; rank < end;) {
+      const c = column(rank);
+      let bound = rank + span;
+      if (!(bound < end && column(bound) > c)) bound = end;
+      const stop = lowerBound(bound, c, column, true, rank + 1);
+      stops[count++] = stop;
+      span = stop - rank;
+      rank = stop;
+    }
+  }
+  return { at, px, py, start, end, stops };
+}
+
+// The two offsets in a word each need seven bits. Literal constants keep bare imports empty.
+const BLOCK_SHIFT = 7;
+const BLOCK_SIZE = 128;
+const BLOCK_MASK = 127;
+
+/** Complete nonnegative stacks have no breaks. One word keeps the earliest extrema of a block. */
+export function indexBand(values: ArrayLike<number>): Uint16Array {
+  const blocks = new Uint16Array(values.length >>> BLOCK_SHIFT);
+  for (let k = 0; k < blocks.length; k++) {
+    const begin = k * BLOCK_SIZE;
+    let low = 0,
+      high = 0;
+    for (let i = 1; i < BLOCK_SIZE; i++) {
+      const v = values[begin + i]!;
+      if (v < values[begin + low]!) low = i;
+      else if (v > values[begin + high]!) high = i;
+    }
+    blocks[k] = (low << BLOCK_SHIFT) | high;
+  }
+  return blocks;
+}
+
+/** Keep both boundaries' extrema in each column and each finite, same-sign run. */
+export function encodeBand(
+  { at, px, py, start, end, stops }: ReturnType<typeof bandWindow>,
+  low: ArrayLike<number> | null,
+  high: ArrayLike<number>,
+  sign?: ArrayLike<number>,
+  upperBlocks?: Uint16Array,
+  lowerBlocks?: Uint16Array,
+): string {
+  let path = "",
+    top = "",
+    bottom = "",
+    previousSign = 0;
+  const zero = String(py(0));
+  const append = (rank: number): void => {
+    const i = at(rank),
+      x = px(i) + ",";
+    top += (top ? "L" : "M") + x + py(high[i]!);
+    bottom = "L" + x + (low ? py(low[i]!) : zero) + bottom;
+  };
+  const close = (): void => {
+    if (top) path += top + bottom + "Z";
+    top = bottom = "";
+  };
+  const w = new Uint32Array(6);
+  let first = start,
+    lowMin = 0,
+    lowMax = 0,
+    highMin = 0,
+    highMax = 0;
+  const flush = (next: number): void => {
+    const last = next - 1;
+    if (stops && last >= first) {
+      w[5] = last;
+      w.sort();
+      for (let j = 0; j < w.length; j++) if (!j || w[j] !== w[j - 1]) append(w[j]!);
+    }
+    first = next;
+  };
+  let rank = start;
+  for (let column = 0; rank < end; column++) {
+    const stop = stops?.[column] ?? end;
+    for (; rank < stop; rank++) {
+      // A partial block may straddle a pixel, so read its individual samples.
+      if (upperBlocks && !(rank & BLOCK_MASK) && rank > first && rank + BLOCK_SIZE <= stop) {
+        const highPair = upperBlocks[rank >>> BLOCK_SHIFT]!,
+          a = rank + (highPair >>> BLOCK_SHIFT),
+          b = rank + (highPair & BLOCK_MASK),
+          min = high[a]!,
+          max = high[b]!;
+        if (min < highMin) ((highMin = min), (w[3] = a));
+        if (max > highMax) ((highMax = max), (w[4] = b));
+        if (lowerBlocks) {
+          const lowPair = lowerBlocks[rank >>> BLOCK_SHIFT]!,
+            a = rank + (lowPair >>> BLOCK_SHIFT),
+            b = rank + (lowPair & BLOCK_MASK),
+            min = low![a]!,
+            max = low![b]!;
+          if (min < lowMin) ((lowMin = min), (w[1] = a));
+          if (max > lowMax) ((lowMax = max), (w[2] = b));
+        }
+        rank += BLOCK_MASK;
+        continue;
+      }
+      const i = at(rank),
+        value = high[i]!;
+      if (!Number.isFinite(value)) {
+        flush(rank);
+        first++;
+        close();
+        previousSign = 0;
+        continue;
+      }
+      if (sign) {
+        const direction = sign[i]!;
+        if (previousSign * direction < 0) {
+          flush(rank);
+          close();
+        }
+        if (direction) previousSign = direction;
+      }
+      if (!stops) {
+        append(rank);
+        continue;
+      }
+      if (rank === first) {
+        w.fill(rank);
+        lowMin = lowMax = low ? low[i]! : 0;
+        highMin = highMax = value;
+        continue;
+      }
+      if (low) {
+        const base = low[i]!;
+        if (base < lowMin) ((lowMin = base), (w[1] = rank));
+        if (base > lowMax) ((lowMax = base), (w[2] = rank));
+      }
+      if (value < highMin) ((highMin = value), (w[3] = rank));
+      if (value > highMax) ((highMax = value), (w[4] = rank));
+    }
+    flush(stop);
+  }
+  close();
+  return path;
+}
+
 export function encodeBandPath(
   x: ArrayLike<number>,
   low: ArrayLike<number> | null | undefined,
@@ -18,173 +174,10 @@ export function encodeBandPath(
   pixelRatio: number,
   sign?: ArrayLike<number>,
 ): string {
-  let d = "";
-  const at = (i: number): number => (order ? order[i]! : i);
-  const base = (i: number): number => (low ? low[i]! : 0);
-  const px = (i: number): number => project(x[i]!, xDomain, plot.left, plot.width);
-  const py = (v: number): number => project(v, yDomain, plot.top + plot.height, -plot.height);
-  const coord = (i: number, v: number): string => `${px(i)},${py(v)}`;
-  const start = Math.max(0, lowerBound(x.length, xDomain[0], (i) => x[at(i)]!) - 1);
-  let end = lowerBound(x.length, xDomain[1], (i) => x[at(i)]!);
-  if (end < x.length && x[at(end)] === xDomain[1]) end++;
-  end = Math.min(x.length, end + 1);
-  const span = end - start;
-  const dense = span > 2 * plot.width * pixelRatio;
-  // In-domain points fall in at most ceil(width*dpr)+1 device columns (a fractional origin adds
-  // one), each keeping <= 6 witnesses; each viewport neighbour adds one witness. That fits in
-  // 6*ceil(width*dpr+2). Non-finite or unsorted x can defeat the bound, hence growth on demand.
-  const bound = 6 * Math.ceil(plot.width * pixelRatio + 2);
-  let kept = dense ? new Uint32Array(Math.min(bound, span)) : null;
-  // Fast path: sorted dense unstacked/zero-baseline band with finite positive linear x projection.
-  const xSpan = xDomain[1] - xDomain[0];
-  if (kept && !order && !low && !sign && xSpan > 0 && Number.isFinite(xSpan) && plot.width > 0) {
-    const x0 = xDomain[0],
-      kx = plot.width / xSpan,
-      dprKx = kx * pixelRatio;
-    let used = 0,
-      col = NaN,
-      colMinX = Infinity,
-      nextX = -Infinity,
-      fI = -1,
-      mnI = -1,
-      mxI = -1,
-      lI = -1,
-      mnV = Infinity,
-      mxV = -Infinity;
-    const grow = (need: number): void => {
-      if (used + need <= kept!.length) return;
-      const grown = new Uint32Array(Math.min(span, Math.max(used + need, kept!.length * 2)));
-      grown.set(kept!.subarray(0, used));
-      kept = grown;
-    };
-    const flushFast = (): void => {
-      if (fI < 0) return;
-      const b = mnI < mxI ? mnI : mxI,
-        c = mnI < mxI ? mxI : mnI;
-      grow(4);
-      kept![used++] = fI;
-      if (b > fI) kept![used++] = b;
-      if (c > b) kept![used++] = c;
-      if (lI > c) kept![used++] = lI;
-      fI = -1;
-    };
-    const closeFast = (): void => {
-      flushFast();
-      if (!used) return;
-      for (let j = 0; j < used; j++) {
-        const i = kept![j]!;
-        d += (j ? "L" : "M") + coord(i, high[i]!);
-      }
-      const zeroY = py(0);
-      for (let j = used - 1; j >= 0; j--) d += `L${px(kept![j]!)},${zeroY}`;
-      d += "Z";
-      used = 0;
-    };
-    for (let k = start; k < end; k++) {
-      const value = high[k]!;
-      if (value !== value || value === Infinity || value === -Infinity) {
-        closeFast();
-        col = NaN;
-        colMinX = Infinity;
-        nextX = -Infinity;
-        continue;
-      }
-      const xv = x[k]!;
-      if (!(xv >= colMinX && xv < nextX)) {
-        const c = Math.floor(px(k) * pixelRatio);
-        if (c !== col) {
-          flushFast();
-          col = c;
-          colMinX = xv;
-          const limit = x0 + (c + 0.999999 - plot.left * pixelRatio) / dprKx;
-          nextX = project(limit, xDomain, plot.left, plot.width) * pixelRatio < c + 1 ? limit : -Infinity;
-          fI = mnI = mxI = lI = k;
-          mnV = mxV = value;
-          continue;
-        }
-      }
-      if (value < mnV) {
-        mnV = value;
-        mnI = k;
-      }
-      if (value > mxV) {
-        mxV = value;
-        mxI = k;
-      }
-      lI = k;
-    }
-    closeFast();
-    return d;
-  }
-  const extrema = dense ? new Uint32Array(6) : null;
-  let column = NaN,
-    used = 0,
-    group = false;
-  const flush = (): void => {
-    if (!group || !kept || !extrema) return;
-    extrema.sort();
-    let unique = 1;
-    for (let i = 1; i < extrema.length; i++) if (extrema[i] !== extrema[i - 1]) unique++;
-    if (used + unique > kept.length) {
-      const grown = new Uint32Array(Math.min(span, Math.max(used + unique, kept.length * 2)));
-      grown.set(kept.subarray(0, used));
-      kept = grown;
-    }
-    for (let i = 0; i < extrema.length; i++) {
-      const k = extrema[i]!;
-      if (!i || k !== extrema[i - 1]) kept[used++] = k;
-    }
-    group = false;
-  };
-  const close = (stop: number): void => {
-    flush();
-    if (!used) return;
-    if (kept)
-      for (let j = 0; j < used; j++) {
-        const i = at(kept[j]!);
-        d += (j ? "L" : "M") + coord(i, high[i]!);
-      }
-    for (let j = used - 1; j >= 0; j--) {
-      const i = at(kept ? kept[j]! : stop - used + j);
-      d += "L" + coord(i, base(i));
-    }
-    d += "Z";
-    used = 0;
-  };
-  let previousSign = 0;
-  for (let k = start; k < end; k++) {
-    const i = at(k);
-    const value = high[i]!;
-    if (!Number.isFinite(value)) {
-      close(k);
-      previousSign = 0;
-      continue;
-    }
-    const direction = sign?.[i] ?? 0;
-    if (previousSign * direction < 0) close(k);
-    if (direction) previousSign = direction;
-    if (!extrema) {
-      // A sparse run can retrace its contiguous ranks without a witness buffer.
-      d += (used++ ? "L" : "M") + coord(i, value);
-      continue;
-    }
-    const c = Math.floor(px(i) * pixelRatio);
-    if (!group || c !== column) {
-      flush();
-      extrema.fill(k);
-      column = c;
-      group = true;
-      continue;
-    }
-    if (low) {
-      const baseline = low[i]!;
-      if (baseline < low[at(extrema[1]!)]!) extrema[1] = k;
-      if (baseline > low[at(extrema[2]!)]!) extrema[2] = k;
-    }
-    if (value < high[at(extrema[3]!)]!) extrema[3] = k;
-    if (value > high[at(extrema[4]!)]!) extrema[4] = k;
-    extrema[5] = k;
-  }
-  close(end);
-  return d;
+  return encodeBand(
+    bandWindow(x, order, xDomain, yDomain, plot, pixelRatio),
+    low ?? null,
+    high,
+    sign,
+  );
 }

@@ -77,6 +77,19 @@ export function toSvgString(target: ExportTarget): string {
   }
 }
 
+/**
+ * The stage's CSS box, or the size it was last drawn at when it has no layout. A chart in a hidden tab or a
+ * collapsed panel measures 0 x 0, which would export a 1 px image; a stage that kept its last paint still
+ * states the drawn size in its viewBox. One that redrew empty has none, and keeps the 1 px floor.
+ */
+function sizeOf(svg: SVGSVGElement): [number, number] {
+  const box = svg.getBoundingClientRect();
+  if (box.width && box.height) return [box.width, box.height];
+  const drawn = (svg.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
+  const w = drawn[2]!, h = drawn[3]!;
+  return w > 0 && h > 0 ? [w, h] : [box.width, box.height];
+}
+
 function bake(svg: SVGSVGElement, view: (Window & typeof globalThis) | null, page: string): string {
   const copy = svg.cloneNode(true) as SVGSVGElement;
   const from = [svg, ...Array.from(svg.querySelectorAll('*'))];
@@ -105,10 +118,10 @@ function bake(svg: SVGSVGElement, view: (Window & typeof globalThis) | null, pag
     out.removeAttribute('data-axylo-emphasized');
     out.removeAttribute('tabindex');
   }
-  const box = svg.getBoundingClientRect();
+  const [width, height] = sizeOf(svg);
   copy.setAttribute('xmlns', SVG_NS);
-  if (box.width && !copy.getAttribute('width')) copy.setAttribute('width', String(box.width));
-  if (box.height && !copy.getAttribute('height')) copy.setAttribute('height', String(box.height));
+  if (width && !copy.getAttribute('width')) copy.setAttribute('width', String(width));
+  if (height && !copy.getAttribute('height')) copy.setAttribute('height', String(height));
   const Serializer = view?.XMLSerializer ?? XMLSerializer;
   return new Serializer().serializeToString(copy);
 }
@@ -122,8 +135,8 @@ export async function exportPng(target: ExportTarget, options: PngOptions = {}):
   const { svg } = resolve(target);
   const doc = svg.ownerDocument;
   const scale = options.scale && options.scale > 0 ? options.scale : 2;
-  const box = svg.getBoundingClientRect();
-  const width = Math.max(1, Math.round(box.width * scale)), height = Math.max(1, Math.round(box.height * scale));
+  const [w, h] = sizeOf(svg);
+  const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
   // The source document's own constructors, so a chart in another frame exports through that frame.
   const view = doc.defaultView as (Window & typeof globalThis) | null;
   const urls = view?.URL ?? URL;

@@ -80,10 +80,13 @@ function paintBodies(
   colors: readonly string[],
 ): void {
   const opacity = kind === "volume" ? 0.5 : null;
+  // Paths are up, the rising hollows (candles only) and down. The hollows sit between the
+  // bodies, which they never overlap: a falling body that disappears is then the last path
+  // and is removed rather than recycled.
   paths.forEach((d, i) => {
     if (d)
       marks.write("path", {
-        class: `axylo-${kind}-${i ? "down" : "up"}`,
+        class: `axylo-${kind}-${["up", "hollow", "down"][i]}`,
         d,
         fill: colors[i]!,
         "fill-opacity": opacity,
@@ -304,8 +307,12 @@ export const candlestickDriver: TableDriver<
       dense,
       first,
     ));
-    const bodies = ["", ""],
-      bars = ["", ""];
+    // Rising and falling differ in fill as well as hue (the hollow-candle convention), so the
+    // direction survives colour-vision deficiency, greyscale print and forced colours: the two
+    // default inks are only 1.26:1 apart in luminance. Bodies keep their full outline; a
+    // background-coloured inset (bodies[1]) leaves a 1px rim in the rising ink and hides the wick.
+    const bodies = ["", "", ""],
+      bars = ["", "", ""];
     let wicks = "",
       saturated = 0,
       maxVol = 0;
@@ -323,11 +330,14 @@ export const candlestickDriver: TableDriver<
       hi: number,
       lo: number,
     ): number => {
-      const direction = cc >= oo ? 0 : 1,
+      // 0 rising, 2 falling: the index of its body path.
+      const direction = cc >= oo ? 0 : 2,
         top = py(Math.max(oo, cc)),
         height = Math.max(1, py(Math.min(oo, cc)) - top);
       wicks += `M${round(cx)},${round(py(hi))}V${round(py(lo))}`;
       bodies[direction] += boxPath(round(left), round(top), round(bw), round(height));
+      if (!direction && bw >= 4 && height >= 3)
+        bodies[1] += boxPath(round(left + 1), round(top + 1), round(bw - 2), round(height - 2));
       return direction;
     };
     if (!dense) {
@@ -404,7 +414,7 @@ export const candlestickDriver: TableDriver<
         const key = volume![j]!,
           v = volume![j + 1]!;
         drawVolume(
-          key < 0 ? 1 : 0,
+          key < 0 ? 2 : 0,
           full.left + (Math.abs(key) - 1),
           1,
           fin(v) ? (maxVol > 0 ? volumeHeight(v) : 0) : pane,
@@ -419,7 +429,12 @@ export const candlestickDriver: TableDriver<
           ? `${saturated} volume columns sum past the largest number and are drawn at the top of the volume scale.`
           : "",
       );
-    const colors = [o.upColor ?? "#2a9d58", o.downColor ?? "#d1495b"];
+    const colors = [
+      o.upColor ?? "#2a9d58",
+      // The chart's own surface: empty on a dark page, Canvas in forced colours.
+      "var(--axylo-background, var(--axylo-default-background, #fff))",
+      o.downColor ?? "#d1495b",
+    ];
     setAttr(group, "data-series", 0);
     const marks = beginMarks(group);
     if (wicks)

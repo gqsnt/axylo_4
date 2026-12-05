@@ -72,10 +72,15 @@ export function align(
   stacked: boolean,
   wiggle = false,
 ): AlignedState | null {
-  const stack = stacked || wiggle
-    ? (ys: readonly ArrayLike<number>[], n: number, at: (rank: number) => number) =>
-        stackBands(ys, n, at, sink, options.strict, wiggle)
-    : undefined;
+  const stack =
+    stacked || wiggle
+      ? (
+          ys: readonly ArrayLike<number>[],
+          n: number,
+          at: (rank: number) => number,
+          nonnegative: boolean,
+        ) => stackBands(ys, n, at, sink, options.strict, wiggle, nonnegative)
+      : undefined;
   return alignColumns(options, sink, x, categories, series, stack);
 }
 
@@ -95,7 +100,12 @@ function alignColumns(
   x: ArrayLike<number>,
   categories: readonly string[] | undefined,
   series: readonly AlignedSeries[],
-  stack?: (ys: readonly ArrayLike<number>[], n: number, at: (rank: number) => number) => ReturnType<typeof stackBands>,
+  stack?: (
+    ys: readonly ArrayLike<number>[],
+    n: number,
+    at: (rank: number) => number,
+    nonnegative: boolean,
+  ) => ReturnType<typeof stackBands>,
 ): AlignedState | null {
   if (!validDomains(options, sink)) return null;
   const order = xOrder(x, sink);
@@ -103,6 +113,7 @@ function alignColumns(
   let gaps = 0,
     first = -1,
     gapSeries = -1,
+    nonnegative = true,
     min = 0,
     max = 0;
   for (let s = 0; s < series.length; s++) {
@@ -121,7 +132,7 @@ function alignColumns(
         if (!stack) {
           min = Math.min(min, value);
           max = Math.max(max, value);
-        }
+        } else nonnegative &&= value >= 0;
       } else {
         if (!gaps) {
           first = i;
@@ -154,7 +165,7 @@ function alignColumns(
   const n = x.length;
   const at = (rank: number): number => (order ? order[rank]! : rank);
   const ys = series.map((item) => item.values);
-  const stacked = stack?.(ys, n, at);
+  const stacked = stack?.(ys, n, at, nonnegative && !gaps);
   if (stacked === null) return null;
   if (stacked) ({ min, max } = stacked);
   return {
@@ -184,9 +195,11 @@ function stackBands(
   sink: DiagnosticSink,
   strict: boolean | undefined,
   wiggle: boolean,
+  nonnegative: boolean,
 ) {
-  const positive = new Float64Array(n);
+  const shared = nonnegative && !wiggle;
   const negative = new Float64Array(n);
+  let positive = shared ? negative : new Float64Array(n);
   const incomplete = new Uint8Array(n);
   const offset = wiggle ? new Float64Array(n) : null;
   const maxNumber = Number.MAX_VALUE;
@@ -226,8 +239,17 @@ function stackBands(
     return Math.sign(result) * maxNumber;
   };
   const bands = ys.map((y): Band => {
-    const start = new Float64Array(n),
+    const start = shared ? positive : new Float64Array(n),
       end = new Float64Array(n);
+    if (shared) {
+      // Consecutive bands meet at exactly the same boundary in a complete nonnegative stack.
+      for (let i = 0; i < n; i++) {
+        const value = (end[i] = add(start[i]!, y[i]!));
+        if (value > max) max = value;
+      }
+      positive = end;
+      return { start, end };
+    }
     for (let i = 0; i < n; i++) {
       const value = y[i]!;
       if (!Number.isFinite(value)) {
@@ -236,10 +258,10 @@ function stackBands(
         continue;
       }
       const totals = value < 0 ? negative : positive;
-      const shift = offset ? offset[i]! : 0;
-      start[i] = add(shift, totals[i]!);
-      totals[i] = add(totals[i]!, value);
-      end[i] = add(shift, totals[i]!);
+      const total = totals[i]!;
+      const next = (totals[i] = add(total, value));
+      start[i] = offset ? add(offset[i]!, total) : total;
+      end[i] = offset ? add(offset[i]!, next) : next;
       min = Math.min(min, start[i]!, end[i]!);
       max = Math.max(max, start[i]!, end[i]!);
     }
@@ -350,7 +372,8 @@ export function alignedFocusCoords(
 ): FocusCoords | null {
   const { plot } = s;
   const count = s.ys.length;
-  if (!plot || !count || index < 0 || index >= s.x.length * count) return null;
+  // The same indices alignedReading reads: a fractional one would select no band (`index % count`).
+  if (!plot || !count || !Number.isInteger(index) || index < 0 || index >= s.x.length * count) return null;
   const i = sourceIndex(s, Math.floor(index / count));
   const xv = xAt(s.x, i),
     yv = s.bands[index % count]!.end[i]!;

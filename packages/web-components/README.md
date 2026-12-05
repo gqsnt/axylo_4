@@ -9,6 +9,7 @@ Standards-based, zero-dependency, strict-CSP Custom Element (`<axylo-chart>`) wr
 - **Tree-shaking first** — `<axylo-chart>` never imports any chart drivers; pass only the drivers and features your page uses.
 - **Strict-CSP compliant** — defaults to Light DOM for effortless CSS custom-property inheritance, with opt-in `shadow` mode adopting Axylo's stylesheet through cached per-realm Constructable Stylesheets (`adoptedStyleSheets`, zero `<style>` tags).
 - **Batched lifecycle** — synchronous property and attribute updates coalesce into a single microtask; `options` updates run in-place via `chart.update()`, `size`/`width`/`height` updates call `chart.resize()`, and synchronous DOM reparenting never tears down the chart.
+- **Recovers by itself** — when the shell destroys a chart on its own (a first frame that throws, or the chart's figure removed under a connected element by a DOM morph or `replaceChildren()`), `chart` becomes `null` and the next `options` assignment or reconnect mounts again.
 
 ## Usage
 

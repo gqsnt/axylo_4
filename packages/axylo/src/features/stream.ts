@@ -17,42 +17,55 @@ export interface StreamCapability {
 }
 
 class Extrema {
-  private readonly slots: Int32Array;
+  private slots = new Int32Array(0);
   private head = 0;
   private size = 0;
 
   constructor(
-    keep: number,
+    private readonly keep: number,
     private readonly min: boolean,
-  ) {
-    this.slots = new Int32Array(keep);
-  }
+  ) {}
 
-  push(slot: number, expired: number, y: Float64Array, value: number, finite: boolean): void {
-    const { slots } = this;
-    const keep = slots.length;
-    if (this.size && slots[this.head] === expired) {
-      if (++this.head === keep) this.head = 0;
-      this.size--;
+  append(y: Float64Array, head: number, retained: number, end: number, ringSize: number): number {
+    let { slots, size } = this,
+      first = this.head;
+    // The old window and incoming batch occupy disjoint physical slots.
+    // Only candidates in the retained prefix can influence this commit.
+    const start = head + retained;
+    if (!retained) size = 0;
+    while (size) {
+      const slot = slots[first]!;
+      if ((slot < head ? slot + ringSize : slot) < start) break;
+      if (++first === slots.length) first = 0;
+      size--;
     }
-    if (!finite) return;
-    while (this.size) {
-      let idx = this.head + this.size - 1;
-      if (idx >= keep) idx -= keep;
-      const last = y[slots[idx]!]!;
-      // Signed zero ties follow Math.min/Math.max so expiry preserves their exact result.
-      if (last === 0 && value === 0) {
-        if (this.min ? 1 / last <= 1 / value : 1 / last >= 1 / value) break;
-      } else if (this.min ? last <= value : last >= value) break;
-      this.size--;
+    for (let i = start; i < end; i++) {
+      const value = y[i]!;
+      if (!Number.isFinite(value)) continue;
+      while (size) {
+        let back = first + size - 1;
+        if (back >= slots.length) back -= slots.length;
+        const last = y[slots[back]!]!;
+        // A newer equal value outlives the older one. Order signed zeros as Math.min/Math.max do.
+        if (last === 0 && value === 0) {
+          if (this.min ? 1 / last < 1 / value : 1 / last > 1 / value) break;
+        } else if (this.min ? last < value : last > value) break;
+        size--;
+      }
+      if (size === slots.length) {
+        const bigger = new Int32Array(Math.min(this.keep, slots.length * 2 || 8));
+        bigger.set(slots.subarray(first));
+        bigger.set(slots.subarray(0, first), slots.length - first);
+        this.slots = slots = bigger;
+        first = 0;
+      }
+      let tail = first + size++;
+      if (tail >= slots.length) tail -= slots.length;
+      slots[tail] = i >= ringSize ? i - ringSize : i;
     }
-    let tail = this.head + this.size++;
-    if (tail >= keep) tail -= keep;
-    slots[tail] = slot;
-  }
-
-  value(y: Float64Array): number {
-    return this.size ? y[this.slots[this.head]!]! : this.min ? Infinity : -Infinity;
+    this.head = first;
+    this.size = size;
+    return size ? y[slots[first]!]! : this.min ? Infinity : -Infinity;
   }
 }
 
@@ -272,10 +285,9 @@ export function stream(
       // A full batch fits beyond the current window. Mirroring the first keep slots
       // makes every wrapped window contiguous within the same three-window allocation.
       const size = 2 * keep;
-      const column = () => new Float64Array(size + keep);
-      let ringX = column();
-      const ringYs = Array.from({ length: width }, column);
-      let scratchX: Float64Array | undefined;
+      let ringX = new Float64Array(0);
+      let ringYs = Array<Float64Array>(width).fill(ringX);
+      let scratchX = ringX;
       const lows = ringYs.map(() => new Extrema(keep, true));
       const highs = ringYs.map(() => new Extrema(keep, false));
       let head = 0;
@@ -284,35 +296,23 @@ export function stream(
       let inversions = 0;
       let pinned = false;
 
-      const pushX = (value: number): number => {
-        let slot = head + count;
-        if (count && ringX[slot - 1]! >= value) inversions++;
-        if (slot >= size) slot -= size;
-        if (count === keep) {
-          const expired = head;
-          if (++head === size) head = 0;
-          if (ringX[expired]! >= ringX[head]!) inversions--;
-        } else count++;
-        ringX[slot] = value;
-        if (slot < keep) ringX[slot + size] = value;
-        return slot;
-      };
-      const pushY = (s: number, slot: number, value: number, expired: number): void => {
-        const y = ringYs[s]!;
-        if (expired >= 0 && !Number.isFinite(y[expired])) gaps--;
-        const finite = value - value === 0;
-        if (!finite) gaps++;
-        lows[s]!.push(slot, expired, y, value, finite);
-        highs[s]!.push(slot, expired, y, value, finite);
-        y[slot] = value;
-        if (slot < keep) y[slot + size] = value;
-      };
+      const reserve = (needed: number): void => {
+        let capacity = ringX.length;
+        if (needed > capacity) {
+          // Before eviction all live rows are a contiguous prefix. Only the sliding window needs a mirror.
+          capacity = Math.max(needed, capacity * 2 || 8);
+          if (capacity >= keep) capacity = size + keep;
+        } else if (!pinned) return;
 
-      const reserve = (): void => {
-        if (!pinned) return;
         // A queued or reentrant submit can outlive the next chart commit.
-        ringX = ringX.slice();
-        for (let s = 0; s < width; s++) ringYs[s] = ringYs[s]!.slice();
+        const copy = (src: Float64Array) => {
+          const dst = new Float64Array(capacity);
+          dst.set(src);
+          return dst;
+        };
+        const nextYs = ringYs.map(copy);
+        ringX = copy(ringX);
+        ringYs = nextYs;
         pinned = false;
       };
       let gone = false;
@@ -321,15 +321,8 @@ export function stream(
       let last: LineStreamDelta | undefined;
       let replacement: LineOptions | undefined;
 
-      const reportDuplicateX = (index: number, value: number): void => {
-        report(
-          host.sink,
-          { code: "AX108", severity: "error", field: "x", index },
-          __DEV__ ? `x holds the value ${value} twice; a line cannot pass through both.` : "",
-        );
-      };
-
       const retainedGaps = (drop: number): number => {
+        if (drop === count) return 0;
         let bad = gaps;
         if (bad && drop) {
           for (const ring of ringYs) {
@@ -341,32 +334,85 @@ export function stream(
         return bad;
       };
 
-      const rejectGaps = (count: number): void => {
-        report(
-          host.sink,
-          { code: "AX103", severity: "warning", field: "series", count },
-          __DEV__ ? `${count} values are NaN or infinite and are drawn as gaps.` : "",
-        );
+      // Validate the final window before writing through a borrowed buffer.
+      const commit = (
+        xs: number | Float64Array,
+        columns: readonly (number | Float64Array)[],
+        index: number,
+        strict: boolean,
+        missing: number,
+      ): void => {
+        const single = typeof xs === "number";
+        const length = single ? 1 : xs.length;
+        const retain = Math.min(count, keep - length);
+        const drop = count - retain;
+        const nextCount = retain + length;
+        const bad = retainedGaps(drop) + missing;
+        if (strict && bad) {
+          report(
+            host.sink,
+            { code: "AX103", severity: "warning", field: "series", count: bad },
+            __DEV__ ? `${bad} values are NaN or infinite and are drawn as gaps.` : "",
+          );
+          return;
+        }
+        let nextInversions = retain ? inversions : 0;
+        for (let i = head; nextInversions && i < head + drop; i++)
+          if (ringX[i]! >= ringX[i + 1]!) nextInversions--;
+        if (retain && ringX[head + count - 1]! >= (single ? xs : xs[0]!)) nextInversions++;
+        if (!single) for (let i = 1; i < length; i++) if (xs[i - 1]! >= xs[i]!) nextInversions++;
+        if (nextInversions) {
+          if (scratchX.length < nextCount)
+            scratchX = new Float64Array(Math.min(keep, Math.max(nextCount, scratchX.length * 2)));
+          const sorted = scratchX.subarray(0, nextCount);
+          sorted.set(ringX.subarray(head + drop, head + count));
+          if (single) sorted[retain] = xs;
+          else sorted.set(xs, retain);
+          sorted.sort();
+          for (let i = 1; i < nextCount; i++) {
+            if (sorted[i] !== sorted[i - 1]) continue;
+            report(
+              host.sink,
+              { code: "AX108", severity: "error", field: "x", index },
+              __DEV__
+                ? `x holds the value ${sorted[i]} twice; a line cannot pass through both.`
+                : "",
+            );
+            return;
+          }
+        }
+        reserve(nextCount);
+        head += drop;
+        if (head >= size) head -= size;
+        count = nextCount;
+        gaps = bad;
+        inversions = nextInversions;
+        const start = head + retain,
+          stop = head + count;
+        const wrapped = Math.max(start, size);
+        const write = (target: Float64Array, source: number | Float64Array) => {
+          if (ArrayBuffer.isView(source)) {
+            target.set(source, start);
+            // The contiguous window may extend into the mirror. Expiry reads its primary slots.
+            if (stop > wrapped) target.copyWithin(wrapped - size, wrapped, stop);
+          } else {
+            target[start] = source;
+            if (start >= size) target[start - size] = source;
+          }
+        };
+        write(ringX, xs);
+        for (let s = 0; s < width; s++) write(ringYs[s]!, columns[s] ?? NaN);
+        submit(length);
       };
 
-      const checkShuffledDuplicates = (
-        retain: number,
-        drop: number,
-        incomingX: ArrayLike<number>,
-        incomingStart: number,
-        incomingLen: number,
-        single?: number,
-      ): number | null => {
-        scratchX ??= new Float64Array(keep);
-        scratchX.set(ringX.subarray(head + drop, head + drop + retain));
-        for (let i = 0; i < incomingLen; i++)
-          scratchX[retain + i] = single ?? incomingX[incomingStart + i]!;
-        const total = retain + incomingLen;
-        scratchX.subarray(0, total).sort();
-        for (let i = 1; i < total; i++) {
-          if (scratchX[i] === scratchX[i - 1]) return scratchX[i]!;
-        }
-        return null;
+      const finiteX = (value: number, index: number): boolean => {
+        if (Number.isFinite(value)) return true;
+        report(
+          host.sink,
+          { code: "AX103", severity: "error", field: "x", index },
+          __DEV__ ? `x[${index}] is not a finite number; x positions cannot have gaps.` : "",
+        );
+        return false;
       };
 
       const submit = (appended: number): void => {
@@ -378,23 +424,13 @@ export function stream(
         const x = span(ringX);
         pinned = borrow;
 
-        let xMin = x[0]!;
-        let xMax = x[count - 1]!;
-        if (inversions) {
-          xMin = Infinity;
-          xMax = -Infinity;
-          for (let i = 0; i < count; i++) {
-            const xv = x[i]!;
-            if (xv < xMin) xMin = xv;
-            if (xv > xMax) xMax = xv;
-          }
-        }
-
+        // A shuffled commit already sorted its exact window to check for duplicate x values.
+        const sortedX = inversions ? scratchX : x;
         let ymin = Infinity;
         let ymax = -Infinity;
         const series = ringYs.map((src, s) => {
-          ymin = Math.min(ymin, lows[s]!.value(src));
-          ymax = Math.max(ymax, highs[s]!.value(src));
+          ymin = Math.min(ymin, lows[s]!.append(src, head, count - appended, stop, size));
+          ymax = Math.max(ymax, highs[s]!.append(src, head, count - appended, stop, size));
           return span(src);
         });
 
@@ -402,8 +438,8 @@ export function stream(
           x,
           series,
           count,
-          xMin,
-          xMax,
+          xMin: sortedX[0]!,
+          xMax: sortedX[count - 1]!,
           yMin: ymin,
           yMax: ymax,
         };
@@ -491,45 +527,14 @@ export function stream(
           append(xv, ...values) {
             if (gone) return;
             const options = host.options();
-            if (!options) return;
-            if (xv - xv !== 0) {
-              report(
-                host.sink,
-                { code: "AX103", severity: "error", field: "x", index: 0 },
-                __DEV__ ? "x[0] is not a finite number; x positions cannot have gaps." : "",
-              );
-              return;
+            if (!options || !finiteX(xv, 0)) return;
+            const strict = !!options.strict;
+            let bad = 0;
+            for (let s = 0; s < width; s++) {
+              const value = values[s] ?? NaN;
+              if (!(strict ? Number.isFinite(value) : Number.isFinite(+value))) bad++;
             }
-            const retain = Math.min(count, keep - 1);
-            const drop = count - retain;
-            if (options.strict) {
-              let badY = retainedGaps(drop);
-              for (let s = 0; s < width; s++) {
-                if (!Number.isFinite(values[s] ?? NaN)) badY++;
-              }
-              if (badY > 0) {
-                rejectGaps(badY);
-                return;
-              }
-            }
-
-            if (retain > 0) {
-              const lastOld = ringX[head + count - 1]!;
-              if (inversions || xv <= lastOld) {
-                // Shuffled or non-increasing X: bounded check over final keep-window.
-                const duplicate = checkShuffledDuplicates(retain, drop, ringX, 0, 1, xv);
-                if (duplicate !== null) {
-                  reportDuplicateX(0, duplicate);
-                  return;
-                }
-              }
-            }
-
-            reserve();
-            const expired = count === keep ? head : -1;
-            const idx = pushX(xv);
-            for (let s = 0; s < width; s++) pushY(s, idx, values[s] ?? NaN, expired);
-            submit(1);
+            if (!gone) commit(xv, values, 0, strict, bad);
           },
           appendBatch(xs, columns) {
             if (gone) return;
@@ -567,69 +572,24 @@ export function stream(
             let badY = 0;
             for (let i = 0; i < len; i++) {
               const xv = xs[i]!;
-              if (!Number.isFinite(xv)) {
-                report(
-                  host.sink,
-                  { code: "AX103", severity: "error", field: "x", index: i },
-                  __DEV__ ? `x[${i}] is not a finite number; x positions cannot have gaps.` : "",
-                );
-                return;
-              }
+              if (!finiteX(xv, i)) return;
               const at = i - incomingStart;
               if (at >= 0) batchX[at] = xv;
               if (at >= 0 || strict)
                 for (let s = 0; s < width; s++) {
                   const y = columns[s]![i]!;
-                  if (strict && !Number.isFinite(y)) badY++;
                   if (at >= 0) batchYs[s]![at] = y;
+                  if (!Number.isFinite(strict ? y : batchYs[s]![at])) badY++;
                 }
             }
-            if (gone) return;
-            const retain = Math.min(count, keep - incomingLen);
-            const drop = count - retain;
-            if (strict) badY += retainedGaps(drop);
-            if (badY > 0) {
-              rejectGaps(badY);
-              return;
-            }
-
-            // Allocation-free ordered fast check over the final keep-window.
-            let ordered = retain === 0 || !inversions;
-            if (ordered && retain > 0) {
-              const lastOld = ringX[head + count - 1]!;
-              if (!(batchX[0]! > lastOld)) ordered = false;
-            }
-            if (ordered) {
-              for (let i = 1; i < incomingLen; i++) {
-                if (!(batchX[i]! > batchX[i - 1]!)) {
-                  ordered = false;
-                  break;
-                }
-              }
-            }
-            if (!ordered) {
-              const dup = checkShuffledDuplicates(retain, drop, batchX, 0, incomingLen);
-              if (dup !== null) {
-                reportDuplicateX(incomingStart, dup);
-                return;
-              }
-            }
-
-            reserve();
-            for (let i = 0; i < incomingLen; i++) {
-              const expired = count === keep ? head : -1;
-              const idx = pushX(batchX[i]!);
-              for (let s = 0; s < width; s++) pushY(s, idx, batchYs[s]![i]!, expired);
-            }
-            submit(incomingLen);
+            if (!gone) commit(batchX, batchYs, incomingStart, strict, badY);
           },
           length: () => count,
         },
         cleanup() {
           gone = true;
           count = 0;
-          ringX = new Float64Array(0);
-          scratchX = undefined;
+          ringX = scratchX = new Float64Array(0);
           ringYs.length = lows.length = highs.length = 0;
           mount = null;
           pending = last = replacement = svg = undefined;

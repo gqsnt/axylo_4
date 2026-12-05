@@ -915,6 +915,112 @@ describe('@axylo/web-components', () => {
   });
 });
 
+// The shell destroys a chart by itself in two cases the element does not drive: a first frame that throws
+// (the mount is rolled back and `ready` rejects) and a figure that leaves the document while its host stays
+// (a DOM morph or `replaceChildren()` on a light-DOM element). The element must not keep the dead handle.
+describe('@axylo/web-components: a chart the shell destroyed by itself', () => {
+  it('recovers from a first frame that throws: the dead handle is dropped and the next options mount again', async () => {
+    const doc = new FakeDocument();
+    const el = createRegisteredElement(doc);
+    const { driver: spy, metrics } = makeSpyDriver('flaky');
+    let fail = true;
+    const driver: typeof spy = {
+      ...spy,
+      measureAndRender(state, env, svg, dirtyMask) {
+        if (fail) throw new Error('first frame failed');
+        spy.measureAndRender(state, env, svg, dirtyMask);
+      },
+    };
+
+    el.driver = driver;
+    el.options = { values: [1, 2, 3] };
+    doc.body.append(el);
+    await expect(el.ready).rejects.toThrow('first frame failed');
+    await flushMicrotasks();
+
+    // The rolled-back mount left nothing drawn, so the element reports no chart rather than a destroyed one.
+    expect(collectElements(el, 'figure')).toHaveLength(0);
+    expect(el.chart).toBeNull();
+
+    fail = false;
+    el.options = { values: [4, 5, 6, 7] };
+    await el.ready;
+    await flushMicrotasks();
+
+    expect(el.chart).not.toBeNull();
+    expect(metrics.lastValues).toEqual([4, 5, 6, 7]);
+    expect(collectElements(el, 'figure')).toHaveLength(1);
+    expect(metrics.prepareCalls).toBe(2);
+  });
+
+  it('drops the handle when its figure is removed under a connected element, and the next options draw again', async () => {
+    const doc = new FakeDocument();
+    const el = createRegisteredElement(doc);
+    const { driver, metrics } = makeSpyDriver('morphed');
+    el.driver = driver;
+    el.options = { values: [1, 2, 3] };
+    doc.body.append(el);
+    await el.ready;
+    const first = el.chart!;
+    expect(collectElements(el, 'figure')).toHaveLength(1);
+
+    // What a DOM morph to server HTML (an empty <axylo-chart>) or replaceChildren() does to a light-DOM chart.
+    collectElements(el, 'figure')[0]!.remove();
+    await flushMicrotasks();
+    await new Promise((done) => setTimeout(done, 0));
+    await flushMicrotasks();
+    expect(el.isConnected).toBe(true);
+    expect(el.chart).toBeNull();
+
+    el.options = { values: [7, 7] };
+    await el.ready;
+    await flushMicrotasks();
+    expect(el.chart).not.toBeNull();
+    expect(el.chart).not.toBe(first);
+    expect(metrics.lastValues).toEqual([7, 7]);
+    expect(collectElements(el, 'figure')).toHaveLength(1);
+  });
+
+  it('keeps forwarding events only for the live chart after such a recovery, and tears down cleanly', async () => {
+    const doc = new FakeDocument();
+    const el = createRegisteredElement(doc);
+    const { driver: spy } = makeSpyDriver('flaky-events');
+    let fail = true;
+    const driver: typeof spy = {
+      ...spy,
+      measureAndRender(state, env, svg, dirtyMask) {
+        if (fail) throw new Error('first frame failed');
+        spy.measureAndRender(state, env, svg, dirtyMask);
+      },
+    };
+    let activeFeatures = 0;
+    el.features = [{ id: 'tracker', setup: () => { activeFeatures++; return () => { activeFeatures--; }; } }];
+    el.driver = driver;
+    el.options = { values: [1, 2, 3] };
+    doc.body.append(el);
+    await expect(el.ready).rejects.toThrow('first frame failed');
+    expect(activeFeatures).toBe(0);
+
+    fail = false;
+    el.options = { values: [9, 8] };
+    await el.ready;
+    expect(activeFeatures).toBe(1);
+
+    const focused: unknown[] = [];
+    el.addEventListener('axylo-focus', ((e: FakeEvent) => focused.push(e.detail)) as unknown as EventListener);
+    el.focusPoint(1);
+    expect(focused).toHaveLength(1);
+    expect((focused[0] as { text: string }).text).toBe('Point 1: 8');
+
+    el.remove();
+    await flushMicrotasks();
+    expect(el.chart).toBeNull();
+    expect(activeFeatures).toBe(0);
+    expect(doc.activeResizeTargets.size).toBe(0);
+    expect(doc.activeMutationObservers.size).toBe(0);
+  });
+});
+
 describe('@axylo/web-components bundle hygiene & gzip-9 budget', () => {
   const pkgRoot = path.resolve(import.meta.dirname, '..');
 
