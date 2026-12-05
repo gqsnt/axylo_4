@@ -278,10 +278,11 @@ function gaugeDraw(
       step = sweep / n,
       minor = (innerR - 3) * step >= 5; // arc length stands in for the chord: under 0.07% apart at a fifth of a major step
     const tickSize = clamp(Math.round(radius * 0.095), 9, 11);
+    // The last placed label starts off-canvas, so the first one is never thinned.
     let major = "",
       minors = "",
-      lx = Infinity,
-      ly = Infinity;
+      lx = 1e9,
+      ly = 0;
     // A full turn puts the maximum on top of the minimum, so that end is drawn once.
     for (let k = 0; k <= n - +full; k++) {
       const short = k % 5;
@@ -293,9 +294,14 @@ function gaugeDraw(
         continue;
       }
       major += d;
-      const [x, y] = polarPoint(c, innerR - 18, t);
+      let [x, y] = polarPoint(c, innerR - 18, t);
       if (Math.hypot(x - lx, y - ly) < 22) continue;
-      if (k % n && y > c.y + radius * 0.25 && Math.abs(x - c.x) < radius * 0.45) continue;
+      // The band below the hub is the readout's. Inner labels there are dropped; the range ends are
+      // kept, and below R ≈ 80 they sit on the readout's row, so they rise above it, clear of the hub.
+      if (y > c.y + radius * 0.25 && Math.abs(x - c.x) < radius * 0.45) {
+        if (k % n) continue;
+        y = c.y + radius * 0.22;
+      }
       text(x, y, "axylo-tick", tickSize, MUTED_INK, plain(s, s.min + ((s.max - s.min) * k) / n));
       lx = x;
       ly = y;
@@ -307,9 +313,9 @@ function gaugeDraw(
   put("polygon", {
     points: [
       polarXY(c, innerR - 6, a),
-      polarXY(c, bw, a + Math.PI / 2),
+      polarXY(c, bw, a + TURN / 4),
       polarXY(c, -radius * 0.12, a),
-      polarXY(c, bw, a - Math.PI / 2),
+      polarXY(c, bw, a - TURN / 4),
     ].join(" "),
     class: "axylo-needle",
     "data-index": 0,

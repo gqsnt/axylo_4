@@ -14,7 +14,7 @@ import { mountCssChart as mount } from "./basic-core.js";
 import { clearSvg, color, inRange, navigateIndex, noHit, pageOf, plotOf, report, resolveKeyMap, round, type BasicOptions } from "./basic-core.js";
 import { adoptRootCursor, beginCursor } from "./cursor.js";
 import { inPlot } from "./basic-cartesian.js";
-import { cachedNumberFormat, formatExact } from "../format/fast.js";
+import { cachedNumberFormat, english, formatExact } from "../format/fast.js";
 import { lowerBound as searchBound, type Plot } from "./cartesian-core.js";
 import { reportGaps } from "./extension-core.js";
 import { clamp } from "./polar-core.js";
@@ -327,7 +327,7 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       const notation = magnitude >= 1e15 || (magnitude > 0 && magnitude < 1e-3) ? "scientific"
         : magnitude >= 1e4 ? "compact" : "standard";
       const locale = s.options.locale;
-      const standardEnglish = notation === "standard" && (!locale || /^en(-us)?$/i.test(locale));
+      const standardEnglish = notation === "standard" && english(locale);
       // Consecutive doubles have no representable midpoint for an additional tick.
       const ticks = [...new Set([lo, midOf(lo, hi), hi])];
       let digits = clamp(Math.floor(available / 8) - 2, 1, 6);

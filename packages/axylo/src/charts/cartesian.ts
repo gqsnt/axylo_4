@@ -1,4 +1,4 @@
-import { cachedNumberFormat, formatReadout } from "../format/fast.js";
+import { cachedNumberFormat, formatReadout, tickText } from "../format/fast.js";
 import { mount } from "../shell/index.js";
 import { adoptCursors, beginCursor, type SvgCursor } from "./cursor.js";
 import type {
@@ -898,13 +898,16 @@ function frameAxis(
     }
     if (ticks.length < 2) ticks.splice(0, ticks.length, ...domain);
   } else if (!ticks.length) ticks.push(...domain);
-  const fmt = safeFormat(opt?.format, sink, field, (v) => {
-    const out = cachedNumberFormat(locale, "c4", {
-      maximumSignificantDigits: 4,
-      notation: "compact",
-    }).format(v);
-    return out === "0" && v !== 0 ? v.toExponential(1) : out;
-  });
+  const fmt = safeFormat(opt?.format, sink, field, (v) =>
+    tickText(
+      v,
+      locale,
+      cachedNumberFormat(locale, "c4", {
+        maximumSignificantDigits: 4,
+        notation: "compact",
+      }).format,
+    ),
+  );
   return {
     ticks,
     label: opt?.unit ? `${opt.label ?? field} (${opt.unit})` : opt?.label,

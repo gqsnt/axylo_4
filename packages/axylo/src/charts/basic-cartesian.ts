@@ -1,5 +1,5 @@
 import { retainSvg, updateSvg } from "../shell/runtime.js";
-import { formatReadout, formatSig6 } from "../format/fast.js";
+import { formatReadout, formatSig6, tickText } from "../format/fast.js";
 import type {
   ChartGeometry,
   DiagnosticSink,
@@ -161,7 +161,7 @@ export function axes(
       ticks,
       format: categories
         ? (v) => categories[v] ?? ""
-        : safeFormat(opt?.format, sink, field, (v) => formatSig6(v, env.locale)),
+        : safeFormat(opt?.format, sink, field, (v) => tickText(v, env.locale, formatSig6)),
     };
   };
   const y = fitYAxis(

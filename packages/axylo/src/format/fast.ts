@@ -5,7 +5,7 @@ export interface NumberFormatter {
 }
 
 const cache = new Map<string, Intl.NumberFormat>();
-const english = (locale?: string): boolean => !locale || /^en(-us)?$/i.test(locale);
+export const english = (locale?: string): boolean => !locale || /^en(-us)?$/i.test(locale);
 
 export function cachedNumberFormat(
   locale: string | undefined,
@@ -100,12 +100,10 @@ export function formatFixed(value: number, maxFrac: number, locale?: string): st
 export function formatReadout(value: number, locale?: string): string {
   if (Number.isInteger(value)) return formatExact(value || 0, locale);
   const places = readoutFractionDigits(Math.abs(value));
-  if (places > 100)
-    return cachedNumberFormat(locale, "readout-scientific", {
-      notation: "scientific",
-      maximumSignificantDigits: 6,
-    }).format(value);
-  return formatFixed(value, places, locale);
+  // Past a hundred places only the exponent can be read.
+  return places > 100
+    ? tickText(value, locale, formatExact)
+    : formatFixed(value, places, locale);
 }
 
 /**
@@ -120,3 +118,18 @@ export const fastNumberFormatter = (locale?: string): NumberFormatter => ({
 export const fastPercentFormatter = (locale?: string): NumberFormatter => ({
   format: (value) => formatPercent1(value, locale),
 });
+
+/**
+ * Ticks may be compact (F6). Where the double spells itself with an exponent (below 1e-6, from 1e21) the
+ * decimal is a run of zeros nobody can count and the gutter cuts through, so the tick keeps the exponent:
+ * six digits of mantissa in the chart's own number style, then `E` and the power of ten.
+ */
+export function tickText(
+  value: number,
+  locale: string | undefined,
+  plain: (value: number, locale?: string) => string,
+): string {
+  // Six digits first: a tick computed as 9.999999999999999e-30 is the 1e-29 gridline.
+  const [mantissa, exponent] = String(+value.toPrecision(6)).split("e");
+  return exponent ? plain(+mantissa!, locale) + "E" + +exponent : plain(value, locale);
+}
