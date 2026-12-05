@@ -18,7 +18,7 @@ import { mountCssChart as mount } from "./basic-core.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { fitTick } from "./cartesian-core.js";
 import { color, inRange, navigateIndex, noHit, pageOf, report, type BasicOptions } from "./basic-core.js";
-import { BG_INK, clamp, dotFocus, edgeKeyOf, edgeResolveKey, finite, indexNodes, numberFormat, percentFormat, plotOf, readOf, rectFocus, wrapPrepared, cursorPass, open, put } from "./polar-core.js";
+import { BG_INK, clamp, dotFocus, edgeKeyOf, edgeResolveKey, finite, flowError, indexNodes, numberFormat, percentFormat, plotOf, readOf, rectFocus, wrapPrepared, cursorPass, open, put } from "./polar-core.js";
 
 export type SankeyNode = string | { readonly id: string; readonly label?: string; readonly color?: string };
 export interface SankeyLink {
@@ -87,11 +87,6 @@ interface VerticalLayout {
   ribbon: Float64Array;
 }
 
-const fail = (sink: DiagnosticSink, code: "AX103" | "AX120" | "AX199", index: number, message: string, severity: "error" | "warning" = "error"): null => {
-  report(sink, { code, severity, field: "links", index }, message);
-  return null;
-};
-
 export function prepareSankey(options: SankeyOptions, sink: DiagnosticSink): SankeyState | null {
   const links = options.links ?? [], { ids, labels, colors, resolve } = indexNodes(options.nodes, links);
   const count = labels.length, m = links.length;
@@ -102,11 +97,11 @@ export function prepareSankey(options: SankeyOptions, sink: DiagnosticSink): San
   let total = 0;
   for (let i = 0; i < m; i++) {
     const l = links[i]!, w = l.value;
-    if (!finite(w)) return fail(sink, "AX103", i, __DEV__ ? "Sankey link values must be finite numbers." : "");
-    if (w <= 0) return fail(sink, "AX120", i, __DEV__ ? "Sankey link values must be positive." : "");
+    if (!finite(w)) return flowError(sink, "AX103", "links", i, __DEV__ ? "Sankey link values must be finite numbers." : "");
+    if (w <= 0) return flowError(sink, "AX120", "links", i, __DEV__ ? "Sankey link values must be positive." : "");
     const s = resolve(l.source), t = resolve(l.target);
-    if (s < 0 || t < 0) return fail(sink, "AX199", i, __DEV__ ? "A Sankey link names a node that does not exist." : "");
-    if (s === t) return fail(sink, "AX199", i, __DEV__ ? "A Sankey link cannot flow from a node to itself." : "");
+    if (s < 0 || t < 0) return flowError(sink, "AX199", "links", i, __DEV__ ? "A Sankey link names a node that does not exist." : "");
+    if (s === t) return flowError(sink, "AX199", "links", i, __DEV__ ? "A Sankey link cannot flow from a node to itself." : "");
     source[i] = s;
     target[i] = t;
     weight[i] = w;
@@ -121,7 +116,7 @@ export function prepareSankey(options: SankeyOptions, sink: DiagnosticSink): San
     mass[t]! += w;
     total += w;
   }
-  if (!finite(total)) return fail(sink, "AX103", -1, __DEV__ ? "The total Sankey flow overflows." : "");
+  if (!finite(total)) return flowError(sink, "AX103", "links", -1, __DEV__ ? "The total Sankey flow overflows." : "");
   const degree = degrees.slice(0, count);
   let head = 0, tail = 0, maxDepth = 0;
   for (let v = 0; v < count; v++) if (!degree[v]) order[tail++] = v;
@@ -137,7 +132,7 @@ export function prepareSankey(options: SankeyOptions, sink: DiagnosticSink): San
   if (tail < count) {
     let at = 0;
     while (at < m && !degree[target[at]!]) at++;
-    return fail(sink, "AX199", at, __DEV__ ? "Sankey links form a cycle; a Sankey diagram needs flows that never return." : "", options.strict ? "error" : "warning");
+    return flowError(sink, "AX199", "links", at, __DEV__ ? "Sankey links form a cycle; a Sankey diagram needs flows that never return." : "", options.strict ? "error" : "warning");
   }
   const { align } = options;
   // Right alignment only needs the columns of already placed successors.

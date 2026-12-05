@@ -46,12 +46,6 @@ interface BoxplotState extends DistributionState<BoxplotOptions> {
   readonly boxes: readonly BoxSummary[];
 }
 
-function outlierText(box: BoxSummary, format: NumberText): string {
-  let text = "";
-  for (const value of box.outliers) text += (text ? ", " : "") + format(value);
-  return text;
-}
-
 export const boxplotDriver: TableDriver<BoxplotOptions, BoxplotState, BoxplotPoint> = {
   kind: "boxplot",
   cssTheme: true,
@@ -141,7 +135,7 @@ export const boxplotDriver: TableDriver<BoxplotOptions, BoxplotState, BoxplotPoi
         : `${name}: No data`,
     };
   },
-  table: (s, page, size, format = s.format) =>
+  table: (s, page, size, raw?: NumberText, format = raw ?? s.format) =>
     pageOf(
       [
         "Category",
@@ -162,10 +156,11 @@ export const boxplotDriver: TableDriver<BoxplotOptions, BoxplotState, BoxplotPoi
         const values = [box.whiskerLow, box.q1, box.median, box.q3, box.whiskerHigh];
         return [
           s.names[i]!,
-          String(box.count),
-          String(box.missing),
-          ...values.map((v) => (box.count ? format(v) : "No data")),
-          outlierText(box, format),
+          "" + box.count,
+          "" + box.missing,
+          // CSV leaves a missing number empty: a placeholder there turns the whole column into text.
+          ...values.map((v) => (box.count ? format(v) : raw ? "" : "No data")),
+          Array.from(box.outliers, (v) => format(v)).join(", "),
         ];
       },
     ),

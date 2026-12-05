@@ -17,7 +17,7 @@ import { mountCssChart as mount } from "./basic-core.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { fitTick, lowerBound } from "./cartesian-core.js";
 import { color, inRange, navigateIndex, noHit, pageOf, report, type BasicOptions } from "./basic-core.js";
-import { BG_INK, TURN, circleGeom, dotFocus, edgeKeyOf, edgeResolveKey, finite, indexNodes, isFullTurn, numberFormat, percentFormat, polarFocus, polarPoint, polarXY, readOf, sectorPath, toPolar, wrapPrepared, cursorPass, open, put, type Centre } from "./polar-core.js";
+import { BG_INK, TURN, arcTo, circleGeom, dotFocus, edgeKeyOf, edgeResolveKey, finite, flowError as bad, indexNodes, isFullTurn, numberFormat, percentFormat, polarFocus, polarPoint, polarXY, readOf, sectorPath, toPolar, wrapPrepared, cursorPass, open, put, type Centre } from "./polar-core.js";
 import { selectRank } from "./select.js";
 
 export interface ChordLink {
@@ -88,11 +88,6 @@ interface ChordState {
   geometry: (Centre & { readonly inner: number; readonly outer: number }) | null;
 }
 
-const bad = (sink: DiagnosticSink, code: "AX100" | "AX103" | "AX120" | "AX199", field: string, index: number, message: string): null => {
-  report(sink, { code, severity: "error", field, index }, message);
-  return null;
-};
-
 const RIBBON_CAP = 2000;
 
 type PairVisitor = (i: number, j: number, forward: number, reverse: number) => void;
@@ -109,7 +104,7 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
       i,
       __DEV__ ? (finite(v) ? "Chord flows cannot be negative." : "Chord flows must be finite numbers.") : "",
     );
-  if (!!matrix === !!links || !Array.isArray(matrix || links))
+  if ((matrix && links) || !Array.isArray(matrix || links))
     return bad(
       sink,
       "AX100",
@@ -199,6 +194,7 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
     offsets[i + 1]!++;
     if (i !== j) offsets[j + 1]!++;
   });
+  if (!count) return bad(sink, "AX120", "matrix", -1, __DEV__ ? "A chord diagram needs a positive total flow." : "");
   for (let i = 0; i < n; i++) offsets[i + 1]! += offsets[i]!;
   const pairs = new Int32Array(count * 2),
     flow = new Float64Array(count * 2);
@@ -288,8 +284,8 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
 }
 
 export function chordRibbonPath(cx: number, cy: number, r: number, s0: number, s1: number, t0: number, t1: number): string {
-  const c = { x: cx, y: cy }, start = polarXY(c, r, s0), centre = `${cx},${cy}`, radius = `${r},${r}`;
-  return `M${start}A${radius} 0 ${+(s1 - s0 > Math.PI)} 1 ${polarXY(c, r, s1)}Q${centre} ${polarXY(c, r, t0)}A${radius} 0 ${+(t1 - t0 > Math.PI)} 1 ${polarXY(c, r, t1)}Q${centre} ${start}Z`;
+  const c = { x: cx, y: cy }, start = polarXY(c, r, s0), centre = `${cx},${cy}`;
+  return `M${start}${arcTo(r, polarXY(c, r, s1), s1 - s0 > Math.PI)}Q${centre} ${polarXY(c, r, t0)}${arcTo(r, polarXY(c, r, t1), t1 - t0 > Math.PI)}Q${centre} ${start}Z`;
 }
 
 const ribbonOf = (f: Centre & { readonly inner: number }, a: Float64Array, o: number): string =>
@@ -313,7 +309,7 @@ function chordDraw(s: ChordState, { width, height }: RenderEnv, svg: SVGSVGEleme
     inner = outer * (ratio > 0 && ratio < 1 ? ratio : 0.9);
   const c = (s.geometry = { x: width / 2, y: height / 2, inner, outer });
   const g = s.groupAngle, a = s.chordAngle;
-  for (let rank = 0, count = s.visible?.length ?? s.pairs.length / 2; rank < count; rank++) {
+  for (let rank = 0, count = s.visible?.length ?? chordCount(s); rank < count; rank++) {
     const k = s.visible?.[rank] ?? rank;
     const i = s.pairs[k * 2]!, paint = s.colors[i] ?? color(i), o = k * 4;
     put("path", {
@@ -346,28 +342,34 @@ function chordDraw(s: ChordState, { width, height }: RenderEnv, svg: SVGSVGEleme
 }
 
 function pointOf(s: ChordState, index: number): ChordPoint {
-  if (index < s.n)
-    return { index, kind: "group", label: s.labels[index]!, value: s.outTotal[index]!, reverse: s.inTotal[index]!, share: s.outTotal[index]! / s.total };
+  if (index < s.n) {
+    const value = s.outTotal[index]!;
+    return { index, kind: "group", label: s.labels[index]!, value, reverse: s.inTotal[index]!, share: value / s.total };
+  }
   const k = index - s.n, i = s.pairs[k * 2]!, j = s.pairs[k * 2 + 1]!, value = s.flow[k * 2]!, reverse = s.flow[k * 2 + 1]!;
-  return { index, kind: "chord", label: `${s.labels[i]} ↔ ${s.labels[j]}`, value, reverse, source: s.labels[i]!, target: s.labels[j]!, share: (value + reverse) / s.total };
+  const source = s.labels[i]!, target = s.labels[j]!;
+  return { index, kind: "chord", label: `${source} ↔ ${target}`, value, reverse, source, target, share: (value + reverse) / s.total };
 }
-const text = (s: ChordState, p: ChordPoint): string =>
-  p.kind === "group"
-    ? `${p.label}: outgoing ${s.values.format(p.value)}, incoming ${s.values.format(p.reverse)}`
-    : `${p.source} → ${p.target}: ${s.values.format(p.value)}` +
-      (p.source === p.target ? "" : `, ${p.target} → ${p.source}: ${s.values.format(p.reverse)}`);
+function text(s: ChordState, p: ChordPoint): string {
+  const { format } = s.values, value = format(p.value);
+  if (p.kind === "group") return `${p.label}: outgoing ${value}, incoming ${format(p.reverse)}`;
+  const forward = `${p.source} → ${p.target}: ${value}`;
+  return p.source === p.target ? forward : `${forward}, ${p.target} → ${p.source}: ${format(p.reverse)}`;
+}
+
+const chordCount = (s: ChordState): number => s.pairs.length >> 1;
 
 export function chordSummary(s: ChordState): string {
-  return `${s.options.label ?? "Chord diagram"}: ${s.n} groups, ${s.pairs.length >> 1} chords, total flow ${s.values.format(s.total)}.`;
+  return `${s.options.label ?? "Chord diagram"}: ${s.n} groups, ${chordCount(s)} chords, total flow ${s.values.format(s.total)}.`;
 }
 export const chordRead = (s: ChordState, index: number): KeyboardReading<ChordPoint> | null =>
-  readOf(s.n + (s.pairs.length >> 1), index, s, pointOf, text);
+  readOf(s.n + chordCount(s), index, s, pointOf, text);
 export const chordNavigate = (s: ChordState, index: number, key: NavigationKey): number =>
-  navigateIndex(s.n + (s.pairs.length >> 1), index, key);
+  navigateIndex(s.n + chordCount(s), index, key);
 export function chordTable(s: ChordState, page: number, size: number, format?: NumberText): TablePage {
   // The fast formatters return arrow functions, so `format` needs no receiver.
   const f = format ?? s.values.format;
-  return pageOf(["Source", "Target", "Value", "Reverse"], s.pairs.length >> 1, page, size, (k) => {
+  return pageOf(["Source", "Target", "Value", "Reverse"], chordCount(s), page, size, (k) => {
     const i = 2 * k;
     return [s.labels[s.pairs[i]!]!, s.labels[s.pairs[i + 1]!]!, f(s.flow[i]!), f(s.flow[i + 1]!)];
   });
@@ -379,8 +381,8 @@ export function chordLookup(s: ChordState): LookupIndex {
     hit(x, y) {
       const [r, angle] = toPolar(f, x, y, 0);
       if (r > f.outer) return null;
-      const lo = lowerBound(s.n, angle, (i) => s.groupAngle[2 * i + 1]!, true);
-      const group = lo < s.n && s.groupAngle[lo * 2]! <= angle ? lo : -1;
+      let group = lowerBound(s.n, angle, (i) => s.groupAngle[2 * i + 1]!, true);
+      if (group === s.n || !(s.groupAngle[group * 2]! <= angle)) group = -1;
       if (r >= f.inner) {
         // sectorPath paints a near-full turn as a closed ring. Preserve the first matching group.
         const full = s.fullRingGroup;
@@ -388,14 +390,14 @@ export function chordLookup(s: ChordState): LookupIndex {
         return index < 0 ? null : { index, distance: 0 };
       }
       if (group < 0) return null;
-      const last = s.offsets[lo + 1]! - 1;
-      if (s.offsets[lo]! > last) return null;
+      const start = s.offsets[group]!, last = s.offsets[group + 1]! - 1;
+      if (start > last) return null;
       const endAngle = (p: number) => {
         const slot = s.endpoints[p]!;
-        return s.chordAngle[slot * 2 + (s.pairs[slot ^ 1] === lo ? 3 : 1)]!;
+        return s.chordAngle[slot * 2 + (s.pairs[slot ^ 1] === group ? 3 : 1)]!;
       };
       // The exact seam can round below the preceding endpoint. Check it after the monotone prefix.
-      const p = lowerBound(last, angle, endAngle, true, s.offsets[lo]);
+      const p = lowerBound(last, angle, endAngle, true, start);
       return angle < endAngle(p)
         ? { index: s.n + (s.endpoints[p]! >> 1), distance: f.inner - r }
         : null;
@@ -418,7 +420,7 @@ export const chordDriver: TableDriver<ChordOptions, ChordState, ChordPoint> = {
   geometry: circleGeom,
   focusCoords(s, index) {
     const f = s.geometry;
-    if (!f || !inRange(index, s.n + (s.pairs.length >> 1))) return null;
+    if (!f || !inRange(index, s.n + chordCount(s))) return null;
     if (index < s.n) {
       const from = s.groupAngle[index * 2]!, to = s.groupAngle[index * 2 + 1]!;
       return to > from ? polarFocus(f, (f.inner + f.outer) / 2, (from + to) / 2, 6) : null;

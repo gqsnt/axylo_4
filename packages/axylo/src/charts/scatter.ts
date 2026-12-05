@@ -256,13 +256,13 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
       group = cloudAxes(s, env, svg, plot),
       projectX = cloudProjection(s.xDomain, plot.left, plot.width),
       projectY = cloudProjection(s.yDomain, plot.top + plot.height, -plot.height);
+    // A fitted domain holds every point, so the plot clip could only cut those on its edge to half or quarter disks.
+    if (!s.options.xDomain && !s.options.yDomain) group.removeAttribute("clip-path");
     if (!dense) {
       const order = ensurePointOrder(s);
       // Use reading indices on marks while keeping coincident circles in source paint order.
       const ranks = order && new Uint32Array(order.length);
-      ranks?.forEach((_, rank) => {
-        ranks[order![rank]!] = rank;
-      });
+      order?.forEach((i, rank) => (ranks![i] = rank));
       const marks = retainCircles(
         group,
         s.series.map(({ color, opacity }, series) => ({

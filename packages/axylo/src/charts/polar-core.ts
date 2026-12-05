@@ -1,6 +1,6 @@
 // Shared polar geometry for radar, polar-bar and gauge. Angles are radians measured clockwise from 12 o'clock,
 // so a screen point is (cx + sin(a)·r, cy − cos(a)·r); the y axis points down in SVG.
-import type { ChartGeometry, FocusCoords, KeyboardReading, RenderEnv, SyncKey } from "../shell/contracts.js";
+import type { ChartGeometry, Diagnostic, DiagnosticSink, FocusCoords, KeyboardReading, RenderEnv, SyncKey } from "../shell/contracts.js";
 import { beginCursor, type SvgCursor } from "./cursor.js";
 import { fastNumberFormatter, fastPercentFormatter } from "../format/fast.js";
 import {
@@ -10,9 +10,11 @@ import {
   inRange,
   indexKeys,
   luminance,
+  noHit,
   resolveKeyMap,
   plotOf,
   rectFocus,
+  report,
   wrapPrepared,
 } from "./basic-core.js";
 export { beginSvg, clampSeries, dotFocus, inRange, plotOf, rectFocus, wrapPrepared };
@@ -80,7 +82,7 @@ export function polarPoint(c: Centre, radius: number, angle: number): [number, n
 
 export const polarXY = (c: Centre, r: number, a: number): string => polarPoint(c, r, a).join();
 
-const arcTo = (r: number, xy: string, large: boolean, sweep = 1): string =>
+export const arcTo = (r: number, xy: string, large: boolean, sweep = 1): string =>
   `A${r},${r} 0 ${+large} ${sweep} ${xy}`;
 
 /**
@@ -157,6 +159,14 @@ export const SURFACE_INK = "var(--axylo-background, var(--axylo-backdrop, var(--
 
 export const finite = (v: unknown): v is number => Number.isFinite(v);
 
+export function flowError(
+  sink: DiagnosticSink, code: Diagnostic["code"], field: string, index: number, message: string,
+  severity: Diagnostic["severity"] = "error",
+): null {
+  report(sink, { code, severity, field, index }, message);
+  return null;
+}
+
 /** A paint's literal colour: a hex, or the innermost hex fallback of nested `var()`s; null when unknowable. */
 export function hexOf(paint: string): string | null {
   const m = /^(?:var\(\s*--[\w-]+\s*,\s*)*#([0-9a-f]{3}|[0-9a-f]{6})\s*\)*$/i.exec(paint.trim());
@@ -205,16 +215,18 @@ export interface LinkGraph {
   readonly pairs?: Int32Array;
 }
 
+let edgeLinks: WeakMap<LinkGraph, Uint32Array> | undefined;
+
 const edgeEnd = (s: LinkGraph, e: number, t: 0 | 1): number =>
-  s.source ? (t ? s.target! : s.source)[e]! : s.pairs![e * 2 + t]!;
-const edgeLen = (s: LinkGraph): number => (s.source ? s.source.length : s.pairs!.length >> 1);
+  (t ? s.target : s.source)?.[e] ?? s.pairs![e * 2 + t]!;
+const edgeLen = (s: LinkGraph): number => s.source?.length ?? (s.pairs!.length >> 1);
 
 export const edgeKeyOf = (s: LinkGraph, index: number): SyncKey | null => {
-  const n = s.ids.length;
+  const { ids } = s, n = ids.length;
   if (!inRange(index, n + edgeLen(s))) return null;
-  if (index < n) return s.ids[index]!;
+  if (index < n) return ids[index]!;
   const e = index - n;
-  return `${s.ids[edgeEnd(s, e, 0)]!}->${s.ids[edgeEnd(s, e, 1)]!}`;
+  return `${ids[edgeEnd(s, e, 0)]!}->${ids[edgeEnd(s, e, 1)]!}`;
 };
 
 export function edgeResolveKey(s: LinkGraph, key: SyncKey): number {
@@ -223,18 +235,29 @@ export function edgeResolveKey(s: LinkGraph, key: SyncKey): number {
   const id = indexKeys(ids, ids, key);
   if (id >= 0) return id;
   const label = indexKeys(labels, labels, key);
-  if (label >= 0 || !key.includes("->")) return label;
+  // Only a target alias can contain an arrow because the first one separates the endpoints.
+  const arrow = key.indexOf("->");
+  if (label >= 0 || arrow < 0) return label;
 
-  // Index all id/label combinations in edge order so a duplicate alias still selects the first edge.
-  const aliases = resolveKeyMap(s, edgeLen(s) * 4, (index) => {
-    const e = Math.floor(index / 4), u = edgeEnd(s, e, 0), v = edgeEnd(s, e, 1);
-    if (((index & 2) && labels[u] === ids[u]) || ((index & 1) && labels[v] === ids[v])) return null;
-    const source = (index & 2 ? labels : ids)[u]!, target = (index & 1 ? labels : ids)[v]!;
-    // Edge keys split at their first arrow. Only target names may themselves contain an arrow.
-    return source.includes("->") ? null : `${source}->${target}`;
-  });
-  const match = aliases.get(key);
-  return match === undefined ? -1 : ids.length + Math.floor(match / 4);
+  // The key map stores one head per source alias. Links occupy two numeric slots per edge.
+  const heads = resolveKeyMap(s, 0, noHit), links = edgeLinks ??= new WeakMap();
+  let next = links.get(s);
+  if (!next) {
+    next = new Uint32Array(edgeLen(s) * 2);
+    // Walk backwards so each source ID/label chain visits edges in original order.
+    for (let p = next.length; p--;) {
+      const source = (p & 1 ? labels : ids)[edgeEnd(s, p >>> 1, 0)]!;
+      next[p] = heads.get(source) ?? 0;
+      heads.set(source, p + 1);
+    }
+    links.set(s, next);
+  }
+  const target = key.slice(arrow + 2);
+  for (let p = heads.get(key.slice(0, arrow)); p; p = next[p - 1]!) {
+    const e = (p - 1) >>> 1, v = edgeEnd(s, e, 1);
+    if (ids[v] === target || labels[v] === target) return ids.length + e;
+  }
+  return -1;
 }
 
 export function indexNodes(

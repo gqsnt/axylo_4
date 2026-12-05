@@ -20,6 +20,7 @@ import { chord } from "../src/charts/chord";
 import { bullet } from "../src/charts/bullet";
 import { dumbbell } from "../src/charts/dumbbell";
 import { lollipop } from "../src/charts/lollipop";
+import { slope } from "../src/charts/slope";
 
 class FakeAnimation {
   cancelled = false;
@@ -344,6 +345,34 @@ describe("animate() entrance", () => {
       strokeDashoffset: "300",
     });
     expect(lines[0]!.keyframes[1]).toMatchObject({ strokeDasharray: "300", strokeDashoffset: "0" });
+    chart.destroy();
+  });
+
+  it("slope: dashed series keep their dash pattern while every line draws in", async () => {
+    const { doc, chart } = await run((el, f) =>
+      slope(
+        el,
+        {
+          label: "Share",
+          columns: ["2020", "2024"],
+          series: [
+            { name: "A", values: [1, 3] },
+            { name: "B", values: [2, 1] },
+            { name: "C", values: [3, 2] },
+          ],
+        },
+        { features: [f] },
+      ),
+    );
+    const lines = marks(doc, "line");
+    expect(lines).toHaveLength(3);
+    for (const a of lines) {
+      const dash = a.target.getAttribute("stroke-dasharray");
+      // A dash-offset draw replaces the pattern with one dash as long as the line, so a dashed series would
+      // read solid for the whole entrance and snap to dashes at the end; the clip reveal leaves the stroke alone.
+      if (dash) for (const k of a.keyframes) expect(k.strokeDasharray).toBeUndefined();
+    }
+    expect(lines.filter((a) => a.target.getAttribute("stroke-dasharray"))).toHaveLength(2);
     chart.destroy();
   });
 

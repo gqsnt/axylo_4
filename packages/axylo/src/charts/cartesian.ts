@@ -1130,9 +1130,10 @@ function tableRow(state: CartesianState, index: number, raw?: NumberText): reado
     floor = floorOf(axis.s),
     fmt = (v: number | undefined): string => (raw ? raw(v ?? NaN) : valueText(state, axis, v));
   let col0: string,
-    val = "—",
-    lo = "—",
-    hi = "—",
+    // CSV leaves a column the layer does not have empty: a dash there turns the whole column into text.
+    val = raw ? "" : "—",
+    lo = val,
+    hi = val,
     ok: boolean;
   if (l.groups && l.gr) {
     const k = lowerBound(l.groups.length, at + 1, (i) => l.gr![i + 1]!),

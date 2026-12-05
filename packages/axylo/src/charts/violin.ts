@@ -7,7 +7,7 @@ import type {
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
-import type { TableDriver } from "../shell/runtime.js";
+import type { NumberText, TableDriver } from "../shell/runtime.js";
 import type { KdeOptions, KdeResult, KdeSummary } from "../stats.js";
 import { chartDensity } from "../stats/kde.js";
 import type { AxisOptions } from "./basic-cartesian.js";
@@ -150,7 +150,7 @@ export const violinDriver: TableDriver<ViolinOptions, ViolinState, ViolinPoint> 
         : `${name}: No data`,
     };
   },
-  table: (s, page, size, format = s.format) =>
+  table: (s, page, size, raw?: NumberText, format = raw ?? s.format) =>
     pageOf(
       ["Category", "Count", "Missing", "Minimum", "Q1", "Median", "Q3", "Maximum", "Bandwidth"],
       s.densities.length,
@@ -160,10 +160,10 @@ export const violinDriver: TableDriver<ViolinOptions, ViolinState, ViolinPoint> 
         const { summary: d, bandwidth } = s.densities[i]!;
         return [
           s.names[i]!,
-          String(d.n),
-          String(d.missing),
+          "" + d.n,
+          "" + d.missing,
           ...[d.min, d.q1, d.median, d.q3, d.max, bandwidth].map((v) =>
-            d.n ? format(v) : "No data",
+            d.n ? format(v) : raw ? "" : "No data",
           ),
         ];
       },

@@ -326,12 +326,12 @@ export const ridgelineDriver: TableDriver<RidgelineOptions, RidgelineState, Ridg
       (index) => {
         const lane = s.lanes[laneAt(s, index)]!,
           row = sourceAt(lane, index - lane.start);
-        if (!lane.x.length) return [lane.name, "No data", "No data"];
-        return [
-          lane.name,
-          (format ?? s.formatX)(lane.x[row]!),
-          Number.isFinite(lane.values[row]) ? (format ?? numberText)(lane.values[row]!) : "No data",
-        ];
+        // Either formatter names a missing number itself: "No data" on screen, an empty cell in CSV, where
+        // a placeholder would turn the whole column into text.
+        const y = format ?? numberText,
+          none = y(NaN);
+        if (!lane.x.length) return [lane.name, none, none];
+        return [lane.name, (format ?? s.formatX)(lane.x[row]!), y(lane.values[row]!)];
       },
     ),
   createLookup(s) {

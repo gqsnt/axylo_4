@@ -301,7 +301,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             quiet ||
             !changed ||
             barPaths.length > 200 ||
-            typeof m.animate !== "function"
+            !m.animate
           )
             continue;
           const before = new Map(old?.keys.map((k, i) => [k, old.to[i]!]));
@@ -332,7 +332,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             slid ||
             nums.length > 4000 ||
             m.hasAttribute("data-axylo-dense") ||
-            typeof m.animate !== "function"
+            !m.animate
           )
             continue;
           const at = old.to[0]!;
@@ -365,7 +365,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             let motion: Animation | undefined;
             list.forEach(([from, to], i) => {
               const m = arcs.get(index[i]!);
-              if (!m || typeof m.animate !== "function") return;
+              if (!m || !m.animate) return;
               const [a, b] = snap.from[i]!;
               const frames = Array.from({ length: SAMPLES + 1 }, (_, k) => {
                 const p = k / SAMPLES;
@@ -460,7 +460,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             const flatBox = horizontal0 ? [base, y, base, bottom] : [x, base, right, base];
             const snap = remember(key, [key], [box], [flatBox]);
             const old = now.get(key);
-            if (!live || rects.length > 200 || typeof m.animate !== "function") continue;
+            if (!live || rects.length > 200 || !m.animate) continue;
             if (update) snap.from = [old ? old.to[0]! : flatBox];
             snap.motion = morph(m, snap.from[0]!, box, update ? 0 : i * gap);
           }
@@ -643,8 +643,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
         const sweep = (degrees: number, size: number) =>
           radial(`rotate(${degrees}deg) ${scale(size)}`, "rotate(0deg) scale(1)");
         const lines = marks.filter((m) => /\baxylo-(area-)?line\b/.test(m.getAttribute("class")!));
-        const draw =
-          lines.length <= 12 && lines.every((m) => typeof m.getTotalLength === "function");
+        const draw = lines.length <= 12 && lines.every((m) => m.getTotalLength);
         const chord = kind === "chord";
 
         const counts: Record<string, number> = {};
@@ -652,7 +651,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
         // Preserve distinct starts across a dense specialized chart within the 180ms envelope.
         const beat = Math.min(step, 180 / (marks.length + 5));
         for (const m of marks) {
-          if (typeof m.animate !== "function") continue;
+          if (!m.animate) continue;
           const cls = m.getAttribute("class")!;
           const role = cls.split(" ")[0]!.slice(6);
           const id = m.getAttribute("data-index");
@@ -662,7 +661,10 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           let order = count;
           let spacing = beat;
 
-          const length = draw && lines.includes(m) && m.getTotalLength?.();
+          // A dash-offset draw swaps the pattern for one dash, so a dashed line would read solid until it lands;
+          // it takes the clip reveal below instead, which leaves the stroke alone.
+          const length =
+            draw && lines.includes(m) && !m.getAttribute("stroke-dasharray") && m.getTotalLength();
           let frames: Keyframe[];
           if (g && role === "slice") {
             // One clock hand from 12 o'clock: every slice shares duration, easing and delay, and its keyframe
