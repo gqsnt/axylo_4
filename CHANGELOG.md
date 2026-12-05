@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### C11–C15 (through `a13b949`)
+
+- **Size caps.** `scripts/size-caps.json` is the single source for size caps; 63/63 rows capped.
+- **Styles.** New `axylo/base.css` (1,508 B gzip -9) cuts lean cold transfer by 6.96%. `showTable()` fetches once.
+- **Non-line performance.** Parallel −80%, chord −66%, histogram −43%; sankey, tree and hierarchy reuse layout work.
+- **Reuse and lifetime.** Zero-teardown reuse on all 7 remaining Cartesian charts, proven over 240 create/update cycles. Parallel axes get distinct ticks; annotations stagger to avoid collisions; charts set `touch-action`.
+- **New charts.** Lean entries for `boxplot`, `violin`, `ridgeline` and `horizon`.
+- **Docs and axes.** Docs cover 45 pages and 78 examples. Narrow charts thin X ticks. New `--axylo-axis-size` token.
+- **Verification (handoff figures).** 103 unit test files / 1,544 tests, 564 dist tests, 34 Chrome CSP/axe tests, 145 Bench v3 tests.
+
 Axylo’s first release is a framework-neutral, MIT-licensed TypeScript library for everyday charts in web apps and dashboards. It uses the underlying data for exact values, keyboard navigation and tables, and tells readers when values were omitted or changed. [Product specification](docs/02-product-spec.md)
 
 ### What’s included
