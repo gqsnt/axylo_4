@@ -2,7 +2,7 @@
 import sizeCaps from '../../../scripts/size-caps.json' with { type: 'json' };
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { AXYLO_CSS } from '../src/theme/css';
+import { AXYLO_BASE_CSS as AXYLO_CSS } from '../src/theme/css';
 import { feelCss } from '../src/theme/feel-css';
 import { minifyCss } from '../src/theme/minify';
 import { createSkeleton } from '../src/shell/dom';
@@ -70,9 +70,10 @@ describe('K1a stylesheet (spec L2–L4, A5, DX6)', () => {
     expect(bytes).toBeLessThanOrEqual(sourceGzip9Bytes['base-css']);
   });
 
-  it('keeps the layer, tokens, system colors, spacer, tooltip, table and screen-reader rules', () => {
-    for (const needle of ['@layer axylo', 'light-dark(', 'forced-colors', '--axylo-stylesheet', '.axylo-stage::before', '.axylo-table-open', '.axylo-visually-hidden', 'prefers-contrast', 'aspect-ratio: 16 / 9'])
+  it('keeps the layer, tokens, system colors, spacer and screen-reader rules', () => {
+    for (const needle of ['@layer axylo', 'light-dark(', 'forced-colors', '--axylo-stylesheet', '.axylo-stage::before', '.axylo-visually-hidden', 'prefers-contrast', 'aspect-ratio: 16 / 9'])
       expect(AXYLO_CSS).toContain(needle);
+    expect(feelCss()).toContain('.axylo-table-open');
     for (let i = 1; i <= 8; i++) expect(AXYLO_CSS).toContain(`--axylo-default-series-${i}:`);
     // The shell's dev hint checks truthiness; the lane fixes the sentinel's value to 1.
     expect(AXYLO_CSS).toMatch(/:root\s*\{\s*--axylo-stylesheet:\s*1;\s*\}/);
@@ -82,10 +83,14 @@ describe('K1a stylesheet (spec L2–L4, A5, DX6)', () => {
     expect(feelCss()).toMatch(/\.axylo-tooltip, \.axylo-readout \{[^}]*contain: layout style/);
     expect(AXYLO_CSS).toMatch(/\.axylo-svg \{[^}]*overflow: hidden/);
     expect(AXYLO_CSS).toMatch(/\.axylo-note \{[^}]*font-size: max\(12px, \.875em\);[^}]*color: var\(--axylo-text, currentColor\)/);
-    expect(AXYLO_CSS).toMatch(/\.axylo-table\s*\{[\s\S]*?caption\s*\{[^}]*caption-side:\s*top/);
-    expect(AXYLO_CSS).toMatch(/:is\(\.axylo-svg, \.axylo-table-scroll, \.axylo-pager button\):focus-visible/);
+    expect(feelCss()).toMatch(/\.axylo-table\s*\{[\s\S]*?caption\s*\{[^}]*caption-side:\s*top/);
+    expect(AXYLO_CSS).toContain('.axylo-svg:focus-visible');
+    expect(feelCss()).toContain(':is(.axylo-table-scroll, .axylo-pager button):focus-visible');
     expect(AXYLO_CSS).toContain('.axylo .axylo-svg .axylo-dashed { stroke-dasharray: var(--axylo-dash-contrast, none) !important; }');
-    expect(AXYLO_CSS).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.axylo :is\(\.axylo-svg, \.axylo-tooltip, \.axylo-table-scroll, \.axylo-pager button\) \{ transition: none !important; animation: none !important;/);
+    const reduced = /@media \(prefers-reduced-motion: reduce\) \{\s*\.axylo :is\(([^)]+)\) \{ transition: none !important; animation: none !important;/g;
+    expect([...(`${AXYLO_CSS}${feelCss()}`).matchAll(reduced)].map((match) => match[1])).toEqual([
+      '.axylo-svg, .axylo-tooltip', '.axylo-table-scroll, .axylo-pager button',
+    ]);
     expect(minified).toContain('prefers-reduced-motion');
     for (const dead of ['.axylo-swatch', 'data-axylo-scheme']) expect(AXYLO_CSS).not.toContain(dead);
   });

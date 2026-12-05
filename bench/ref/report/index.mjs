@@ -98,16 +98,21 @@ export function renderMarkdown(model) {
   }
   const first = model.firstLens;
   const L = model.lens(first);
+  const rows = model.workloads.map((w) => model.row(first, w, w.primary));
+  const row = (cells) => `| ${cells.join(" | ")} |`;
+  const headers = [
+    "Workload",
+    "Axylo",
+    ...L.peers.flatMap((p) => [ARMS[p].label, ratioDirection(p)]),
+  ];
   out.push(
     "",
     `## Workloads (${L.label} lens, primary metric)`,
     "",
-    `| Workload | Axylo | ${L.peers.map((p) => `${ARMS[p].label} | ${ratioDirection(p)}`).join(" | ")} |`,
-    `| --- | --- | ${L.peers.map(() => "--- | ---").join(" | ")} |`,
+    row(headers),
+    row(headers.map(() => "---")),
   );
-  for (const w of model.workloads) {
-    const r = model.row(first, w, w.primary);
-    // Partial rows still carry a measured median; show it next to the status.
+  for (const r of rows) {
     const val = (a) =>
       !a.cell
         ? "missing"
@@ -117,8 +122,44 @@ export function renderMarkdown(model) {
             ? `${fmtValue(a.stat.v, r.unit)} (${a.cell.status})`
             : a.cell.status;
     out.push(
-      `| ${w.id} | ${val(r.ax)} | ${r.peers.map((p) => `${val(p)} | ${p.ratio ? p.ratio.ratio.toFixed(3) + " (" + ratioLabel(p.ratio.ratio) + ")" + (p.unranked ? " · " + UNRANKED[p.unranked].pill : "") : "—"}`).join(" | ")} |`,
+      row([
+        r.w.id,
+        val(r.ax),
+        ...r.peers.flatMap((p) => [
+          val(p),
+          p.ratio
+            ? p.ratio.ratio.toFixed(3) +
+              " (" +
+              ratioLabel(p.ratio.ratio) +
+              ")" +
+              (p.unranked ? " · " + UNRANKED[p.unranked].pill : "")
+            : "—",
+        ]),
+      ]),
     );
+  }
+  const cpu = (value) => fmtValue(value, "ms");
+  const netRows = rows.filter((r) => r.nullCpu != null);
+  if (netRows.length) {
+    const labels = [
+      "Workload",
+      "Null CPU",
+      "Axylo net CPU",
+      ...L.peers.map((peer) => `${ARMS[peer].label} net CPU`),
+    ];
+    out.push(
+      "",
+      "### Net main-thread CPU",
+      "",
+      "Each value is the arm median minus the null control median for the same workload and profile.",
+      "",
+      row(labels),
+      row(labels.map(() => "---")),
+    );
+    for (const r of netRows)
+      out.push(
+        row([r.w.id, cpu(r.nullCpu), cpu(r.ax.netCpu), ...r.peers.map((p) => cpu(p.netCpu))]),
+      );
   }
   const bad = run.cases.filter((c) => c.status !== "ok");
   out.push(

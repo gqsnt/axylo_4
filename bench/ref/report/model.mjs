@@ -160,17 +160,30 @@ export function buildModel(run, extra = {}) {
     };
   }
 
+  function netCpu(value, control) {
+    return value == null || control == null ? null : value - control;
+  }
+
   // One row = one workload under one lens and metric: Axylo, each peer, and Axylo / Peer.
   function row(lensId, w, metricId) {
     const metric = w.family === "memory" ? w.primary : metricId;
     const L = lens(lensId);
     const ax = cell(lensId, w.id, "axylo");
+    const axStat = stat(ax, metric);
+    const nullCpu =
+      metric === "mainThreadCpuMs" && Object.hasOwn(L.spec.recipes, "null")
+        ? (stat(cell(lensId, w.id, "null"), metric)?.v ?? null)
+        : null;
     return {
       w,
       metric,
+      nullCpu,
       unit: units[metric] ?? "",
-      ax: { cell: ax, stat: stat(ax, metric) },
-      peers: L.peers.map((peer) => comparison(lensId, w, peer, metric, ax)),
+      ax: { cell: ax, stat: axStat, netCpu: netCpu(axStat?.v, nullCpu) },
+      peers: L.peers.map((peer) => {
+        const result = comparison(lensId, w, peer, metric, ax);
+        return { ...result, netCpu: netCpu(result.stat?.v, nullCpu) };
+      }),
     };
   }
 

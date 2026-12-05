@@ -142,7 +142,7 @@ describe('THIRD-PARTY-NOTICES.md', () => {
         const strings = Object.values(mod).filter((v): v is string => typeof v === 'string')
           .map(v => v + suffix)
           .map(v => through.length ? through[0]!(v) : v)
-          .map(v => row.file === 'dist/base.css' ? linkedBaseCss(tightenCss(v)) as string : v);
+          .map(v => row.file === 'dist/base.css' ? linkedBaseCss(tightenCss(v)) as string : tightenCss(v));
         const shipped = fs.readFileSync(installed(name, row.file), 'utf8');
         expect(strings, where).toContain(shipped);
       } else if (emitted) {

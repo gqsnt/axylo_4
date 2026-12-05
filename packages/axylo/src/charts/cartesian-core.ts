@@ -622,7 +622,7 @@ interface TickBase {
   origin: number;
   clamped: boolean;
 }
-const xLabels = new WeakMap<Element, TickBase>();
+export const xLabels = new WeakMap<Element, TickBase>();
 
 // A binary subpixel grid lets a shared translation reproduce a fresh SVG coordinate exactly.
 function subpixel(px: number): number {

@@ -33,6 +33,7 @@ import {
   scanColumn,
   type Extent,
   xAt,
+  xLabels,
   xOrder,
   validDomain,
   type Domain,
@@ -453,6 +454,10 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     const series = renderLineFrame(svg, spec);
     renderLinePaths(state, series, plot);
     state.spec = { ...spec, series, xGroup: svg.children[2]! };
+  },
+  dispose(svg) {
+    xLabels.delete(svg.children[2]!);
+    accepted.delete(svg);
   },
   summary(state) {
     const { n, xDomain, yDomain } = state;

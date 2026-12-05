@@ -1,4 +1,5 @@
 import { elementRoot } from "./root.js";
+import { AXYLO_TABLE_CSS } from "./table-css.js";
 export { elementRoot as feelRoot } from "./root.js";
 
 /**
@@ -28,7 +29,7 @@ export const AXYLO_FEEL_CHROME_CSS = Feel.Chrome;
 
 /** The whole feel sheet, for dist/axylo.css. A function, so nothing is concatenated at import time. */
 export function feelCss(): string {
-  return AXYLO_FEEL_READOUT_CSS + AXYLO_FEEL_CHROME_CSS;
+  return AXYLO_FEEL_READOUT_CSS + AXYLO_FEEL_CHROME_CSS + AXYLO_TABLE_CSS;
 }
 
 // Sheets map to the css they carry, so identity survives reordering. Documents map to the last stylesheet

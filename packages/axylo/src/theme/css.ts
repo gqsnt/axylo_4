@@ -1,6 +1,6 @@
 /**
  * The library's default stylesheet as a string. `installStyles` (features/styles.ts) adopts it as a
- * constructable stylesheet; the build writes the same string to dist/axylo.css for pages that load it themselves.
+ * constructable stylesheet; the build combines it with feature CSS for dist/axylo.css.
  *
  * Everything sits in the `axylo` cascade layer so that any unlayered rule of the page wins over a default
  * without a specificity contest, whichever order the sheets arrive in.
@@ -21,6 +21,7 @@
  * features adopt themselves; this sheet must not import it, so a bare chart stays lean.
  */
 import { DARK, LIGHT, type SchemeColors } from './palette';
+import { AXYLO_TABLE_CSS } from './table-css.js';
 
 /** Each default as `light-dark(light, dark)`: the browser picks by the chart's used colour scheme. */
 function following(light: SchemeColors, dark: SchemeColors): string {
@@ -52,7 +53,7 @@ const forced = [
   '    --axylo-focus: Highlight !important;',
 ].join('\n');
 
-export const AXYLO_CSS = `/* Axylo default stylesheet */
+export const AXYLO_BASE_CSS = `/* Axylo default stylesheet */
 @layer axylo {
   /* Sentinel that lets a page or dev check tell that this sheet is loaded. */
   :root { --axylo-stylesheet: 1; }
@@ -77,9 +78,8 @@ ${forced}
   }
 
   .axylo-visually-hidden {
-    position: absolute !important; width: 1px !important; height: 1px !important; margin: -1px !important;
-    padding: 0 !important; border: 0 !important; overflow: hidden !important; clip-path: inset(50%) !important;
-    white-space: nowrap !important; contain: strict !important;
+    position: absolute !important; width: 1px !important; height: 1px !important;
+    overflow: hidden !important; clip-path: inset(50%) !important; contain: strict !important;
   }
   /* The figure fills a container that has a definite height; otherwise it is as tall as its content. */
   .axylo-figure {
@@ -88,8 +88,6 @@ ${forced}
     font-size: var(--axylo-font-size, max(12px, 1em)); font-weight: var(--axylo-font-weight, inherit);
     line-height: var(--axylo-line-height, inherit); font-variant-numeric: tabular-nums; margin: 0; padding: 0; height: 100%; min-width: 0; min-height: 0;
   }
-  /* Toggled by shell/table.ts while the data table is open, so a tall table scrolls inside the figure. */
-  .axylo-figure.axylo-table-open { overflow: auto; }
   /*
    * The stage's content is a spacer that is 16:9 of its width, clamped to 160–480 px (spec L3): that is its
    * height when the container has none of its own, and only its starting size when it does.
@@ -109,28 +107,11 @@ ${forced}
      */
     .axylo-svg { display: block; position: absolute; left: 0; top: 0; overflow: hidden; contain: layout paint; fill: var(--axylo-text, currentColor); }
     .axylo-axis { fill: var(--axylo-axis, var(--axylo-default-axis)); font-size: var(--axylo-axis-size, 12px); }
-    .axylo-cartesian-table-button { position: absolute; right: 0; bottom: 0; z-index: 1; }
     .axylo-note { font-size: max(12px, .875em); color: var(--axylo-text, currentColor); fill: var(--axylo-muted, var(--axylo-default-muted)); }
-    /* The chart's focus stops (svg, table scroller, pager buttons) share one ring. */
-    :is(.axylo-svg, .axylo-table-scroll, .axylo-pager button):focus-visible {
+    .axylo-svg:focus-visible {
       outline: 2px solid var(--axylo-focus, var(--axylo-default-focus)); outline-offset: -2px;
     }
     [hidden] { display: none !important; }
-    .axylo-stage > .axylo-table {
-      display: flex; flex-direction: column; gap: .5em; overflow: auto; position: absolute; inset: 0; z-index: 4; box-sizing: border-box; min-height: 180px;
-      background: var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background))); color: var(--axylo-text, currentColor);
-      > .axylo-table-scroll { flex: auto; }
-    }
-    .axylo-table-scroll { overflow: auto; box-sizing: border-box; min-height: 4.5em; border: 1px solid var(--axylo-grid, var(--axylo-default-grid)); }
-    .axylo-table {
-      table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: max(12px, .875em); }
-      caption { caption-side: top; padding: 4px 8px; text-align: start; font-weight: 600; }
-      th, td { padding: 2px 8px; border-bottom: 1px solid var(--axylo-grid, var(--axylo-default-grid)); text-align: end; white-space: nowrap; }
-      thead th:first-child { text-align: start; }
-      thead th { position: sticky; top: 0; border-bottom-color: var(--axylo-axis, var(--axylo-default-axis)); background: var(--axylo-background, var(--axylo-backdrop, var(--axylo-default-background))); }
-    }
-    .axylo-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: max(12px, .875em); }
-    .axylo-pager button { min-height: 24px; font: inherit; &:disabled { color: var(--axylo-muted, var(--axylo-default-muted)); } }
   }
   /* A dashed mark carries both patterns as custom properties (spec A5), so contrast needs no redraw. */
   @media (prefers-contrast: more), (forced-colors: active) {
@@ -138,7 +119,10 @@ ${forced}
   }
   /* vNext redraws without CSS motion; this keeps any page-added transition off the interactive parts. */
   @media (prefers-reduced-motion: reduce) {
-    .axylo :is(.axylo-svg, .axylo-tooltip, .axylo-table-scroll, .axylo-pager button) { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+    .axylo :is(.axylo-svg, .axylo-tooltip) { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
   }
 }
 `;
+
+/** Includes table styles for the synchronous styles() installation. */
+export const AXYLO_CSS = AXYLO_BASE_CSS + AXYLO_TABLE_CSS;
