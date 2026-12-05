@@ -21,7 +21,8 @@
  *
  * Zero DOM access, zero runtime dependencies, zero top-level side effects (0 B bare import).
  */
-import { clamp, densityOnGrid, doubles, interpolate } from './stats/kde';
+import { boxSummary, DEFAULT_WHISKER_FACTOR } from './stats/box';
+import { doubles, estimate, extractSortedFinite, fail, finite, probability, sortedQuantileR7, type KdeSettings } from './stats/kde';
 
 /** An x value as the transforms group it: a category, a number or an instant. */
 export type XValue = number | string | Date;
@@ -33,7 +34,7 @@ export const QUANTILE_CONVENTION = 'R-7' as const;
 export const BOXPLOT_CONVENTION = {
   quantile: QUANTILE_CONVENTION,
   whisker: 'tukey-iqr',
-  defaultWhiskerFactor: 1.5,
+  defaultWhiskerFactor: DEFAULT_WHISKER_FACTOR,
 } as const;
 
 export interface BoxPlotOptions {
@@ -102,40 +103,6 @@ export interface BoxPlotTransformOptions<Row> extends BoxPlotOptions {
   readonly y: Extract<keyof Row, string>;
 }
 
-function finite(value: unknown): value is number {
-  return Number.isFinite(value);
-}
-
-/** Filter before sorting so a clamp's discarded samples never enter the moments or quantiles. */
-function extractSortedFinite(values: ArrayLike<number | null | undefined>, a = -Infinity, b = Infinity) {
-  const all = doubles(values.length);
-  let k = 0, missing = 0, sum = 0;
-  for (let i = 0; i < all.length; i++) {
-    const v = values[i];
-    if (!finite(v)) missing++;
-    else if (v >= a && v <= b) sum += all[k++] = v;
-  }
-  return [all.subarray(0, k).sort(), missing, sum, all.length - missing - k] as const;
-}
-
-const probability = (p: number) => finite(p) && p >= 0 && p <= 1;
-
-function sortedQuantileR7(sorted: Float64Array, p: number): number {
-  if (!sorted.length || !probability(p)) return NaN;
-  const pos = p * (sorted.length - 1), i = Math.floor(pos), t = pos - i;
-  const a = sorted[i]!, b = sorted[i + 1] ?? a;
-  if (p === 0 || a === b) return a;
-  // Opposite signs can overflow the difference even though the interpolation is finite.
-  return clamp(interpolate(a, b, t), a, b);
-}
-
-function quartiles(sorted: Float64Array) {
-  return {
-    min: sortedQuantileR7(sorted, 0), q1: sortedQuantileR7(sorted, 0.25), median: sortedQuantileR7(sorted, 0.5),
-    q3: sortedQuantileR7(sorted, 0.75), max: sortedQuantileR7(sorted, 1),
-  };
-}
-
 /** Computes a single R-7 quantile `p in [0, 1]` over finite values (ignores `null`/`undefined`/`NaN`/`±Infinity`). */
 export function quantile(values: ArrayLike<number | null | undefined>, p: number): number {
   if (!probability(p)) return NaN;
@@ -160,59 +127,6 @@ function whiskerFactor(options: BoxPlotOptions): number {
 /** Summarizes a numeric sample into a deterministic R-7 + Tukey IQR box summary. */
 export function summarizeBox(values: ArrayLike<number | null | undefined>, options: BoxPlotOptions = {}): BoxSummary {
   return boxSummary(values, whiskerFactor(options));
-}
-
-function boxSummary(values: ArrayLike<number | null | undefined>, k: number): BoxSummary {
-  const [sorted, missing, sum] = extractSortedFinite(values);
-  const n = sorted.length;
-  const stats = quartiles(sorted);
-  const { q1, q3 } = stats;
-  const iqr = q3 - q1;
-  // k = 0 means the fences are the quartiles, also when the IQR itself overflowed (0 * Infinity is NaN). When
-  // k * iqr overflows (either an infinite IQR or finite IQR * k past Number.MAX_VALUE), evaluate at half scale
-  // so finite fences such as q1 - 1.5 * iqr in [-MAX, MAX] still cancel back into range; ordinary inputs keep
-  // q1 - spread and q3 + spread unchanged.
-  const spread = k === 0 ? 0 : k * iqr;
-  const divisor = finite(spread) ? 1 : 2;
-  const margin = divisor === 1 ? spread : k * (finite(iqr) ? iqr / 2 : q3 / 2 - q1 / 2);
-  const lowerFence = (q1 / divisor - margin) * divisor;
-  const upperFence = (q3 / divisor + margin) * divisor;
-
-  // Starting at the quartiles also covers a fence containing no observations (e.g. k = 0).
-  let whiskerLow = q1, whiskerHigh = q3;
-  const outliers = sorted.filter(v => {
-    if (v < lowerFence || v > upperFence) return true;
-    whiskerLow = Math.min(whiskerLow, v);
-    whiskerHigh = Math.max(whiskerHigh, v);
-    return false;
-  });
-
-  return {
-    count: n,
-    missing,
-    ...stats,
-    whiskerLow,
-    whiskerHigh,
-    iqr,
-    mean: meanOf(sorted, sum),
-    outliers,
-  };
-}
-
-/**
- * The mean of sorted finite values. When their sum overflowed, it is the running mean, stepped by halves so no
- * difference exceeds Number.MAX_VALUE, and kept inside [min, max] where rounding would step past a bound.
- */
-function meanOf(sorted: Float64Array, sum: number): number {
-  const n = sorted.length;
-  if (finite(sum)) return sum / n;
-  const lo = sorted[0]!, hi = sorted[n - 1]!;
-  let mean = lo;
-  for (let i = 1; i < n; i++) {
-    mean += ((sorted[i]! / 2 - mean / 2) / (i + 1)) * 2;
-    mean = clamp(mean, lo, hi);
-  }
-  return mean;
 }
 
 /**
@@ -382,16 +296,6 @@ export interface KdeResult {
   readonly summary: KdeSummary;
 }
 
-/** [bandwidth or undefined for the rule, normalize, clamp low, clamp high, points] */
-type KdeSettings = readonly [h: number | undefined, normalize: 'area' | 'width', a: number, b: number, points: number];
-
-function fail(detail = ''): never {
-  throw new RangeError('axylo/stats' + detail);
-}
-// Number.MAX_VALUE as a literal: a property read at the top level would keep `import 'axylo/stats'` from being empty.
-const MAX = 1.7976931348623157e308;
-
-
 function kdeSettings(options: KdeOptions): KdeSettings {
   if (!options || typeof options !== 'object') fail();
   const { bandwidth: h, normalize = 'area', clamp = [-Infinity, Infinity], points = 128 } = options;
@@ -404,72 +308,6 @@ function kdeSettings(options: KdeOptions): KdeSettings {
   const [a, b] = clamp;
   if (typeof a !== 'number' || typeof b !== 'number' || !(a < b)) fail();
   return [h, normalize, a, b, points];
-}
-
-/**
- * [mean, Silverman bandwidth] of the sorted finite sample (n >= 1), with the bw.nrd0 fallbacks. Every sum runs at
- * scale p (a power of two, exact) so that n values near Number.MAX_VALUE cannot overflow it.
- */
-function moments(sorted: Float64Array, q1: number, q3: number, given: number | undefined): [mean: number, h: number] {
-  const n = sorted.length;
-  const top = Math.max(-sorted[0]!, sorted[n - 1]!), p = top > 2 ** 960 ? 2 ** -64 : 1;
-  // Deviations are taken relative to the largest magnitude, so their squares cannot overflow; the deviations that
-  // matter to the sd are not far below it, so they do not underflow either.
-  // Values below 2^-900 would lose bits at scale p: they are summed unscaled in a bucket of their own (each bucket
-  // compensated), so [-MAX, 1e-307, MAX] keeps its mean 1e-307 / 3.
-  // [sum, compensation] of the scaled values, then of the small ones: one Neumaier step serves both buckets.
-  const acc = doubles(4);
-  let e = 0, f = 0;
-  const d = top * p || 1;
-  for (const x of sorted) {
-    const j = Math.abs(x) < 2 ** -900 ? 2 : 0, v = j ? x : x * p, s = acc[j]!, w = s + v;
-    acc[j + 1]! += Math.abs(s) >= Math.abs(v) ? s - w + v : v - w + s;
-    acc[j] = w;
-  }
-  const big = (acc[0]! + acc[1]!) / n, small = (acc[2]! + acc[3]!) / n, m = big + small * p;
-  // Deviations from the rounded mean, with the correction term for its rounding (corrected two-pass).
-  for (const x of sorted) {
-    const r = (x * p - m) / d;
-    e += r;
-    f += r * r;
-  }
-  // NaN for one value, which the fallback below reads as no spread.
-  const sd = d * Math.sqrt(Math.max(0, f - (e * e) / n) / (n - 1));
-  const scale = Math.min(sd, (q3 * p - q1 * p) / 1.34) || sd || d;
-  return [big / p + small, given ?? Math.min(MAX, (0.9 * scale * n ** -0.2) / p || 5e-324)];
-}
-
-function estimate(values: ArrayLike<number | null | undefined>, settings: KdeSettings): KdeResult {
-  const [given, normalize, a, b, points] = settings;
-  const [sample, missing, , outside] = extractSortedFinite(values, a, b);
-  const n = sample.length, stats = quartiles(sample);
-  const [mean, h] = n ? moments(sample, stats.q1, stats.q3, given) : [NaN, given ?? NaN];
-  const summary: KdeSummary = { n, missing, outside, ...stats, mean };
-  let grid: Float64Array, density: Float64Array;
-  if (n) {
-    // Three steps of h: each partial end lies between the sample and the true end, so none overflows unless it does,
-    // where 3 · h alone could.
-    let lo = Math.max(a, -MAX, summary.min - h - h - h);
-    let hi = Math.min(b, MAX, summary.max + h + h + h);
-    // The width a data-driven grid is widened to: 2^12 ulps a step at its magnitude, and never below 2^-960 a step
-    // (2^-920 · 2^-40). A finite clamp narrower than that is the grid itself (accepted by `kdeSettings`).
-    const least = Math.max(-lo, hi, 2 ** -920) * 2 ** -40 * points;
-    if (!(hi - lo >= least)) {
-      // Too narrow to hold the grid at this magnitude (a constant sample with a tiny bandwidth): widen it.
-      hi = Math.min(b, MAX, lo / 2 + hi / 2 + least / 2);
-      lo = Math.max(a, -MAX, hi - least);
-      hi = Math.min(b, MAX, lo + least);
-    }
-    [grid, density] = densityOnGrid(sample, h, lo, hi, a, b, points, normalize === 'width');
-    // Only a finite clamp can be too tight for the grid (a data-driven grid is widened above): its values must be
-    // distinct and its density finite. A peak-normalized density is at most 1; an area density past Number.MAX_VALUE
-    // (a support far below 2^-1022 a step) cannot be represented.
-    if (grid.some((g, k) => g <= grid[k - 1]! || !(density[k]! <= MAX))) fail();
-  } else {
-    grid = doubles();
-    density = doubles();
-  }
-  return { grid, density, bandwidth: h, normalize, summary };
 }
 
 /** Gaussian kernel density estimate of the finite values (see `kdeConvention()`). Throws RangeError on invalid options. */

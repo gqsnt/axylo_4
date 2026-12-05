@@ -11,6 +11,7 @@ import { lollipopDriver, type LollipopOptions } from "../src/charts/lollipop";
 import { dumbbellDriver, type DumbbellOptions } from "../src/charts/dumbbell";
 import { slopeDriver, type SlopeOptions } from "../src/charts/slope";
 import { calendarDriver, civilFromDays, daysFromCivil, parseCivilDate, weekdayOf, type CalendarOptions } from "../src/charts/calendar";
+import { calendarCells, decodeCalendarCells } from "./calendar-cells";
 import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
 
 const { gzip9Bytes, sourceGzip9Bytes } = sizeCaps;
@@ -277,8 +278,12 @@ describe("calendar", () => {
     expect(sunday.lead).toBe(0); // 2024-12-29 is a Sunday
     expect(monday.lead).toBe(6);
     expect(calendarDriver.summary(sunday)).toContain("2024-12-29 to 2025-01-05, 2 days with data");
-    const svg = render(calendarDriver, sunday);
-    expect(byClass(svg, "axylo-cell")).toHaveLength(8);
+    const observations = new Map([[1, 1], [7, 4]]);
+    for (const [state, lead] of [[sunday, 0], [monday, 6]] as const) {
+      const paths = byClass(render(calendarDriver, state), "axylo-cell");
+      expect(paths).toHaveLength(3);
+      expect(decodeCalendarCells(paths)).toEqual(calendarCells(640, 300, lead, 8, observations, 1, 4));
+    }
     expect(calendarDriver.navigate(sunday, 0, "ArrowRight")).toBe(7);
     expect(calendarDriver.navigate(sunday, 0, "ArrowDown")).toBe(1);
     expect(calendarDriver.navigate(sunday, 3, "End")).toBe(7);
@@ -347,12 +352,11 @@ describe("E1-A review regressions: dense calendar, observed summary, geometry hi
     expect(sum).not.toContain("100");
     const svg = new Document().createElementNS("http://www.w3.org/2000/svg", "svg");
     calendarDriver.measureAndRender(s, { ...env, width: 320, height: 140 }, svg as unknown as SVGSVGElement, 31);
-    const cells = byClass(svg, "axylo-cell");
-    expect(cells.length).toBeGreaterThan(1000);
-    for (const c of cells) {
-      expect(Number(c.getAttribute("width"))).toBeGreaterThan(0);
-      expect(Number(c.getAttribute("height"))).toBeGreaterThan(0);
-    }
+    const paths = byClass(svg, "axylo-cell");
+    expect(paths).toHaveLength(3);
+    // June 15 is day 165 of 2023; Feb 29 is day 59 of 2024, after 365 days of 2023.
+    const observations = new Map([[165, 3], [365 + 59, 5]]);
+    expect(decodeCalendarCells(paths)).toEqual(calendarCells(320, 140, 0, 365 + 366 + 365, observations, 0, 100));
     const monthLabels = svg.all((e) => e.tagName === "text" && e.getAttribute("y") === "12");
     for (let i = 1; i < monthLabels.length; i++) {
       expect(Number(monthLabels[i]!.getAttribute("x")) - Number(monthLabels[i - 1]!.getAttribute("x"))).toBeGreaterThanOrEqual(27.9);

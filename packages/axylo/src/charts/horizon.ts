@@ -9,7 +9,7 @@ import type {
 } from "../shell/contracts.js";
 import type { TableDriver } from "../shell/runtime.js";
 import {
-  align,
+  alignUnstacked,
   alignedKeyOf,
   alignedNavigate,
   alignedReading,
@@ -23,6 +23,7 @@ import {
 import { axes, inPlot, plotFor, plotGeometry, type AxisOptions } from "./basic-cartesian.js";
 import { color, dotFocus, inRange, noHit, report, type BasicOptions } from "./basic-core.js";
 import { coordinate, lowerBound, project, type Plot } from "./cartesian-core.js";
+import { reduceColumns, reducible } from "./column-reduce.js";
 import { beginCursor } from "./cursor.js";
 import { slotDomain } from "./extension-core.js";
 
@@ -44,7 +45,6 @@ export type HorizonPoint = AlignedPoint;
 interface HorizonState extends AlignedState {
   readonly options: HorizonOptions;
   readonly bandCount: number;
-  readonly peak: number;
 }
 
 const projectX = (s: HorizonState, plot: Plot, x: number): number =>
@@ -52,11 +52,32 @@ const projectX = (s: HorizonState, plot: Plot, x: number): number =>
 const signs = [1, -1] as const;
 const layerHeight = (value: number, band: number): number => Math.max(0, Math.min(1, value - band));
 
-/** Clip a signed piecewise-linear series at both band edges before folding it onto the baseline. */
-function fold(
+/**
+ * Project one series once for all of its band and polarity folds, in band units (signed). A series with more
+ * points than the plot has pixel columns is reduced to each column's first, lowest, highest and last point.
+ */
+function projectLane(
   s: HorizonState,
   plot: Plot,
   values: ArrayLike<number>,
+  px: Float64Array,
+  v: Float64Array,
+): number {
+  const count = s.x.length;
+  for (let rank = 0; rank < count; rank++) {
+    const row = sourceIndex(s, rank),
+      value = values[row]!;
+    px[rank] = projectX(s, plot, s.x[row]!);
+    v[rank] = Number.isFinite(value) ? (value / s.peak) * s.bandCount : NaN;
+  }
+  return reducible(count, plot.width) ? reduceColumns(px, v, count) : count;
+}
+
+/** Clip a signed piecewise-linear series at both band edges before folding it onto the baseline. */
+function fold(
+  px: Float64Array,
+  values: Float64Array,
+  count: number,
   band: number,
   sign: 1 | -1,
   baseline: number,
@@ -80,15 +101,14 @@ function fold(
     close();
     run = 0;
   };
-  for (let rank = 0; rank < s.x.length; rank++) {
-    const row = sourceIndex(s, rank),
-      value = values[row]!;
-    if (!Number.isFinite(value)) {
+  for (let rank = 0; rank < count; rank++) {
+    const value = values[rank]!;
+    if (value !== value) {
       end();
       continue;
     }
-    const x = projectX(s, plot, s.x[row]!),
-      v = (value / s.peak) * s.bandCount * sign;
+    const x = px[rank]!,
+      v = value * sign;
     if (run++ && (last > band || v > band)) {
       const dx = x - lastX,
         dv = v - last;
@@ -127,14 +147,9 @@ export const horizonDriver: TableDriver<HorizonOptions, HorizonState, HorizonPoi
       );
       return { ok: false };
     }
-    const state = align(options, sink, options.x, undefined, options.series, false);
+    const state = alignUnstacked(options, sink, options.x, options.series);
     if (!state) return { ok: false };
-    // The aligned extent is rounded for ordinary y axes. Fold at the actual largest observation.
-    let peak = 0;
-    for (const values of state.ys)
-      for (let i = 0; i < values.length; i++)
-        if (Number.isFinite(values[i])) peak = Math.max(peak, Math.abs(values[i]!));
-    return { ok: true, dirty: 31, state: { ...state, options, bandCount, peak: peak || 1 } };
+    return { ok: true, dirty: 31, state: { ...state, options, bandCount } };
   },
   measureAndRender(s, env, svg, dirty) {
     if (!(dirty & 3) && s.plot) return;
@@ -162,11 +177,14 @@ export const horizonDriver: TableDriver<HorizonOptions, HorizonState, HorizonPoi
     const height = plot.height / s.ys.length;
     const positive = s.options.positiveColor ?? color(0),
       negative = s.options.negativeColor ?? color(1);
+    const px = new Float64Array(s.x.length),
+      folded = new Float64Array(s.x.length);
     for (const [i, values] of s.ys.entries()) {
-      const baseline = plot.top + (i + 1) * height;
+      const baseline = plot.top + (i + 1) * height,
+        count = projectLane(s, plot, values, px, folded);
       for (let band = 0; band < s.bandCount; band++) {
         for (const sign of signs) {
-          const d = fold(s, plot, values, band, sign, baseline, height);
+          const d = fold(px, folded, count, band, sign, baseline, height);
           if (d)
             marks.write("path", {
               class: "axylo-horizon-band",

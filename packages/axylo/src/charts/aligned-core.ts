@@ -51,6 +51,8 @@ export interface AlignedState {
   readonly colors: readonly string[];
   readonly xDomain: Domain;
   readonly yDomain: Domain;
+  /** Visible magnitudes can fold at the data extent even when an axis is rounded or pinned. */
+  readonly peak: number;
   readonly positive?: Float64Array;
   readonly negative?: Float64Array;
   readonly incomplete?: Uint8Array;
@@ -70,6 +72,31 @@ export function align(
   stacked: boolean,
   wiggle = false,
 ): AlignedState | null {
+  const stack = stacked || wiggle
+    ? (ys: readonly ArrayLike<number>[], n: number, at: (rank: number) => number) =>
+        stackBands(ys, n, at, sink, options.strict, wiggle)
+    : undefined;
+  return alignColumns(options, sink, x, categories, series, stack);
+}
+
+/** Prepare borrowed series for entries whose bundles do not need stacking. */
+export function alignUnstacked(
+  options: CartesianOptions,
+  sink: DiagnosticSink,
+  x: ArrayLike<number>,
+  series: readonly AlignedSeries[],
+): AlignedState | null {
+  return alignColumns(options, sink, x, undefined, series);
+}
+
+function alignColumns(
+  options: CartesianOptions,
+  sink: DiagnosticSink,
+  x: ArrayLike<number>,
+  categories: readonly string[] | undefined,
+  series: readonly AlignedSeries[],
+  stack?: (ys: readonly ArrayLike<number>[], n: number, at: (rank: number) => number) => ReturnType<typeof stackBands>,
+): AlignedState | null {
   if (!validDomains(options, sink)) return null;
   const order = xOrder(x, sink);
   if (order === false) return null;
@@ -78,7 +105,6 @@ export function align(
     gapSeries = -1,
     min = 0,
     max = 0;
-  const stackedBands = stacked || wiggle;
   for (let s = 0; s < series.length; s++) {
     const { values } = series[s]!;
     if (values.length !== x.length) {
@@ -92,7 +118,7 @@ export function align(
     for (let i = 0; i < values.length; i++) {
       const value = values[i]!;
       if (Number.isFinite(value)) {
-        if (!stackedBands) {
+        if (!stack) {
           min = Math.min(min, value);
           max = Math.max(max, value);
         }
@@ -128,12 +154,45 @@ export function align(
   const n = x.length;
   const at = (rank: number): number => (order ? order[rank]! : rank);
   const ys = series.map((item) => item.values);
-  const positive = stackedBands ? new Float64Array(n) : undefined;
-  const negative = stackedBands ? new Float64Array(n) : undefined;
-  const incomplete = positive && new Uint8Array(n);
+  const stacked = stack?.(ys, n, at);
+  if (stacked === null) return null;
+  if (stacked) ({ min, max } = stacked);
+  return {
+    x,
+    categories,
+    formatX: xReadout(options, sink, defaultXText),
+    order,
+    ys,
+    bands: stacked?.bands ?? ys.map((end): Band => ({ start: null, end })),
+    positive: stacked?.positive,
+    negative: stacked?.negative,
+    incomplete: stacked?.incomplete,
+    sink,
+    plot: null,
+    names: series.map((s, i) => nameOf(s.name, i)),
+    colors: series.map((s, i) => s.color ?? color(i)),
+    xDomain: options.xDomain ?? domainOf(x[at(0)] ?? 0, x[at(n - 1)] ?? 1, false),
+    yDomain: pinnedY ?? (min === 0 && max === 0 ? [0, 1] : domainOf(min, max)),
+    peak: Math.max(-min, max) || 1,
+  };
+}
+
+function stackBands(
+  ys: readonly ArrayLike<number>[],
+  n: number,
+  at: (rank: number) => number,
+  sink: DiagnosticSink,
+  strict: boolean | undefined,
+  wiggle: boolean,
+) {
+  const positive = new Float64Array(n);
+  const negative = new Float64Array(n);
+  const incomplete = new Uint8Array(n);
   const offset = wiggle ? new Float64Array(n) : null;
   const maxNumber = Number.MAX_VALUE;
-  let overflow = 0;
+  let overflow = 0,
+    min = 0,
+    max = 0;
   if (offset) {
     // Weighted slopes in sorted x order. Scaling all magnitudes first avoids overflow in the weights.
     let scale = 0;
@@ -167,17 +226,16 @@ export function align(
     return Math.sign(result) * maxNumber;
   };
   const bands = ys.map((y): Band => {
-    if (!positive) return { start: null, end: y };
     const start = new Float64Array(n),
       end = new Float64Array(n);
     for (let i = 0; i < n; i++) {
       const value = y[i]!;
       if (!Number.isFinite(value)) {
         end[i] = NaN;
-        incomplete![i] = 1;
+        incomplete[i] = 1;
         continue;
       }
-      const totals = value < 0 ? negative! : positive;
+      const totals = value < 0 ? negative : positive;
       const shift = offset ? offset[i]! : 0;
       start[i] = add(shift, totals[i]!);
       totals[i] = add(totals[i]!, value);
@@ -195,25 +253,9 @@ export function align(
         ? "Some stack coordinates exceeded the numeric range and were limited to the largest finite magnitude."
         : "",
     );
-    if (options.strict) return null;
+    if (strict) return null;
   }
-  return {
-    x,
-    categories,
-    formatX: xReadout(options, sink, defaultXText),
-    order,
-    ys,
-    bands,
-    positive,
-    negative,
-    incomplete,
-    sink,
-    plot: null,
-    names: series.map((s, i) => nameOf(s.name, i)),
-    colors: series.map((s, i) => s.color ?? color(i)),
-    xDomain: options.xDomain ?? domainOf(x[at(0)] ?? 0, x[at(n - 1)] ?? 1, false),
-    yDomain: pinnedY ?? (min === 0 && max === 0 ? [0, 1] : domainOf(min, max)),
-  };
+  return { bands, positive, negative, incomplete, min, max };
 }
 
 export function stackText(s: AlignedState, i: number, text: NumberText = numberText): string {

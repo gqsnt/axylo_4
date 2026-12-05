@@ -102,8 +102,9 @@ export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, Sunburs
         } else continue;
         const fitted = fitLabel(text, room, 6.2);
         if (!fitted) continue;
-        // Upright: fold the rotation into (-90°, 90°] so no label reads upside down.
-        let deg = (turn * 180) / Math.PI;
+        // Upright: fold the rotation into (-90°, 90°] so no label reads upside down. Round to the written
+        // precision first: folding -89.999° and then writing it as -90 would leave the interval.
+        let deg = +((turn * 180) / Math.PI).toFixed(2);
         deg -= 180 * Math.ceil((deg - 90) / 180);
         const x = cx + Math.sin(am) * rm,
           y = cy - Math.cos(am) * rm;

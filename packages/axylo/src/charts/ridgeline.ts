@@ -9,8 +9,8 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { kde } from "../stats.js";
-import { align, type AlignedSeries } from "./aligned-core.js";
+import { estimate } from "../stats/kde.js";
+import { alignUnstacked, type AlignedSeries } from "./aligned-core.js";
 import {
   axes,
   inPlot,
@@ -41,6 +41,7 @@ import {
   type Domain,
   type Plot,
 } from "./cartesian-core.js";
+import { reduceColumns, reducible } from "./column-reduce.js";
 import { beginCursor } from "./cursor.js";
 import { reportGaps } from "./extension-core.js";
 
@@ -107,7 +108,7 @@ function nearestRank(lane: Lane, x: number, position: (x: number) => number): nu
   return next;
 }
 
-function ridgePaths(s: RidgelineState, plot: Plot, lane: Lane, i: number) {
+function ridgePaths(s: RidgelineState, plot: Plot, lane: Lane, i: number, px: Float64Array, py: Float64Array) {
   const baseline = coordinate(projectY(s, plot, i, 0));
   let fill = "",
     stroke = "",
@@ -125,15 +126,22 @@ function ridgePaths(s: RidgelineState, plot: Plot, lane: Lane, i: number) {
     }
     length = 0;
   };
-  for (let rank = 0; rank < lane.x.length; rank++) {
+  // Project once; a lane with more points than pixel columns keeps each column's first, extreme and last points.
+  let count = lane.x.length;
+  for (let rank = 0; rank < count; rank++) {
     const row = sourceAt(lane, rank),
       value = lane.values[row]!;
-    if (!Number.isFinite(value)) {
+    px[rank] = projectX(s, plot, lane.x[row]!);
+    py[rank] = Number.isFinite(value) ? projectY(s, plot, i, value) : NaN;
+  }
+  if (reducible(count, plot.width)) count = reduceColumns(px, py, count);
+  for (let rank = 0; rank < count; rank++) {
+    const x = px[rank]!,
+      y = py[rank]!;
+    if (y !== y) {
       close();
       continue;
     }
-    const x = projectX(s, plot, lane.x[row]!),
-      y = projectY(s, plot, i, value);
     const sx = coordinate(x),
       sy = coordinate(y);
     if (!length++) {
@@ -166,7 +174,7 @@ export const ridgelineDriver: TableDriver<RidgelineOptions, RidgelineState, Ridg
       return { ok: false };
     }
     const aligned = options.x
-      ? align(options, sink, options.x, undefined, options.series, false)
+      ? alignUnstacked(options, sink, options.x, options.series)
       : null;
     if (options.x && !aligned) return { ok: false };
     let min = Infinity,
@@ -177,14 +185,14 @@ export const ridgelineDriver: TableDriver<RidgelineOptions, RidgelineState, Ridg
     for (const [i, series] of options.series.entries()) {
       if (!aligned && reportGaps(sink, `series[${i}].values`, series.values) && options.strict)
         return { ok: false };
-      const estimate = aligned ? null : kde(series.values, { normalize: "width" });
-      const x = aligned?.x ?? estimate!.grid;
-      const values = aligned ? series.values : estimate!.density;
+      const density = aligned ? null : estimate(series.values, [undefined, "width", -Infinity, Infinity, 128]);
+      const x = aligned?.x ?? density!.grid;
+      const values = aligned ? series.values : density!.density;
       const start = count;
       // Keep an empty lane in the table so every category label has an accessible equivalent.
       count += Math.max(1, x.length);
       positions += x.length;
-      if (estimate?.grid.length) {
+      if (density?.grid.length) {
         min = Math.min(min, x[0]!);
         max = Math.max(max, x[x.length - 1]!);
       }
@@ -242,8 +250,11 @@ export const ridgelineDriver: TableDriver<RidgelineOptions, RidgelineState, Ridg
       true,
     );
     const marks = beginCursor(group);
+    // The projected columns are scratch space. Reuse them so dense lanes do not allocate separate buffers.
+    const length = s.lanes.reduce((longest, lane) => Math.max(longest, lane.x.length), 0);
+    const px = new Float64Array(length), py = new Float64Array(length);
     for (const [i, lane] of s.lanes.entries()) {
-      const { fill, stroke, dots } = ridgePaths(s, plot, lane, i);
+      const { fill, stroke, dots } = ridgePaths(s, plot, lane, i, px, py);
       const shared = { "data-series": i };
       if (fill)
         marks.write("path", {

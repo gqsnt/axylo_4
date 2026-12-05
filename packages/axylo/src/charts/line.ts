@@ -26,6 +26,7 @@ import {
   linearTicks,
   niceDomain,
   project,
+  releaseCoordinates,
   renderLineFrame,
   renderLinePaths,
   renderXTicks,
@@ -456,6 +457,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     state.spec = { ...spec, series, xGroup: svg.children[2]! };
   },
   dispose(svg) {
+    releaseCoordinates();
     xLabels.delete(svg.children[2]!);
     accepted.delete(svg);
   },

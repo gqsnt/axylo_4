@@ -9,7 +9,8 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { BOXPLOT_CONVENTION, summarizeBox, type BoxSummary } from "../stats.js";
+import type { BoxSummary } from "../stats.js";
+import { boxSummary, DEFAULT_WHISKER_FACTOR } from "../stats/box.js";
 import {
   axes,
   numberText,
@@ -84,7 +85,7 @@ export const boxplotDriver: TableDriver<BoxplotOptions, BoxplotState, BoxplotPoi
   cssTheme: true,
   preservesOverlay: true,
   prepare(options, sink) {
-    const factor = options.whiskerFactor ?? BOXPLOT_CONVENTION.defaultWhiskerFactor;
+    const factor = options.whiskerFactor ?? DEFAULT_WHISKER_FACTOR;
     if (!Number.isFinite(factor) || factor < 0) {
       report(
         sink,
@@ -101,7 +102,7 @@ export const boxplotDriver: TableDriver<BoxplotOptions, BoxplotState, BoxplotPoi
     for (const [i, series] of options.series.entries()) {
       if (reportGaps(sink, `series[${i}].values`, series.values) && options.strict)
         return { ok: false };
-      const box = summarizeBox(series.values, { whiskerFactor: factor });
+      const box = boxSummary(series.values, factor);
       if (box.count) {
         min = Math.min(min, box.min);
         max = Math.max(max, box.max);

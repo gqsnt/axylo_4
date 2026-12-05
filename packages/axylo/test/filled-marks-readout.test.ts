@@ -9,6 +9,7 @@ import type { Diagnostic } from "../src/shell/contracts";
 import { AXYLO_CSS } from "../src/theme/css";
 import { AXYLO_FEEL_READOUT_CSS } from "../src/theme/feel-css";
 import { FakeDocument } from "./hierarchy/fake-dom";
+import { paletteInk, slotInkRatio } from "./palette-ink";
 
 it("lights every filled hover path with one translucent overlay and preserves holes", () => {
   const css = AXYLO_FEEL_READOUT_CSS;
@@ -40,17 +41,11 @@ it.each([donutDriver, pieDriver])("$kind uses contour-free ink for each palette 
   );
   const texts = svg.all((node) => node.tagName === "text");
   expect(texts.map((node) => node.textContent)).toEqual(labels);
-  // Slot four's fallback purple reaches 4.5:1 only with pure black among the three inks.
-  expect(texts.map((node) => node.getAttribute("fill"))).toEqual([
-    "#ffffff",
-    "#ffffff",
-    "#111827",
-    "#000000",
-    "#ffffff",
-    "#ffffff",
-    "#ffffff",
-    "#ffffff",
-  ]);
+  // Each slot's ink is the one the palette calls for in each scheme (4.5:1 on the color that scheme paints),
+  // not the ink for the hex inside the paint, which the stylesheet never paints.
+  expect(texts.map((node) => node.getAttribute("fill"))).toEqual(labels.map((_, slot) => paletteInk(slot)));
+  for (const [slot, node] of texts.entries())
+    expect(slotInkRatio(node.getAttribute("fill")!, slot)).toBeGreaterThanOrEqual(4.5);
 
   for (const node of texts) {
     expect(node.getAttribute("class")).toBe("axylo-slice-label");

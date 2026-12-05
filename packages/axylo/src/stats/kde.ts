@@ -1,10 +1,50 @@
 /**
- * Numeric core of the Gaussian kernel density estimate behind `kde()` and `violinData()` (`axylo/stats`).
+ * Numeric core for sorting samples, taking quantiles and estimating Gaussian kernel density.
  * Internal: the public types and option checks live in `stats.ts`, so the packed `dist/stats.d.ts` names nothing
  * from this file. Every top-level statement is a declaration, so `import 'axylo/stats'` bundles to 0 raw bytes.
  */
 
+import type { KdeResult, KdeSummary } from '../stats';
+
 export const doubles = (length = 0) => new Float64Array(length);
+
+/**
+ * Four stable 16-bit radix passes order finite doubles by their IEEE bits. This puts nonnegative values in
+ * ascending order, followed by negative values in descending order. Reversing the nonnegative run, then the
+ * entire result, gives ascending numeric order, including −0 before +0. The count table pays off on large samples.
+ */
+export function sortDoubles(values: Float64Array): Float64Array {
+  const n = values.length;
+  // The digit view below visits the least significant word first on little-endian hosts.
+  if (n < 32768 || !new Uint8Array(Uint16Array.of(1).buffer)[0]) return values.sort();
+  const counts = new Uint32Array(65536);
+  let from: Float64Array = values, to: Float64Array = doubles(n), split = n;
+  for (let digit = 0; digit < 4; digit++) {
+    const keys = new Uint16Array(from.buffer, from.byteOffset, 4 * n);
+    counts.fill(0);
+    for (let i = 0; i < n; i++) counts[keys[4 * i + digit]!]!++;
+    const first = keys[digit]!;
+    if (counts[first] === n) {
+      if (digit === 3 && first >= 32768) split = 0;
+      continue;
+    }
+    let sum = 0;
+    for (let k = 0; k < counts.length; k++) {
+      const count = counts[k]!;
+      counts[k] = sum;
+      sum += count;
+    }
+    if (digit === 3) split = counts[32768]!;
+    for (let i = 0; i < n; i++) to[counts[keys[4 * i + digit]!]!++] = from[i]!;
+    [from, to] = [to, from];
+  }
+  if (split < n) {
+    from.subarray(0, split).reverse();
+    from.reverse();
+  }
+  if (from !== values) values.set(from);
+  return values;
+}
 
 export function clamp(value: number, low: number, high: number): number {
   return value < low ? low : value > high ? high : value;
@@ -216,4 +256,113 @@ export function densityOnGrid(
   }
   for (let k = 0; k < points; k++) rho[k] = peak ? rho[k]! / top : rho[k]! / total / half;
   return [grid, rho];
+}
+
+export function finite(value: unknown): value is number {
+  return Number.isFinite(value);
+}
+
+/** Filter before sorting so a clamp's discarded samples never enter the moments or quantiles. */
+export function extractSortedFinite(values: ArrayLike<number | null | undefined>, a = -Infinity, b = Infinity) {
+  const all = doubles(values.length);
+  let k = 0, missing = 0, sum = 0;
+  for (let i = 0; i < all.length; i++) {
+    const v = values[i];
+    if (!finite(v)) missing++;
+    else if (v >= a && v <= b) sum += all[k++] = v;
+  }
+  return [sortDoubles(all.subarray(0, k)), missing, sum, all.length - missing - k] as const;
+}
+
+export const probability = (p: number) => finite(p) && p >= 0 && p <= 1;
+
+export function sortedQuantileR7(sorted: Float64Array, p: number): number {
+  if (!sorted.length || !probability(p)) return NaN;
+  const pos = p * (sorted.length - 1), i = Math.floor(pos), t = pos - i;
+  const a = sorted[i]!, b = sorted[i + 1] ?? a;
+  if (p === 0 || a === b) return a;
+  // Opposite signs can overflow the difference even though the interpolation is finite.
+  return clamp(interpolate(a, b, t), a, b);
+}
+
+export function quartiles(sorted: Float64Array) {
+  return {
+    min: sortedQuantileR7(sorted, 0), q1: sortedQuantileR7(sorted, 0.25), median: sortedQuantileR7(sorted, 0.5),
+    q3: sortedQuantileR7(sorted, 0.75), max: sortedQuantileR7(sorted, 1),
+  };
+}
+
+/** [bandwidth or undefined for the rule, normalize, clamp low, clamp high, points] */
+export type KdeSettings = readonly [h: number | undefined, normalize: 'area' | 'width', a: number, b: number, points: number];
+
+export function fail(detail = ''): never {
+  throw new RangeError('axylo/stats' + detail);
+}
+// Number.MAX_VALUE as a literal: a property read at the top level would keep `import 'axylo/stats'` from being empty.
+const MAX = 1.7976931348623157e308;
+
+/**
+ * [mean, Silverman bandwidth] of the sorted finite sample (n >= 1), with the bw.nrd0 fallbacks. Every sum runs at
+ * scale p (a power of two, exact) so that n values near Number.MAX_VALUE cannot overflow it.
+ */
+function moments(sorted: Float64Array, q1: number, q3: number, given: number | undefined): [mean: number, h: number] {
+  const n = sorted.length;
+  const top = Math.max(-sorted[0]!, sorted[n - 1]!), p = top > 2 ** 960 ? 2 ** -64 : 1;
+  // Deviations are taken relative to the largest magnitude, so their squares cannot overflow; the deviations that
+  // matter to the sd are not far below it, so they do not underflow either.
+  // Values below 2^-900 would lose bits at scale p: they are summed unscaled in a bucket of their own (each bucket
+  // compensated), so [-MAX, 1e-307, MAX] keeps its mean 1e-307 / 3.
+  // [sum, compensation] of the scaled values, then of the small ones: one Neumaier step serves both buckets.
+  const acc = doubles(4);
+  let e = 0, f = 0;
+  const d = top * p || 1;
+  for (const x of sorted) {
+    const j = Math.abs(x) < 2 ** -900 ? 2 : 0, v = j ? x : x * p, s = acc[j]!, w = s + v;
+    acc[j + 1]! += Math.abs(s) >= Math.abs(v) ? s - w + v : v - w + s;
+    acc[j] = w;
+  }
+  const big = (acc[0]! + acc[1]!) / n, small = (acc[2]! + acc[3]!) / n, m = big + small * p;
+  // Deviations from the rounded mean, with the correction term for its rounding (corrected two-pass).
+  for (const x of sorted) {
+    const r = (x * p - m) / d;
+    e += r;
+    f += r * r;
+  }
+  // NaN for one value, which the fallback below reads as no spread.
+  const sd = d * Math.sqrt(Math.max(0, f - (e * e) / n) / (n - 1));
+  const scale = Math.min(sd, (q3 * p - q1 * p) / 1.34) || sd || d;
+  return [big / p + small, given ?? Math.min(MAX, (0.9 * scale * n ** -0.2) / p || 5e-324)];
+}
+
+export function estimate(values: ArrayLike<number | null | undefined>, settings: KdeSettings): KdeResult {
+  const [given, normalize, a, b, points] = settings;
+  const [sample, missing, , outside] = extractSortedFinite(values, a, b);
+  const n = sample.length, stats = quartiles(sample);
+  const [mean, h] = n ? moments(sample, stats.q1, stats.q3, given) : [NaN, given ?? NaN];
+  const summary: KdeSummary = { n, missing, outside, ...stats, mean };
+  let grid: Float64Array, density: Float64Array;
+  if (n) {
+    // Three steps of h: each partial end lies between the sample and the true end, so none overflows unless it does,
+    // where 3 · h alone could.
+    let lo = Math.max(a, -MAX, summary.min - h - h - h);
+    let hi = Math.min(b, MAX, summary.max + h + h + h);
+    // The width a data-driven grid is widened to: 2^12 ulps a step at its magnitude, and never below 2^-960 a step
+    // (2^-920 · 2^-40). A finite clamp narrower than that is the grid itself (accepted by `kdeSettings`).
+    const least = Math.max(-lo, hi, 2 ** -920) * 2 ** -40 * points;
+    if (!(hi - lo >= least)) {
+      // Too narrow to hold the grid at this magnitude (a constant sample with a tiny bandwidth): widen it.
+      hi = Math.min(b, MAX, lo / 2 + hi / 2 + least / 2);
+      lo = Math.max(a, -MAX, hi - least);
+      hi = Math.min(b, MAX, lo + least);
+    }
+    [grid, density] = densityOnGrid(sample, h, lo, hi, a, b, points, normalize === 'width');
+    // Only a finite clamp can be too tight for the grid (a data-driven grid is widened above): its values must be
+    // distinct and its density finite. A peak-normalized density is at most 1; an area density past Number.MAX_VALUE
+    // (a support far below 2^-1022 a step) cannot be represented.
+    if (grid.some((g, k) => g <= grid[k - 1]! || !(density[k]! <= MAX))) fail();
+  } else {
+    grid = doubles();
+    density = doubles();
+  }
+  return { grid, density, bandwidth: h, normalize, summary };
 }
