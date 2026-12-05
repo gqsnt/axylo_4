@@ -1,5 +1,6 @@
 import { cachedNumberFormat, formatReadout, tickText } from "../format/fast.js";
 import { mount } from "../shell/index.js";
+import { initialAttrs } from "../shell/dom.js";
 import { adoptCursors, beginCursor, type SvgCursor } from "./cursor.js";
 import type {
   AnyFeature,
@@ -30,6 +31,7 @@ import {
   round,
   safeFormat,
   sortFiniteX,
+  xReadout,
 } from "./basic-cartesian.js";
 import {
   clearSvg,
@@ -50,13 +52,13 @@ import {
   renderLineFrame,
   zeroGridPath,
   fitYAxis,
-  xOrder,
   validDomain,
   type Domain,
   type FrameAxis,
   type Plot,
 } from "./cartesian-core.js";
 import { finite } from "../stats/numeric.js";
+import { isRegularX } from "../features/regular-x.js";
 import { boxOf, violinOf, type Box, type Violin } from "./cartesian-density.js";
 
 type Side = "left" | "right";
@@ -208,31 +210,12 @@ const baseline = (k: CartesianLayer["kind"]): boolean => k === "bar" || k === "a
 const floorOf = (s: Scale): number => (s === "log" ? 0 : -Infinity);
 const valid = (v: number | undefined, floor: number): v is number => finite(v) && v! > floor;
 const rankAt = (l: Layer, rank: number): number => l.o?.[rank] ?? rank;
+const sortedX = (l: Layer, rank: number): number => {
+  const x = l.x[rankAt(l, rank)]!;
+  return finite(x) ? x : Infinity;
+};
 const midpoint = (a: number, b: number): number =>
   a === b ? a : finite(b - a) ? a + (b - a) / 2 : a / 2 + b / 2;
-
-function sortedOrder(
-  x: ArrayLike<number>,
-  unique: boolean,
-  missing: number,
-  sink: DiagnosticSink,
-): Uint32Array | null | false {
-  if (unique && !missing) return xOrder(x, sink);
-  const order = sortFiniteX(x);
-  if (unique)
-    for (let j = 1; j < x.length - missing; j++) {
-      const i = order?.[j] ?? j;
-      if (x[i] === x[order?.[j - 1] ?? j - 1]) {
-        report(
-          sink,
-          { code: "AX108", severity: "error", field: "x", index: i },
-          __DEV__ ? "Duplicate x positions cannot be drawn in this layer." : "",
-        );
-        return false;
-      }
-    }
-  return order;
-}
 
 function logValue(v: number, origin: number): number {
   const delta = (v - origin) / origin;
@@ -240,10 +223,13 @@ function logValue(v: number, origin: number): number {
     ? Math.log1p(delta) * Math.LOG10E
     : Math.log10(v) - Math.log10(origin);
 }
-const axisValue = (axis: Axis, v: number): number =>
-  axis.s === "log" ? logValue(v, axis.r[0]) : v;
 const yPixel = (axis: Axis, plot: Plot, value: number): number =>
-  project(axisValue(axis, value), axis.d, plot.top + plot.height, -plot.height);
+  project(
+    axis.s === "log" ? logValue(value, axis.r[0]) : value,
+    axis.d,
+    plot.top + plot.height,
+    -plot.height,
+  );
 
 function logDomain(min: number, max: number): Domain {
   if (min > max) return [1, 10];
@@ -290,8 +276,8 @@ function prepare(
     },
   };
   const emit = (
-    code: Diagnostic["code"],
     severity: Diagnostic["severity"],
+    code: Diagnostic["code"],
     field: string,
     msg: string,
     count?: number,
@@ -302,10 +288,8 @@ function prepare(
     if (index !== undefined) d.index = index;
     report(validation, d as unknown as Diagnostic, msg);
   };
-  const err = (code: Diagnostic["code"], field: string, msg: string, count?: number): void =>
-    emit(code, "error", field, msg, count);
-  const wrn = (code: Diagnostic["code"], field: string, msg: string, count?: number, index?: number): void =>
-    emit(code, "warning", field, msg, count, index);
+  const err = emit.bind(null, "error");
+  const wrn = emit.bind(null, "warning");
   const scale = (v: Scale | undefined, f: string): Scale => {
     if (v !== undefined && v !== "linear" && v !== "log")
       err("AX174", f, __DEV__ ? "The axis scale must be linear or log." : "");
@@ -371,8 +355,7 @@ function prepare(
       groupRows = [0];
       let missing = 0,
         nonpos = 0,
-        first = -1,
-        posTotal = 0;
+        first = -1;
       for (let i = 0; i < input.groups.length; i++) {
         const group = input.groups[i]!;
         let pos = positions.get(group.label);
@@ -399,7 +382,11 @@ function prepare(
         }
         const b = count && kind === "boxplot" ? boxOf(values, count, floor) : undefined;
         const violin = count && kind === "violin" ? violinOf(values, count, lo, hi, floor) : undefined;
-        if (count) include(lo), include(hi);
+        if (count) {
+          include(lo);
+          include(hi);
+          hasData = true;
+        }
         if (violin) {
           extent.min = Math.min(extent.min, violin.grid[0]!);
           extent.max = Math.max(extent.max, violin.grid.at(-1)!);
@@ -407,12 +394,10 @@ function prepare(
         groups.push({ g: group, n: count, m: mean, b, violin });
         groupRows.push(groupRows[i]! + Math.max(1, values.length));
         n += values.length;
-        posTotal += count;
       }
       x = groupX;
       fieldNotes("values", missing, nonpos, first);
       extent.rows += n;
-      hasData ||= posTotal > 0;
     } else {
       const rec = input as Partial<Record<"x" | "y" | "low" | "high", ArrayLike<number>>>;
       x = input.x;
@@ -454,11 +439,29 @@ function prepare(
           wrn("AX176", field, __DEV__ ? "Reversed bounds are drawn in ascending order. The table retains the supplied order." : "", swapped);
       }
     }
-    const order = sortedOrder(x, kind === "line" || baseline(kind), missingX, {
-      report: (d) => validation.report({ ...d, field: `${field}.x` }),
-    });
-    usable &&= order !== false;
-    const sorted = order || null;
+    const unique = kind === "line" || baseline(kind);
+    const regular = unique && !missingX && isRegularX(x);
+    let sorted = regular ? null : sortFiniteX(x);
+    if (unique && !regular) {
+      for (let rank = 1; rank < x.length - missingX; rank++) {
+        const i = sorted?.[rank] ?? rank;
+        if (x[i] !== x[sorted?.[rank - 1] ?? rank - 1]) continue;
+        err(
+          "AX108",
+          `${field}.x`,
+          __DEV__
+            ? missingX
+              ? "Duplicate x positions cannot be drawn in this layer."
+              : `x holds the value ${x[i]} twice; a line cannot pass through both.`
+            : "",
+          undefined,
+          i,
+        );
+        usable = false;
+        sorted = null;
+        break;
+      }
+    }
     let spacing = Infinity,
       prev = -Infinity;
     const probe = { groups, lo: low, hi: high, y };
@@ -585,6 +588,10 @@ function prepare(
 const axisOf = (s: CartesianState, l: Layer): Axis => (l.s === "right" ? s.r : null) ?? s.l;
 const pxOf = (s: CartesianState, plot: Plot, v: number): number =>
   project(v, s.xd, plot.left, plot.width);
+const layerY = (s: CartesianState, l: Layer, plot: Plot, i: number): number => {
+  const a = axisOf(s, l);
+  return yPixel(a, plot, yAt(l, i, floorOf(a.s)));
+};
 
 const coord = (x: number, y: number): string => `${round(x)},${round(y)}`;
 const disk = (x: number, y: number, r: number): string => diskPath(round(x - r), round(y), r);
@@ -606,17 +613,12 @@ function envelope(
 ): readonly [string, string] {
   const axis = axisOf(state, layer),
     floor = floorOf(axis.s),
-    kind = layer.k,
-    filled = kind !== "line",
+    band = layer.k === "band",
+    filled = layer.k !== "line",
     count = layer.x.length;
-  const sortedX = (k: number): number => {
-    const x = layer.x[rankAt(layer, k)]!;
-    return finite(x) ? x : Infinity;
-  };
-  const start = Math.max(0, lowerBound(count, state.xd[0], sortedX) - 1);
-  let end = lowerBound(count, state.xd[1], sortedX);
-  while (end < count && sortedX(end) === state.xd[1]) end++;
-  end = Math.min(count, end + 1);
+  const at = (k: number): number => sortedX(layer, k);
+  const start = Math.max(0, lowerBound(count, state.xd[0], at) - 1);
+  const end = Math.min(count, lowerBound(count, state.xd[1], at, true) + 1);
   const dense = end - start > 2 * plot.width * ratio;
   const w = new Uint32Array(6);
   let run = "",
@@ -634,15 +636,15 @@ function envelope(
     hiMax = -Infinity;
 
   const upper = (i: number): number =>
-    kind === "band" ? Math.max(layer.lo![i]!, layer.hi![i]!) : layer.y![i]!;
+    band ? Math.max(layer.lo![i]!, layer.hi![i]!) : layer.y![i]!;
   const lower = (i: number): number =>
-    kind === "band" ? Math.min(layer.lo![i]!, layer.hi![i]!) : 0;
+    band ? Math.min(layer.lo![i]!, layer.hi![i]!) : 0;
   const px = (i: number): number => pxOf(state, plot, layer.x[i]!);
   const py = (v: number): number => yPixel(axis, plot, v);
   const mark = (rank: number): void => {
     const i = rankAt(layer, rank),
       x = px(i),
-      y = py(kind === "band" ? midpoint(layer.lo![i]!, layer.hi![i]!) : upper(i));
+      y = py(band ? midpoint(layer.lo![i]!, layer.hi![i]!) : upper(i));
     if (finite(x) && finite(y)) markers += symbol(x, y, layer.i);
     markerX = x;
     markerRank = rank;
@@ -685,7 +687,7 @@ function envelope(
       continue;
     }
     last = k;
-    if (kind !== "band" && x - markerX >= 52) mark(k);
+    if (!band && x - markerX >= 52) mark(k);
     if (!dense) {
       append(k);
       continue;
@@ -796,11 +798,12 @@ function layerPaths(
     for (const d of paths) path(d, paint, "none", layer.op);
     return;
   }
-  const cap = Math.min(12, Math.max(3, Math.abs(pxOf(state, plot, 1) - pxOf(state, plot, 0)) * 0.22)),
-    zero = kind === "bar" ? py(0) : 0,
+  const bar = kind === "bar",
+    cap = Math.min(12, Math.max(3, Math.abs(pxOf(state, plot, 1) - pxOf(state, plot, 0)) * 0.22)),
+    zero = bar ? py(0) : 0,
     sp = finite(layer.sp) ? layer.sp : 1,
     width =
-      kind === "bar"
+      bar
         ? Math.max(
             0.5,
             Math.min(
@@ -817,7 +820,7 @@ function layerPaths(
       x = pxOf(state, plot, layer.x[i]!);
     if (!finite(x)) continue;
     const v = yAt(layer, i, floor);
-    if (kind === "bar") {
+    if (bar) {
       if (!finite(v)) {
         stroke += `M${coord(x - width / 4, zero + 2)}l${round(width / 2)},-4`;
         continue;
@@ -874,7 +877,7 @@ function layerPaths(
       }
     }
   }
-  path(body, paint, kind === "bar" ? "none" : paint, kind === "bar" ? 1 : 0.22);
+  path(body, paint, bar ? "none" : paint, bar ? 1 : 0.22);
   path(stroke, "none", paint, 1, kind === "errorBar" ? "axylo-errorBar" : `axylo-${kind}-stroke`);
   path(marks, paint, "none", 1, `axylo-${kind}-point`);
 }
@@ -886,15 +889,15 @@ function frameAxis(
   sink: DiagnosticSink,
   field: string,
 ): FrameAxis {
-  const { r: raw, d: domain, o: opt, s: scale } = axis;
+  const { r: [lo, hi], d: domain, o: opt, s: scale } = axis;
   const ticks = scale === "linear" ? linearTicks(...domain, count) : [];
   if (scale === "log") {
-    const first = Math.ceil(Math.log10(raw[0])),
-      last = Math.floor(Math.log10(raw[1])),
+    const first = Math.ceil(Math.log10(lo)),
+      last = Math.floor(Math.log10(hi)),
       step = Math.max(1, Math.ceil((last - first + 1) / count));
     for (let p = first; p <= last; p += step) {
       const v = 10 ** p;
-      if (v >= raw[0] && v <= raw[1]) ticks.push(axisValue(axis, v));
+      if (v >= lo && v <= hi) ticks.push(logValue(v, lo));
     }
     if (ticks.length < 2) ticks.splice(0, ticks.length, ...domain);
   } else if (!ticks.length) ticks.push(...domain);
@@ -916,10 +919,10 @@ function frameAxis(
         scale === "linear"
           ? t
           : t === 0
-            ? raw[0]
+            ? lo
             : t === domain[1]
-              ? raw[1]
-              : 10 ** (Math.log10(raw[0]) + t),
+              ? hi
+              : 10 ** (Math.log10(lo) + t),
       ),
   };
 }
@@ -929,10 +932,8 @@ function focusCoords(state: CartesianState, index: number): FocusCoords | null {
     l = layerAt(state.layers, index, false);
   if (!plot || !l?.u) return null;
   const i = rankAt(l, index - l.a),
-    axis = axisOf(state, l),
-    xv = l.x[i]!,
-    yv = yAt(l, i, floorOf(axis.s));
-  return finite(xv) && finite(yv) ? dotFocus(pxOf(state, plot, xv), yPixel(axis, plot, yv)) : null;
+    x = l.x[i]!;
+  return finite(x) ? dotFocus(pxOf(state, plot, x), layerY(state, l, plot, i)) : null;
 }
 
 const chartLabel = (s: CartesianState): string => s.o.label ?? "Cartesian chart";
@@ -954,15 +955,14 @@ function measureAndRender(
     tickCount = Math.max(2, Math.floor(plot.height / 36)),
     y = fitYAxis(plot, w, frameAxis(state.l, tickCount, env.locale, state.sk, "Left Y"));
   state.plot = null;
-  const attrs: Record<string, string | number> = {
+  initialAttrs(svg, {
     viewBox: `0 0 ${Math.max(1, w)} ${h}`,
     width: w,
     height: h,
     "font-size": 12,
     fill: "currentColor",
     "aria-label": chartLabel(state),
-  };
-  for (const k in attrs) svg.setAttribute(k, String(attrs[k]));
+  });
   const narrow = plot.width < 120 || plot.height < 80;
   if (narrow && !state.nr)
     report(state.sk, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
@@ -1071,7 +1071,7 @@ const valueText = (s: CartesianState, axis: Axis, v: number | undefined): string
   finite(v) && axis.o?.unit ? `${exact(v, s.lc)} ${axis.o.unit}` : exact(v, s.lc);
 
 function readX(s: CartesianState, x: number): string {
-  s.formatX ??= safeFormat(s.o.xAxis?.format, s.sk, "xAxis.format", (v) => exact(v, s.lc));
+  s.formatX ??= xReadout(s.o, s.sk, (v) => exact(v, s.lc));
   return s.formatX(x);
 }
 
@@ -1153,36 +1153,48 @@ function tableRow(state: CartesianState, index: number, raw?: NumberText): reado
   return [col0, l.nm, l.s, val, lo, hi, ok ? "" : "Not plotted"];
 }
 
-function createLookup(state: CartesianState): LookupIndex {
-  const { plot, layers, n } = state;
-  const lookup = {
-    hit: noHit as LookupIndex["hit"],
-    read: (i: number): string | null => readPoint(state, i)?.text ?? null,
+function createLookup(state: CartesianState): LookupIndex & { read(index: number): string | null } {
+  const { plot, layers } = state;
+  const read = (i: number): string | null => readPoint(state, i)?.text ?? null;
+  if (!plot) return { hit: noHit, read };
+  // Use projected bounds so inclusion at a rounded plot edge matches the grid's own test.
+  let count = 0;
+  const ends: number[] = [];
+  const offsets = layers.map((l) => {
+    const position = (rank: number): number => pxOf(state, plot, sortedX(l, rank));
+    const n = l.u && l.op ? l.x.length : 0;
+    const first = lowerBound(n, plot.left, position);
+    // Adding the offset translates a compact rank back to this layer's original rank.
+    const offset = first - count;
+    count += lowerBound(n, plot.left + plot.width, position, true, first) - first;
+    ends.push(count);
+    return offset;
+  });
+  const end = (i: number): number => ends[i]!;
+  const locate = (index: number): number => lowerBound(ends.length, index, end, true);
+  const { hit } = pointGridLookup(
+    plot,
+    count,
+    null,
+    (index, xy) => {
+      const k = locate(index), l = layers[k]!;
+      const i = rankAt(l, index + offsets[k]!);
+      xy[0] = pxOf(state, plot, l.x[i]!);
+      xy[1] = layerY(state, l, plot, i);
+      return true;
+    },
+    32,
+  );
+  return {
+    read,
+    hit(x, y) {
+      const found = hit(x, y);
+      // The compact ranks retain layer and row order, including the grid's last-point tie break.
+      if (!found) return null;
+      const k = locate(found.index);
+      return { index: layers[k]!.a + found.index + offsets[k]!, distance: found.distance };
+    },
   };
-  if (plot) {
-    const end = (i: number) => layers[i]!.b;
-    let layer = layers.at(-1);
-    lookup.hit = pointGridLookup(
-      plot,
-      n,
-      null,
-      (index, xy) => {
-        if (!layer || index < layer.a || index >= layer.b)
-          layer = layers[lowerBound(layers.length, index + 1, end)];
-        const current = layer;
-        if (!current?.u || !current.op) return false;
-        const axis = axisOf(state, current),
-          i = rankAt(current, index - current.a),
-          x = pxOf(state, plot, current.x[i]!),
-          y = yPixel(axis, plot, yAt(current, i, floorOf(axis.s)));
-        xy[0] = x;
-        xy[1] = y;
-        return true;
-      },
-      32,
-    ).hit;
-  }
-  return lookup;
 }
 
 export const cartesianDriver: TableDriver<CartesianOptions, CartesianState, CartesianPoint> = {
