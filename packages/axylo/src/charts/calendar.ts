@@ -11,9 +11,9 @@ import type {
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mountCssChart as mount } from "./basic-core.js";
 import { navigateIndex, noHit, pageOf, report, SERIES_PAINT, type BasicOptions } from "./basic-core.js";
-import { inRange, numberText, plotFor, plotGeometry, reuseLayer, round } from "./basic-cartesian.js";
+import { inRange, numberText, plotFor, plotGeometry, round } from "./basic-cartesian.js";
 import type { Plot } from "./cartesian-core.js";
-import { adoptCursors, beginCursor } from "./cursor.js";
+import { cursorSlots, beginCursor, gridLayer } from "./cursor.js";
 
 type CalendarData =
   | { readonly dates: readonly string[]; readonly values: ArrayLike<number>; readonly entries?: never }
@@ -47,7 +47,6 @@ interface CalendarState {
   readonly scaleHigh: number;
   readonly active: number;
   plot: Plot | null;
-  group: Element | null;
 }
 
 /** Days since 1970-01-01 of a proleptic Gregorian civil date (Hinnant's days_from_civil). */
@@ -97,15 +96,11 @@ const pointOf = (s: CalendarState, index: number): CalendarPoint => {
   return { index, date: civilText(s.first + index), weekday: weekdayOf(s.first + index), value: Number.isNaN(v) ? null : v };
 };
 
+const GRID = "axylo-calendar";
+
 export const calendarDriver: TableDriver<CalendarOptions, CalendarState, CalendarPoint> = {
   cssTheme: true,
-  adoptSvg(svg, state, seeds) {
-    const group = svg.firstElementChild;
-    if (group?.getAttribute("class") === "axylo-calendar") {
-      adoptCursors(group, seeds);
-      state.group = group as SVGGElement;
-    }
-  },
+  adoptSvg: { slots: cursorSlots, layer: GRID },
   kind: "calendar",
   defaultLookupMode: "nearest",
   prepare(options, sink) {
@@ -192,7 +187,6 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
         scaleHigh: range ? range[1] : dataHigh,
         active,
         plot: null,
-        group: null,
       },
     };
   },
@@ -208,9 +202,7 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
       report(s.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
       return;
     }
-    // One prepared state keeps its layer across resizes so the cursor can retain nodes; a new state starts from
-    // a cleared layer, so nothing the cursor did not write survives into it.
-    const group = (s.group = s.group?.parentNode === svg ? s.group : reuseLayer(svg, s.group, "axylo-calendar")),
+    const group = gridLayer(svg, GRID),
       out = beginCursor(group),
       cell = cellOf(size),
       inset = (size - cell) / 2,
@@ -237,21 +229,18 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
       // One subpath per day preserves the grid, with only one node per opacity plus the empty-day outline.
       runs: string[] = [],
       tail = `h${sz}v${sz}h${-sz}z`;
-    let lastMonthX = -Infinity;
-    const [y0, m0, d0] = civilFromDays(s.first),
-      // A range that starts mid-month (a rolling year) opens with a stub month. Where its label would crowd out
-      // the next month's, the next month keeps the slot: otherwise the stub name sits over weeks of the next month
-      // and that month is never named. Month 13 is January of the next year in the March-based formula.
-      next = daysFromCivil(y0, m0 + 1, 1) - s.first,
-      stub = d0 > 1 && next < s.values.length && (((next + s.lead) / 7) | 0) * size < 28;
+    let lastMonthX = -Infinity, nextMonth = 0;
     for (let i = 0; i < s.values.length; i++) {
       const at = i + s.lead,
         col = (at / 7) | 0,
-        row = at - col * 7,
-        [, month, d] = civilFromDays(s.first + i);
-      if (d === 1 || (!i && !stub)) {
-        const mx = plot.left + col * size;
-        if (mx - lastMonthX >= 28 && mx + 20 <= env.width) {
+        row = at - col * 7;
+      if (i === nextMonth) {
+        const [year, month, day] = civilFromDays(s.first + i),
+          mx = plot.left + col * size;
+        nextMonth = daysFromCivil(year, month + 1, 1) - s.first;
+        // A short first month gives the next full month's label its slot.
+        const stub = day > 1 && nextMonth < s.values.length && (((nextMonth + s.lead) / 7) | 0) * size < 28;
+        if (!stub && mx - lastMonthX >= 28 && mx + 20 <= env.width) {
           lastMonthX = mx;
           out.write("text", { class: "axylo-tick", x: round(mx), y: 12 }, MONTHS.slice(month * 3 - 3, month * 3));
         }
@@ -259,7 +248,7 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
       const v = s.values[i]!,
         opacity = span > 0 ? Math.min(1, Math.max(0, (v - s.scaleLow) / span)) : 1,
         // An overflowing span can give NaN at the high end. SVG used its default opacity there.
-        step = Number.isNaN(v) ? 0 : 1 + (Number.isNaN(opacity) ? 100 : Math.round(100 * (0.15 + 0.85 * opacity)));
+        step = Number.isNaN(v) ? 0 : 1 + (Math.round(100 * (0.15 + 0.85 * opacity)) || 100);
       runs[step] = (runs[step] ?? "") + `M${round3(plot.left + col * size + inset)} ${round3(plot.top + row * size + inset)}${tail}`;
     }
     for (let step = 0; step < runs.length; step++) {

@@ -7,16 +7,19 @@ const VALID_TAG = /^[A-Za-z][A-Za-z0-9:-]*$/;
 const VALID_ATTR = /^[A-Za-z_:][A-Za-z0-9_.:-]*$/;
 const VOID_HTML = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
 
+// A label is the page's data, often pasted from somewhere else, and XML 1.0 has no spelling for a C0 control
+// (other than tab and the line ends), U+FFFE or U+FFFF: not raw and not as a character reference. One such
+// character makes the whole standalone SVG ill-formed, which an image decoder or rasterizer rejects outright.
+// Vertical tab and form feed are how office suites store a soft line break, so they keep the words apart.
+const SWAP: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '\v': ' ', '\f': ' ' };
+const swap = (c: string): string => SWAP[c] ?? '';
+
 export function escapeText(value: string): string {
-  if (!/[&<>]/.test(value)) return value;
-  return value.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
+  return value.replace(/[&<>\0-\x08\v\f\x0E-\x1F\uFFFE\uFFFF]/g, swap);
 }
 
 export function escapeAttr(value: string): string {
-  if (!/[&<>"']/.test(value)) return value;
-  return value.replace(/[&<>"']/g, (c) =>
-    c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#39;',
-  );
+  return value.replace(/[&<>"'\0-\x08\v\f\x0E-\x1F\uFFFE\uFFFF]/g, swap);
 }
 
 export interface VirtualStyle {

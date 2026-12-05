@@ -34,7 +34,7 @@ import { cloudHover } from "./cloud-hover.js";
 import { groupGridRules } from "../charts/cartesian-core.js";
 import { resizeCurves } from "./curves.js";
 import { styledLegend, type LegendOptions } from "../features/chrome-core.js";
-import { color } from "../charts/basic-core.js";
+import { color, explainPreset } from "../charts/basic-core.js";
 import { interactive } from "../features/interactive.js";
 
 type ChartCall<Chart extends (...args: never[]) => unknown> = (
@@ -148,8 +148,11 @@ export const polarBar = ((element, options, extras) =>
   leanPolarBar(element, options, withDefaults(extras))) satisfies ChartCall<
   typeof leanPolarBar
 > as typeof leanPolarBar;
-export const rose = ((element, options, extras) =>
-  polarBar(element, { mode: "rose", ...options }, extras)) satisfies ChartCall<
+export const rose = ((element, options, extras) => {
+  const chart = polarBar(element, { mode: "rose", ...options }, extras);
+  if (__DEV__) explainPreset(chart, "rose", { mode: "rose" });
+  return chart;
+}) satisfies ChartCall<
   typeof leanRose
 > as typeof leanRose;
 export const gauge = ((element, options, extras) =>
@@ -164,8 +167,11 @@ export const funnel = ((element, options, extras) =>
   leanFunnel(element, options, withDefaults(extras, legendDefaults))) satisfies ChartCall<
   typeof leanFunnel
 > as typeof leanFunnel;
-export const pyramid = ((element, options, extras) =>
-  funnel(element, { ...options, mode: "pyramid" }, extras)) satisfies ChartCall<
+export const pyramid = ((element, options, extras) => {
+  const chart = funnel(element, { ...options, mode: "pyramid" }, extras);
+  if (__DEV__) explainPreset(chart, "pyramid", { mode: "pyramid" });
+  return chart;
+}) satisfies ChartCall<
   typeof leanPyramid
 > as typeof leanPyramid;
 export const sankey = ((element, options, extras) =>
@@ -180,12 +186,18 @@ export const tree = ((element, options, extras) =>
   leanTree(element, options, withDefaults(extras))) satisfies ChartCall<
   typeof leanTree
 > as typeof leanTree;
-export const dendrogram = ((element, options, extras) =>
-  tree(element, { ...options, layout: "dendrogram" }, extras)) satisfies ChartCall<
+export const dendrogram = ((element, options, extras) => {
+  const chart = tree(element, { ...options, layout: "dendrogram" }, extras);
+  if (__DEV__) explainPreset(chart, "dendrogram", { layout: "dendrogram" });
+  return chart;
+}) satisfies ChartCall<
   typeof leanDendrogram
 > as typeof leanDendrogram;
-export const icicle = ((element, options, extras) =>
-  tree(element, { ...options, layout: "icicle" }, extras)) satisfies ChartCall<
+export const icicle = ((element, options, extras) => {
+  const chart = tree(element, { ...options, layout: "icicle" }, extras);
+  if (__DEV__) explainPreset(chart, "icicle", { layout: "icicle" });
+  return chart;
+}) satisfies ChartCall<
   typeof leanIcicle
 > as typeof leanIcicle;
 export const graph = ((element, options, extras) =>

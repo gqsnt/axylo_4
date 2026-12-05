@@ -232,6 +232,15 @@ describe("vNext hierarchy drivers", () => {
 // for branch headers and sunburst text; an 11 px line is treated as an 11 px tall box.
 const texts = (e: El): El[] => e.children.filter((c) => c.localName === "text" && c.attrs.get("class")?.includes("-label"));
 const glyphs = (t: El): number => Array.from(t.textContent ?? "").length;
+// True only for a quarter turn counter-clockwise about the label's own anchor (text reads bottom-to-top).
+const upTurned = (t: El): boolean => {
+  const m = /^rotate\((-?[\d.]+) (-?[\d.]+) (-?[\d.]+)\)$/.exec(t.attrs.get("transform") ?? "");
+  if (!m) return false;
+  expect(+m[1]!).toBe(-90);
+  expect(+m[2]!).toBeCloseTo(Number(t.attrs.get("x")), 2);
+  expect(+m[3]!).toBeCloseTo(Number(t.attrs.get("y")), 2);
+  return true;
+};
 const num = (e: El, k: string): number => Number(e.attrs.get(k));
 // WCAG 2.x relative luminance and contrast, restated here as the oracle for the fallback ink.
 const lum = (hex: string): number => [0, 2, 4].reduce((a, k, j) => {
@@ -294,8 +303,10 @@ describe("hierarchy on-mark labels", () => {
         expect(t.attrs.get("text-anchor")).toBe("middle");
         expect(num(t, "x")).toBeCloseTo(x + w / 2, 9);
         expect(num(t, "y")).toBeCloseTo(y + h / 2, 9);
-        expect(n * 6.5).toBeLessThanOrEqual(w - 8);
-        expect(h).toBeGreaterThanOrEqual(18);
+        // A leaf turned to read bottom-to-top swaps which side carries the glyphs and which the 11 px line.
+        const turned = upTurned(t);
+        expect(n * 6.5).toBeLessThanOrEqual((turned ? h : w) - 8);
+        expect(turned ? w : h).toBeGreaterThanOrEqual(18);
       }
     }
   });
@@ -315,6 +326,15 @@ describe("hierarchy on-mark labels", () => {
         for (const t of texts(root)) {
           const r = rects.get(nodeOf(s, t))!;
           const x = num(r, "x"), y = num(r, "y"), w = num(r, "width"), h = num(r, "height");
+          if (upTurned(t)) {
+            // Rotated -90° about its centre: glyphs run along the height, the line spans the width.
+            const half = (glyphs(t) * 6.5) / 2;
+            expect(num(t, "y") - half).toBeGreaterThanOrEqual(y);
+            expect(num(t, "y") + half).toBeLessThanOrEqual(y + h);
+            expect(num(t, "x") - 5.5).toBeGreaterThanOrEqual(x);
+            expect(num(t, "x") + 5.5).toBeLessThanOrEqual(x + w);
+            continue;
+          }
           const half = t.attrs.get("text-anchor") === "start" ? 0 : (glyphs(t) * 6.5) / 2;
           const left = t.attrs.get("text-anchor") === "start" ? num(t, "x") : num(t, "x") - half;
           const right = t.attrs.get("text-anchor") === "start" ? num(t, "x") + glyphs(t) * 6.2 : num(t, "x") + half;

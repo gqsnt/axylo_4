@@ -381,6 +381,35 @@ describe('axylo/export toSvgString url() and clip-path', () => {
   });
 });
 
+// XMLSerializer writes character data as the DOM holds it, escaping only markup (DOM Parsing and Serialization,
+// "serializing a Text node" without the require-well-formed flag). XML 1.0 production [2] Char excludes the C0
+// controls other than tab, line feed and carriage return, and U+FFFE/U+FFFF, so a label holding one serialized
+// into a file no XML parser accepts: the .svg does not open and the PNG image never loads.
+describe('axylo/export toSvgString with labels XML cannot spell', () => {
+  const NOT_XML_CHAR = /[\0-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/;
+  const run = (serialized: string) => {
+    const doc = new FakeDocument();
+    const host = el(doc);
+    const chart = mount(host, alignedDriver, { options: aligned([1], [1]) });
+    const svg = internalsOf(chart)!.svg;
+    const copy = { getAttribute: () => null, setAttribute: () => {}, removeAttribute: () => {}, style: { length: 0, removeProperty: () => {} }, querySelectorAll: () => [] };
+    Object.assign(svg, { cloneNode: () => copy, querySelectorAll: () => [], getBoundingClientRect: () => ({ width: 0, height: 0 }) });
+    doc.defaultView.getComputedStyle = () => ({ getPropertyValue: () => '' });
+    doc.defaultView.XMLSerializer = class { serializeToString() { return serialized; } };
+    try {
+      return toSvgString(chart);
+    } finally {
+      chart.destroy();
+    }
+  };
+
+  it('drops the characters, reads a soft line break as a space, and leaves the rest of the file alone', () => {
+    const text = run('<svg aria-label="Revenue\x0Bby region\x01"><text>North\x0BEast</text><text>South\x0CWest</text><text>Padded\0\0</text><text>Field\x1FSep</text><text>Edge\uFFFE\uFFFF</text><text>Tab\tline\r\n&amp; é 😀 \x7F</text></svg>');
+    expect(NOT_XML_CHAR.test(text)).toBe(false);
+    expect(text).toBe('<svg aria-label="Revenue by region"><text>North East</text><text>South West</text><text>Padded</text><text>FieldSep</text><text>Edge</text><text>Tab\tline\r\n&amp; é 😀 \x7F</text></svg>');
+  });
+});
+
 // A chart in a hidden tab or a collapsed panel has no layout box (`display: none` measures 0 x 0). Drivers
 // write `viewBox="0 0 width height"` when they draw, and the ones that keep their last paint at 0 x 0 still
 // carry it. Export uses the box when there is one and that drawn size when there is none.

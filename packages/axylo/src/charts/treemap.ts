@@ -90,16 +90,27 @@ export const treemapDriver: TableDriver<TreemapOptions, TreemapState, TreemapPoi
           // A branch names itself in its 16 px header strip; without the strip its children cover it.
           if (!inks || i === root) continue;
           const branch = m.childStart[i + 1]! > m.childStart[i]!;
-          if (branch ? g.header[slot]! >= 16 && w >= 38 && h >= 16 : w >= 34 && h >= 18)
-            addLabel(
-              out,
-              "tile",
-              fitLabel(m.labels[i]!, w - 8, branch ? 6.2 : 6.5),
-              branch ? x + 4 : x + w / 2,
-              branch ? y + 8.5 : y + h / 2,
-              inks[colorSlot]!,
-              branch ? { "text-anchor": "start", "font-weight": 600 } : {},
-            );
+          const text = m.labels[i]!,
+            cx = x + w / 2,
+            cy = y + h / 2;
+          if (branch) {
+            if (g.header[slot]! >= 16 && w >= 38 && h >= 16)
+              addLabel(out, "tile", fitLabel(text, w - 8, 6.2), x + 4, y + 8.5, inks[colorSlot]!, {
+                "text-anchor": "start",
+                "font-weight": 600,
+              });
+            continue;
+          }
+          // Squarified slivers run tall and thin, where a line across is cut to "Ge…" or
+          // dropped; turned to read bottom-to-top, the long side shows more of the name.
+          const across = w >= 34 && h >= 18 ? fitLabel(text, w - 8, 6.5) : "";
+          const turned =
+            across !== text && h > w && w >= 18 && h >= 34 ? fitLabel(text, h - 8, 6.5) : "";
+          if (turned.length > across.length)
+            addLabel(out, "tile", turned, cx, cy, inks[colorSlot]!, {
+              transform: `rotate(-90 ${+cx.toFixed(2)} ${+cy.toFixed(2)})`,
+            });
+          else addLabel(out, "tile", across, cx, cy, inks[colorSlot]!);
         }
       }
       if (drawn[0]) s.plot = { left: 0, top: 0, width: e.width, height: e.height };

@@ -128,7 +128,10 @@ export const dumbbellDriver: TableDriver<DumbbellOptions, DumbbellState, Dumbbel
       startMarks = beginMarks(layers.write("g", { class: "axylo-series" })),
       endMarks = beginMarks(layers.write("g", { class: "axylo-series" })),
       starts = pointMarks(startMarks, SERIES_PAINT[0], 5, s.dense),
-      ends = pointMarks(endMarks, SERIES_PAINT[1], 5, s.dense, "currentColor");
+      ends = pointMarks(endMarks, SERIES_PAINT[1], 5, s.dense, "currentColor"),
+      // Within one diameter the end dot would bury the start dot, so an unchanged row reads as "end only"; a
+      // smaller end dot keeps the start visible as a ring around it without moving either value.
+      tightEnds = pointMarks(endMarks, SERIES_PAINT[1], 3, s.dense, "currentColor");
     group.setAttribute("data-series", "0");
     let d = "";
     for (let i = 0; i < n; i++) {
@@ -156,7 +159,7 @@ export const dumbbellDriver: TableDriver<DumbbellOptions, DumbbellState, Dumbbel
       );
       if (hasStart && hasEnd) d += `M${x0},${y0}L${x1},${y1}`;
       if (hasStart) starts.add(i, x0, y0);
-      if (hasEnd) ends.add(i, x1, y1);
+      if (hasEnd) (hasStart && Math.abs(q - p) < 10 ? tightEnds : ends).add(i, x1, y1);
     }
     if (d)
       stems.write("path", {
@@ -169,6 +172,7 @@ export const dumbbellDriver: TableDriver<DumbbellOptions, DumbbellState, Dumbbel
       });
     starts.finish();
     ends.finish();
+    tightEnds.finish();
     stems.finish();
     startMarks.finish();
     endMarks.finish();

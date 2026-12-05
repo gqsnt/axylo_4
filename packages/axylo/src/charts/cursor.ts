@@ -1,3 +1,4 @@
+import { clearSvg, svgChild } from "./basic-core.js";
 import { SVG_NS, setAttr, setText } from "../shell/dom.js";
 
 type Attrs = Record<string, string | number | null>;
@@ -12,6 +13,24 @@ export function adoptCursors(parent: Element, seeds: Seeds, start = 0, end = par
 // A cursor's owner supplies its cache; the opt-in hydrator does the tree walk.
 export const adoptRootCursor = { slots: cursors };
 export const adoptSeriesCursor = { slots: cursors, series: true };
+
+export { cursors as cursorSlots };
+
+/** Only unclaimed matching markup needs clearing. The cursor already owns every live mark. */
+export function gridLayer(svg: SVGSVGElement, cls: string) {
+  for (let i = svg.children.length; i-- > 0;) {
+    const group = svg.children[i]!;
+    if (group.getAttribute("class") === cls) {
+      if (!cursors.has(group)) clearSvg(group);
+      return group;
+    }
+  }
+  return svgChild(svg, "g", { class: cls });
+}
+
+function trimAttrs(node: Element, keys: string[], keep: number) {
+  while (keys.length > keep) node.removeAttribute(keys.pop()!);
+}
 
 export function beginCursor(parent: Element, before: Element | null = null) {
   let slots = cursors.get(parent);
@@ -46,20 +65,19 @@ export function beginCursor(parent: Element, before: Element | null = null) {
         slots[at - 1] = slot = [node, [], false];
       }
       const [node, keys] = slot;
-      let count = 0,
-        same = true;
-      for (const key in attrs) if (attrs[key] != null && keys[count++] !== key) same = false;
-      // Attribute order must match a fresh node for identical serialization.
-      if (!same || count !== keys.length) {
-        for (const key of keys) node.removeAttribute(key);
-        keys.length = 0;
-      }
+      let count = 0;
       for (const key in attrs) {
         const raw = attrs[key];
         if (raw == null) continue;
+        if (keys[count] !== key) {
+          // Keep the ordered prefix. Only the remaining owned attributes need reinsertion.
+          trimAttrs(node, keys, count);
+          keys.push(key);
+        }
         setAttr(node, key, raw);
-        if (keys.length < count) keys.push(key);
+        count++;
       }
+      trimAttrs(node, keys, count);
       if (text !== undefined || slot[2]) {
         if (text) setText(node, text);
         else if (node.textContent) node.textContent = "";

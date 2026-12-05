@@ -30,6 +30,7 @@ function polarNodes(svg: SVGSVGElement, count: number) {
 export interface CursorSeed {
   readonly slots: WeakMap<Element, Slot[]>;
   readonly series?: boolean;
+  readonly layer?: string;
 }
 type Slot = [Element, string[], boolean];
 function seedCursor(
@@ -127,8 +128,9 @@ export function adoptServerFrame<O, S, P, D>(
   if (typeof adopt === "function") {
     adopt(svg, state, { polar: polarNodes, cursor: seedCursor, series: seedSeries, graphTexts });
   } else if (adopt !== true) {
-    const parent = adopt.series ? svg.children[4] : svg;
-    if (parent) seedCursor(parent, adopt.slots, 0, parent.children.length);
+    const parent = adopt.layer ? svg.firstElementChild : adopt.series ? svg.children[4] : svg;
+    if (parent && (!adopt.layer || parent.getAttribute("class") === adopt.layer))
+      seedCursor(parent, adopt.slots, 0, parent.children.length);
   }
   figure.removeAttribute("data-axylo-ssr");
   // Intrinsic sizing belongs to the standalone SSR graphic. A live driver sets dimensions when it needs them.

@@ -59,37 +59,132 @@ function padded(x: number): Domain {
   return [Math.max(-Number.MAX_VALUE, x - pad), Math.min(Number.MAX_VALUE, x + pad)];
 }
 
-function sortedRanks(x: ArrayLike<number>, sink: DiagnosticSink) {
-  let unordered = false;
+function placeByRank(x: ArrayLike<number>, order: Uint32Array, low: number, high: number): boolean {
+  const n = order.length;
+  const scale = (n - 1) / (high - low);
+  if (!(scale > 0 && scale < Infinity)) return false;
+  // Rounded ranks are monotone. If n samples occupy n distinct bins, the bins give
+  // the exact sorted order even when inputs lie between bin centres.
+  const rank = (v: number) => Math.round((v - low) * scale);
+  if (rank(high) !== n - 1) return false;
+  // Zero marks an empty bin, so reserve the first row's bin without writing it.
+  const first = rank(x[0]!);
+  for (let i = 1; i < n; i++) {
+    const r = rank(x[i]!);
+    if (r === first || order[r]) return false;
+    order[r] = i;
+  }
+  return true;
+}
+
+function radixRanks(x: Float64Array, order: Uint32Array): Uint32Array | undefined {
+  // The least significant halfword comes first only on little-endian hosts.
+  if (!new Uint8Array(Uint16Array.of(1).buffer)[0]) return;
+  const n = order.length,
+    words = new Uint16Array(x.buffer, x.byteOffset, 4 * n),
+    bins = new Uint32Array(1 << 16);
+  let ranks: Uint32Array | undefined, scratch: Uint32Array | undefined;
+  for (let digit = 0; digit < 4; digit++) {
+    const signBit = digit === 3 ? 0x8000 : 0;
+    const key = (i: number) => {
+      const at = i * 4,
+        head = words[at + 3]!;
+      // Both zeros need the same key so the duplicate diagnostic uses source order.
+      if (head === 0x8000 && x[i] === 0) return signBit;
+      // Flip the sign bit for positives and complement every bit for negatives.
+      return words[at + digit]! ^ ((-(head >>> 15) | signBit) & 0xffff);
+    };
+    bins.fill(0);
+    for (let i = 0; i < n; i++) bins[key(i)]!++;
+    if (bins[key(0)] === n) continue;
+    let end = 0;
+    for (let b = 0; b < bins.length; b++) {
+      const count = bins[b]!;
+      bins[b] = end;
+      end += count;
+    }
+    // A single active digit can scatter straight into the result.
+    const next = ranks === order ? (scratch ??= new Uint32Array(n)) : order;
+    for (let i = 0; i < n; i++) {
+      const row = ranks?.[i] ?? i;
+      next[bins[key(row)]!++] = row;
+    }
+    ranks = next;
+  }
+  return ranks;
+}
+
+function invalidX(sink: DiagnosticSink, index: number): false {
+  report(
+    sink,
+    { code: "AX103", severity: "error", field: "x", index },
+    __DEV__ ? `x[${index}] is not a finite number; x positions cannot have gaps.` : "",
+  );
+  return false;
+}
+
+const REVERSED = -1;
+
+function sortedRanks(
+  x: ArrayLike<number>,
+  sink: DiagnosticSink,
+): Uint32Array | typeof REVERSED | null | false {
   let previous = -Infinity;
   const n = x.length;
   for (let i = 0; i < n; i++) {
     const value = x[i]!;
-    if (!finite(value)) {
-      report(
-        sink,
-        { code: "AX103", severity: "error", field: "x", index: i },
-        __DEV__ ? `x[${i}] is not a finite number; x positions cannot have gaps.` : "",
-      );
-      return false;
-    }
-    unordered ||= value <= previous;
+    if (!finite(value)) return invalidX(sink, i);
+    if (value <= previous)
+      return shuffledRanks(x, n, i + 1, Math.min(x[0]!, value), previous, sink);
     previous = value;
   }
-  if (!unordered) return null;
-  const order = new Uint32Array(n);
-  for (let i = 0; i < n; i++) order[i] = i;
-  order.sort((a, b) => x[a]! - x[b]!);
+  return null;
+}
+
+function shuffledRanks(
+  x: ArrayLike<number>,
+  n: number,
+  start: number,
+  low: number,
+  high: number,
+  sink: DiagnosticSink,
+): Uint32Array | typeof REVERSED | false {
+  // The increasing prefix already supplied both extrema. Finish validating
+  // before making any order so a non-finite row retains diagnostic precedence.
+  let descending = start === 2 && low < high;
+  for (let i = start; i < n; i++) {
+    const value = x[i]!;
+    if (!finite(value)) return invalidX(sink, i);
+    if (value < low) low = value;
+    else {
+      descending = false;
+      if (value > high) high = value;
+    }
+  }
+  // Reverse-chronological columns need only an arithmetic rank mapping.
+  if (descending) return REVERSED;
+  let order: Uint32Array = new Uint32Array(n);
+  if (n >= 4096 && placeByRank(x, order, low, high)) return order;
+  // The histogram has a fixed cost, so small columns still use the native sort.
+  const radix = n >= 32768 && x instanceof Float64Array && radixRanks(x, order);
+  if (radix) order = radix;
+  else {
+    for (let i = 0; i < n; i++) order[i] = i;
+    order.sort((a, b) => x[a]! - x[b]!);
+  }
+  let previous = x[order[0]!]!;
   for (let i = 1; i < n; i++) {
-    const rank = order[i]!;
-    if (x[rank] === x[order[i - 1]!]) {
+    const rank = order[i]!,
+      value = x[rank]!;
+    if (value === previous) {
       report(
         sink,
         { code: "AX108", severity: "error", field: "x", index: rank },
-        __DEV__ ? `x holds the value ${x[rank]} twice; a line cannot pass through both.` : "",
+        __DEV__ ? `x holds the value ${value} twice; a line cannot pass through both.` : "",
       );
       return false;
     }
+    previous = value;
   }
   return order;
 }
@@ -131,7 +226,12 @@ function prepare(options: LineOptions, sink: DiagnosticSink, locale: string) {
     (!n || finite(start + (n - 1) * step));
   const order = regular ? null : sortedRanks(x, sink);
   if (order === false) return null;
-  const index = order ? (rank: number) => order[rank]! : (rank: number) => rank;
+  const index =
+    order === REVERSED
+      ? (rank: number) => n - 1 - rank
+      : order
+        ? (rank: number) => order[rank]!
+        : (rank: number) => rank;
   const xValue = regular
     ? (rank: number) => start + rank * step
     : (rank: number) => x[index(rank)]!;
@@ -320,7 +420,6 @@ function child(
   return node;
 }
 
-
 const ink = (token: string, hex: string) =>
   `var(--axylo-${token}, var(--axylo-default-${token}, #${hex}))`;
 const palette = ["1f77b4", "d62728", "2ca02c", "9467bd", "b65308", "087e8b", "a15186", "56602d"];
@@ -503,7 +602,10 @@ export function line(element: HTMLElement, options: LineOptions, extra?: BaseOpt
   }
   const create = (o: LineOptions) => prepare(o, sink, pageLocale(doc));
   let model = create(options);
-  if (!model) throw new Error("axylo/shell: options rejected" + (__DEV__ ? rejectionDetail(diagnostics) : ""));
+  if (!model)
+    throw new Error(
+      "axylo/shell: options rejected" + (__DEV__ ? rejectionDetail(diagnostics) : ""),
+    );
   const focusable = extra?.focusable !== false;
   let figure = htmlEl(doc, "figure", "axylo axylo-figure"),
     stage = htmlEl(doc, "div", "axylo-stage");

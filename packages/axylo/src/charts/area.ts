@@ -8,7 +8,7 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { TableDriver } from "../shell/runtime.js";
-import { svgChild, noHit } from "./basic-core.js";
+import { explainPreset, svgChild, noHit } from "./basic-core.js";
 import {
   axes,
   plotFor,
@@ -335,5 +335,7 @@ export function themeRiver(
   options: AreaOptions,
   extra?: Omit<MountOptions<AreaOptions, readonly AreaFeature[] | undefined>, "options">,
 ): ShellChart<AreaOptions, AreaPoint> {
-  return area(element, { ...options, stacked: true, baseline: "wiggle" }, extra);
+  const chart = area(element, { ...options, stacked: true, baseline: "wiggle" }, extra);
+  if (__DEV__) explainPreset(chart, "themeRiver", { stacked: true, baseline: "wiggle" });
+  return chart;
 }

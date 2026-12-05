@@ -141,7 +141,10 @@ function bake(svg: SVGSVGElement, view: (Window & typeof globalThis) | null, pag
   if (width && !copy.getAttribute('width')) copy.setAttribute('width', String(width));
   if (height && !copy.getAttribute('height')) copy.setAttribute('height', String(height));
   const Serializer = view?.XMLSerializer ?? XMLSerializer;
-  return new Serializer().serializeToString(copy);
+  // The serializer writes text as it is in the DOM, and XML has no spelling for a C0 control (other than tab and
+  // the line ends), U+FFFE or U+FFFF. One in a label pasted from a spreadsheet makes the file ill-formed: it
+  // opens nowhere and the PNG never loads. A soft line break (vertical tab, form feed) keeps the words apart.
+  return new Serializer().serializeToString(copy).replace(/[\0-\x08\v\f\x0E-\x1F\uFFFE\uFFFF]/g, (c) => (c === '\v' || c === '\f' ? ' ' : ''));
 }
 
 export function exportSvg(target: ExportTarget): Blob {

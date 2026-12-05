@@ -277,6 +277,98 @@ it("navigates shuffled source columns across both axes and leaves modified arrow
   }
 });
 
+async function checkShuffledLine(xs: Float64Array, step: number, offset: number, focus: number) {
+  const mask = xs.length - 1;
+  const rank = (row: number) => (row * step + offset) & mask;
+  const ys = Float64Array.from(xs, (_, i) => (i % 79 === 0 ? NaN : (i % 43) - 21));
+  // The shuffled column borrows a view of a larger buffer.
+  const x = new Float64Array(xs.length + 2).subarray(1, -1);
+  const values = new Float64Array(xs.length);
+  let source = -1;
+  for (let i = 0; i < x.length; i++) {
+    const r = rank(i);
+    x[i] = xs[r]!;
+    values[i] = ys[r]!;
+    if (r === focus) source = i;
+  }
+  const sorted = target(),
+    shuffled = target();
+  const a = candidate(sorted.element, { data: { x: xs, series: [{ values: ys }] } }, { size });
+  const b = candidate(shuffled.element, { data: { x, series: [{ values }] } }, { size });
+  try {
+    await Promise.all([a.ready, b.ready]);
+    expect(mark(shuffled.host)).toBe(mark(sorted.host));
+    b.focus(focus);
+    expect(b.readout()?.point).toMatchObject({
+      pointIndex: source,
+      x: xs[focus],
+      y: ys[focus],
+    });
+    expect(x.every((v, i) => Object.is(v, xs[rank(i)]))).toBe(true);
+    expect(values.every((v, i) => Object.is(v, ys[rank(i)]))).toBe(true);
+  } finally {
+    a.destroy();
+    b.destroy();
+  }
+}
+
+it("keeps SVG and exact source rows for shuffled clocks with sub-bin jitter", async () => {
+  const n = 4096;
+  await fc.assert(
+    fc.asyncProperty(
+      fc.integer({ min: 1, max: n / 2 - 1 }),
+      fc.integer({ min: 1, max: n - 1 }),
+      fc.integer({ min: 0, max: n - 1 }),
+      fc.integer({ min: 0, max: 400 }),
+      async (stride, offset, focus, jitter) => {
+        const x = Float64Array.from(
+          { length: n },
+          (_, i) =>
+            1_720_000_000_000 + i * 1000 + (i && i < n - 1 ? ((i * jitter) % 401) - 200 : 0),
+        );
+        await checkShuffledLine(x, 2 * stride + 1, offset, focus);
+      },
+    ),
+    { numRuns: 1000, seed: 7501 },
+  );
+});
+
+it.each(["shuffled", "reversed"] as const)(
+  "preserves rank and SVG for %s nonuniform signed doubles",
+  async (order) => {
+    const n = 32768;
+    const x = Float64Array.from({ length: n }, (_, i) => {
+      const offset = i - n / 2;
+      return offset ? Math.sign(offset) * (offset ** 2 + Math.abs(offset) / 7) : -0;
+    });
+    x[0] = -Number.MAX_VALUE;
+    x[n - 1] = Number.MAX_VALUE;
+    x[n / 2 - 1] = -Number.MIN_VALUE;
+    x[n / 2 + 1] = Number.MIN_VALUE;
+    const [stride, offset] = order === "shuffled" ? [983, 457] : [n - 1, n - 1];
+    await checkShuffledLine(x, stride, offset, n / 2);
+  },
+);
+
+it("reports the second source row of a signed-zero duplicate and validates non-finite x first", () => {
+  const n = 32768;
+  const { element, host } = target();
+  const x = Float64Array.from({ length: n }, (_, i) => n - i);
+  const values = new Float64Array(n);
+  const seen: Diagnostic[] = [];
+  const extra = { size, sink: { report: (d: Diagnostic) => seen.push(d) } };
+  x[100] = 0;
+  x[400] = -0;
+  x[640] = 0;
+  expect(() => candidate(element, { data: { x, series: [{ values }] } }, extra)).toThrow();
+  expect(seen).toMatchObject([{ code: "AX108", field: "x", index: 400 }]);
+  seen.length = 0;
+  x[n - 1] = NaN;
+  expect(() => candidate(element, { data: { x, series: [{ values }] } }, extra)).toThrow();
+  expect(seen).toMatchObject([{ code: "AX103", field: "x", index: n - 1 }]);
+  expect(host.children).toHaveLength(0);
+});
+
 it("disconnects resize and detach observers and cancels an outstanding repaint on host removal", async () => {
   const { doc, host, element } = target();
   let detached!: (records: MutationRecord[]) => void;

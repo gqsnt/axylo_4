@@ -18,7 +18,6 @@ import {
   noHit,
   report,
   round,
-  svgChild,
   type BasicOptions,
 } from "./basic-core.js";
 export { boxPath, clampIndex, diskPath, inRange, round };
@@ -260,17 +259,6 @@ export function cloudProjection(domain: Domain, start: number, size: number) {
   return Number.isFinite(span)
     ? (value: number) => start + ((value - min) / span) * size
     : (value: number) => project(value, domain, start, size);
-}
-
-export function reuseLayer(svg: SVGSVGElement, current: Element | null, cls: string): SVGGElement {
-  if (current?.parentNode !== svg) {
-    current = null;
-    for (let i = svg.children.length; i-- > 0 && !current;)
-      if (svg.children[i]!.getAttribute("class") === cls) current = svg.children[i]!;
-    current ??= svgChild(svg, "g", { class: cls });
-  }
-  clearSvg(current);
-  return current as SVGGElement;
 }
 
 export const numberText = (value: number): string =>

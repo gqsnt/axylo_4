@@ -17,7 +17,7 @@ import type {
 } from "../shell/contracts.js";
 import { mountCssChart as mount } from "./basic-core.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { color, inRange, nameOf, navigateIndex, noHit, pageOf, report, resolveLabel, type BasicOptions } from "./basic-core.js";
+import { color, explainPreset, inRange, nameOf, navigateIndex, noHit, pageOf, report, resolveLabel, type BasicOptions } from "./basic-core.js";
 import { GRID_INK, TURN, angleWithin, circleGeom, clampSeries, finite, numberFormat, polarFocus, polarPoint, readOf, sectorPath, toPolar, wrapPrepared, type Centre, cursorPass, open, put } from "./polar-core.js";
 
 export interface PolarBarSeries {
@@ -268,5 +268,7 @@ export function rose(
   options: PolarBarOptions,
   extra?: Omit<MountOptions<PolarBarOptions, readonly PolarBarFeature[] | undefined>, "options">,
 ): ShellChart<PolarBarOptions, PolarBarPoint> {
-  return mount(element, polarBarDriver, { ...extra, options: { mode: "rose", ...options } });
+  const chart = mount(element, polarBarDriver, { ...extra, options: { mode: "rose", ...options } });
+  if (__DEV__) explainPreset(chart, "rose", { mode: "rose" });
+  return chart;
 }

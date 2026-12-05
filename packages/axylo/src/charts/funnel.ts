@@ -19,6 +19,7 @@ import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { formatExact, formatPercent1 } from "../format/fast.js";
 import {
   color,
+  explainPreset,
   inRange,
   navigateIndex,
   pageOf,
@@ -414,5 +415,7 @@ export function pyramid(
   options: FunnelOptions,
   extra?: Omit<MountOptions<FunnelOptions, readonly FunnelFeature[] | undefined>, "options">,
 ): ShellChart<FunnelOptions, FunnelPoint> {
-  return mount(element, funnelDriver, { ...extra, options: { ...options, mode: "pyramid" } });
+  const chart = mount(element, funnelDriver, { ...extra, options: { ...options, mode: "pyramid" } });
+  if (__DEV__) explainPreset(chart, "pyramid", { mode: "pyramid" });
+  return chart;
 }
