@@ -327,6 +327,12 @@ interface LineCache {
 const tenths: (string[] | undefined)[] = [];
 const lineXs: string[] = [];
 
+// These strings are derived entirely from geometry. A removed plot can release them
+// even when a sibling remains mounted: the next draw repopulates only what it uses.
+export function releaseCoordinates(): void {
+  tenths.length = lineXs.length = 0;
+}
+
 export function coordinate(v: number): string {
   const t = Math.round(v * 10),
     a = Math.abs(t);

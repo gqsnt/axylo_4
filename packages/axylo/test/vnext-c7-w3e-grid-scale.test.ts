@@ -4,6 +4,7 @@ import { resolveKeyMap } from "../src/charts/basic-core";
 import { calendarDriver } from "../src/charts/calendar";
 import { heatmapBucket, heatmapDriver, type HeatmapOptions } from "../src/charts/heatmap";
 import type { Diagnostic, RenderEnv } from "../src/shell/contracts";
+import { calendarCells, decodeCalendarCells } from "./calendar-cells";
 import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
 
 const sink = () => {
@@ -296,23 +297,29 @@ describe("calendar keeps civil-date validation with the positional cursor", () =
     expect(prepCal({ dates: ["2024-01-02", "2024-01-02"], values: [1, 2] }).codes).toEqual(["AX108"]);
     expect(prepCal({ dates: ["2024-01-02"], values: [1], startDate: "2024-01-05" }).codes).toEqual(["AX199"]);
   });
-  it("a resize reuses the day cells; a new range replaces them with no stale cells", () => {
-    const dates = Array.from({ length: 90 }, (_, i) => `2024-${String(1 + Math.floor(i / 30)).padStart(2, "0")}-${String(1 + (i % 28)).padStart(2, "0")}`);
-    const uniq = [...new Set(dates)];
-    const { r } = prepCal({ dates: uniq, values: uniq.map((_, i) => (i % 5 ? i : NaN)) });
+  it("a resize reuses the opacity paths; a new range leaves no stale cells", () => {
+    const { r } = prepCal({
+      startDate: "2024-01-01",
+      endDate: "2024-03-30",
+      dates: ["2024-01-01", "2024-01-02", "2024-01-03", "2024-03-30"],
+      values: [0, 0, NaN, 10],
+    });
     if (!r.ok) throw new Error("prepare failed");
     const el = svgOf();
-    calendarDriver.measureAndRender(r.state, { ...env, width: 900 } as RenderEnv, el as unknown as SVGSVGElement, 31);
+    const observations = new Map([[0, 0], [1, 0], [89, 10]]);
+    calendarDriver.measureAndRender(r.state, { ...env, width: 900 }, el as unknown as SVGSVGElement, 31);
     const before = byClass(el, "axylo-cell");
-    expect(before).toHaveLength(r.state.values.length);
-    calendarDriver.measureAndRender(r.state, { ...env, width: 640 } as RenderEnv, el as unknown as SVGSVGElement, 3);
+    expect(before).toHaveLength(3);
+    expect(decodeCalendarCells(before)).toEqual(calendarCells(900, 300, 1, 90, observations, 0, 10));
+    calendarDriver.measureAndRender(r.state, { ...env, width: 640, height: 60 }, el as unknown as SVGSVGElement, 3);
     const after = byClass(el, "axylo-cell");
     expect(after).toHaveLength(before.length);
     after.forEach((n, i) => expect(n).toBe(before[i]));
+    expect(decodeCalendarCells(after)).toEqual(calendarCells(640, 60, 1, 90, observations, 0, 10));
     const next = prepCal({ dates: ["2024-03-01", "2024-03-03"], values: [1, 2] }).r;
     if (!next.ok) throw new Error("prepare failed");
     calendarDriver.measureAndRender(next.state, env, el as unknown as SVGSVGElement, 31);
-    expect(byClass(el, "axylo-cell")).toHaveLength(3);
+    expect(decodeCalendarCells(byClass(el, "axylo-cell"))).toEqual(calendarCells(400, 300, 5, 3, new Map([[0, 1], [2, 2]]), 1, 2));
     expect(all(el).filter((n) => n.getAttribute("class") === "axylo-calendar")).toHaveLength(1);
   });
 });

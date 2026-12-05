@@ -57,7 +57,7 @@
     "axylo/network": 19840,
     "axylo/parallel": 16384,
     "axylo/shell": 6464,
-    "axylo/stats": 3584,
+    "axylo/stats": 3776,
     "axylo/sync": 3584,
     "axylo/export": 3584,
     "dashboard:line+treemap+sunburst": 22848,

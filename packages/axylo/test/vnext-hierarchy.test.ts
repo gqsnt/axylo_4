@@ -14,6 +14,7 @@ import type { ChartDriver, ShellHost } from "../src/shell/contracts";
 import { mount } from "../src/shell/index";
 import { lookupOf } from "../src/shell/runtime";
 import { layoutSunburst } from "../src/hierarchy/sunburst/layout";
+import { paletteInk } from "./palette-ink";
 
 const { sourceGzip9Bytes, testGzip9Bytes } = sizeCaps;
 
@@ -239,6 +240,10 @@ const lum = (hex: string): number => [0, 2, 4].reduce((a, k, j) => {
 }, 0);
 const ratioOf = (a: number, b: number): number => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 const expectedInk = (paint: string): string => {
+  // A default slot is painted per scheme by the stylesheet, so its ink comes from the palette, not from the
+  // hex inside the paint.
+  const slot = /--axylo-default-series-(\d)/.exec(paint);
+  if (slot) return paletteInk(+slot[1]! - 1);
   const hex = /#([0-9a-f]{6})\)*$/i.exec(paint);
   if (!hex) return "var(--axylo-text, currentColor)";
   const l = lum(hex[1]!);
@@ -384,6 +389,16 @@ describe("hierarchy on-mark labels", () => {
       expect(insideSector(t, W / 2, H / 2, g.r0[i]!, g.r1[i]!, g.a0[i]!, g.a1[i]!)).toBe(true);
     }
   });
+  it("sunburst: rounds a tangential midpoint just above 90° to the upright boundary", () => {
+    // The first sector has midpoint 180° × 25,001 / 50,000 = 90.0036°.
+    const data = { label: "Root", children: [{ label: "North", value: 25001 }, { label: "South", value: 24999 }] };
+    const state = prep({ data }, sunburstDriver);
+    const root = svg();
+    sunburstDriver.measureAndRender(state, { ...env, width: 640, height: 640 }, as(root), 31);
+    const label = texts(root).find((text) => text.textContent === "North");
+    expect(label?.attrs.get("transform")).toMatch(/^rotate\(90 /);
+  });
+
   it("sunburst: for any tree and size every label stays upright and inside its sector", () => {
     fc.assert(fc.property(
       fc.array(fc.array(fc.double({ min: 0.001, max: 100, noNaN: true }), { minLength: 0, maxLength: 6 }), { minLength: 1, maxLength: 8 }),

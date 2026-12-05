@@ -139,18 +139,28 @@ export function hexOf(paint: string): string | null {
   const m = /^(?:var\(\s*--[\w-]+\s*,\s*)*#([0-9a-f]{3}|[0-9a-f]{6})\s*\)*$/i.exec(paint.trim());
   if (!m) return null;
   const h = m[1]!;
-  return h.length === 3 ? h[0]! + h[0] + h[1] + h[1] + h[2] + h[2] : h;
+  return h.length === 3 ? h.replace(/./g, "$&$&") : h;
 }
 
-const contrast = (a: number, b: number): number => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 export const DARK_LABEL = "#111827";
+/**
+ * Dark-ink choices for slots 1–8 in the light scheme, then the dark scheme, shifted by nine bits.
+ * The stylesheet uses a different palette per scheme, so the literal fallback cannot select the label ink.
+ * The slot-ink tests derive these choices from both palettes.
+ */
+const DARK_INK_SLOTS = 0b011001110_100000110;
 /** Prefer white wherever it reaches 4.5:1. Pure black covers the gap before dark ink reaches 4.5:1. */
 export function inkOn(paint: string): string | null {
   const hex = hexOf(paint);
   if (!hex) return null;
+  const slot = +(/var\(\s*--axylo-default-series-([1-8])\s*,/.exec(paint)?.[1] ?? 0);
+  if (slot)
+    return `light-dark(${(DARK_INK_SLOTS >> slot) & 1 ? DARK_LABEL : "#ffffff"},${(DARK_INK_SLOTS >> (slot + 9)) & 1 ? DARK_LABEL : "#ffffff"})`;
   const l = luminance(hex);
-  if (contrast(l, 1) >= 4.5) return "#ffffff";
-  return contrast(l, luminance("111827")) >= 4.5 ? DARK_LABEL : "#000000";
+  // WCAG contrast is (lighter + .05) / (darker + .05). White is never the darker; the dark ink is asked only
+  // once white has failed, which puts the paint above it.
+  if (1.05 / (l + 0.05) >= 4.5) return "#ffffff";
+  return (l + 0.05) / (luminance("111827") + 0.05) >= 4.5 ? DARK_LABEL : "#000000";
 }
 
 export const circleGeom = (s: {

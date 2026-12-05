@@ -9,7 +9,8 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { kde, type KdeOptions, type KdeResult, type KdeSummary } from "../stats.js";
+import type { KdeOptions, KdeResult, KdeSummary } from "../stats.js";
+import { estimate } from "../stats/kde.js";
 import {
   axes,
   numberText,
@@ -90,7 +91,7 @@ export const violinDriver: TableDriver<ViolinOptions, ViolinState, ViolinPoint> 
     for (const [i, series] of options.series.entries()) {
       if (reportGaps(sink, `series[${i}].values`, series.values) && options.strict)
         return { ok: false };
-      const result = kde(series.values, { bandwidth, points, normalize: "width" });
+      const result = estimate(series.values, [bandwidth, "width", -Infinity, Infinity, points ?? 128]);
       const { grid } = result;
       if (grid.length) {
         min = Math.min(min, grid[0]!);
@@ -144,16 +145,28 @@ export const violinDriver: TableDriver<ViolinOptions, ViolinState, ViolinPoint> 
       const x = plot.left + band * (i + 0.5);
       const paint = s.options.series[i]!.color ?? color(i);
       const shared = { "data-series": i, "data-index": i };
-      let d = "";
-      for (let j = 0; j < grid.length; j++)
-        d += `${j ? "L" : "M"}${coordinate(x - half * density[j]!)},${coordinate(y(grid[j]!))}`;
-      // The reverse traversal uses the same grid on the opposite side of the centre.
-      for (let j = grid.length - 1; j >= 0; j--)
-        d += `L${coordinate(x + half * density[j]!)},${coordinate(y(grid[j]!))}`;
+      // A grid point is dropped while its half-width stays within 0.2 px of the last kept one; keeping the point
+      // before each jump makes every dropped point lie within 0.4 px of the drawn chord, so a narrow violin costs
+      // a few vertices instead of the full grid while wide ones keep every visible step.
+      const last = grid.length - 1;
+      let left = "",
+        right = "",
+        anchor = 0;
+      const keep = (j: number) => {
+        const w = half * density[j]!, cy = coordinate(y(grid[j]!));
+        left += `${j ? "L" : "M"}${coordinate(x - w)},${cy}`;
+        right = `L${coordinate(x + w)},${cy}${right}`;
+      };
+      keep(0);
+      for (let j = 1; j <= last; j++) {
+        if (j < last && Math.abs(half * (density[j]! - density[anchor]!)) < 0.2) continue;
+        if (j - 1 > anchor) keep(j - 1);
+        keep((anchor = j));
+      }
       marks.write("path", {
         class: "axylo-violin-density",
         ...shared,
-        d: d + "Z",
+        d: left + right + "Z",
         fill: paint,
         "fill-opacity": 0.24,
         stroke: paint,

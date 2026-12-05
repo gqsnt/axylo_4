@@ -7,6 +7,7 @@ import { SERIES_PAINT } from "../src/charts/basic-core";
 import { donutDriver, type DonutOptions } from "../src/charts/donut";
 import { pieDriver } from "../src/charts/pie";
 import { funnelDriver, type FunnelOptions } from "../src/charts/funnel";
+import { schemeInks, slotInkRatio } from "./palette-ink";
 import { INK, MUTED_INK, SURFACE_INK, angleWithin, inkOn, toPolar } from "../src/charts/polar-core";
 import { ROOT_FILL, SEPARATOR } from "../src/charts/hierarchy-core";
 import { AXYLO_CSS } from "../src/theme/css";
@@ -101,9 +102,11 @@ function assertInkContrast(svg: FakeElement, data: DonutOptions["data"], width: 
       expect(fill).toBe("var(--axylo-text, currentColor)");
       continue;
     }
-    expect(["#000000", "#111827", "#ffffff"]).toContain(fill);
-    const paint = own ?? /#[0-9a-f]{6}/i.exec(SERIES_PAINT[index % SERIES_PAINT.length]!)![0];
-    expect(ratio(fill, paint)).toBeGreaterThanOrEqual(4.5);
+    // A default slot is painted by the stylesheet with the scheme's palette color, not the hex inside the
+    // paint, so its ink is measured on both palette colors; a slice's own literal color on that color.
+    for (const ink of schemeInks(fill)) expect(["#000000", "#111827", "#ffffff"]).toContain(ink);
+    if (own) expect(ratio(fill, own)).toBeGreaterThanOrEqual(4.5);
+    else expect(slotInkRatio(fill, index % SERIES_PAINT.length)).toBeGreaterThanOrEqual(4.5);
     expect(slices.some((s) => s.getAttribute("data-index") === String(index))).toBe(true);
   }
 }

@@ -115,6 +115,7 @@ function bulletDraw(s: BulletState, { width, height }: RenderEnv, svg: SVGSVGEle
   const n = s.items.length,
     vert = s.vertical,
     geometry = new Float64Array(n * 4);
+  let ticks = "";
   const slot = (vert ? width : height) / n,
     band = Math.min(40, slot * 0.6);
   const gutter = vert
@@ -152,16 +153,15 @@ function bulletDraw(s: BulletState, { width, height }: RenderEnv, svg: SVGSVGEle
       : { x: gutter - 8, y: y + h / 2, "text-anchor": "end", "dominant-baseline": "middle", "font-size": 12, class: "axylo-axis-label" }, fitTick(p.label, vert ? slot - 8 : gutter - 16));
     for (let t = 0; t <= 4; t++) {
       const val = (p.max * t) / 4, pos = along(val), ty = y + h - pos, tx = x + pos;
-      put("line", {
-        x1: vert ? x - 4 : tx, x2: vert ? x : tx, y1: vert ? ty : y + h, y2: vert ? ty : y + h + 4,
-        class: "axylo-axis", stroke: "currentColor", "stroke-opacity": 0.4,
-      });
+      ticks += vert ? `M${x - 4},${ty}H${x}` : `M${tx},${y + h}V${y + h + 4}`;
       if (vert ? !i && x >= 24 : y + h + 14 <= height)
         put("text", vert
           ? { x: x - 6, y: ty, "text-anchor": "end", "dominant-baseline": "middle", class: "axylo-tick" }
           : { x: tx, y: y + h + 14, "text-anchor": t ? (t === 4 ? "end" : "middle") : "start", class: "axylo-tick" }, s.values.format(val));
     }
   }
+  // Every measure's tick marks share one stroke style, so they are one path (5 lines per measure before).
+  if (ticks) put("path", { d: ticks, class: "axylo-axis", fill: "none", stroke: "currentColor", "stroke-opacity": 0.4 });
   s.geometry = geometry;
 }
 

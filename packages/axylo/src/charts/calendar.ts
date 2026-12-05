@@ -212,6 +212,8 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
       left = Math.max(32, Math.floor((env.width - gridW + 24) / 2)),
       plot = (s.plot = { left, top: 18, width: gridW, height: size * 7 }),
       start = s.options.weekStart ?? 0;
+    // Keep the series in a fixed cursor slot even when a resize hides weekday labels.
+    const cells = beginCursor(out.write("g", { class: "axylo-series" }));
     let lastRowY = -Infinity;
     for (let r = 0; r < 7; r += 2) {
       const y = plot.top + (r + 0.5) * size;
@@ -224,8 +226,10 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
         WEEKDAYS.slice(w * 3, w * 3 + 3),
       );
     }
-    const cells = beginCursor(out.write("g", { class: "axylo-series" })),
-      span = s.scaleHigh - s.scaleLow;
+    const span = s.scaleHigh - s.scaleLow,
+      // One subpath per day preserves the grid, with only one node per opacity plus the empty-day outline.
+      runs: string[] = [],
+      tail = `h${sz}v${sz}h${-sz}z`;
     let lastMonthX = -Infinity;
     for (let i = 0; i < s.values.length; i++) {
       const at = i + s.lead,
@@ -240,20 +244,20 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
         }
       }
       const v = s.values[i]!,
-        attrs: Record<string, string | number> = {
-          class: "axylo-cell",
-          x: round3(plot.left + col * size + inset),
-          y: round3(plot.top + row * size + inset),
-          width: sz,
-          height: sz,
-        };
-      if (Number.isNaN(v)) Object.assign(attrs, { fill: "none", stroke: "currentColor", "stroke-opacity": 0.2 });
-      else
-        Object.assign(attrs, {
-          fill: SERIES_PAINT[0],
-          "fill-opacity": round(0.15 + 0.85 * (span > 0 ? Math.min(1, Math.max(0, (v - s.scaleLow) / span)) : 1)),
-        });
-      cells.write("rect", attrs);
+        opacity = span > 0 ? Math.min(1, Math.max(0, (v - s.scaleLow) / span)) : 1,
+        // An overflowing span can give NaN at the high end. SVG used its default opacity there.
+        step = Number.isNaN(v) ? 0 : 1 + (Number.isNaN(opacity) ? 100 : Math.round(100 * (0.15 + 0.85 * opacity)));
+      runs[step] = (runs[step] ?? "") + `M${round3(plot.left + col * size + inset)} ${round3(plot.top + row * size + inset)}${tail}`;
+    }
+    for (let step = 0; step < runs.length; step++) {
+      const d = runs[step];
+      if (d === undefined) continue;
+      cells.write(
+        "path",
+        step
+          ? { class: "axylo-cell", d, fill: SERIES_PAINT[0], "fill-opacity": (step - 1) / 100 }
+          : { class: "axylo-cell", d, fill: "none", stroke: "currentColor", "stroke-opacity": 0.2 },
+      );
     }
     cells.finish();
     out.finish();

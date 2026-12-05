@@ -27,6 +27,7 @@ import type {
 } from "../src/shell/contracts";
 import { mount } from "../src/shell/index";
 import { lookupOf } from "../src/shell/runtime";
+import { calendarCells, decodeCalendarCells } from "./calendar-cells";
 
 const { gzip9Bytes, sourceGzip9Bytes } = sizeCaps;
 
@@ -177,7 +178,9 @@ describe("chart dashes and label alignment", () => {
         .find((t) => t.textContent === "Sun")
         ?.getAttribute("x"),
     ).toBe("388");
-    expect(el.find("rect")[7]?.getAttribute("x")).toBe("413");
+    const cells = decodeCalendarCells(marks(el, "axylo-cell"));
+    expect(cells).toEqual(calendarCells(801, 164, 0, 8, new Map([[0, 1], [7, 2]]), 1, 2));
+    expect(cells[7]).toMatchObject({ x: 413, y: 19, width: 18, height: 18 });
     expect(calendarDriver.focusCoords!(state, 7)).toEqual({ x: 413, y: 19, width: 18, height: 18 });
     const lookup = calendarDriver.createLookup!(state);
     expect(lookup.hit(422, 28)).toEqual({ index: 7, distance: 0 });
