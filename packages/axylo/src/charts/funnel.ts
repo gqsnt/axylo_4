@@ -1,3 +1,4 @@
+import { labelRows } from "./labels.js";
 import { adoptRootCursor } from "./cursor.js";
 import type {
   AnyFeature,
@@ -131,7 +132,10 @@ export function funnelShape(
     neck = s.options.neckWidth;
   let scale = 0;
   for (const { value } of stages) scale = pyramid ? scale + value : Math.max(scale, value);
-  const scaled = (span: number, value: number): number => (scale > 0 ? (span * value) / scale : 0);
+  // The product overflows for a value within a factor of the plot size of Number.MAX_VALUE, and Infinity in
+  // a polygon blanks the whole funnel; the ratio taken first cannot overflow.
+  const scaled = (span: number, value: number): number =>
+    scale > 0 ? (span * value < Infinity ? (span * value) / scale : span * (value / scale)) : 0;
   let at = 0,
     top = 0,
     wTop = pyramid ? 0 : scaled(W, stages[0]?.value ?? 0);
@@ -218,8 +222,7 @@ function funnelDraw(
     labelX = left + W + 18;
   const sideLimit = (width - labelX - left) / CHAR_WIDTH;
   const geometry = new Float64Array(stages.length * 5),
-    wants: number[] = [],
-    draws: ((at: number) => void)[] = [];
+    draws: ((place?: (y: number) => number) => void)[] = [];
   funnelShape(s, W, H, (i, top, bottom, wTop, wBottom) => {
     const a = 8 + top,
       b = 8 + bottom,
@@ -247,8 +250,8 @@ function funnelDraw(
     });
     if (!labels) return;
     const y = (a + b) / 2;
-    wants.push(y);
-    draws.push((at) => {
+    draws.push((place) => {
+      const at = place ? place(y) : y;
       const limit = side ? sideLimit : (Math.min(wTop, wBottom) - 12) / CHAR_WIDTH;
       let label = labels[i]!;
       if (label.length > limit) {
@@ -288,17 +291,10 @@ function funnelDraw(
       );
     });
   });
-  // Thin bands (a pyramid apex, many stages in a short chart) put band centres closer than a text line, so
-  // side labels take 14 px rows. More rows than the height holds name every step-th stage; the rest are
-  // pushed down past the one above, then pulled up under the plot bottom. Both passes keep order and gaps.
-  const step = side ? Math.ceil(wants.length / ((H / 14 + 1) | 0)) : 1;
-  let at = -6,
-    r = 0;
-  const rows = wants
-    .filter((_, j) => !(j % step))
-    .map((want) => (side ? (at = Math.max(want, at + 14)) : want));
-  for (at = 22 + H, r = rows.length; side && r--;) rows[r] = at = Math.min(rows[r]!, at - 14);
-  rows.forEach((y, k) => draws[k * step]!(y));
+  // Decimate the painted stages before placing labels. All polygons stay below the label layer.
+  const step = side ? Math.max(1, Math.ceil(draws.length / Math.floor(H / 14 + 1))) : 1;
+  const place = side ? labelRows(Math.ceil(draws.length / step), 14, 8, 8 + H) : undefined;
+  for (let j = 0; j < draws.length; j += step) draws[j]!(place);
   s.geometry = geometry;
 }
 

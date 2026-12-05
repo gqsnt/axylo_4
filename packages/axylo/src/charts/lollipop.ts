@@ -63,20 +63,23 @@ interface LollipopState extends ExtensionState {
   readonly options: LollipopOptions;
   readonly formatX: NumberText;
   readonly categories: readonly string[] | undefined;
-  readonly x: ArrayLike<number>;
+  readonly x: ArrayLike<number> | undefined;
+  readonly n: number;
+  readonly count: number;
   readonly series: readonly LollipopSeries[];
   readonly valueDomain: Domain;
   readonly positionDomain: Domain;
   readonly band: number;
   readonly order: Uint32Array | null;
-  readonly rank: Uint32Array | null;
   readonly bounds: Float64Array;
-  first: number;
-  end: number;
+  readonly first: number;
+  readonly span: number;
 }
 
+const xAt = (s: LollipopState, i: number): number => s.x ? s.x[i]! : i;
+
 const pointOf = (s: LollipopState, index: number): LollipopPoint => {
-  const n = s.x.length,
+  const n = s.n,
     seriesIndex = (index / n) | 0,
     pointIndex = index - seriesIndex * n,
     v = s.series[seriesIndex]!.values[pointIndex]!;
@@ -85,7 +88,7 @@ const pointOf = (s: LollipopState, index: number): LollipopPoint => {
     pointIndex,
     series: nameOf(s.series[seriesIndex]!.name, seriesIndex),
     category: s.categories?.[pointIndex],
-    x: s.x[pointIndex]!,
+    x: xAt(s, pointIndex),
     value: Number.isFinite(v) ? v : null,
   };
 };
@@ -98,10 +101,9 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
   prepare(options, sink) {
     if (!validDomains(options, sink)) return { ok: false };
     const data = "data" in options ? options.data : options,
-      categories = data.categories,
-      x: ArrayLike<number> = data.x ?? Uint32Array.from({ length: categories!.length }, (_, i) => i),
-      series: readonly LollipopSeries[] = data.series ?? [{ values: data.values! }],
-      n = x.length,
+      { categories, x } = data,
+      series = data.series ?? [{ values: data.values! }],
+      n = x?.length ?? categories!.length,
       ext: [number, number] = [0, 0];
     for (const one of series) {
       if (one.values.length !== n) {
@@ -114,24 +116,27 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
       }
       reportGaps(sink, "values", one.values, n, ext);
     }
-    const order = categories ? null : xOrder(x, sink);
+    const order = x ? xOrder(x, sink) : null;
     if (order === false) return { ok: false };
-    let rank: Uint32Array | null = null,
-      xlo = Infinity,
-      xhi = -Infinity,
-      band = Infinity;
-    if (order) {
-      rank = new Uint32Array(n);
-      for (let r = 0; r < n; r++) rank[order[r]!] = r;
-    }
-    for (let r = 0; r < n; r++) {
-      const i = order?.[r] ?? r;
-      if (x[i]! < xlo) xlo = x[i]!;
-      if (x[i]! > xhi) xhi = x[i]!;
-      if (r) band = Math.min(band, x[i]! - x[order?.[r - 1] ?? r - 1]!);
+    const at = (i: number): number => x![order?.[i] ?? i]!;
+    let band = Infinity;
+    if (x && n) {
+      let prev = at(0);
+      for (let i = 1; i < n; i++) {
+        const next = at(i);
+        band = Math.min(band, next - prev);
+        prev = next;
+      }
     }
     if (!Number.isFinite(band)) band = 1;
-    const count = series.length * n;
+    const positionDomain: Domain = categories
+      ? slotDomain(n)
+      : (options.xDomain ?? (n ? [at(0) - band / 2, at(n - 1) + band / 2] : [0, 1]));
+    // The prepared domain fixes the window across resizes. Shuffled input still paints in source order.
+    const slice = !order && x,
+      first = slice ? lowerBound(n, positionDomain[0], at) : 0,
+      span = (slice ? lowerBound(n, positionDomain[1], at, true, first) : n) - first,
+      count = series.length * span;
     return {
       ok: true,
       dirty: 31,
@@ -141,20 +146,19 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
         sink,
         categories,
         x,
+        n,
+        count: n * series.length,
         series,
         band,
         order,
-        rank,
-        positionDomain: categories
-          ? slotDomain(n)
-          : (options.xDomain ?? (n ? [xlo - band / 2, xhi + band / 2] : [0, 1])),
+        positionDomain,
         valueDomain: options.yDomain ?? domainOf(ext[0], ext[1]),
         plot: null,
         cx: nanArray(count),
         cy: nanArray(count),
         bounds: nanArray(count * 4),
-        first: 0,
-        end: 0,
+        first,
+        span,
       },
     };
   },
@@ -177,50 +181,39 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
       [plo, phi] = s.positionDomain,
       base = vp(0),
       k = s.series.length,
-      n = s.x.length,
+      n = s.n,
       slot = (0.7 * along * s.band) / (phi - plo),
       r = Math.max(2, Math.min(6, slot / k / 3));
-    // Unsorted input draws in source order. The rank permutation is only for navigation on that route.
-    const at = (i: number): number => s.x[i]!;
-    const slice = !s.order && !s.categories;
-    const first = slice ? lowerBound(n, plo, at) : 0;
-    const end = slice ? lowerBound(n, phi, at, true, first) : n;
-    if (s.end > s.first) {
-      for (let base = 0; base < s.cx.length; base += n) {
-        const from = base + s.first,
-          to = base + s.end;
-        s.cx.fill(NaN, from, to);
-        s.cy.fill(NaN, from, to);
-        s.bounds.fill(NaN, from * 4, to * 4);
-      }
-    }
-    s.first = first;
-    s.end = end;
+    const { first, span } = s,
+      end = first + span;
     let visible = 0;
-    if (k * (end - first) > denseMarkLimit) {
+    if (k * span > denseMarkLimit) {
       count: for (const { values } of s.series)
         for (let i = first; i < end; i++) {
-          if (s.order && (at(i) < plo || at(i) > phi)) continue;
+          if (s.order && (s.x![i]! < plo || s.x![i]! > phi)) continue;
           if (Number.isFinite(values[i]) && ++visible > denseMarkLimit) break count;
         }
     }
-    const layers = beginMarks(group);
+    const layers = beginMarks(group),
+      baseline = round(base),
+      radius = round(r),
+      start = horizontal ? "M" + baseline + "," : "M",
+      middle = horizontal ? "H" : "," + baseline + "V";
     s.series.forEach((one, si) => {
       const marks = beginMarks(layers.write("g", { class: "axylo-series", "data-series": si })),
         paint = one.color ?? color(si),
-        dots = connectedPoints(marks, paint, round(r), visible > denseMarkLimit, "axylo-stem");
+        dots = connectedPoints(marks, paint, radius, visible > denseMarkLimit, "axylo-stem"),
+        offset = k > 1 ? ((si + 0.5) / k - 0.5) * slot : 0;
       let stems = "";
       for (let i = first; i < end; i++) {
-        const xv = s.x[i]!,
+        const xv = xAt(s, i),
           v = one.values[i]!;
         if (!Number.isFinite(v) || xv < plo || xv > phi) continue;
-        const c =
-            project(xv, s.positionDomain, catStart, along) +
-            (k > 1 ? ((si + 0.5) / k - 0.5) * slot : 0),
+        const c = project(xv, s.positionDomain, catStart, along) + offset,
           p = vp(v),
-          at = si * n + i,
-          cx = (s.cx[at] = horizontal ? p : c),
-          cy = (s.cy[at] = horizontal ? c : p);
+          at = si * span + i - first;
+        s.cx[at] = horizontal ? p : c;
+        s.cy[at] = horizontal ? c : p;
         setBox(
           s.bounds,
           at,
@@ -229,10 +222,10 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
           (horizontal ? Math.max(base, p) : c) + r,
           (horizontal ? c : Math.max(base, p)) + r,
         );
-        stems += horizontal
-          ? `M${round(base)},${round(c)}H${round(p)}`
-          : `M${round(c)},${round(base)}V${round(p)}`;
-        dots.add(at, round(cx), round(cy));
+        const col = round(c),
+          val = round(p);
+        stems += start + col + middle + val;
+        dots.add(si * n + i, horizontal ? val : col, horizontal ? col : val);
       }
       dots.finish(stems);
       marks.finish();
@@ -240,9 +233,9 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
     layers.finish();
   },
   summary: (s) =>
-    `${s.options.label ?? "Lollipop chart"}: ${s.series.length} series, ${s.x.length} ${s.categories ? "categories" : "positions"}, values from ${numberText(s.valueDomain[0])} to ${numberText(s.valueDomain[1])}.`,
+    `${s.options.label ?? "Lollipop chart"}: ${s.series.length} series, ${s.n} ${s.categories ? "categories" : "positions"}, values from ${numberText(s.valueDomain[0])} to ${numberText(s.valueDomain[1])}.`,
   readPoint(s, index) {
-    if (!inRange(index, s.cx.length)) return null;
+    if (!inRange(index, s.count)) return null;
     const point = pointOf(s, index);
     return {
       index,
@@ -251,8 +244,7 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
     };
   },
   navigate(s, index, key) {
-    const n = s.x.length,
-      count = s.cx.length;
+    const { n, count, order } = s;
     if (index < 0 || !n) return navigateIndex(count, index, key);
     const si = (index / n) | 0,
       i = index - si * n,
@@ -261,17 +253,20 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
     if (key === (h ? "ArrowRight" : "ArrowDown")) return si < s.series.length - 1 ? index + n : index;
     const along = navigateIndex(
       n,
-      s.rank ? s.rank[i]! : i,
+      order ? lowerBound(n, s.x![i]!, (rank) => s.x![order[rank]!]!) : i,
       h ? (key === "ArrowUp" ? "ArrowLeft" : key === "ArrowDown" ? "ArrowRight" : key) : key,
     );
     return si * n + (s.order ? s.order[along]! : along);
   },
   table: (s, page, size, raw: NumberText = numberText) =>
-    pageOf([s.categories ? "Category" : "X", ...s.series.map((one, i) => nameOf(one.name, i))], s.x.length, page, size, (i) => [
-      s.categories ? s.categories[i]! : raw(s.x[i]!),
+    pageOf([s.categories ? "Category" : "X", ...s.series.map((one, i) => nameOf(one.name, i))], s.n, page, size, (i) => [
+      s.categories ? s.categories[i]! : raw(s.x![i]!),
       ...s.series.map((one) => raw(one.values[i]!)),
     ]),
-  createLookup: (s) => boxLookup(s, 8),
+  createLookup(s) {
+    const { first, span, n } = s;
+    return boxLookup(s, 8, (i) => i + first + Math.floor(i / span) * (n - span));
+  },
   geometry: (s) =>
     categoryGeometry(
       s.plot,
@@ -279,16 +274,21 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
       s.valueDomain,
       s.options.orientation === "horizontal",
     ),
-  focusCoords: extensionFocusCoords,
+  focusCoords(s, index) {
+    const n = s.n, i = index % n - s.first;
+    return inRange(index, s.count) && inRange(i, s.span)
+      ? extensionFocusCoords(s, Math.floor(index / n) * s.span + i)
+      : null;
+  },
   keyOf(s, i) {
-    const n = s.x.length;
-    return n && inRange(i, s.cx.length) ? (s.categories ? s.categories[i % n]! : s.x[i % n]!) : null;
+    const j = i % s.n;
+    return inRange(i, s.count) ? (s.categories ? s.categories[j]! : s.x![j]!) : null;
   },
   resolveKey(s, key, si = 0) {
-    const n = s.x.length,
+    const n = s.n,
       k = s.series.length;
     if (!n || !k) return -1;
-    const j = s.categories ? resolveLabel(s.categories, key) : resolveNumericX(s.x, s.order, n, key);
+    const j = s.categories ? resolveLabel(s.categories, key) : resolveNumericX(s.x!, s.order, n, key);
     return j < 0 ? -1 : clampIndex(k, si) * n + (s.categories || !s.order ? j : s.order[j]!);
   },
 };

@@ -1,3 +1,4 @@
+import { labelRows } from "./labels.js";
 import type { SsrSeeds } from "../shell/adopt.js";
 import type {
   FocusCoords,
@@ -359,25 +360,25 @@ export function polarRender(
       ? svg.parentNode?.parentNode?.querySelector?.<HTMLElement>(":scope > .axylo-legend")
       : null;
   const legendHidden = legend?.hidden;
-  let leftCount = 0,
-    rightCount = 0;
-  sectors(s, (_, from, to) => {
-    (from + to) / 2 > Math.PI ? leftCount++ : rightCount++;
-  });
-  // When the gutter is too small, labels fall back to the centred inside layout.
   const wide = width >= 320;
+  const calloutRadius = Math.min(width * 0.28, height * 0.42);
+  const sides: CalloutRow[][] | null = wide && mode === "callout" ? [[], []] : null;
+  if (sides) sectors(s, (i, from, to) => {
+    const angle = (from + to) / 2;
+    sides[angle > Math.PI ? 0 : 1]!.push([i, angle, y - (calloutRadius + 14) * Math.cos(angle)]);
+  });
   const side = wide && mode === "side" && n * 18 <= height;
-  const callout = wide && mode === "callout" && Math.max(leftCount, rightCount) * 15 <= height - 16;
+  const callout = sides && sides.every((rows) => rows.length * 15 <= height - 16);
   const list = Math.min(width * 0.4, 200);
   // Circle and side list are centred together as one group, with a 16 px gutter between them.
   const cx = (side ? width - list - 16 : width) / 2;
-  const radius = callout ? Math.min(width * 0.28, height * 0.42) : Math.max(12, Math.min(cx, y) - 12);
+  const radius = callout ? calloutRadius : Math.max(12, Math.min(cx, y) - 12);
   const g = { x: cx, y, outer: radius, inner: radius * s.ratio };
   const visible = s.shown.length;
   if (visible) {
     s.geometry = g;
     // An interior boundary means at least two slices occupy visible angles.
-    const seam = leftCount + rightCount > 1;
+    const seam = s.ends.some((end) => end > 0 && end < TURN);
     // Both paths touching a seam use the same serialized endpoints.
     const edge: string[] = [];
     sectors(s, (i, from, to) => {
@@ -426,7 +427,7 @@ export function polarRender(
         null,
       );
     }
-  } else if (callout && visible) calloutLabels(s, g, width, height, paint);
+  } else if (callout && visible) calloutLabels(s, g, width, height, paint, sides);
   else if (mode !== "none" && legendHidden !== false && visible && g.outer - g.inner >= 16) {
     // Mid-ring leaves the most room for a horizontal label in a ring; a pie has more width further out.
     const at = g.inner + (g.outer - g.inner) * (g.inner ? 0.5 : 0.65);
@@ -513,6 +514,8 @@ export function polarRender(
   }
 }
 
+type CalloutRow = [index: number, angle: number, desiredY: number];
+
 /**
  * Elbow leaders to `name · share` text beside the circle, relaxed per side so rows sit at least 15 px apart.
  * A row pushed level with the circle moves its elbow out to the circle's edge at that height, so neither the
@@ -524,47 +527,36 @@ function calloutLabels(
   width: number,
   height: number,
   paint: Paint,
+  sides: CalloutRow[][],
 ): void {
-  // Each row: slice index, side (1 right, -1 left), mid angle, relaxed y.
-  const rows: [number, number, number, number][] = [];
-  sectors(s, (i, from, to) => {
-    const a = (from + to) / 2;
-    rows.push([i, a > Math.PI ? -1 : 1, a, polarPoint(g, g.outer + 14, a)[1]]);
-  });
-  rows.sort((p, q) => p[1]! - q[1]! || p[3]! - q[3]!);
-  // Push each row down past the previous one on its side, then back up from the bottom edge, never above the top.
-  for (let k = 0; k < rows.length; k++) {
-    const r = rows[k]!,
-      prev = rows[k - 1];
-    r[3] = Math.max(r[3]!, prev?.[1] === r[1] ? prev[3]! + 15 : 8);
-  }
-  for (let k = rows.length; k--;) {
-    const r = rows[k]!,
-      next = rows[k + 1];
-    r[3] = Math.max(8, Math.min(r[3]!, next?.[1] === r[1] ? next[3]! - 15 : height - 8));
-  }
-  for (const [i, side, angle, y] of rows) {
-    const [x0, y0] = polarPoint(g, g.outer + 3, angle),
-      // The farther of the slice's own point and the circle's edge at this height (NaN || 0 above or below it).
-      x1 =
-        g.x +
-        side *
-          (g.outer + 14) *
-          Math.max(side * Math.sin(angle), (1 - ((y - g.y) / (g.outer + 14)) ** 2) ** 0.5 || 0);
-    const tx = x1 + side * 13,
-      p = sliceOf(s, i),
-      share = ` · ${s.percents.format(p.share)}`;
-    const key = sliceKey(s, i);
-    paint(key + 3, "path", {
-      d: `M${x0},${y0}L${x1},${y}L${x1 + side * 10},${y}`,
-      fill: "none",
-      stroke: MUTED_INK,
-      class: "axylo-leader",
-      "data-series": i,
-    });
-    // The name gives way first, so the share always stays readable at the end of the row.
-    const room = Math.max(7, (side > 0 ? width - tx : tx) - 4 - share.length * 7);
-    paintLabel(paint, key, i, tx, y, fitRow(p.label, room) + share, side > 0 ? "start" : "end");
+  const reach = g.outer + 14;
+  for (const [k, rows] of sides.entries()) {
+    const side = k ? 1 : -1;
+    const place = labelRows(rows.length, 15, 8, height - 8);
+    for (const [i, angle, desired] of rows.sort((a, b) => a[2] - b[2])) {
+      const y = place(desired);
+      const [x0, y0] = polarPoint(g, g.outer + 3, angle),
+        // The farther of the slice's own point and the circle's edge at this height (NaN || 0 above or below it).
+        x1 =
+          g.x +
+          side *
+            reach *
+            Math.max(side * Math.sin(angle), (1 - ((y - g.y) / reach) ** 2) ** 0.5 || 0);
+      const tx = x1 + side * 13,
+        p = sliceOf(s, i),
+        share = ` · ${s.percents.format(p.share)}`;
+      const key = sliceKey(s, i);
+      paint(key + 3, "path", {
+        d: `M${x0},${y0}L${x1},${y}L${x1 + side * 10},${y}`,
+        fill: "none",
+        stroke: MUTED_INK,
+        class: "axylo-leader",
+        "data-series": i,
+      });
+      // The name gives way first, so the share always stays readable at the end of the row.
+      const room = Math.max(7, (side > 0 ? width - tx : tx) - 4 - share.length * 7);
+      paintLabel(paint, key, i, tx, y, fitRow(p.label, room) + share, side > 0 ? "start" : "end");
+    }
   }
 }
 
@@ -606,8 +598,8 @@ function fitSlice(label: string, fits: (width: number) => boolean): string | nul
 }
 export function polarSummary(s: PolarState<PolarOptions>): string {
   const label = s.options.label ?? (s.kind === "pie" ? "Pie chart" : "Donut chart");
-  const entries = s.slices.map((_, i) => sliceText(s, sliceOf(s, i)));
-  if (s.other) entries.push(sliceText(s, s.other));
+  const entries: string[] = [];
+  for (let i = 0, n = sliceCount(s); i < n; i++) entries.push(sliceText(s, sliceOf(s, i)));
   const count = s.shown.length
     ? `${s.shown.length} drawn slices`
     : entries.length

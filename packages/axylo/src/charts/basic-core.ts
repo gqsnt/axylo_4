@@ -152,11 +152,13 @@ export const clampIndex = (n: number, i?: number): number =>
 export const round = (v: number): number => (Math.abs(v) < 1e14 ? Math.round(v * 100) / 100 : v);
 export const boxPath = (x: number, y: number, w: number, h: number): string =>
   `M${x},${y}h${w}v${h}h${-w}Z`;
-export const diskPath = (left: number, y: number, r: number): string => {
+export const diskArcs = (r: number): string => {
   const a = `a${r},${r} 0 1 0 `,
     d = 2 * r;
-  return `M${left},${y}${a}${d},0${a}${-d},0Z`;
+  return `${a}${d},0${a}${-d},0Z`;
 };
+export const diskPath = (left: number, y: number, r: number): string =>
+  `M${left},${y}${diskArcs(r)}`;
 export const dotFocus = (x: number, y: number, r = 5): FocusCoords | null =>
   Number.isFinite(x + y) ? { x, y, r } : null;
 export const rectFocus = (x: number, y: number, width: number, height: number): FocusCoords | null =>

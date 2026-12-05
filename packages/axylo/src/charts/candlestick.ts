@@ -278,13 +278,14 @@ export const candlestickDriver: TableDriver<
     full.width = price.width;
     if (xg) setAttr(xg, "transform", pane ? `translate(0,${full.height - price.height})` : null);
     s.hits = null;
-    const n = o.x.length,
+    const at = (rank: number): number => o.x[rowOf(s, rank)]!,
       [x0, x1] = s.xDomain,
+      // Candles in view, not in the data, so a zoomed window of a long series keeps its bodies.
+      n = Math.max(1, lowerBound(s.finiteX, x1, at, true) - lowerBound(s.finiteX, x0, at)),
       dense = n > full.width,
-      body = Math.max(1, (full.width / Math.max(1, n)) * 0.7),
+      body = Math.max(1, (full.width / n) * 0.7),
       right = full.left + full.width,
       base = full.top + full.height,
-      at = (rank: number): number => o.x[rowOf(s, rank)]!,
       px = (rank: number): number => project(at(rank), s.xDomain, full.left, full.width),
       py = (v: number): number => project(v, s.yDomain, price.top + price.height, -price.height),
       { open, close, high, low, volume: vol } = o,

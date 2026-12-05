@@ -2,7 +2,6 @@ import { mountCssChart as mount } from "./basic-core.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
-  DiagnosticSink,
   FeatureIdCheck,
   MountOptions,
   ShellChart,
@@ -11,33 +10,17 @@ import type {
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import type { BoxSummary } from "../stats.js";
 import { boxSummary, DEFAULT_WHISKER_FACTOR } from "../stats/box.js";
+import type { AxisOptions } from "./basic-cartesian.js";
 import {
-  axes,
-  numberText,
-  plotFor,
-  plotGeometry,
-  safeFormat,
-  type AxisOptions,
-} from "./basic-cartesian.js";
-import {
-  color,
-  diskPath,
-  nameOf,
-  navigateIndex,
-  pageOf,
-  report,
-  type BasicOptions,
-} from "./basic-core.js";
-import { domainOf, project, type Domain, type Plot } from "./cartesian-core.js";
-import { adoptSeriesCursor, beginCursor } from "./cursor.js";
-import {
-  boxLookup,
-  extensionFocusCoords,
-  nanArray,
-  reportGaps,
-  setBox,
-  slotDomain,
-} from "./extension-core.js";
+  adoptDistributions,
+  navigateDistribution,
+  distributionGeometry,
+  prepareDistributions,
+  renderDistributions,
+  type DistributionState,
+} from "./distribution-frame.js";
+import { diskPath, pageOf, report, type BasicOptions } from "./basic-core.js";
+import { boxLookup, extensionFocusCoords, setBox } from "./extension-core.js";
 
 export interface BoxplotSeries {
   readonly name?: string;
@@ -59,19 +42,8 @@ export interface BoxplotPoint extends Omit<BoxSummary, "outliers"> {
   readonly seriesName: string;
 }
 
-interface BoxplotState {
-  readonly options: BoxplotOptions;
-  readonly sink: DiagnosticSink;
-  readonly names: readonly string[];
+interface BoxplotState extends DistributionState<BoxplotOptions> {
   readonly boxes: readonly BoxSummary[];
-  readonly xDomain: Domain;
-  readonly yDomain: Domain;
-  readonly bounds: Float64Array;
-  readonly cx: Float64Array;
-  readonly cy: Float64Array;
-  readonly format: NumberText;
-  readonly count: number;
-  plot: Plot | null;
 }
 
 function outlierText(box: BoxSummary, format: NumberText): string {
@@ -83,8 +55,12 @@ function outlierText(box: BoxSummary, format: NumberText): string {
 export const boxplotDriver: TableDriver<BoxplotOptions, BoxplotState, BoxplotPoint> = {
   kind: "boxplot",
   cssTheme: true,
-  adoptSvg: adoptSeriesCursor,
+  adoptSvg: adoptDistributions,
   preservesOverlay: true,
+  navigate: navigateDistribution,
+  createLookup: boxLookup,
+  geometry: distributionGeometry,
+  focusCoords: extensionFocusCoords,
   prepare(options, sink) {
     const factor = options.whiskerFactor ?? DEFAULT_WHISKER_FACTOR;
     if (!Number.isFinite(factor) || factor < 0) {
@@ -95,97 +71,44 @@ export const boxplotDriver: TableDriver<BoxplotOptions, BoxplotState, BoxplotPoi
       );
       return { ok: false };
     }
-    const names: string[] = [];
     const boxes: BoxSummary[] = [];
-    let min = Infinity,
-      max = -Infinity,
-      count = 0;
-    for (const [i, series] of options.series.entries()) {
-      if (reportGaps(sink, `series[${i}].values`, series.values) && options.strict)
-        return { ok: false };
-      const box = boxSummary(series.values, factor);
-      if (box.count) {
-        min = Math.min(min, box.min);
-        max = Math.max(max, box.max);
-        count += box.count;
-      }
-      names.push(nameOf(series.name, i));
+    return prepareDistributions(options, sink, { boxes }, (values, include) => {
+      const box = boxSummary(values, factor);
+      if (box.count) include(box.min, box.max, box.count);
       boxes.push(box);
-    }
-    return {
-      ok: true,
-      dirty: 31,
-      state: {
-        options,
-        sink,
-        names,
-        boxes,
-        count,
-        xDomain: slotDomain(boxes.length),
-        yDomain: domainOf(min, max),
-        bounds: nanArray(boxes.length * 4),
-        cx: nanArray(boxes.length),
-        cy: nanArray(boxes.length),
-        format: safeFormat(options.yAxis?.format, sink, "yAxis.format", numberText),
-        plot: null,
-      },
-    };
+    });
   },
   measureAndRender(s, env, svg, dirty) {
-    if (!(dirty & 3) && s.plot) return;
-    const plot = (s.plot = plotFor(svg, env, s.sink));
-    if (!plot) return;
-    const group = axes(
-      svg,
-      env,
-      plot,
-      s.options,
-      s.sink,
-      s.xDomain,
-      s.yDomain,
-      s.names,
-      undefined,
-      undefined,
-      undefined,
-      true,
-    );
-    const marks = beginCursor(group);
-    const band = plot.width / s.boxes.length,
-      half = Math.min(24, band * 0.3);
-    const y = (v: number) => project(v, s.yDomain, plot.top + plot.height, -plot.height);
-    for (const [i, box] of s.boxes.entries()) {
-      if (!box.count) continue;
-      const x = plot.left + band * (i + 0.5),
+    renderDistributions(s, env, svg, dirty, (i, x, band, paint, y, mark) => {
+      const box = s.boxes[i]!;
+      if (!box.count) return;
+      const half = Math.min(24, band * 0.3),
         low = y(box.whiskerLow),
         high = y(box.whiskerHigh),
         top = y(box.q3),
         bottom = y(box.q1),
         median = y(box.median);
-      const paint = s.options.series[i]!.color ?? color(i);
-      const shared = { "data-series": i, "data-index": i };
       const d = `M${x},${low}V${bottom}M${x},${top}V${high}M${x - half / 2},${low}h${half}M${x - half / 2},${high}h${half}`;
-      marks.write("path", {
-        class: "axylo-boxplot-whiskers",
-        ...shared,
+      mark("axylo-boxplot-whiskers", {
         d,
         fill: "none",
         stroke: paint,
       });
-      marks.write("rect", {
-        class: "axylo-boxplot-iqr",
-        ...shared,
-        x: x - half,
-        y: top,
-        width: half * 2,
-        height: bottom - top,
-        fill: paint,
-        "fill-opacity": 0.2,
-        stroke: paint,
-      });
+      mark(
+        "axylo-boxplot-iqr",
+        {
+          x: x - half,
+          y: top,
+          width: half * 2,
+          height: bottom - top,
+          fill: paint,
+          "fill-opacity": 0.2,
+          stroke: paint,
+        },
+        "rect",
+      );
       // Discrete data often puts the median on Q1 or Q3; the overhang keeps it a distinct tick, not a thicker edge.
-      marks.write("path", {
-        class: "axylo-boxplot-median",
-        ...shared,
+      mark("axylo-boxplot-median", {
         d: `M${x - half * 1.25},${median}h${half * 2.5}`,
         fill: "none",
         stroke: paint,
@@ -196,13 +119,12 @@ export const boxplotDriver: TableDriver<BoxplotOptions, BoxplotState, BoxplotPoi
         const r = Math.min(2.5, half);
         let dots = "";
         for (const value of box.outliers) dots += diskPath(x - r, y(value), r);
-        marks.write("path", { class: "axylo-boxplot-outliers", ...shared, d: dots, fill: paint });
+        mark("axylo-boxplot-outliers", { d: dots, fill: paint });
       }
       s.cx[i] = x;
       s.cy[i] = median;
       setBox(s.bounds, i, x - half, y(box.max), x + half, y(box.min));
-    }
-    marks.finish();
+    });
   },
   summary: (s) =>
     `${s.options.label ?? "Boxplot"}: ${s.boxes.length} categories, ${s.count} finite samples.`,
@@ -219,7 +141,6 @@ export const boxplotDriver: TableDriver<BoxplotOptions, BoxplotState, BoxplotPoi
         : `${name}: No data`,
     };
   },
-  navigate: (s, i, key) => navigateIndex(s.boxes.length, i, key),
   table: (s, page, size, format = s.format) =>
     pageOf(
       [
@@ -248,9 +169,6 @@ export const boxplotDriver: TableDriver<BoxplotOptions, BoxplotState, BoxplotPoi
         ];
       },
     ),
-  createLookup: (s) => boxLookup(s),
-  geometry: (s) => plotGeometry(s.plot, s.xDomain, s.yDomain),
-  focusCoords: (s, i) => extensionFocusCoords(s, i),
 };
 
 export type BoxplotHost = ShellHost<BoxplotOptions, BoxplotPoint>;

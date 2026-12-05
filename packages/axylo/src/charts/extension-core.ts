@@ -7,7 +7,7 @@ import type {
 } from "../shell/contracts.js";
 import { SVG_NS, setAttr, trimChildren, updateSvg } from "../shell/dom.js";
 import {
-  diskPath,
+  diskArcs,
   dotFocus,
   labelKeyOf,
   noHit,
@@ -75,10 +75,12 @@ export function pointMarks(
   stroke?: string,
 ) {
   const paint: Record<string, string | number> = stroke ? { fill, stroke, "stroke-width": 1 } : { fill };
+  // Every dot in the batch has the same radius, so only its move coordinates vary.
+  const arcs = dense ? diskArcs(r) : "";
   let d = "";
   return {
     add(index: number, cx: number, cy: number) {
-      if (dense) d += diskPath(round(cx - r), cy, r);
+      if (dense) d += `M${round(cx - r)},${cy}${arcs}`;
       else
         marks.write("circle", {
           class: "axylo-point",
@@ -159,6 +161,9 @@ export function categoryFrame(
     horizontal,
     true,
   );
+  // These charts clamp every value into the domain and skip positions outside it, so the plot clip can only cut
+  // what overhangs an edge: a head on the top or zero line drew as a half-moon, a top slope name lost its upper half.
+  setAttr(group, "clip-path", null);
   const [lo, hi] = valueDomain,
     valStart = horizontal ? plot.left : plot.top + plot.height,
     valSpan = horizontal ? plot.width : -plot.height;
@@ -193,36 +198,32 @@ export function nearestLookup(s: ExtensionState, radius = 24): LookupIndex {
   };
 }
 
-/** Geometry-aware hit-test against rendered mark boxes [x0, y0, x1, y1] within `radius` px; skips NaN gaps. */
+/** Hit-tests rendered boxes within `radius` px; a clipped cache maps its hits back to source indices. */
 export function boxLookup(
   s: ExtensionState,
   radius = 8,
-  range?: readonly [first: number, end: number, stride: number],
+  sourceIndex?: (index: number) => number,
 ): LookupIndex {
   const { bounds, plot } = s;
   if (!plot || !bounds?.length) return { hit: noHit };
-  const n = bounds.length >>> 2,
-    [first, end, stride] = range ?? [0, n, n],
-    maxD2 = radius * radius;
+  const maxD2 = radius * radius;
   return {
     hit(x, y) {
       if (!inPlot(plot, x, y, radius)) return null;
       let best = -1,
         bestD2 = maxD2;
-      for (let base = 0; base < n; base += stride)
-        for (let i = base + first; i < base + end; i++) {
-          const o = i << 2,
-            x0 = bounds[o]!;
-          if (!Number.isFinite(x0)) continue;
-          const y0 = bounds[o + 1]!,
-            x1 = bounds[o + 2]!,
-            y1 = bounds[o + 3]!,
-            dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0,
-            dy = y < y0 ? y0 - y : y > y1 ? y - y1 : 0,
-            d2 = dx * dx + dy * dy;
-          if (d2 <= bestD2) ((bestD2 = d2), (best = i));
-        }
-      return best < 0 ? null : { index: best, distance: Math.sqrt(bestD2) };
+      for (let o = 0; o < bounds.length; o += 4) {
+        const x0 = bounds[o]!;
+        if (!Number.isFinite(x0)) continue;
+        const y0 = bounds[o + 1]!,
+          x1 = bounds[o + 2]!,
+          y1 = bounds[o + 3]!,
+          dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0,
+          dy = y < y0 ? y0 - y : y > y1 ? y - y1 : 0,
+          d2 = dx * dx + dy * dy;
+        if (d2 <= bestD2) ((bestD2 = d2), (best = o >>> 2));
+      }
+      return best < 0 ? null : { index: sourceIndex?.(best) ?? best, distance: Math.sqrt(bestD2) };
     },
   };
 }

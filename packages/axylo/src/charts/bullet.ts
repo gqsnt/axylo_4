@@ -72,24 +72,24 @@ export function prepareBullet(options: BulletOptions, sink: DiagnosticSink): Bul
   };
   for (let i = 0; i < list.length; i++) {
     const item = list[i]!;
-    if (!finite(item.value) || (item.target !== undefined && !finite(item.target))) {
+    if (!finite(item.value) || !finite(item.target ?? 0)) {
       diag("AX103", "error", "value", i, __DEV__ ? "Bullet values and targets must be finite numbers." : "");
       return null;
     }
     const givenRanges = item.ranges ?? [], raw = givenRanges.filter(finite);
     if (raw.length !== givenRanges.length && diag("AX103", "warning", "ranges", i, __DEV__ ? "Non-finite bullet ranges are skipped." : "")) return null;
-    if (raw.some((r) => r < 0) || item.value < 0 || (item.target ?? 0) < 0) {
+    if (Math.min(item.value, item.target ?? 0, ...raw) < 0) {
       diag("AX120", "error", "value", i, __DEV__ ? "Bullet measures, targets and ranges start at zero and cannot be negative." : "");
       return null;
     }
     const ranges = Float64Array.from(raw).sort();
     if (raw.some((r, k) => r !== ranges[k]) && diag("AX150", "warning", "ranges", i, __DEV__ ? "Bullet ranges are listed in ascending order." : "")) return null;
-    const max = item.max ?? Math.max(item.value, item.target ?? 0, ranges[ranges.length - 1] ?? 0);
+    const max = item.max ?? Math.max(item.value, item.target ?? 0, ranges.at(-1) ?? 0);
     if (!(finite(max) && max > 0)) {
       diag("AX150", "error", "max", i, __DEV__ ? "A bullet needs a positive maximum." : "");
       return null;
     }
-    if ((item.value > max || (item.target !== undefined && item.target > max)) && diag("AX150", "warning", "value", i, __DEV__ ? "Bullet value or target exceeds max and is clipped to the scale end." : "")) return null;
+    if (Math.max(item.value, item.target ?? 0) > max && diag("AX150", "warning", "value", i, __DEV__ ? "Bullet value or target exceeds max and is clipped to the scale end." : "")) return null;
     items.push({ item, label: item.label ?? `Item ${i + 1}`, ranges, max });
   }
   return { options, items, vertical: options.orientation === "vertical", values: numberFormat(options.locale), geometry: null, plot: null };
@@ -139,7 +139,7 @@ function bulletDraw(s: BulletState, { width, height }: RenderEnv, svg: SVGSVGEle
     if (!(w > 0 && h > 0)) continue;
     s.plot ??= { left: x, top: y, width: vert ? width - 2 * x : w, height: vert ? h : height - 2 * y };
     geometry.set([x, y, w, h], i * 4);
-    const along = (v: number): number => (Math.min(v, p.max) / p.max) * (vert ? h : w);
+    const size = vert ? h : w, along = (v: number): number => (Math.min(v, p.max) / p.max) * size;
     const rect = (t: number, inset: number, cls: string, attrs: Record<string, string | number>): void => {
       const l = along(t);
       put("rect", {
@@ -147,8 +147,8 @@ function bulletDraw(s: BulletState, { width, height }: RenderEnv, svg: SVGSVGEle
         width: vert ? w - 2 * inset : l, height: vert ? l : h - 2 * inset, class: cls, ...attrs,
       });
     };
-    for (let r = p.ranges.length - 1; r >= 0; r--)
-      rect(p.ranges[r]!, 0, "axylo-range", { fill: "currentColor", "fill-opacity": 0.08 + (0.24 * (p.ranges.length - 1 - r)) / p.ranges.length });
+    for (let r = p.ranges.length, k = 0; r--; k++)
+      rect(p.ranges[r]!, 0, "axylo-range", { fill: "currentColor", "fill-opacity": 0.08 + (0.24 * k) / p.ranges.length });
     rect(p.item.value, band / 3, "axylo-bar", { fill: p.item.color ?? color(0), "data-index": i });
     if (p.item.target !== undefined) {
       const t = along(p.item.target);
@@ -160,10 +160,14 @@ function bulletDraw(s: BulletState, { width, height }: RenderEnv, svg: SVGSVGEle
     put("text", vert
       ? { x: x + w / 2, y: height - 8, "text-anchor": "middle", "font-size": 12, class: "axylo-axis-label" }
       : { x: gutter - 8, y: y + h / 2, "text-anchor": "end", "dominant-baseline": "middle", "font-size": 12, class: "axylo-axis-label" }, fitTick(p.label, vert ? slot - 8 : gutter - 16));
+    // The end numerals hang inward from their ticks, so the last two meet first: a centred numeral needs half the
+    // widest label beside the end's whole width (7 px a character at 12 px) plus a gap; upright, a 12 px line
+    // counts as 8 px of label. Numerals that cannot fit thin to every second, then to the ends; every tick stays.
+    // Both sides are scaled by the four intervals, so the scale length is compared without a division.
     for (let t = 0; t <= 4; t++) {
       const val = (p.max * t) / 4, pos = along(val), ty = y + h - pos, tx = x + pos;
       ticks += vert ? `M${x - 4},${ty}H${x}` : `M${tx},${y + h}V${y + h + 4}`;
-      if (vert ? !i && x >= 24 : i >= from)
+      if ((vert ? !i && x >= 24 : i >= from) && !(t % 4 && size * (2 - (t % 2)) < (vert ? 8 : s.values.format(p.max).length * 7) * 6 + 16))
         put("text", vert
           ? { x: x - 6, y: ty, "text-anchor": "end", "dominant-baseline": "middle", class: "axylo-tick" }
           : { x: tx, y: y + h + 14, "text-anchor": t ? (t === 4 ? "end" : "middle") : "start", class: "axylo-tick" }, s.values.format(val));
@@ -197,14 +201,15 @@ export function bulletLookup(s: BulletState): LookupIndex {
       for (let i = 0; i < s.items.length; i++) {
         const b = i * 4, gx = g[b]!, gy = g[b + 1]!, w = g[b + 2]!, h = g[b + 3]!;
         if (!(w > 0 && h > 0) || x < gx - 3 || x > gx + w + 3 || y < gy - 3 || y > gy + h + 3) continue;
-        const p = s.items[i]!, size = vert ? h : w;
-        const along = (v: number): number => (finite(v) ? (clamp(v, 0, p.max) / p.max) * size : 0);
+        const p = s.items[i]!;
+        // prepare admits only finite, non-negative values, so the scale end is the one clamp left.
+        const along = (v: number): number => (Math.min(v, p.max) / p.max) * (vert ? h : w);
         const pos = vert ? gy + h - y : x - gx, cross = vert ? x - gx : y - gy, crossSize = vert ? w : h, inset = crossSize / 3;
         if (p.item.target !== undefined && cross >= 2 && cross <= crossSize - 2) {
           const td = Math.abs(pos - along(p.item.target));
           if (td <= 3) return { index: i, distance: td };
         }
-        const rangeExtent = p.ranges.length ? along(p.ranges[p.ranges.length - 1]!) : 0;
+        const rangeExtent = along(p.ranges.at(-1) ?? 0);
         if (cross >= 0 && cross <= crossSize && pos >= 0 && pos <= rangeExtent && rangeExtent > 0) return { index: i, distance: 0 };
         const barExtent = along(p.item.value);
         if (cross >= inset && cross <= crossSize - inset && pos >= 0 && pos <= barExtent && barExtent > 0) return { index: i, distance: 0 };
@@ -233,7 +238,7 @@ export const bulletDriver: TableDriver<BulletOptions, BulletState, BulletPoint> 
     const b = index * 4, gx = g[b]!, gy = g[b + 1]!, w = g[b + 2]!, h = g[b + 3]!;
     if (!(w > 0 && h > 0)) return null;
     const p = s.items[index]!, frac = Math.min(p.item.value, p.max) / p.max;
-    return dotFocus(s.vertical ? gx + w / 2 : gx + frac * w, s.vertical ? gy + h - frac * h : gy + h / 2);
+    return s.vertical ? dotFocus(gx + w / 2, gy + h - frac * h) : dotFocus(gx + frac * w, gy + h / 2);
   },
   keyOf: (s, index) => (inRange(index, s.items.length) ? s.items[index]!.label : null),
   resolveKey: (s, key) => (typeof key === "string" ? s.items.findIndex((p) => p.label === key) : -1),

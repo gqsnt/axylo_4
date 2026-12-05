@@ -432,8 +432,12 @@ function encodePath(
 ): string {
   const bottom = plot.top + plot.height;
   const ky = plot.height / (y1 - y0);
+  // The factor is Infinity for a span below about 1e-306 and 0 for one across both ends of the double range
+  // (-1e308 to 1e308): either writes NaN or Infinity into every y, so those domains take the exact division.
+  // 1 / ky is 0 for the infinite factor, and a zero or NaN factor is falsy itself.
   const pointAt = (rank: number, v: number, prefix?: string) =>
-    (prefix ?? lineX(Math.round(projectedX(rank) * 10))) + coordinate(bottom - (v - y0) * ky);
+    (prefix ?? lineX(Math.round(projectedX(rank) * 10))) +
+    coordinate(ky && 1 / ky ? bottom - (v - y0) * ky : project(v, [y0, y1], bottom, -plot.height));
   let d = "";
   const readY = (k: number) => y[order?.[k] ?? k]!;
   noGaps = noGaps && !order;
@@ -931,25 +935,24 @@ export function createAlignedLookup(
     ky = plot.height / (yDomain[1] - yDomain[0]);
   return {
     hit(px: number, py: number, mode?: LookupMode): LookupHit | null {
-      if (!n) return null;
       const target = xDomain[0] + (px - plot.left) / kx;
       const lo = nearestX(x, order, n, target);
       const i = order ? order[lo]! : lo;
       let best = -1,
         dist = Infinity;
-      for (let s = 0; s < ys.length; s++) {
-        const v = ys[s]![i]!;
-        if (!Number.isFinite(v)) continue;
-        const dy = Math.abs(plot.top + plot.height - (v - yDomain[0]) * ky - py);
+      // A gap projects to NaN or Infinity, which is never nearer than the best so far; so does the missing
+      // value of an empty chart, which therefore ends at the same null as a row of gaps.
+      ys.forEach((y, s) => {
+        const dy = Math.abs(plot.top + plot.height - (y[i]! - yDomain[0]) * ky - py);
         if (dy < dist) {
           dist = dy;
           best = s;
         }
-      }
+      });
       if (best < 0) return null;
       const dx = (xAt(x, i) - target) * kx;
       // Index encodes series-major position, matching the driver's readPoint numbering.
-      return { index: best * n + lo, distance: mode === "x" ? Math.abs(dx) : Math.hypot(dx, dist) };
+      return { index: best * n + lo, distance: Math.hypot(dx, mode === "x" ? 0 : dist) };
     },
   };
 }
@@ -987,7 +990,8 @@ export function domainOf(min: number, max: number, nice = true): Domain {
   if (min > max) return [0, 1];
   const limit = Number.MAX_VALUE;
   if (min === max) {
-    const pad = Math.max(Number.MIN_VALUE, Math.abs(min) * 0.05 || 1);
+    // Nonzero, so at least Number.MIN_VALUE: a product that underflows to 0 is the one that takes the 1.
+    const pad = Math.abs(min) * 0.05 || 1;
     return [Math.max(-limit, min - pad), Math.min(limit, max + pad)];
   }
   if (nice) {

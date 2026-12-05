@@ -2,35 +2,27 @@ import { mountCssChart as mount } from "./basic-core.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
-  DiagnosticSink,
   FeatureIdCheck,
   MountOptions,
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
-import type { NumberText, TableDriver } from "../shell/runtime.js";
+import type { TableDriver } from "../shell/runtime.js";
 import type { KdeOptions, KdeResult, KdeSummary } from "../stats.js";
 import { chartDensity } from "../stats/kde.js";
+import type { AxisOptions } from "./basic-cartesian.js";
 import {
-  axes,
-  numberText,
-  plotFor,
-  plotGeometry,
-  safeFormat,
-  type AxisOptions,
-} from "./basic-cartesian.js";
-import { color, nameOf, navigateIndex, pageOf, report, type BasicOptions } from "./basic-core.js";
-import { coordinate, domainOf, project, type Domain, type Plot } from "./cartesian-core.js";
-import { adoptSeriesCursor, beginCursor } from "./cursor.js";
+  adoptDistributions,
+  navigateDistribution,
+  distributionGeometry,
+  prepareDistributions,
+  renderDistributions,
+  type DistributionState,
+} from "./distribution-frame.js";
+import { pageOf, report, type BasicOptions } from "./basic-core.js";
+import { coordinate } from "./cartesian-core.js";
 import { BG_INK } from "./polar-core.js";
-import {
-  boxLookup,
-  extensionFocusCoords,
-  nanArray,
-  reportGaps,
-  setBox,
-  slotDomain,
-} from "./extension-core.js";
+import { boxLookup, extensionFocusCoords, setBox } from "./extension-core.js";
 
 export interface ViolinSeries {
   readonly name?: string;
@@ -52,25 +44,19 @@ export interface ViolinPoint extends KdeSummary {
   readonly bandwidth: number;
 }
 
-interface ViolinState {
-  readonly options: ViolinOptions;
-  readonly sink: DiagnosticSink;
-  readonly names: readonly string[];
+interface ViolinState extends DistributionState<ViolinOptions> {
   readonly densities: readonly KdeResult[];
-  readonly xDomain: Domain;
-  readonly yDomain: Domain;
-  readonly bounds: Float64Array;
-  readonly cx: Float64Array;
-  readonly cy: Float64Array;
-  readonly format: NumberText;
-  plot: Plot | null;
 }
 
 export const violinDriver: TableDriver<ViolinOptions, ViolinState, ViolinPoint> = {
   kind: "violin",
   cssTheme: true,
-  adoptSvg: adoptSeriesCursor,
+  adoptSvg: adoptDistributions,
   preservesOverlay: true,
+  navigate: navigateDistribution,
+  createLookup: boxLookup,
+  geometry: distributionGeometry,
+  focusCoords: extensionFocusCoords,
   prepare(options, sink) {
     const { bandwidth, points } = options;
     let field: string | undefined;
@@ -86,67 +72,19 @@ export const violinDriver: TableDriver<ViolinOptions, ViolinState, ViolinPoint> 
       );
       return { ok: false };
     }
-    let min = Infinity,
-      max = -Infinity;
-    const names: string[] = [];
     const densities: KdeResult[] = [];
-    for (const [i, series] of options.series.entries()) {
-      if (reportGaps(sink, `series[${i}].values`, series.values) && options.strict)
-        return { ok: false };
-      const result = chartDensity(series.values, bandwidth, points);
+    return prepareDistributions(options, sink, { densities }, (values, include) => {
+      const result = chartDensity(values, bandwidth, points);
       const { grid } = result;
-      if (grid.length) {
-        min = Math.min(min, grid[0]!);
-        max = Math.max(max, grid[grid.length - 1]!);
-      }
-      names.push(nameOf(series.name, i));
+      if (grid.length) include(grid[0]!, grid[grid.length - 1]!, result.summary.n);
       densities.push(result);
-    }
-    return {
-      ok: true,
-      dirty: 31,
-      state: {
-        options,
-        sink,
-        names,
-        densities,
-        xDomain: slotDomain(densities.length),
-        yDomain: domainOf(min, max),
-        bounds: nanArray(densities.length * 4),
-        cx: nanArray(densities.length),
-        cy: nanArray(densities.length),
-        format: safeFormat(options.yAxis?.format, sink, "yAxis.format", numberText),
-        plot: null,
-      },
-    };
+    });
   },
   measureAndRender(s, env, svg, dirty) {
-    if (!(dirty & 3) && s.plot) return;
-    const plot = (s.plot = plotFor(svg, env, s.sink));
-    if (!plot) return;
-    const group = axes(
-      svg,
-      env,
-      plot,
-      s.options,
-      s.sink,
-      s.xDomain,
-      s.yDomain,
-      s.names,
-      undefined,
-      undefined,
-      undefined,
-      true,
-    );
-    const marks = beginCursor(group);
-    const band = plot.width / s.densities.length,
-      half = band * 0.39;
-    const y = (v: number) => project(v, s.yDomain, plot.top + plot.height, -plot.height);
-    for (const [i, { grid, density, summary }] of s.densities.entries()) {
-      if (!grid.length) continue;
-      const x = plot.left + band * (i + 0.5);
-      const paint = s.options.series[i]!.color ?? color(i);
-      const shared = { "data-series": i, "data-index": i };
+    renderDistributions(s, env, svg, dirty, (i, x, band, paint, y, mark) => {
+      const { grid, density, summary } = s.densities[i]!;
+      if (!grid.length) return;
+      const half = band * 0.39;
       // A grid point is dropped while its half-width stays within 0.2 px of the last kept one; keeping the point
       // before each jump makes every dropped point lie within 0.4 px of the drawn chord, so a narrow violin costs
       // a few vertices instead of the full grid while wide ones keep every visible step.
@@ -165,9 +103,7 @@ export const violinDriver: TableDriver<ViolinOptions, ViolinState, ViolinPoint> 
         if (j - 1 > anchor) keep(j - 1);
         keep((anchor = j));
       }
-      marks.write("path", {
-        class: "axylo-violin-density",
-        ...shared,
+      mark("axylo-violin-density", {
         d: left + right + "Z",
         fill: paint,
         "fill-opacity": 0.24,
@@ -178,17 +114,13 @@ export const violinDriver: TableDriver<ViolinOptions, ViolinState, ViolinPoint> 
       if (s.options.inner !== false) {
         const r = Math.min(3, half / 3),
           median = y(summary.median);
-        marks.write("path", {
-          class: "axylo-violin-iqr",
-          ...shared,
+        mark("axylo-violin-iqr", {
           d: `M${x},${y(summary.q1)}V${y(summary.q3)}`,
           stroke: paint,
           "stroke-width": r,
           "stroke-linecap": "round",
         });
-        marks.write("path", {
-          class: "axylo-violin-median",
-          ...shared,
+        mark("axylo-violin-median", {
           d: `M${x - r},${median}h${r * 2}`,
           // The tick sits on the IQR bar, so the series paint would vanish into it (1:1). A surface-ink notch
           // reads as the median on any palette, in dark mode and without colour.
@@ -200,11 +132,10 @@ export const violinDriver: TableDriver<ViolinOptions, ViolinState, ViolinPoint> 
       s.cx[i] = x;
       s.cy[i] = y(summary.median);
       setBox(s.bounds, i, x - half, y(grid[0]!), x + half, y(grid[grid.length - 1]!));
-    }
-    marks.finish();
+    });
   },
   summary: (s) =>
-    `${s.options.label ?? "Violin"}: ${s.densities.length} categories, ${s.densities.reduce((n, d) => n + d.summary.n, 0)} finite samples.`,
+    `${s.options.label ?? "Violin"}: ${s.densities.length} categories, ${s.count} finite samples.`,
   readPoint(s, i) {
     const result = s.densities[i];
     if (!result) return null;
@@ -219,7 +150,6 @@ export const violinDriver: TableDriver<ViolinOptions, ViolinState, ViolinPoint> 
         : `${name}: No data`,
     };
   },
-  navigate: (s, i, key) => navigateIndex(s.densities.length, i, key),
   table: (s, page, size, format = s.format) =>
     pageOf(
       ["Category", "Count", "Missing", "Minimum", "Q1", "Median", "Q3", "Maximum", "Bandwidth"],
@@ -238,9 +168,6 @@ export const violinDriver: TableDriver<ViolinOptions, ViolinState, ViolinPoint> 
         ];
       },
     ),
-  createLookup: (s) => boxLookup(s),
-  geometry: (s) => plotGeometry(s.plot, s.xDomain, s.yDomain),
-  focusCoords: (s, i) => extensionFocusCoords(s, i),
 };
 
 export type ViolinHost = ShellHost<ViolinOptions, ViolinPoint>;

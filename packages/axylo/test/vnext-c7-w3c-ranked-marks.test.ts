@@ -205,6 +205,101 @@ describe("sorted mark windows", () => {
     expect(lollipopDriver.keyOf!(state, hit)).toBe(xDomain[0] + 1);
     expect(lollipopDriver.focusCoords!(state, xDomain[0] - 1)).toBeNull();
   });
+
+  it("allocates lollipop geometry for the visible rows even when the input has a million rows", () => {
+    const length = 1_000_000,
+      first = 400_000,
+      last = first + 699,
+      x = Float64Array.from({ length }, (_, i) => i),
+      a = new Float64Array(length).fill(2),
+      b = new Float64Array(length).fill(3);
+    b[first] = NaN;
+    b[last] = 9;
+    const state = prepare(lollipopDriver, {
+      x,
+      series: [{ values: a }, { values: b }],
+      xDomain: [first, last],
+      yDomain: [0, 10],
+    });
+    // Two centres and four box edges per visible point, across both series.
+    expect(state.cx.byteLength + state.cy.byteLength + state.bounds.byteLength).toBe(700 * 2 * 6 * 8);
+    const svg = makeSvg();
+    for (const width of [640, 750]) {
+      render(lollipopDriver, state, svg, { ...env, width });
+      const lastIndex = length + last,
+        focus = lollipopDriver.focusCoords!(state, lastIndex)!;
+      expect(lollipopDriver.createLookup!(state).hit(focus.x, focus.y)).toEqual({
+        index: lastIndex,
+        distance: 0,
+      });
+      expect(lollipopDriver.focusCoords!(state, length + first)).toBeNull();
+      expect(lollipopDriver.focusCoords!(state, lastIndex + 1)).toBeNull();
+    }
+    expect(lollipopDriver.readPoint(state, 0)?.point.value).toBe(2);
+    expect(lollipopDriver.table(state, 0, 1).total).toBe(length);
+  });
+
+  it("keeps the closest box and original indices for any clipped, dodged lollipop series", () => {
+    const value = fc.option(fc.integer({ min: -12, max: 12 }), { nil: NaN });
+    fc.assert(
+      fc.property(
+        fc.array(fc.tuple(value, value), { minLength: 4, maxLength: 16 }),
+        fc.boolean(),
+        fc.integer({ min: 0, max: 100 }),
+        fc.integer({ min: 0, max: 100 }),
+        (rows, horizontal, u, v) => {
+          const length = rows.length,
+            x = Float64Array.from(rows, (_, i) => i),
+            state = prepare(lollipopDriver, {
+              x,
+              series: [0, 1].map((k) => ({ values: rows.map((row) => row[k]!) })),
+              xDomain: [0.5, length - 1.5],
+              yDomain: [-8, 8],
+              orientation: horizontal ? "horizontal" : "vertical",
+            });
+          render(lollipopDriver, state);
+          const plot = lollipopDriver.geometry!(state)!.plot,
+            extent = horizontal ? plot.height : plot.width,
+            slot = (0.7 * extent) / (length - 2),
+            radius = Math.max(2, Math.min(6, slot / 6)),
+            start = horizontal ? plot.left : plot.top + plot.height,
+            scale = horizontal ? plot.width : -plot.height,
+            base = start + scale / 2,
+            along = (horizontal ? plot.top : plot.left) + (u * extent) / 100,
+            across = start + (v * scale) / 100;
+          let selected = -1,
+            distance = 8;
+          for (let k = 0; k < 2; k++) {
+            for (let i = 0; i < length; i++) {
+              const y = rows[i]![k]!,
+                index = k * length + i,
+                focus = lollipopDriver.focusCoords!(state, index);
+              if (!Number.isFinite(y) || i === 0 || i === length - 1) {
+                expect(focus).toBeNull();
+                continue;
+              }
+              const centre =
+                  (horizontal ? plot.top : plot.left) + ((i - 0.5) / (length - 2)) * extent +
+                  (k ? slot / 4 : -slot / 4),
+                tip = start + ((Math.min(8, Math.max(-8, y)) + 8) * scale) / 16;
+              expect(focus).toEqual({ x: horizontal ? tip : centre, y: horizontal ? centre : tip, r: 5 });
+              const da = Math.max(0, centre - radius - along, along - (centre + radius)),
+                db = Math.max(0, Math.min(base, tip) - radius - across, across - (Math.max(base, tip) + radius)),
+                d = Math.sqrt(da * da + db * db);
+              if (d <= distance) {
+                distance = d;
+                selected = index;
+              }
+            }
+          }
+          expect(
+            lollipopDriver.createLookup!(state).hit(horizontal ? across : along, horizontal ? along : across),
+          ).toEqual(selected < 0 ? null : { index: selected, distance });
+        },
+      ),
+      { numRuns: 1000 },
+    );
+  });
 });
 
 interface Candle {
@@ -217,6 +312,9 @@ interface Candle {
   close: number;
   volume: number;
 }
+
+// 48 px left and 12 px right margins leave a 10 px plot.
+const DENSE_WIDTH = 70;
 
 function candleReference(
   data: {
@@ -234,7 +332,8 @@ function candleReference(
 ) {
   const byPixel = new Map<number, Candle>(),
     candles: Candle[] = [],
-    body = Math.max(1, (0.7 * plot.width) / data.x.length),
+    visible = data.x.filter((x) => x >= domain[0] && x <= domain[1]).length,
+    body = Math.max(1, (0.7 * plot.width) / Math.max(1, visible)),
     right = plot.left + plot.width;
   for (let i = 0; i < data.x.length; i++) {
     const x = data.x[i]!,
@@ -297,7 +396,9 @@ it.each([true, false])("matches full-scan OHLC and volume at both edges (dense=%
   const start = 6_000,
     stop = 6_012;
   const domain = dense ? ([start, stop] as const) : ([start + 0.0001, stop - 0.0001] as const);
-  const viewport = dense ? env : { ...env, width: n + 200 };
+  // Candle width follows the candles inside xDomain, so the dense case needs a plot
+  // narrower than its 13 visible candles to reach the 1 px mode.
+  const viewport = dense ? { ...env, width: DENSE_WIDTH } : { ...env, width: n + 200 };
   const columns = {
     x: column((i) =>
       i === n - 1 ? NaN : dense && i === start + 1 ? start : dense && i === stop - 1 ? stop : i,
@@ -343,7 +444,10 @@ it.each([true, false])("matches full-scan OHLC and volume at both edges (dense=%
   for (const [name, path] of Object.entries(reference))
     expect(pathOf(svg, `axylo-${name}`)).toBe(path);
   const wicks = byClass(svg, "axylo-wick")[0]!;
-  expect(moves(wicks)).toBe(dense ? 10 : 12);
+  // Dense: 13 visible candles on a 10 px plot. The finite rows sit at x 6000, 6002, 6004..6010
+  // and 6012, i.e. pixels 0, 1, 3, 4, 5, 5, 6, 7, 8, 9 (6006 and 6007 share pixel 5), so 9 wicks.
+  expect(plot.width).toBe(dense ? 10 : plot.width);
+  expect(moves(wicks)).toBe(dense ? 9 : 12);
   expect(byClass(svg, "axylo-candle-up")[0]?.getAttribute("fill")).toBe(ink[0]);
   expect(byClass(svg, "axylo-volume-down")[0]?.getAttribute("fill")).toBe(ink[1]);
 });

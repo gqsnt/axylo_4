@@ -89,8 +89,50 @@ function graphTexts(svg: SVGSVGElement) {
   return Array.from(svg.children).filter((node) => node.localName === "text") as SVGTextElement[];
 }
 
+export interface KeyedMarks {
+  child(key: number, tag: string, attrs: Record<string, string | number>): unknown;
+  finish(): void;
+}
+
+/** The first client pass assigns semantic keys to the parsed marks it can reuse. */
+function seedKeyed(
+  svg: SVGSVGElement,
+  firstPass: WeakMap<Element, KeyedMarks>,
+  retain: (parent: Element, offset: number, nodes: Map<number, SVGElement>) => KeyedMarks,
+) {
+  const parent = svg.children[4];
+  if (!parent) return;
+  const parsed = Array.from(parent.children).values();
+  const nodes = new Map<number, SVGElement>();
+  const marks = retain(parent, 0, nodes);
+  firstPass.set(parent, {
+    child(key, tag, attrs) {
+      const node = parsed.next().value;
+      const names = node?.getAttributeNames();
+      const expected = Object.keys(attrs);
+      if (
+        node?.localName === tag &&
+        node.namespaceURI === svg.namespaceURI &&
+        names?.length === expected.length &&
+        names.every((name, i) => name === expected[i]) &&
+        !node.firstChild &&
+        !node.textContent
+      )
+        nodes.set(key, node as SVGElement);
+      else node?.remove();
+      return marks.child(key, tag, attrs);
+    },
+    finish() {
+      for (const node of parsed) node.remove();
+      marks.finish();
+      firstPass.delete(parent);
+    },
+  });
+}
+
 export interface SsrSeeds {
   series: typeof seedSeries;
+  keyed: typeof seedKeyed;
   graphTexts: typeof graphTexts;
   cursor: typeof seedCursor;
   polar: typeof polarNodes;
@@ -137,7 +179,13 @@ export function adoptServerFrame<O, S, P, D>(
   const width = svg.getAttribute("width")!,
     height = svg.getAttribute("height")!;
   if (typeof adopt === "function") {
-    adopt(svg, state, { polar: polarNodes, cursor: seedCursor, series: seedSeries, graphTexts });
+    adopt(svg, state, {
+      polar: polarNodes,
+      cursor: seedCursor,
+      series: seedSeries,
+      keyed: seedKeyed,
+      graphTexts,
+    });
   } else if (adopt !== true) {
     const parent = adopt.layer ? svg.firstElementChild : adopt.series ? svg.children[4] : svg;
     if (parent && (!adopt.layer || parent.getAttribute("class") === adopt.layer))

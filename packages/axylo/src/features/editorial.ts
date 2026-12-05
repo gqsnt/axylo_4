@@ -1,5 +1,6 @@
 // axylo/features/editorial: C20 editorial defaults for the batteries root only; lean leaves never import this.
 import type { LineHost } from "../charts/line.js";
+import { labelRows } from "../charts/labels.js";
 import { timeTicks } from "./time.js";
 import { dateFormatter } from "../format/date.js";
 import { emphasizeSeries, htmlEl, listen } from "./pointer-frame.js";
@@ -87,8 +88,8 @@ export const sizeOf = (w: number): "xs" | "s" | "m" | "l" =>
   w < 480 ? "xs" : w < 960 ? "s" : w < 1600 ? "m" : "l";
 
 /**
- * 1D relaxation: sort by wanted y, push each label below its neighbour by `gap`, then shift the stack up if it runs
- * past `bottom`. Returns null when the labels cannot fit at all, so the caller keeps the legend instead.
+ * Place labels in their desired vertical order with at least one gap between neighbours.
+ * Return null when they cannot fit, so the caller can keep the legend instead.
  */
 export function relaxLabels(
   want: Float64Array,
@@ -103,20 +104,9 @@ export function relaxLabels(
 function positionLabels(ys: number[] | Float64Array, gap: number, top: number, bottom: number) {
   const n = ys.length;
   if (n * gap > bottom - top) return false;
-  if (n === 1) {
-    ys[0] = Math.min(bottom, Math.max(top, ys[0]!));
-  } else if (n > 1) {
-    const order = [...ys.keys()].sort((a, b) => ys[a]! - ys[b]!);
-    let y = -Infinity;
-    for (const i of order) ys[i] = y = Math.max(ys[i]!, y + gap, top);
-    let over = y - bottom;
-    for (let k = n; over > 0;) {
-      const i = order[--k]!;
-      ys[i]! -= over;
-      if (!k) break;
-      over = ys[order[k - 1]!]! + gap - ys[i]!;
-    }
-  }
+  const order = [...ys.keys()].sort((a, b) => ys[a]! - ys[b]!);
+  const place = labelRows(n, gap, top, bottom);
+  for (const i of order) ys[i] = place(ys[i]!);
   return true;
 }
 
