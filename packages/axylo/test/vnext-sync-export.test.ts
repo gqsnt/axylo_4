@@ -414,7 +414,7 @@ describe('axylo/export toSvgString with labels XML cannot spell', () => {
 // write `viewBox="0 0 width height"` when they draw, and the ones that keep their last paint at 0 x 0 still
 // carry it. Export uses the box when there is one and that drawn size when there is none.
 describe('axylo/export size of a chart without layout', () => {
-  const run = async (box: { width: number; height: number }, viewBox: string | null, scale?: number) => {
+  const run = async (box: { width: number; height: number }, viewBox: string | null, scale?: number, encodes = true) => {
     const doc = new FakeDocument();
     const host = el(doc);
     const chart = mount(host, alignedDriver, { options: aligned([1], [1]) });
@@ -423,7 +423,7 @@ describe('axylo/export size of a chart without layout', () => {
     const out = new Map<string, string>();
     const copy = { getAttribute: (k: string) => out.get(k) ?? null, setAttribute: (k: string, v: string) => out.set(k, v), removeAttribute: () => {}, style: { length: 0, removeProperty: () => {} }, querySelectorAll: () => [] };
     Object.assign(svg, { cloneNode: () => copy, querySelectorAll: () => [], getBoundingClientRect: () => box });
-    const canvas = { width: 0, height: 0, drawn: [] as number[], getContext: () => ({ drawImage: (_i: unknown, ...at: number[]) => { canvas.drawn = at; } }), toBlob: (done: (b: Blob) => void) => done(new Blob(['png'])) };
+    const canvas = { width: 0, height: 0, drawn: [] as number[], getContext: () => ({ drawImage: (_i: unknown, ...at: number[]) => { canvas.drawn = at; } }), toBlob: (done: (b: Blob | null) => void) => done(encodes ? new Blob(['png']) : null) };
     const urls: string[] = [];
     Object.assign(doc, { createElement: (tag: string) => (tag === 'canvas' ? canvas : new FakeNode(tag, doc)) });
     Object.assign(doc.defaultView, {
@@ -450,6 +450,16 @@ describe('axylo/export size of a chart without layout', () => {
     expect([hidden.width, hidden.height]).toEqual(['640', '360']);
     expect(hidden.urls).toBe(0);
     expect((await run({ width: 0, height: 0 }, '0,0,300.5,150', 1)).canvas).toEqual([301, 150]);
+  });
+
+  it('a scale that is not a finite positive number falls back to 2 instead of sizing the canvas to Infinity', async () => {
+    for (const scale of [Infinity, -Infinity, NaN, 0, -1]) {
+      expect((await run({ width: 400, height: 300 }, null, scale)).canvas, String(scale)).toEqual([800, 600]);
+    }
+  });
+
+  it('a canvas the browser refuses to encode says how big it was asked to be', async () => {
+    await expect(run({ width: 400, height: 300 }, null, 100, false)).rejects.toThrow(/encoding failed \(canvas 40000 x 30000 px/);
   });
 
   it('a laid-out chart keeps exporting its CSS box', async () => {

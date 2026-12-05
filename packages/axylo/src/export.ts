@@ -15,7 +15,7 @@
  * text styles) written as attributes, so the file renders the same without the page's CSS custom properties.
  */
 import type { ShellChartBase } from './shell/contracts.js';
-import { internalsOf, rawNumber, type MountInternals } from './shell/runtime.js';
+import { internalsOf, rawNumber, retired, type MountInternals } from './shell/runtime.js';
 
 export type ExportTarget = ShellChartBase<never, unknown> | Element;
 
@@ -36,7 +36,7 @@ function resolve(target: ExportTarget): MountInternals {
   // <axylo-chart shadow> mounts on a wrapper inside its own shadow root, which no walk up from the element
   // reaches, so the element that works as a target in light DOM would stop working when `shadow` is set.
   for (const child of Array.from((target as Partial<Element>).shadowRoot?.children ?? [])) inner ??= internalsOf(child);
-  if (!inner) throw new Error('axylo/export: not a mounted chart');
+  if (!inner) throw new Error(__DEV__ && retired(target) ? 'axylo/export: not a mounted chart (it was destroyed)' : 'axylo/export: not a mounted chart');
   return inner;
 }
 
@@ -155,7 +155,8 @@ export function exportSvg(target: ExportTarget): Blob {
 export async function exportPng(target: ExportTarget, options: PngOptions = {}): Promise<Blob> {
   const { svg } = resolve(target);
   const doc = svg.ownerDocument;
-  const scale = options.scale && options.scale > 0 ? options.scale : 2;
+  // Infinity would size the canvas to `Infinity`, which a browser reads as 0 and then fails with a vague encode error.
+  const scale = Number.isFinite(options.scale) && options.scale! > 0 ? options.scale! : 2;
   const [w, h] = sizeOf(svg);
   const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
   // The source document's own constructors, so a chart in another frame exports through that frame.
@@ -178,7 +179,7 @@ export async function exportPng(target: ExportTarget, options: PngOptions = {}):
     if (!context) throw new Error('axylo/export: no 2d context');
     if (options.background) { context.fillStyle = options.background; context.fillRect(0, 0, width, height); }
     context.drawImage(img, 0, 0, width, height);
-    return await new Promise<Blob>((done, fail) => canvas.toBlob((b) => (b ? done(b) : fail(new Error('axylo/export: encoding failed'))), 'image/png'));
+    return await new Promise<Blob>((done, fail) => canvas.toBlob((b) => (b ? done(b) : fail(new Error('axylo/export: encoding failed' + (__DEV__ ? ` (canvas ${width} x ${height} px; a browser returns nothing for a canvas past its size limit, so lower \`scale\`)` : '')))), 'image/png'));
   } finally {
     // Revoked on every path, including a constructor or decoder that throws.
     if (image) { image.onload = image.onerror = null; image.src = ''; }

@@ -64,8 +64,8 @@ interface SankeyState {
   readonly column: Int32Array;
   readonly columns: number;
   readonly byColumn: number[][];
-  readonly outs: number[][];
-  readonly ins: number[][];
+  /** Incoming counts followed by outgoing counts so layout can size ribbon buckets without scanning links. */
+  readonly degrees: Uint32Array;
   readonly mass: Float64Array;
   readonly sums: Float64Array;
   readonly peak: number;
@@ -87,8 +87,6 @@ interface VerticalLayout {
   ribbon: Float64Array;
 }
 
-const lists = (n: number): number[][] => Array.from({ length: n }, () => []);
-
 const fail = (sink: DiagnosticSink, code: "AX103" | "AX120" | "AX199", index: number, message: string, severity: "error" | "warning" = "error"): null => {
   report(sink, { code, severity, field: "links", index }, message);
   return null;
@@ -99,37 +97,40 @@ export function prepareSankey(options: SankeyOptions, sink: DiagnosticSink): San
   const count = labels.length, m = links.length;
   const source = new Int32Array(m), target = new Int32Array(m), weight = new Float64Array(m);
   const inflow = new Float64Array(count), outflow = new Float64Array(count);
-  const degree = new Int32Array(count), outs = lists(count), ins = lists(count), mass = new Float64Array(count);
+  const degrees = new Uint32Array(count * 2), next = new Uint32Array(m), first = new Uint32Array(count);
+  const mass = new Float64Array(count), column = new Int32Array(count), order = new Int32Array(count);
   let total = 0;
   for (let i = 0; i < m; i++) {
-    const l = links[i]!;
-    if (!finite(l.value)) return fail(sink, "AX103", i, __DEV__ ? "Sankey link values must be finite numbers." : "");
-    if (!(l.value > 0)) return fail(sink, "AX120", i, __DEV__ ? "Sankey link values must be positive." : "");
+    const l = links[i]!, w = l.value;
+    if (!finite(w)) return fail(sink, "AX103", i, __DEV__ ? "Sankey link values must be finite numbers." : "");
+    if (w <= 0) return fail(sink, "AX120", i, __DEV__ ? "Sankey link values must be positive." : "");
     const s = resolve(l.source), t = resolve(l.target);
     if (s < 0 || t < 0) return fail(sink, "AX199", i, __DEV__ ? "A Sankey link names a node that does not exist." : "");
     if (s === t) return fail(sink, "AX199", i, __DEV__ ? "A Sankey link cannot flow from a node to itself." : "");
     source[i] = s;
     target[i] = t;
-    weight[i] = l.value;
-    outflow[s]! += l.value;
-    inflow[t]! += l.value;
-    degree[t]!++;
-    outs[s]!.push(i);
-    ins[t]!.push(i);
-    mass[s]! += l.value;
-    mass[t]! += l.value;
-    total += l.value;
+    weight[i] = w;
+    outflow[s]! += w;
+    inflow[t]! += w;
+    degrees[t]!++;
+    degrees[count + s]!++;
+    // The topological walks can visit successors in any order. One-based indices leave zero for the end.
+    next[i] = first[s]!;
+    first[s] = i + 1;
+    mass[s]! += w;
+    mass[t]! += w;
+    total += w;
   }
   if (!finite(total)) return fail(sink, "AX103", -1, __DEV__ ? "The total Sankey flow overflows." : "");
-  const column = new Int32Array(count), order = new Int32Array(count);
+  const degree = degrees.slice(0, count);
   let head = 0, tail = 0, maxDepth = 0;
   for (let v = 0; v < count; v++) if (!degree[v]) order[tail++] = v;
   while (head < tail) {
-    const v = order[head++]!;
-    maxDepth = Math.max(maxDepth, column[v]!);
-    for (const i of outs[v]!) {
-      const t = target[i]!;
-      column[t] = Math.max(column[t]!, column[v]! + 1);
+    const v = order[head++]!, depth = column[v]!;
+    maxDepth = Math.max(maxDepth, depth);
+    for (let i = first[v]!; i; i = next[i - 1]!) {
+      const t = target[i - 1]!;
+      column[t] = Math.max(column[t]!, depth + 1);
       if (!--degree[t]!) order[tail++] = t;
     }
   }
@@ -138,24 +139,26 @@ export function prepareSankey(options: SankeyOptions, sink: DiagnosticSink): San
     while (at < m && !degree[target[at]!]) at++;
     return fail(sink, "AX199", at, __DEV__ ? "Sankey links form a cycle; a Sankey diagram needs flows that never return." : "", options.strict ? "error" : "warning");
   }
+  const { align } = options;
   // Right alignment only needs the columns of already placed successors.
-  if (options.align === "right") for (let k = count; k--; ) {
+  if (align === "right") for (let k = count; k--; ) {
     const v = order[k]!;
     let c = maxDepth;
-    for (const i of outs[v]!) c = Math.min(c, column[target[i]!]! - 1);
+    for (let i = first[v]!; i; i = next[i - 1]!) c = Math.min(c, column[target[i - 1]!]! - 1);
     column[v] = c;
   }
-  const byColumn = lists(maxDepth + 1), sums = new Float64Array(maxDepth + 1);
+  const byColumn: number[][] = Array.from({ length: maxDepth + 1 }, () => []);
+  const sums = new Float64Array(maxDepth + 1);
   let peak = 0;
   for (let v = 0; v < count; v++) {
-    if (options.align !== "left" && !outs[v]!.length && inflow[v]! > 0) column[v] = maxDepth;
+    if (align !== "left" && !first[v] && inflow[v]! > 0) column[v] = maxDepth;
     const c = column[v]!;
     byColumn[c]!.push(v);
     sums[c]! += Math.max(inflow[v]!, outflow[v]!);
     peak = Math.max(peak, sums[c]!);
   }
   return {
-    byColumn, sums, peak, outs, ins, mass,
+    byColumn, degrees, sums, peak, mass,
     options, sink, ids, labels, colors, source, target, weight, inflow, outflow, column,
     columns: maxDepth + 1, total, values: numberFormat(options.locale), percents: percentFormat(options.locale),
     nodeBox: null, ribbon: null, plot: null,
@@ -194,7 +197,7 @@ export function sankeyLayout(s: SankeyState, x0: number, y0: number, W: number, 
 
 // Pixel padding can change both the limiting column and the settled order at a new height.
 function verticalLayout(s: SankeyState, y0: number, H: number): VerticalLayout | undefined {
-  const { peak, sums, byColumn, outs, ins, mass } = s;
+  const { peak, sums, byColumn, degrees, mass, source, target } = s;
   const n = s.labels.length, m = s.weight.length, C = s.columns;
   const pad = Math.max(0, s.options.nodePadding ?? 8);
   let ky = Infinity;
@@ -239,7 +242,7 @@ function verticalLayout(s: SankeyState, y0: number, H: number): VerticalLayout |
       centre.fill(0);
       for (let v = 0; v < n; v++) middle[v] = y[v]! + tall[v]! / 2;
       for (let i = 0; i < m; i++) {
-        const a = s.source[i]!, b = s.target[i]!, w = s.weight[i]!;
+        const a = source[i]!, b = target[i]!, w = s.weight[i]!;
         centre[a]! += middle[b]! * w;
         centre[b]! += middle[a]! * w;
       }
@@ -248,23 +251,46 @@ function verticalLayout(s: SankeyState, y0: number, H: number): VerticalLayout |
     byColumn.forEach(settle);
   } while (--remaining > 0);
   const ribbon = new Float64Array(m * 5);
-  for (let i = 0; i < m; i++) ribbon[i * 5 + 4] = px(s.weight[i]!);
-  for (let v = 0; v < n; v++) {
-    const b = v * 4, top = (box[b + 1] = y0 + y[v]!);
+  const targetEnds = new Uint32Array(n),
+    sourceEnds = new Uint32Array(n),
+    ranks = new Uint32Array(n);
+  for (let v = 0; v < n; v++) targetEnds[v] = v;
+  targetEnds.sort(byY);
+  let bucket = 0,
+    incoming = 0,
+    outgoing = 0,
+    previous = NaN;
+  // Tied tops share a bucket across columns. A bucket can reuse the first node's slot after it is read.
+  for (let j = 0; j < n; j++) {
+    const v = targetEnds[j]!,
+      position = y[v]!;
+    if (position !== previous) bucket = j;
+    previous = position;
+    ranks[v] = bucket;
+    targetEnds[bucket] = incoming += degrees[v]!;
+    sourceEnds[bucket] = outgoing += degrees[n + v]!;
+    const b = v * 4,
+      top = (box[b + 1] = y0 + position);
     box[b + 3] = top + tall[v]!;
+    y[v] = tall[v] = top;
   }
-  const placeBands = (links: number[][], opposite: Int32Array, side: number): void => {
-    const byPosition = (a: number, b: number) => y[opposite[a]!]! - y[opposite[b]!]! || a - b;
-    for (let v = 0; v < n; v++) {
-      let edge = box[v * 4 + 1]!;
-      for (const i of links[v]!.sort(byPosition)) {
-        ribbon[i * 5 + side] = edge;
-        edge += ribbon[i * 5 + 4]!;
-      }
-    }
-  };
-  placeBands(outs, s.target, 1);
-  placeBands(ins, s.source, 3);
+  // Fill each bucket backward to preserve link order on ties. The x slots are free until width is resolved.
+  for (let i = m; i--;) {
+    ribbon[--targetEnds[ranks[target[i]!]!]! * 5] = i;
+    ribbon[--sourceEnds[ranks[source[i]!]!]! * 5 + 2] = i;
+    ribbon[i * 5 + 4] = px(s.weight[i]!);
+  }
+  // Reuse the top and height arrays as separate cursors for the two ribbon ends.
+  for (let j = 0; j < m; j++) {
+    const out = ribbon[j * 5]!,
+      into = ribbon[j * 5 + 2]!;
+    const u = source[out]!,
+      v = target[into]!;
+    ribbon[out * 5 + 1] = y[u]!;
+    ribbon[into * 5 + 3] = tall[v]!;
+    y[u]! += ribbon[out * 5 + 4]!;
+    tall[v]! += ribbon[into * 5 + 4]!;
+  }
   return { height: H, top: y0, box, ribbon };
 }
 
@@ -353,7 +379,7 @@ function pointOf(s: SankeyState, index: number): SankeyPoint {
   if (index < n)
     return { index, kind: "node", label: s.labels[index]!, value: nodeValue(s, index), inflow: s.inflow[index]!, outflow: s.outflow[index]! };
   const i = index - n, source = s.labels[s.source[i]!]!, target = s.labels[s.target[i]!]!, value = s.weight[i]!;
-  return { index, kind: "link", label: `${source} → ${target}`, value, source, target, share: s.total > 0 ? value / s.total : 0 };
+  return { index, kind: "link", label: `${source} → ${target}`, value, source, target, share: value / s.total };
 }
 const text = (s: SankeyState, p: SankeyPoint): string =>
   p.kind === "node"

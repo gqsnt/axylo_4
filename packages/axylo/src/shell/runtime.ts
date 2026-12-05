@@ -262,12 +262,14 @@ export function hoverDetail(
 export type MountRecord = Omit<MountInternals, "table" | "hasKeys" | "readable" | "keyOf" | "resolveKey">;
 /** A stock feature can retain its layer above the shell's overlay. */
 export const foregrounds = new WeakMap<Element, Element>();
-const internals = new WeakMap<object, MountRecord | MountRecord[]>();
+const internals = new WeakMap<object, MountRecord | MountRecord[] | null>();
 /** The live mount behind a chart handle or host element. */
 export function mountOf(target: object): MountRecord | null {
   const entry = internals.get(target);
   return Array.isArray(entry) ? entry.at(-1)! : entry ?? null;
 }
+/** True for a handle whose mount was destroyed. */
+export const retired = (target: object): boolean => internals.get(target) === null;
 /** Build the CSV and synchronization adapters only for consumers that request them. */
 export function internalsOf(target: object): MountInternals | null {
   const mount = mountOf(target);
@@ -756,7 +758,8 @@ export function mountRuntime<Options, State, Point, Delta>(
       settle = undefined;
       const ended = listeners.get(undefined);
       listeners.clear();
-      internals.delete(chart);
+      // A tombstone, not a delete: sync and export tell a destroyed handle from one that was never mounted.
+      internals.set(chart, null);
       if (owners.length > 1) owners.splice(owners.indexOf(inner), 1);
       else internals.delete(element);
       inner.guides = inner.paintHover = inner.filterFocus = undefined;

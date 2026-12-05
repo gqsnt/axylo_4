@@ -239,6 +239,21 @@ function paintChunks(
   return true;
 }
 
+// Development only, and kept off the stream's closure so production holds no slot for it: the options whose
+// rows were last compared with the window, the options the stream wrote itself (its fallback updates, which
+// are the window by construction), and whether this chart was already told.
+interface Replaced {
+  judged?: LineOptions;
+  told?: boolean;
+  readonly own: WeakSet<object>;
+}
+let replaced: WeakMap<object, Replaced> | undefined;
+const replacedFor = (host: object): Replaced => {
+  let seen = (replaced ??= new WeakMap()).get(host);
+  if (!seen) replaced.set(host, (seen = { own: new WeakSet() }));
+  return seen;
+};
+
 export function stream(
   opts: StreamOptions = {},
 ): FeaturePlugin<ShellHost<LineOptions, LinePoint, LineStreamDelta>, StreamCapability, "stream"> {
@@ -381,6 +396,33 @@ export function stream(
             return;
           }
         }
+        // The window is the stream's own: it starts empty and never reads options.data, so rows the chart was
+        // mounted with or given through update() leave it on this append, and nothing else says so. Rows that
+        // end where the window ends are the stream's own, handed back by a zoom or brush fallback update.
+        // Said once per chart, like the stylesheet hint: a page that swaps data on purpose is not told again.
+        if (__DEV__) {
+          const seen = replacedFor(host);
+          const shown = host.options();
+          if (!seen.told && shown !== seen.judged && !seen.own.has(shown)) {
+            seen.judged = shown;
+            const given = shown.data?.x;
+            const rows = given?.length ?? 0;
+            const end = rows ? +given[rows - 1]! : NaN;
+            if (
+              rows &&
+              !(count && ringX[head + count - 1] === end) &&
+              !(single ? xs === end : xs.includes(end))
+            ) {
+              seen.told = true;
+              report(
+                host.sink,
+                { code: "AX199", severity: "hint", field: "data", count: rows },
+                `stream() keeps its own window, which ${count ? "does not hold" : "starts empty, without"} the ${rows} rows this chart was given: this append replaces them. Pass them to stream.appendBatch() first to keep them.`,
+              );
+              if (gone) return;
+            }
+          }
+        }
         reserve(nextCount);
         head += drop;
         if (head >= size) head -= size;
@@ -510,6 +552,7 @@ export function stream(
               },
             };
             if (last === delta) replacement = next;
+            if (__DEV__) replacedFor(host).own.add(next);
             return next;
           });
         } finally {
@@ -593,6 +636,7 @@ export function stream(
           ringYs.length = lows.length = highs.length = 0;
           mount = null;
           pending = last = replacement = svg = undefined;
+          if (__DEV__) replaced?.delete(host);
         },
       };
     },

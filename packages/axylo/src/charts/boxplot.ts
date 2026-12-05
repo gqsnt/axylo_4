@@ -182,10 +182,11 @@ export const boxplotDriver: TableDriver<BoxplotOptions, BoxplotState, BoxplotPoi
         "fill-opacity": 0.2,
         stroke: paint,
       });
+      // Discrete data often puts the median on Q1 or Q3; the overhang keeps it a distinct tick, not a thicker edge.
       marks.write("path", {
         class: "axylo-boxplot-median",
         ...shared,
-        d: `M${x - half},${median}h${2 * half}`,
+        d: `M${x - half * 1.25},${median}h${half * 2.5}`,
         fill: "none",
         stroke: paint,
         "stroke-width": 2,

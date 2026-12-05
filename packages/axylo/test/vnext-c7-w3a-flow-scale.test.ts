@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { chord, chordDriver, chordLookup, prepareChord, type ChordLink } from "../src/charts/chord";
 import { polarPoint, TURN } from "../src/charts/polar-core";
-import { prepareSankey, sankeyDriver } from "../src/charts/sankey";
+import { prepareSankey, sankeyDriver, sankeyLayout } from "../src/charts/sankey";
 import type { Diagnostic } from "../src/shell/contracts";
 import { internalsOf, lookupOf } from "../src/shell/runtime";
 import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
@@ -299,6 +299,95 @@ describe("chord at scale", () => {
     const lastMid = TURN - pad - pad / (2 * n);
     expect(lookup.hit(...polarPoint({ x: 320, y: 150 }, 50, lastMid))?.index).toBe(n + 500_499);
     expect(ends).toBeLessThanOrEqual(Math.ceil(Math.log2(n)) + 1);
+  });
+});
+
+describe("Sankey ribbon ordering", () => {
+  it("uses link input order for equal opposite tops in different columns", () => {
+    const s = prepareSankey(
+      {
+        nodes: ["a", "b", "c"],
+        links: [
+          { source: 1, target: 2, value: 1 },
+          { source: 0, target: 2, value: 2 },
+          { source: 0, target: 1, value: 2 },
+        ],
+        nodePadding: 0,
+        iterations: 0,
+      },
+      quiet,
+    )!;
+    expect(sankeyLayout(s, 0, 0, 212, 120)).toBe(true);
+    // Both ties are at zero. The first 30 px into c come from b, and the first 60 px out of a go to c.
+    expect(s.ribbon).toEqual(
+      Float64Array.of(112, 0, 200, 0, 30, 12, 0, 200, 30, 60, 12, 60, 100, 0, 60),
+    );
+  });
+
+  it("stacks every ribbon from its node top in opposite y order, including parallel links", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.tuple(fc.nat(8), fc.nat(8), fc.constantFrom(0.1, 0.3, 5, 2 ** -50, 2 ** 50)), {
+          minLength: 1,
+          maxLength: 100,
+        }),
+        fc.constantFrom<"left" | "right" | "justify">("left", "right", "justify"),
+        fc.integer({ min: 0, max: 5 }),
+        (raw, align, iterations) => {
+          const links = raw
+            .filter(([a, b]) => a !== b)
+            .map(([a, b, value]) => ({ source: Math.min(a, b), target: Math.max(a, b), value }));
+          if (!links.length) return;
+          const s = prepareSankey(
+            { nodes: names(9), links, nodePadding: 0, align, iterations },
+            quiet,
+          )!;
+          for (const height of [301, 257, 301]) {
+            expect(sankeyLayout(s, 0, 0, 480, height)).toBe(true);
+            const box = s.nodeBox!,
+              ribbon = s.ribbon!;
+            const top = (node: number) => box[node * 4 + 1]!;
+            for (const [own, opposite, offset] of [
+              ["source", "target", 1],
+              ["target", "source", 3],
+            ] as const) {
+              for (let node = 0; node < s.labels.length; node++) {
+                const group = links
+                  .map((link, index) => ({ link, index }))
+                  .filter(({ link }) => link[own] === node)
+                  .sort(
+                    (a, b) => top(a.link[opposite]) - top(b.link[opposite]) || a.index - b.index,
+                  );
+                let edge = top(node);
+                for (const { index } of group) {
+                  expect(ribbon[index * 5 + offset]).toBe(edge);
+                  edge += ribbon[index * 5 + 4]!;
+                }
+              }
+            }
+          }
+        },
+      ),
+      { numRuns: 60 },
+    );
+  });
+
+  it("places a dense, shuffled 262,144-link bipartite graph in its original link slots", () => {
+    const n = 512,
+      count = n * n;
+    const links = Array.from({ length: count }, (_, i) => {
+      const pair = (Math.imul(i, 0x9e3779b1) + 723) & (count - 1);
+      return { source: pair >>> 9, target: n + (pair & (n - 1)), value: 1 };
+    });
+    const s = prepareSankey({ nodes: names(n * 2), links, iterations: 0, nodePadding: 0 }, quiet)!;
+    expect(sankeyLayout(s, 0, 0, 400, n)).toBe(true);
+    const ribbon = s.ribbon!;
+    for (let i = 0; i < count; i += 73) {
+      const { source, target } = links[i]!;
+      expect(ribbon[i * 5 + 1]).toBe(source + (target - n) / n);
+      expect(ribbon[i * 5 + 3]).toBe(target - n + source / n);
+      expect(ribbon[i * 5 + 4]).toBe(1 / n);
+    }
   });
 });
 

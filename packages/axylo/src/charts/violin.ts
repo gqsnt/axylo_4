@@ -22,6 +22,7 @@ import {
 import { color, nameOf, navigateIndex, pageOf, report, type BasicOptions } from "./basic-core.js";
 import { coordinate, domainOf, project, type Domain, type Plot } from "./cartesian-core.js";
 import { adoptSeriesCursor, beginCursor } from "./cursor.js";
+import { BG_INK } from "./polar-core.js";
 import {
   boxLookup,
   extensionFocusCoords,
@@ -189,7 +190,9 @@ export const violinDriver: TableDriver<ViolinOptions, ViolinState, ViolinPoint> 
           class: "axylo-violin-median",
           ...shared,
           d: `M${x - r},${median}h${r * 2}`,
-          stroke: paint,
+          // The tick sits on the IQR bar, so the series paint would vanish into it (1:1). A surface-ink notch
+          // reads as the median on any palette, in dark mode and without colour.
+          stroke: BG_INK,
           "stroke-width": 2,
           "stroke-linecap": "round",
         });

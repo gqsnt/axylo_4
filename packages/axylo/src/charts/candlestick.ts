@@ -29,6 +29,7 @@ import {
 } from "./basic-cartesian.js";
 import { domainOf, lowerBound, project, type Domain, type Plot } from "./cartesian-core.js";
 import { beginMarks } from "./extension-core.js";
+import { BG_INK } from "./polar-core.js";
 
 export interface CandlestickOptions extends CartesianOptions {
   /** Columns are borrowed, never copied. */
@@ -432,7 +433,7 @@ export const candlestickDriver: TableDriver<
     const colors = [
       o.upColor ?? "#2a9d58",
       // The chart's own surface: empty on a dark page, Canvas in forced colours.
-      "var(--axylo-background, var(--axylo-default-background, #fff))",
+      BG_INK,
       o.downColor ?? "#d1495b",
     ];
     setAttr(group, "data-series", 0);

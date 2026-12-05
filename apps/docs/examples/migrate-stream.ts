@@ -11,6 +11,8 @@ const chart = line(
   },
   { features: [stream({ keep: 600 })] },
 );
+// The window starts empty: hand it the mounted points first, or the first append replaces them.
+chart.stream.appendBatch(d.t, [d.y]);
 
 const timer = setInterval(() => chart.stream.append(...d.next()), 250);
 window.addEventListener(

@@ -42,6 +42,8 @@ Motion also stays off when the reader prefers reduced motion or uses forced colo
 
 Install `stream({ keep: 60 })` in the feature list. Append one observation with `chart.stream.append(x, y)`, or pass columns to `chart.stream.appendBatch(xs, ys)`. Stop your data source when you destroy the chart.
 
+The window is the stream's own and starts empty. It does not read `data`, so the first append replaces the points the chart was mounted with, and an append after `chart.update()` replaces the points that update drew. To keep them, pass them to `appendBatch` first. The development build reports this once per chart as an `AX199` hint.
+
 On the native line fast path, `append` passes the rolling window to the renderer as contiguous typed-array views. The line can reuse translated SVG chunks when the window slides at a stable scale.
 
 [example: stream](../examples/stream.html)

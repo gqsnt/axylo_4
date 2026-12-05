@@ -217,7 +217,9 @@ function funnelDraw(
   const cx = left + W / 2,
     labelX = left + W + 18;
   const sideLimit = (width - labelX - left) / CHAR_WIDTH;
-  const geometry = new Float64Array(stages.length * 5);
+  const geometry = new Float64Array(stages.length * 5),
+    wants: number[] = [],
+    draws: ((at: number) => void)[] = [];
   funnelShape(s, W, H, (i, top, bottom, wTop, wBottom) => {
     const a = 8 + top,
       b = 8 + bottom,
@@ -244,44 +246,59 @@ function funnelDraw(
       "stroke-linejoin": "round",
     });
     if (!labels) return;
-    const limit = side ? sideLimit : (Math.min(wTop, wBottom) - 12) / CHAR_WIDTH;
-    let label = labels[i]!;
-    if (label.length > limit) {
-      label = label.replace(/ \([^)]*\)$/, "");
-      if (label.length > limit) label = gutterText(stage.name, limit);
-    }
-    if (!label) return;
     const y = (a + b) / 2;
-    if (side) {
-      const x = cx + (ht + hb) / 2 + 2;
-      put("line", {
-        class: "axylo-funnel-leader",
-        "data-series": i,
-        x1: x,
-        y1: y,
-        x2: labelX - 5,
-        y2: y,
-        stroke: fill,
-        "stroke-opacity": 0.7,
-        "stroke-width": 1.25,
-      });
-      put("circle", { cx: x, cy: y, r: 2, fill, "data-series": i });
-    }
-    const liveInk = side ? "" : `contrast-color(${fill})`;
-    const ink = side ? null : globalThis.CSS?.supports("color", liveInk) ? liveInk : inkOn(fill);
-    put("text",
-      {
-        x: side ? labelX : cx,
-        y,
-        "dominant-baseline": "middle",
-        "font-size": 12,
-        "data-series": i,
-        class: side || ink ? "axylo-slice-label" : "axylo-slice-label axylo-text-halo",
-        ...(side ? null : { "text-anchor": "middle", fill: ink ?? INK }),
-      },
-      label,
-    );
+    wants.push(y);
+    draws.push((at) => {
+      const limit = side ? sideLimit : (Math.min(wTop, wBottom) - 12) / CHAR_WIDTH;
+      let label = labels[i]!;
+      if (label.length > limit) {
+        label = label.replace(/ \([^)]*\)$/, "");
+        if (label.length > limit) label = gutterText(stage.name, limit);
+      }
+      if (!label) return;
+      if (side) {
+        const x = cx + (ht + hb) / 2 + 2;
+        put("line", {
+          class: "axylo-funnel-leader",
+          "data-series": i,
+          x1: x,
+          y1: y,
+          x2: labelX - 5,
+          y2: at,
+          stroke: fill,
+          "stroke-opacity": 0.7,
+          "stroke-width": 1.25,
+        });
+        put("circle", { cx: x, cy: y, r: 2, fill, "data-series": i });
+      }
+      const liveInk = side ? "" : `contrast-color(${fill})`;
+      const ink = side ? null : globalThis.CSS?.supports("color", liveInk) ? liveInk : inkOn(fill);
+      put(
+        "text",
+        {
+          x: side ? labelX : cx,
+          y: at,
+          "dominant-baseline": "middle",
+          "font-size": 12,
+          "data-series": i,
+          class: side || ink ? "axylo-slice-label" : "axylo-slice-label axylo-text-halo",
+          ...(side ? null : { "text-anchor": "middle", fill: ink ?? INK }),
+        },
+        label,
+      );
+    });
   });
+  // Thin bands (a pyramid apex, many stages in a short chart) put band centres closer than a text line, so
+  // side labels take 14 px rows. More rows than the height holds name every step-th stage; the rest are
+  // pushed down past the one above, then pulled up under the plot bottom. Both passes keep order and gaps.
+  const step = side ? Math.ceil(wants.length / ((H / 14 + 1) | 0)) : 1;
+  let at = -6,
+    r = 0;
+  const rows = wants
+    .filter((_, j) => !(j % step))
+    .map((want) => (side ? (at = Math.max(want, at + 14)) : want));
+  for (at = 22 + H, r = rows.length; side && r--;) rows[r] = at = Math.min(rows[r]!, at - 14);
+  rows.forEach((y, k) => draws[k * step]!(y));
   s.geometry = geometry;
 }
 

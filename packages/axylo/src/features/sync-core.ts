@@ -1,5 +1,5 @@
 import type { KeyboardReading, ShellChartBase, SyncKey } from '../shell/contracts.js';
-import { hoverDetail, internalsOf, type MountInternals } from '../shell/runtime.js';
+import { hoverDetail, internalsOf, retired, type MountInternals } from '../shell/runtime.js';
 import { committedLineData } from './committed.js';
 import { onZoomDomain, type ZoomCapability } from './zoom.js';
 
@@ -194,7 +194,8 @@ export function createSyncGroup(
 
   return {
     add(chart) {
-      if (gone) return () => {};
+      // A destroyed chart can never leave on its own (its destroy already ran), so it would stay a member for good.
+      if (gone || retired(chart)) return () => {};
       if (!members.has(chart)) {
         const offs: (() => void)[] = [];
         const inner = internalsOf(chart);

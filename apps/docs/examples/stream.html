@@ -9,9 +9,12 @@
   const x = Array.from({length: 60}, (_, i) => start + i * 1000);
   /** @param {number} i */
   const rate = i => Math.round(240 + 40 * Math.sin(i / 6) + 15 * Math.sin(i * 1.9));
+  const values = x.map((_, i) => rate(i));
   const chart = line(host, {label: "Requests per second", xAxis: timeAxis({timeZone: "UTC"}),
-    data: {x, series: [{name: "Requests/s", values: x.map((_, i) => rate(i))}]}},
+    data: {x, series: [{name: "Requests/s", values}]}},
     {features: [stream({keep: 60})]});
+  // The window starts empty: hand it the mounted minute first, or the first append replaces it.
+  chart.stream.appendBatch(x, [values]);
   let i = x.length;
   let paused = false;
   const timer = setInterval(() => {
