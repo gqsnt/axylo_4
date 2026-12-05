@@ -19,6 +19,7 @@ import { lowerBound as searchBound, type Plot } from "./cartesian-core.js";
 import { reportGaps } from "./extension-core.js";
 import { clamp } from "./polar-core.js";
 import { selectRank } from "./select.js";
+import { listen } from "../features/pointer-frame.js";
 
 export interface ParallelDimension {
   readonly key?: string;
@@ -136,16 +137,22 @@ function filter(
     ranges.push(+k, Math.min(a, b), Math.max(a, b));
   }
   if (!ranges.length) return new RowSpan(rows);
-  const out = new Uint32Array(rows);
+  let out = new Uint32Array(Math.min(rows, 256));
   let n = 0;
   row: for (let r = 0; r < rows; r++) {
     for (let j = 0; j < ranges.length; j += 3) {
       const v = dims[ranges[j]!]!.values[r]!;
       if (!(v >= ranges[j + 1]! && v <= ranges[j + 2]!)) continue row;
     }
+    // Narrow brushes keep few rows even on large columns. Grow with matches, not the input length.
+    if (n === out.length) {
+      const larger = new Uint32Array(Math.min(rows, n * 2));
+      larger.set(out);
+      out = larger;
+    }
     out[n++] = r;
   }
-  return out.subarray(0, n);
+  return n === out.length ? out : out.slice(0, n);
 }
 
 const statsOf = (out: Float64Array, at: number, values: Float64Array, count: number): void => {
@@ -487,13 +494,18 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       : null,
   resolveKey(s, key) {
     const m = s.dims.length, a = s.active, n = a.length;
-    if (typeof key === "number") {
-      const i = key >>> 0 === key ? lowerBound(a, key) : n;
-      return i < n && rowAt(a, i) === key ? i * m : -1;
+    let row: number;
+    if (typeof key === "number") row = key;
+    else if (s.options.names?.length) {
+      const i = resolveKeyMap(s, n, (j) => rowName(s, rowAt(a, j))).get(key);
+      return i === undefined ? -1 : i * m;
+    } else {
+      // Generated names are reversible without allocating a name map for every selected row.
+      row = +key.slice(4) - 1;
+      if (rowName(s, row) !== key) return -1;
     }
-    // Built on the first string lookup and owned by this state, so new data or brushes never read an old index.
-    const i = resolveKeyMap(s, n, (j) => rowName(s, rowAt(a, j))).get(key);
-    return i === undefined ? -1 : i * m;
+    const i = row >>> 0 === row ? lowerBound(a, row) : n;
+    return i < n && rowAt(a, i) === row ? i * m : -1;
   },
 };
 
@@ -619,18 +631,17 @@ function attachInteraction(
           );
     if (next) (e.preventDefault(), update(next));
   };
-  const evs: [string, EventListener][] = [
-    ["pointerdown", down as EventListener],
-    ["pointermove", apply as EventListener],
-    ["pointerup", up as EventListener],
-    ["pointercancel", up as EventListener],
-    ["lostpointercapture", up as EventListener],
-    ["keydown", key as EventListener],
-  ];
-  for (const [t, fn] of evs) svg.addEventListener(t, fn);
+  const stop = listen(svg, {
+    pointerdown: down,
+    pointermove: apply,
+    pointerup: up,
+    pointercancel: up,
+    lostpointercapture: up,
+    keydown: key,
+  });
   return () => {
     if (frame) cancelAnimationFrame(frame);
-    for (const [t, fn] of evs) svg.removeEventListener(t, fn);
+    stop();
     frame = 0;
     pending = null;
   };
@@ -653,25 +664,28 @@ export function parallel(
   options: ParallelOptions,
   extra?: Omit<MountOptions<ParallelOptions, readonly ParallelFeature[] | undefined>, "options">,
 ): ShellChart<ParallelOptions, ParallelPoint> {
-  const chart = mount(element, parallelDriver, { ...extra, options }), inner = mountOf(chart);
-  if (inner) {
-    const orig = chart.update.bind(chart);
-    const update = (next: ParallelOptions): void => {
-      const prev = inner.state() as ParallelState, r = chart.readout();
-      orig(next);
-      const cur = inner.state() as ParallelState;
-      if (cur === prev || !r) return;
-      const a = cur.active;
-      if (!a.length) return inner.point(-1);
-      const { row, dimensionIndex } = r.point,
-        pos = lowerBound(a, row);
-      inner.point(
-        Math.min(pos, a.length - 1) * cur.dims.length +
-          Math.max(0, cur.order.indexOf(dimensionIndex)),
-      );
-    };
-    (chart as { update: typeof update }).update = update;
-    inner.onDestroy(attachInteraction(inner, chart, update));
-  }
+  const chart = mount(element, parallelDriver, { ...extra, options }),
+    originalUpdate = chart.update,
+    mounted = mountOf(chart);
+  const update = (next: ParallelOptions): void => {
+    // Looking up the live mount keeps detached SVG out of handles or update callbacks kept after destroy.
+    const inner = mountOf(chart);
+    if (!inner) return;
+    const previous = inner.state(),
+      reading = chart.readout();
+    originalUpdate(next);
+    const current = inner.state() as ParallelState | undefined;
+    if (!current || current === previous || !reading) return;
+    const rows = current.active;
+    const { row, dimensionIndex } = reading.point,
+      rank = Math.min(lowerBound(rows, row), rows.length - 1);
+    inner.point(
+      rank < 0
+        ? -1
+        : rank * current.dims.length + Math.max(0, current.order.indexOf(dimensionIndex)),
+    );
+  };
+  (chart as { update: typeof update }).update = update;
+  mounted?.onDestroy(attachInteraction(mounted, chart, update));
   return chart;
 }

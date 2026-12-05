@@ -272,19 +272,26 @@ describe("gauge", () => {
     expect(needles).toHaveLength(1);
     expect(needles[0]!.tagName).toBe("polygon");
     expect(needles[0]!.getAttribute("data-index")).toBe("0");
-    // 640×300: centre (320, 150), radius 150 − 14 = 136, thickness min(18, 0.14·136) = 18, inner 118; tip at inner − 6 = 112.
+    // 640×300, 270° sweep: the ends sit 0.707R below the hub, under the readout's reserve −cos(2.42) ≈ 0.7508R,
+    // so the inked height is (1 + 0.7508)R = 300 − 2·14 → R ≈ 155.36 (the full-circle fit gave 136); width allows 306.
+    // The dial is centred on that height, which drops the hub (1 − 0.7508)R/2 below the box centre.
+    const deep = -Math.cos(2.42),
+      R = 272 / (1 + deep),
+      cy = 150 + ((1 - deep) * R) / 2;
+    // Thickness min(18, 0.14R) = 18; the tip sits at the inner edge − 6 = R − 24.
     const [tip, shoulder, tail, other] = needles[0]!.getAttribute("points")!.split(" ").map((p) => p.split(",").map(Number));
     close(tip![0]!, 320);
-    close(tip![1]!, 150 - 112);
-    // Shoulders sit ±max(2.5, 0.032·136) across the centre; the counterweight tail is 0.12·136 behind it.
-    close(shoulder![0]!, 320 + 136 * 0.032);
-    close(other![0]!, 320 - 136 * 0.032);
-    close(shoulder![1]!, 150);
-    close(tail![1]!, 150 + 136 * 0.12);
+    close(tip![1]!, cy - (R - 24));
+    // Shoulders sit ±max(2.5, 0.032R) across the centre; the counterweight tail is 0.12R behind it.
+    close(shoulder![0]!, 320 + R * 0.032);
+    close(other![0]!, 320 - R * 0.032);
+    close(shoulder![1]!, cy);
+    close(tail![1]!, cy + R * 0.12);
     const hub = byClass(svg, "axylo-gauge-hub");
     expect(hub).toHaveLength(1);
-    expect([hub[0]!.getAttribute("cx"), hub[0]!.getAttribute("cy")]).toEqual(["320", "150"]);
-    close(Number(hub[0]!.getAttribute("r")), 136 * 0.055);
+    expect(hub[0]!.getAttribute("cx")).toBe("320");
+    close(Number(hub[0]!.getAttribute("cy")), cy);
+    close(Number(hub[0]!.getAttribute("r")), R * 0.055);
     // The hub is drawn after the needle so the pivot covers its base.
     const order = svg.all(() => true);
     expect(order.indexOf(hub[0]!)).toBeGreaterThan(order.indexOf(needles[0]!));
@@ -301,8 +308,8 @@ describe("gauge", () => {
     expect(at(g.radius + 3, -Math.PI / 2)).toEqual({ index: 2, distance: 0 });
     expect(at(mid, Math.PI)).toBeNull(); // the gap at the bottom is outside the sweep
     expect(at(g.radius - g.thickness - 20, 0)).toMatchObject({ index: 0 }); // along the needle, value 50 points up
-    // The counterweight projects 16.32 px below the hub, beyond the forward segment's hit tolerance.
-    const tailHit = lookup.hit(320, 150 + 136 * 0.12);
+    // The counterweight projects 0.12R ≈ 18.6 px below the hub, beyond the forward segment's hit tolerance.
+    const tailHit = lookup.hit(320, cy + R * 0.12);
     expect(tailHit?.index).toBe(0);
     expect(tailHit?.distance).toBeCloseTo(0);
   });

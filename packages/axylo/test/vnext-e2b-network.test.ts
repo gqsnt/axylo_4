@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { build, type Plugin } from "esbuild";
 import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ChartDriver, Diagnostic, RenderEnv } from "../src/shell/contracts";
 import { rawNumber, type TableDriver } from "../src/shell/runtime";
 import { treeDriver, type TreeOptions } from "../src/charts/tree";
@@ -360,6 +360,73 @@ describe("graph", () => {
     expect(graphDriver.readPoint(s, 3)!.text).toBe("d: degree 3 (1 in, 0 out).");
     expect(graphDriver.readPoint(s, 4)!.text).toBe("E: degree 0 (0 in, 0 out).");
     expect(graphDriver.summary(s)).toBe("Graph: 5 nodes, 5 edges, 2 components.");
+  });
+  it("draws the first eligible edges in input order without building the keyboard index", () => {
+    const nodes = [
+      { id: "a", x: 0, y: 0 },
+      { id: "b", x: 10, y: 0 },
+      { id: "c", x: 0, y: 10 },
+      { id: "d", x: 10, y: 10 },
+    ];
+    const edges = [
+      { source: "d", target: "c" },
+      { source: "a", target: "c" },
+      { source: "b", target: "a" },
+      { source: "c", target: "b" },
+      { source: "a", target: "b" },
+      { source: "c", target: "a" },
+    ];
+    const s = prepared(graphDriver, { nodes, edges, layout: "fixed", maxElements: 5 });
+    const adjacency = vi.spyOn(s, "adj", "get");
+    const svg = render(graphDriver, s);
+    expect(byClass(svg, "axylo-edge")[0]?.getAttribute("d")).toBe("M24,24L24,276M616,24L24,24");
+    graphDriver.measureAndRender(
+      s,
+      { ...env, width: 768, height: 420 },
+      svg as unknown as SVGSVGElement,
+      2,
+    );
+    expect(byClass(svg, "axylo-edge")[0]?.getAttribute("d")).toBe("M24,24L24,396M744,24L24,24");
+    expect(adjacency).not.toHaveBeenCalled();
+    // The undrawn edge to d remains in c's keyboard cycle.
+    expect(graphDriver.navigate(s, 2, "ArrowUp")).toBe(3);
+    expect(adjacency).toHaveBeenCalled();
+  });
+  it("cycles sorted, distinct neighbours regardless of edge direction, duplicates or the draw cap", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 16 }),
+        fc.array(fc.tuple(fc.nat(), fc.nat(), fc.boolean()), { maxLength: 40 }),
+        (count, pairs) => {
+          const nodes = Array.from({ length: count }, (_, i) => ({ id: String(i) }));
+          const edges = pairs.map(([a, b, directed]) => ({
+            source: a % count,
+            target: b % count,
+            directed,
+          }));
+          const s = prepared(graphDriver, { nodes, edges, layout: "grid", maxElements: 1 });
+          for (let anchor = 0; anchor < count; anchor++) {
+            const expected = new Set<number>();
+            for (const { source, target } of edges) {
+              if (source === target) continue;
+              if (source === anchor) expected.add(target);
+              if (target === anchor) expected.add(source);
+            }
+            const sorted = [...expected].sort((a, b) => a - b);
+            graphDriver.navigate(s, anchor, "Home");
+            let current = anchor;
+            for (const next of sorted) {
+              const moved = graphDriver.navigate(s, current, "ArrowDown");
+              expect(moved).toBe(next);
+              current = next;
+            }
+            expect(graphDriver.navigate(s, current, "ArrowDown")).toBe(sorted[0] ?? anchor);
+            expect(graphDriver.navigate(s, current, "Escape")).toBe(anchor);
+          }
+        },
+      ),
+      { numRuns: 1000 },
+    );
   });
   it("hit-testing: radius plus 3 px tolerance on rendered centres; undrawn nodes and empty space miss", () => {
     const s = prepared(graphDriver, { layout: "fixed", nodes: [{ id: "a", x: 0, y: 0 }, { id: "b", x: 10, y: 10 }], edges: [] });

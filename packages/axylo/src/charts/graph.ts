@@ -110,6 +110,8 @@ export interface GraphState {
   readonly visible: Int32Array;
   readonly labelOrder: Int32Array;
   readonly shownEdge: Uint8Array;
+  /** The selected edge indices occupy the first shownEdges slots when the mark cap applies. */
+  readonly visibleEdges?: Uint32Array;
   readonly shownNodes: number;
   readonly shownEdges: number;
   readonly components: number;
@@ -128,11 +130,6 @@ const TOLERANCE = 3;
 const EXACT_LIMIT = 128;
 const DUAL_THETA2 = 2.56;
 const LEAF_MAX = 4;
-
-const degreeOrder =
-  (degree: Int32Array) =>
-  (a: number, b: number): number =>
-    degree[b]! - degree[a]! || a - b;
 
 function extent(values: Float64Array): [number, number] {
   let lo = Infinity,
@@ -170,8 +167,10 @@ function force(
   const links = new Int32Array(useTree ? n : 0),
     heads = new Int32Array(cap),
     tails = new Int32Array(cap);
-  let stack = new Int32Array(useTree ? 2048 : 0);
+  // Each descent of at most 80 levels adds at most nine sibling pairs to the DFS.
+  const stack = new Int32Array(useTree ? 2048 : 0);
   let used = 0;
+  const inverse = (d2: number): number => (d2 > 1e-4 ? 1 / d2 : 1e4);
 
   function build(c: number, x0: number, y0: number, width: number, depth: number): void {
     const mc = mass[c]!,
@@ -219,8 +218,7 @@ function force(
     let dx = px[p]! - px[q]!,
       dy = py[p]! - py[q]!;
     if (dx === 0 && dy === 0) ((dx = Math.cos(p + q)), (dy = Math.sin(p + q)));
-    const d2 = dx * dx + dy * dy,
-      f = (d2 > 1e-4 ? 1 / d2 : 1e4);
+    const f = inverse(dx * dx + dy * dy);
     fx[p]! += dx * f;
     fy[p]! += dy * f;
     fx[q]! -= dx * f;
@@ -231,11 +229,6 @@ function force(
     let sp = 2;
     stack[0] = stack[1] = 0;
     while (sp > 0) {
-      if (sp + 20 > stack.length) {
-        const next = new Int32Array(stack.length * 2);
-        next.set(stack);
-        stack = next;
-      }
       const b = stack[--sp]!,
         a = stack[--sp]!;
       if (a === b) {
@@ -276,8 +269,7 @@ function force(
                 dx = Math.cos(stamp);
                 dy = Math.sin(stamp);
               }
-              const d2 = dx * dx + dy * dy,
-                f = w * ((d2 > 1e-4 ? 1 / d2 : 1e4));
+              const f = w * inverse(dx * dx + dy * dy);
               fx[p]! += dx * f;
               fy[p]! += dy * f;
               p = links[p]!;
@@ -295,7 +287,7 @@ function force(
       const baseA = children[a]!,
         baseB = children[b]!;
       if ((baseA === 0 && baseB === 0) || wsum * wsum < DUAL_THETA2 * d2) {
-        const inv = (d2 > 1e-4 ? 1 / d2 : 1e4);
+        const inv = inverse(d2);
         const fA = mass[b]! * inv,
           fB = mass[a]! * inv;
         afx[a]! += dx * fA;
@@ -387,6 +379,34 @@ function norm(x: number, y: number): number {
     : Math.sqrt(d2);
 }
 
+function graphAdjacency(start: Int32Array, source: Int32Array, target: Int32Array): Int32Array {
+  const n = start.length - 1,
+    next = start.slice(0, n),
+    adj = new Int32Array(start[n]!);
+  for (let e = 0; e < source.length; e++) {
+    const s = source[e]!,
+      t = target[e]!;
+    if (s !== t) ((adj[next[s]!++] = t), (adj[next[t]!++] = s));
+  }
+  let write = 0;
+  // The unvisited ranges still use their original offsets while this prefix compacts.
+  for (let i = 0; i < n; i++) {
+    const from = start[i]!,
+      to = next[i]!;
+    start[i] = write;
+    if (to - from > 1) adj.subarray(from, to).sort();
+    for (let k = from, prev = -1; k < to; k++) if (adj[k]! !== prev) adj[write++] = prev = adj[k]!;
+  }
+  start[n] = write;
+  return adj.subarray(0, write);
+}
+
+// Invalid input rows can leave spare capacity in the staging columns.
+const trim = <T extends { length: number; slice(start: number, end: number): T }>(
+  a: T,
+  n: number,
+): T => (n === a.length ? a : a.slice(0, n));
+
 function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState | null {
   const nodes = Array.isArray(options.nodes) ? options.nodes : [],
     edges = Array.isArray(options.edges) ? options.edges : [];
@@ -395,10 +415,10 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
   const ids: string[] = [],
     labels: string[] = [],
     groups: string[] = [],
-    paints: string[] = [],
-    values: number[] = [];
-  const fixedX: number[] = [],
-    fixedY: number[] = [],
+    paints: string[] = [];
+  const values = new Float64Array(nodes.length),
+    x = new Float64Array(nodes.length),
+    y = new Float64Array(nodes.length),
     groupSlot = new Map<string, number>();
   let errors = 0;
   const rep = (
@@ -443,7 +463,7 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
         r,
         __DEV__ ? "A graph node value is not a finite number; it is shown as missing." : "",
       );
-    values.push(okVal ? node.value : NaN);
+    values[i] = okVal ? node.value : NaN;
     const fx = finite(node.x),
       placed = fx && finite(node.y);
     if ((node.x !== undefined || node.y !== undefined) && !placed)
@@ -456,8 +476,8 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
           ? "Graph node coordinates must both be finite numbers; this node is placed automatically."
           : "",
       );
-    fixedX.push(placed ? node.x! : NaN);
-    fixedY.push(placed ? node.y! : NaN);
+    x[i] = placed ? node.x! : NaN;
+    y[i] = placed ? node.y! : NaN;
   }
   const n = ids.length;
   const resolve = (ref: unknown): number =>
@@ -466,12 +486,23 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
       : typeof ref === "number" && inRange(ref, nodes.length)
         ? fromRow[ref]!
         : -1;
-  const src: number[] = [],
-    tgt: number[] = [],
-    dir: number[] = [],
-    wts: number[] = [],
+  const src = new Int32Array(edges.length),
+    tgt = new Int32Array(edges.length),
+    dir = new Uint8Array(edges.length),
+    wts = new Float64Array(edges.length),
     edgeLabels: string[] = [];
-  let anyDirected = false;
+  const degree = new Int32Array(n),
+    inDegree = new Int32Array(n),
+    outDegree = new Int32Array(n),
+    parent = new Int32Array(n),
+    rawStart = new Int32Array(n + 1);
+  for (let i = 0; i < n; i++) parent[i] = i;
+  const find = (i: number): number => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]!]!;
+    return i;
+  };
+  let anyDirected = false,
+    m = 0;
   for (let e = 0; e < edges.length; e++) {
     const edge = edges[e]!,
       s = edge ? resolve(edge.source) : -1,
@@ -497,68 +528,39 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
       continue;
     }
     const d = !!(edge.directed ?? options.directed);
-    if (d) anyDirected = true;
-    src.push(s);
-    tgt.push(t);
-    dir.push(+d);
-    wts.push(edge.weight ?? 1);
+    if (d) {
+      anyDirected = true;
+      outDegree[s]!++;
+      inDegree[t]!++;
+    }
+    src[m] = s;
+    tgt[m] = t;
+    dir[m] = +d;
+    wts[m++] = edge.weight ?? 1;
     edgeLabels.push(typeof edge.label === "string" ? edge.label : "");
-  }
-  if (options.strict && errors) return null;
-  const source = Int32Array.from(src),
-    target = Int32Array.from(tgt),
-    directedEdge = Uint8Array.from(dir),
-    weight = Float64Array.from(wts),
-    m = source.length;
-  const degree = new Int32Array(n),
-    inDegree = new Int32Array(n),
-    outDegree = new Int32Array(n),
-    parent = new Int32Array(n),
-    rawStart = new Int32Array(n + 1);
-  for (let i = 0; i < n; i++) parent[i] = i;
-  const find = (i: number): number => {
-    while (parent[i] !== i) i = parent[i] = parent[parent[i]!]!;
-    return i;
-  };
-  for (let e = 0; e < m; e++) {
-    const s = source[e]!,
-      t = target[e]!;
     degree[s]!++;
     degree[t]!++;
-    if (directedEdge[e]) (outDegree[s]!++, inDegree[t]!++);
-    parent[find(s)] = find(t);
-    if (s !== t) (rawStart[s + 1]!++, rawStart[t + 1]!++);
+    // Loops count twice toward degree but do not add a keyboard neighbour.
+    if (s === t) rawStart[s + 1]! -= 2;
+    else parent[find(s)] = find(t);
   }
+  if (options.strict && errors) return null;
+  const source = trim(src, m),
+    target = trim(tgt, m),
+    directedEdge = trim(dir, m),
+    weight = trim(wts, m);
   let components = 0;
   for (let i = 0; i < n; i++) {
     // Each connected component has exactly one union-find root.
     if (parent[i] === i) components++;
-    rawStart[i + 1]! += rawStart[i]!;
+    rawStart[i + 1]! += rawStart[i]! + degree[i]!;
     parent[i] = i;
   }
-  const adjStart = rawStart.slice(),
-    rawAdj = new Int32Array(rawStart[n]!);
-  for (let e = 0; e < m; e++) {
-    const s = source[e]!,
-      t = target[e]!;
-    if (s !== t) ((rawAdj[adjStart[s]!++] = t), (rawAdj[adjStart[t]!++] = s));
-  }
-  adjStart[0] = 0;
-  let write = 0;
-  for (let i = 0; i < n; i++) {
-    const s0 = rawStart[i]!,
-      s1 = rawStart[i + 1]!;
-    if (s1 === s0 + 1) rawAdj[write++] = rawAdj[s0]!;
-    else if (s1 > s0) {
-      const slice = rawAdj.subarray(s0, s1).sort();
-      for (let k = 0, prev = -1; k < slice.length; k++)
-        if (slice[k]! !== prev) rawAdj[write++] = prev = slice[k]!;
-    }
-    adjStart[i + 1] = write;
-  }
-  const adj = rawAdj.subarray(0, write),
-    px = new Float64Array(n),
-    py = new Float64Array(n);
+  // The adjacency index is only needed when the reader navigates to a neighbour.
+  let adjacency: Int32Array | undefined;
+  const neighbors = (): Int32Array => (adjacency ??= graphAdjacency(rawStart, source, target));
+  const px = trim(x, n),
+    py = trim(y, n);
   const layout = options.layout ?? "force",
     cols = Math.ceil(Math.sqrt(n));
   for (let i = 0; i < n; i++) {
@@ -567,8 +569,7 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
       px[i] = Math.cos(a);
       py[i] = Math.sin(a);
     } else if (layout === "grid") ((px[i] = i % cols), (py[i] = (i / cols) | 0));
-    else if (fixedX[i] === fixedX[i]) ((px[i] = fixedX[i]!), (py[i] = fixedY[i]!));
-    else {
+    else if (px[i] !== px[i]) {
       const r = Math.sqrt(i + 0.5),
         a = i * GOLDEN;
       px[i] = r * Math.cos(a);
@@ -582,19 +583,24 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
     if (iterations) force(px, py, source, target, weight, iterations);
   }
   const cap = finite(options.maxElements) ? Math.max(1, Math.floor(options.maxElements)) : 2000;
+  const shownNodes = Math.min(n, Math.max(cap - m, Math.ceil(cap / 2)));
+  const labelOrder = parent
+    .sort((a, b) => degree[b]! - degree[a]! || a - b)
+    .subarray(0, shownNodes);
   const shownNode = new Uint8Array(n),
     shownEdge = new Uint8Array(m);
-  let shownNodes = n,
-    shownEdges = m;
-  const order = parent;
-  order.sort(degreeOrder(degree));
+  for (const i of labelOrder) shownNode[i] = 1;
+  let shownEdges = m,
+    visibleEdges: Uint32Array | undefined;
   if (n + m > cap) {
-    shownNodes = Math.min(n, Math.max(cap - m, Math.ceil(cap / 2)));
-    for (let k = 0; k < shownNodes; k++) shownNode[order[k]!] = 1;
     const budget = cap - shownNodes;
+    visibleEdges = new Uint32Array(budget);
     shownEdges = 0;
     for (let e = 0; e < m && shownEdges < budget; e++)
-      if (shownNode[source[e]!] && shownNode[target[e]!]) ((shownEdge[e] = 1), shownEdges++);
+      if (shownNode[source[e]!] && shownNode[target[e]!]) {
+        shownEdge[e] = 1;
+        visibleEdges[shownEdges++] = e;
+      }
     report(
       sink,
       { code: "AX132", severity: "hint", count: n + m - shownNodes - shownEdges },
@@ -602,7 +608,7 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
         ? "The graph has more nodes and edges than maxElements; the busiest are drawn and the table lists every node."
         : "",
     );
-  } else (shownNode.fill(1), shownEdge.fill(1));
+  } else shownEdge.fill(1);
   return {
     options,
     sink,
@@ -610,7 +616,7 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
     labels,
     groups,
     paints,
-    value: Float64Array.from(values),
+    value: trim(values, n),
     source,
     target,
     weight,
@@ -620,15 +626,21 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
     degree,
     inDegree,
     outDegree,
-    adjStart,
-    adj,
+    get adjStart() {
+      neighbors();
+      return rawStart;
+    },
+    get adj() {
+      return neighbors();
+    },
     px,
     py,
     shownNode,
     shownEdge,
+    visibleEdges,
     shownNodes,
-    visible: order.slice(0, shownNodes).sort(),
-    labelOrder: order.subarray(0, shownNodes),
+    visible: labelOrder.slice().sort(),
+    labelOrder,
     shownEdges,
     components,
     anyDirected,
@@ -691,9 +703,10 @@ function drawGraph(
   let plain = "",
     arrows = "",
     arrowHeads = "";
-  for (let e = 0; e < s.source.length; e++) {
-    if (!s.shownEdge[e]) continue;
-    const a = s.source[e]!,
+  const { visibleEdges, shownEdges } = s;
+  for (let rank = 0; rank < shownEdges; rank++) {
+    const e = visibleEdges ? visibleEdges[rank]! : rank,
+      a = s.source[e]!,
       b = s.target[e]!,
       x1 = sx[a]!,
       y1 = sy[a]!,
@@ -800,9 +813,11 @@ function drawLabels(
     if (!maxLabels || preCull && accepted >= maxLabels) break;
     labelAt(s.labels[i]!, sx[i]! + RADIUS + 2, sy[i]! - 6, "axylo-label");
   }
-  for (let e = 0; maxLabels > 0 && e < s.source.length && (!preCull || accepted < maxLabels); e++) {
-    const label = s.edgeLabels[e]!;
-    if (!label || !s.shownEdge[e]) continue;
+  const { visibleEdges, shownEdges } = s;
+  for (let rank = 0; maxLabels > 0 && rank < shownEdges && (!preCull || accepted < maxLabels); rank++) {
+    const e = visibleEdges ? visibleEdges[rank]! : rank,
+      label = s.edgeLabels[e]!;
+    if (!label) continue;
     const a = s.source[e]!,
       b = s.target[e]!;
     labelAt(

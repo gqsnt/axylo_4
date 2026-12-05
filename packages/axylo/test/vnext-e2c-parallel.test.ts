@@ -7,17 +7,26 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { Diagnostic, RenderEnv } from "../src/shell/contracts";
 import { rawNumber, type TableDriver } from "../src/shell/runtime";
-import { parallelDriver, type ParallelOptions } from "../src/charts/parallel";
+import { parallel, parallelDriver, type ParallelOptions } from "../src/charts/parallel";
 import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
 
 const { gzip9Bytes } = sizeCaps;
 
 class Node extends FakeElement {
+  override get id(): string {
+    return super.id;
+  }
+  override set id(value: string) {
+    this.setAttribute("id", value);
+  }
   get lastElementChild(): FakeElement | null {
     return this.children.at(-1) ?? null;
   }
 }
 class Document extends FakeDocument {
+  override createElement(tag: string): Node {
+    return new Node(this, tag);
+  }
   override createElementNS(ns: string, tag: string): Node {
     return new Node(this, tag, ns);
   }
@@ -134,6 +143,53 @@ describe("parallel: brushing", () => {
     expect(next.group).toBe(first.group);
     expect(next.dims[0]!.values).toBe(fixture.dimensions[0]!.values);
   });
+  it("keeps only the selected index bytes and preserves source rows across index growth", () => {
+    const values = Float64Array.from({ length: 1_031 }, (_, row) => (row % 13 ? row % 29 : NaN));
+    const opts = {
+      dimensions: [
+        { label: "A", values },
+        { label: "B", values },
+      ],
+      maxLines: 17,
+    };
+    const expected = [...values.keys()].filter((row) => values[row]! >= 3 && values[row]! <= 20);
+    const s = prepared({ ...opts, brushes: { 0: [20, 3] } });
+    expect([...s.active]).toEqual(expected);
+    expect(s.active).toBeInstanceOf(Uint32Array);
+    expect((s.active as Uint32Array).buffer.byteLength).toBe(
+      expected.length * Uint32Array.BYTES_PER_ELEMENT,
+    );
+    expect(allRows(s).rows.map(([name]) => name)).toEqual(expected.map((row) => `Row ${row + 1}`));
+    render(s);
+    expect([...s.drawn]).toEqual(
+      Array.from(
+        { length: opts.maxLines },
+        (_, i) => expected[Math.floor((i * expected.length) / opts.maxLines)]!,
+      ),
+    );
+    const resolve = parallelDriver.resolveKey!;
+    for (let row = 0; row < values.length; row++) {
+      const rank = expected.indexOf(row);
+      const index = rank < 0 ? -1 : rank * opts.dimensions.length;
+      expect(resolve(s, row)).toBe(index);
+      expect(resolve(s, `Row ${row + 1}`)).toBe(index);
+    }
+    expect(resolve(s, "Row 0004")).toBe(-1);
+    expect(resolve(s, "Row 4 ")).toBe(-1);
+    expect(resolve(s, "row 4")).toBe(-1);
+    expect(resolve(s, "Row 0")).toBe(-1);
+  });
+  it("preserves the first active match of duplicate names and generated fallbacks", () => {
+    const named = { ...fixture, names: ["Row 4", "same", "same"] };
+    const resolve = parallelDriver.resolveKey!;
+    const all = prepared(named);
+    expect(resolve(all, "Row 4")).toBe(0);
+    expect(resolve(all, "same")).toBe(3);
+    const brushed = prepared({ ...named, brushes: { 2: [19, 39] } }, sink(), all);
+    expect(resolve(brushed, "Row 4")).toBe(3);
+    expect(resolve(brushed, "same")).toBe(0);
+    expect(resolve(brushed, 3)).toBe(3);
+  });
   it("draws the brush rect and only active rows", () => {
     const s = prepared({ ...fixture, brushes: { 2: [25, 45] } });
     const svg = render(s);
@@ -141,6 +197,28 @@ describe("parallel: brushing", () => {
     const d = byClass(svg, "axylo-line")[0]!.getAttribute("d")!;
     expect(d.match(/M/g)).toHaveLength(2); // rows b and c
   });
+});
+
+it("allows a retained update callback after a diagnostic destroys a focused chart", async () => {
+  const doc = new Document();
+  const host = doc.body.appendChild(doc.createElement("section"));
+  let onDiagnostic = () => {};
+  const chart = parallel(host as unknown as HTMLElement, fixture, {
+    size: { width: env.width, height: env.height },
+    sink: { report: () => onDiagnostic() },
+  });
+  await chart.ready;
+  chart.focus(0);
+  expect(chart.readout()?.point.row).toBe(0);
+  const update = chart.update;
+  onDiagnostic = chart.destroy;
+  const next = {
+    ...fixture,
+    dimensions: fixture.dimensions.map((dimension) => ({ ...dimension })),
+  };
+  expect(() => update(next)).not.toThrow();
+  expect(host.children).toHaveLength(0);
+  expect(() => update(fixture)).not.toThrow();
 });
 
 describe("parallel: order", () => {

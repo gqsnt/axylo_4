@@ -16,14 +16,7 @@ import type {
 import { mountCssChart as mount } from "./basic-core.js";
 import { cachedNumberFormat } from "../format/fast.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import {
-  color,
-  navigateIndex,
-  noHit,
-  pageOf,
-  report,
-  type BasicOptions,
-} from "./basic-core.js";
+import { color, navigateIndex, noHit, pageOf, report, type BasicOptions } from "./basic-core.js";
 import {
   BG_INK,
   GRID_INK,
@@ -188,7 +181,12 @@ function text(s: GaugeState, p: GaugePoint): string {
   );
 }
 
-export function gaugeRender(s: GaugeState, env: RenderEnv, svg: SVGSVGElement, dirty: number): void {
+export function gaugeRender(
+  s: GaugeState,
+  env: RenderEnv,
+  svg: SVGSVGElement,
+  dirty: number,
+): void {
   cursorPass(gaugeDraw, s, env, svg, dirty);
 }
 
@@ -204,15 +202,26 @@ function gaugeDraw(
     half = Math.min(c.x, c.y);
   // Below this the old 0.18R track would have swallowed the dial; nothing readable fits.
   if (!(open(svg, width, height) && half > 16)) return;
-  const radius = Math.max(16, half - 14),
+  const o = s.options,
+    sweep = s.end - s.start;
+  // Fit the depth the dial actually inks below its hub, not the whole circle: a 270° sweep leaves
+  // the bottom 29% of the circle empty and a semicircle half, so centring the circle shrank them and
+  // left them riding high. −cos grows with an angle's distance from 12 o'clock, so the sweep's
+  // lowest point is at x = max(end, −start), capped at 6 o'clock (a sweep whose middle lies past ±π
+  // reads as reaching it, which falls back to the full-circle fit). The readout needs 0.46R + fs/2,
+  // plus 0.85fs + 5.5 with its unit line: within 0.75R + 7.1 at every size, hence x ≥ 2.42
+  // (−cos 2.42 ≈ 0.7508). Ink then spans (1 − cos x)R = 2(1 − q)R, q = cos²(x/2), and centring it
+  // drops the hub qR. Width and top keep the full-circle fit, so a full turn (q = 0) lays out
+  // exactly as before and no dial gets smaller.
+  const q = Math.cos(clamp(Math.max(s.end, -s.start), 2.42, Math.PI) / 2) ** 2,
+    radius = Math.max(16, Math.min(c.x - 14, (c.y - 14) / (1 - q))),
     thickness = clamp(radius * 0.14, 5, 18),
     innerR = radius - thickness,
     mid = radius - thickness / 2;
-  const o = s.options,
-    sweep = s.end - s.start,
-    full = sweep >= TURN - 1e-9,
+  const full = sweep >= TURN - 1e-9,
     at = gaugeAngle(s, s.shown),
     a = s.start + at;
+  c.y += q * radius;
   s.geometry = { ...c, radius, thickness };
   const stroke = (d: string, cls: string, paint: string, w: number, extra?: object): void => {
     put("path", {
@@ -234,7 +243,8 @@ function gaugeDraw(
     t: string,
     weight = 400,
   ): void => {
-    put("text",
+    put(
+      "text",
       {
         x,
         y,

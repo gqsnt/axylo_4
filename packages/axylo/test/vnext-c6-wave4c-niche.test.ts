@@ -228,13 +228,17 @@ describe("Wave 4C niche chart geometry", () => {
       expect(minor).toHaveLength(1);
       expect(major[0]!.getAttribute("d")!.match(/M/g)).toHaveLength(majorCount);
       expect(minor[0]!.getAttribute("d")).toBe("");
+      // A ±15° sweep inks only the top of the circle, so the depth below the hub is the readout's
+      // reserve −cos(2.42) ≈ 0.75R. A square box is then width-bound (R = size/2 − 14, as before) and
+      // the spare height centres the dial, dropping the hub (1 + cos 2.42)R/2 = cos²(1.21)·R below the box centre.
       const c = size / 2,
-        r = c - 14;
+        r = c - 14,
+        cy = c + Math.cos(2.42 / 2) ** 2 * r;
       const [tip, shoulder, tail] = points(byClass(svg, "axylo-needle")[0]!);
-      expect(tip).toEqual([c, c - (r - Math.max(5, r * 0.14) - 6)]);
-      expect(shoulder).toEqual([c + Math.max(2.5, r * 0.032), c]);
-      expect(tail).toEqual([c, c + r * 0.12]);
-      expect(xy(byClass(svg, "axylo-gauge-hub")[0]!, "cx", "cy")).toEqual([c, c]);
+      expect(tip).toEqual([c, cy - (r - Math.max(5, r * 0.14) - 6)]);
+      expect(shoulder).toEqual([c + Math.max(2.5, r * 0.032), cy]);
+      expect(tail).toEqual([c, cy + r * 0.12]);
+      expect(xy(byClass(svg, "axylo-gauge-hub")[0]!, "cx", "cy")).toEqual([c, cy]);
       expect(byClass(svg, "axylo-value")[0]!.textContent).toBe(size < 200 ? "50 %" : "50");
       expect(gaugeDriver.createLookup!(state).hit(tail![0]!, tail![1]!)).toMatchObject({
         index: 0,
