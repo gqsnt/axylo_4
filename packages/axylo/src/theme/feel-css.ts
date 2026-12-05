@@ -11,7 +11,7 @@ export { elementRoot as feelRoot } from "./root.js";
  */
 // Inlining the literals keeps both the split and combined forms removable in source bundles.
 const enum Feel {
-  Readout = `@layer axylo {.axylo{.axylo-transient-svg{position:absolute;inset:0 auto auto 0;contain:paint;will-change:opacity}.axylo-tooltip>[hidden]{display:none!important}[data-axylo-coord] .axylo-line[data-axylo-dense]{pointer-events:none}.axylo-tooltip, .axylo-readout {contain: layout style;position:absolute;inset:0 auto auto 0;z-index:3;box-sizing:border-box;max-width:min(320px,100%);max-height:100%;padding:8px 10px;border:1px solid #8884;border-radius:10px;--axylo-tip-bg:var(--axylo-readout-bg,var(--axylo-background,var(--axylo-backdrop,var(--axylo-default-background,light-dark(#fff,#20232b)))));background:var(--axylo-tip-bg);background:color-mix(in srgb,var(--axylo-tip-bg) 98%,transparent);box-shadow:0 1px 2px #0002,0 8px 24px -6px #0003;color:var(--axylo-readout-fg,var(--axylo-text,currentColor));font-size:max(14px,.875em);line-height:1.4;font-variant-numeric:tabular-nums;overflow:auto;overflow-wrap:anywhere}.axylo-tip-glide{transition:transform 100ms cubic-bezier(.16,1,.3,1)}.axylo-tip-head{font-weight:600}.axylo-tip-row{display:grid;grid-template-columns:8px 1fr auto;align-items:center;gap:8px}.axylo-tip-row>:last-child{text-align:right}.axylo-tip-strip>.axylo-tooltip{width:100%;max-width:none;border-radius:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;>*{display:inline-flex;gap:4px;margin-right:8px}}.axylo-pinned>.axylo-tooltip{box-shadow:inset 0 0 0 1px var(--axylo-axis,var(--axylo-default-axis)),0 1px 2px #0002,0 8px 24px -6px #0003}.axylo-hover{fill:var(--axylo-hover-fill,#ffffff3d);fill-rule:evenodd;stroke:var(--axylo-hover-stroke,var(--axylo-text,currentColor));stroke-width:1.5;stroke-opacity:.42;stroke-linejoin:round}.axylo-active{fill:var(--axylo-active,var(--axylo-focus,var(--axylo-default-focus)))}.axylo-hover-dot,.axylo-active,.axylo-scrub-dot{stroke:var(--axylo-background,var(--axylo-backdrop,var(--axylo-default-background)))}.axylo-dim,[data-axylo-emphasis]:not([data-axylo-emphasis=""]) [data-series]:not([data-axylo-emphasized]){opacity:var(--axylo-dim,.35);transition:opacity 140ms}@media (forced-colors: active){--axylo-active:Highlight!important;--axylo-dim:1!important;--axylo-readout-bg:Canvas!important;--axylo-readout-fg:CanvasText!important;.axylo-hover{stroke:Highlight!important;stroke-opacity:1;fill:none!important}.axylo-halo{display:none}:is(.axylo-hover,.axylo-hover-dot){forced-color-adjust:none}}@media (prefers-reduced-motion: reduce){:is(.axylo-tooltip,.axylo-readout,.axylo-hover,.axylo-hover-dot,.axylo-active,.axylo-dim,[data-series]){transition:none!important;animation:none!important}}}}`,
+  Readout = `@layer axylo {.axylo{.axylo-stage{touch-action:pan-y pinch-zoom}.axylo-transient-svg{position:absolute;inset:0 auto auto 0;contain:paint;will-change:opacity}.axylo-tooltip>[hidden]{display:none!important}[data-axylo-coord] .axylo-line[data-axylo-dense]{pointer-events:none}.axylo-tooltip, .axylo-readout {contain: layout style;position:absolute;inset:0 auto auto 0;z-index:3;box-sizing:border-box;max-width:min(320px,100%);max-height:100%;padding:8px 10px;border:1px solid #8884;border-radius:10px;--axylo-tip-bg:var(--axylo-readout-bg,var(--axylo-background,var(--axylo-backdrop,var(--axylo-default-background,light-dark(#fff,#20232b)))));background:var(--axylo-tip-bg);background:color-mix(in srgb,var(--axylo-tip-bg) 98%,transparent);box-shadow:0 1px 2px #0002,0 8px 24px -6px #0003;color:var(--axylo-readout-fg,var(--axylo-text,currentColor));font-size:max(14px,.875em);line-height:1.4;font-variant-numeric:tabular-nums;overflow:auto;overflow-wrap:anywhere}.axylo-tip-glide{transition:transform 100ms cubic-bezier(.16,1,.3,1)}.axylo-tip-head{font-weight:600}.axylo-tip-row{display:grid;grid-template-columns:8px 1fr auto;align-items:center;gap:8px}.axylo-tip-row>:last-child{text-align:right}.axylo-tip-strip>.axylo-tooltip{width:100%;max-width:none;border-radius:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;>*{display:inline-flex;gap:4px;margin-right:8px}}.axylo-pinned>.axylo-tooltip{box-shadow:inset 0 0 0 1px var(--axylo-axis,var(--axylo-default-axis)),0 1px 2px #0002,0 8px 24px -6px #0003}.axylo-hover{fill:var(--axylo-hover-fill,#ffffff3d);fill-rule:evenodd;stroke:var(--axylo-hover-stroke,var(--axylo-text,currentColor));stroke-width:1.5;stroke-opacity:.42;stroke-linejoin:round}.axylo-active{fill:var(--axylo-active,var(--axylo-focus,var(--axylo-default-focus)))}.axylo-hover-dot,.axylo-active,.axylo-scrub-dot{stroke:var(--axylo-background,var(--axylo-backdrop,var(--axylo-default-background)))}.axylo-dim,[data-axylo-emphasis]:not([data-axylo-emphasis=""]) [data-series]:not([data-axylo-emphasized]){opacity:var(--axylo-dim,.35);transition:opacity 140ms}@media (forced-colors: active){--axylo-active:Highlight!important;--axylo-dim:1!important;--axylo-readout-bg:Canvas!important;--axylo-readout-fg:CanvasText!important;.axylo-hover{stroke:Highlight!important;stroke-opacity:1;fill:none!important}.axylo-halo{display:none}:is(.axylo-hover,.axylo-hover-dot){forced-color-adjust:none}}@media (prefers-reduced-motion: reduce){:is(.axylo-tooltip,.axylo-readout,.axylo-hover,.axylo-hover-dot,.axylo-active,.axylo-dim,[data-series]){transition:none!important;animation:none!important}}}}`,
   Legend = `@layer axylo {.axylo{.axylo-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 4px; padding: 4px 4px 2px; }.axylo-legend[hidden]{display:none}.axylo-legend button {display:inline-flex;align-items:center;gap:5px;min-height:24px;font:inherit;color:inherit;appearance: none;background:none;border:1px solid transparent;border-radius: 999px;padding: 2px 7px;cursor:pointer;transition: opacity 140ms, background-color 140ms;&:hover{background-color:rgb(127 127 127/.14);background-color:color-mix(in srgb,currentColor 10%,transparent)}&:focus-visible{outline:2px solid var(--axylo-focus,var(--axylo-default-focus));outline-offset:1px}@media (forced-colors:active){border-color:ButtonText}@media (prefers-reduced-motion:reduce){transition:none}}.axylo-legend [aria-pressed="false"] { color: var(--axylo-muted, var(--axylo-default-muted)); text-decoration: line-through; }.axylo-legend [aria-pressed="false"] .axylo-legend-swatch { opacity: .45; }}@media (forced-colors:active){.axylo .axylo-legend-swatch{opacity:1!important}}}`,
   Layout = `@layer axylo {.axylo{.axylo-legend[data-align="start"] { justify-content: flex-start; }.axylo-legend[data-align="end"] { justify-content: flex-end; }&[data-legend-side] { flex-direction: row; flex-wrap: wrap; }&[data-legend-side] > .axylo-stage { flex: 1 1 0; min-width: 0; }&[data-legend-side] > .axylo-legend { flex-direction: column; align-items: flex-start; justify-content: center; padding: 4px 8px; }&[data-legend-side]>.axylo-legend[data-align="center"]{align-items:center}&[data-legend-side]>.axylo-legend[data-align="end"]{align-items:flex-end}}}`,
   Title = `@layer axylo {.axylo{.axylo-title{font-weight:600}.axylo-subtitle{opacity:.75}&[data-legend-side] > .axylo-title-bar { flex: 0 0 100%; order: -1; }}}`,
@@ -41,32 +41,29 @@ const adopted = new WeakMap<CSSStyleSheet | Document, string | number>();
  * dist/axylo.css, which carries the same rules.
  */
 export function adoptFeelCss(doc: Document | ShadowRoot | null | undefined, css: string): boolean {
-  const sheets = doc?.adoptedStyleSheets;
-  if (!sheets) return false;
-  for (const sheet of sheets) if (adopted.get(sheet) === css) return true;
   const root = doc as Document;
+  const sheets = root?.adoptedStyleSheets;
+  if (!sheets) return false;
+  if (sheets.some((sheet) => adopted.get(sheet) === css)) return true;
   const view = (root.ownerDocument ?? root).defaultView;
   const Sheet = view?.CSSStyleSheet;
   if (!Sheet) return false;
-  const count = root.styleSheets?.length ?? 0;
-  // A changed sheet count expires either probe: count caches "no external sheet", ~count caches "present",
-  // so dashboards probe computed style once rather than per mount. styles() also sets the marker,
-  // so only trust it when any adopted sheets are ours.
   if (root.documentElement && sheets.every(adopted.has, adopted)) {
+    const count = root.styleSheets?.length ?? 0;
     const cached = adopted.get(root);
-    if (cached === ~count) return false;
-    if (cached !== count) {
-      if (
+    // Complementing the sheet count distinguishes a linked stylesheet from a cached miss.
+    if (
+      cached === ~count ||
+      (cached !== count &&
         view
           .getComputedStyle?.(root.documentElement)
           ?.getPropertyValue("--axylo-stylesheet")
-          .trim() === "1"
-      ) {
-        adopted.set(root, ~count);
-        return false;
-      }
-      adopted.set(root, count);
+          .trim() === "1")
+    ) {
+      adopted.set(root, ~count);
+      return false;
     }
+    adopted.set(root, count);
   }
   const sheet = new Sheet();
   sheet.replaceSync(css);

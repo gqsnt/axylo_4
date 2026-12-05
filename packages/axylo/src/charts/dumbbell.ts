@@ -8,10 +8,11 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
-import { navigateIndex, pageOf, report, svgChild, SERIES_PAINT } from "./basic-core.js";
+import { navigateIndex, pageOf, report, SERIES_PAINT } from "./basic-core.js";
 import { validDomains, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, project, type Domain } from "./cartesian-core.js";
 import {
+  beginMarks,
   boxLookup,
   categoryFrame,
   categoryGeometry,
@@ -121,20 +122,12 @@ export const dumbbellDriver: TableDriver<DumbbellOptions, DumbbellState, Dumbbel
       );
     if (!frame) return;
     const [group, , along, catStart, vp] = frame,
-      stems = svgChild(group, "g", { class: "axylo-series" }),
-      starts = pointMarks(
-        svgChild(group, "g", { class: "axylo-series" }),
-        SERIES_PAINT[0],
-        5,
-        s.dense,
-      ),
-      ends = pointMarks(
-        svgChild(group, "g", { class: "axylo-series" }),
-        SERIES_PAINT[1],
-        5,
-        s.dense,
-        "currentColor",
-      );
+      layers = beginMarks(group),
+      stems = beginMarks(layers.write("g", { class: "axylo-series" })),
+      startMarks = beginMarks(layers.write("g", { class: "axylo-series" })),
+      endMarks = beginMarks(layers.write("g", { class: "axylo-series" })),
+      starts = pointMarks(startMarks, SERIES_PAINT[0], 5, s.dense),
+      ends = pointMarks(endMarks, SERIES_PAINT[1], 5, s.dense, "currentColor");
     group.setAttribute("data-series", "0");
     let d = "";
     for (let i = 0; i < n; i++) {
@@ -165,7 +158,7 @@ export const dumbbellDriver: TableDriver<DumbbellOptions, DumbbellState, Dumbbel
       if (hasEnd) ends.add(i, x1, y1);
     }
     if (d)
-      svgChild(stems, "path", {
+      stems.write("path", {
         class: "axylo-stem",
         d,
         fill: "none",
@@ -175,6 +168,10 @@ export const dumbbellDriver: TableDriver<DumbbellOptions, DumbbellState, Dumbbel
       });
     starts.finish();
     ends.finish();
+    stems.finish();
+    startMarks.finish();
+    endMarks.finish();
+    layers.finish();
   },
   summary(s) {
     let up = 0,

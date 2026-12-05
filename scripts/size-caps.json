@@ -7,7 +7,7 @@
   },
   "gzip9Bytes": {
     "root:line": 21504,
-    "axylo": 105152,
+    "axylo": 105856,
     "axylo/charts/line": 14144,
     "axylo/charts/area": 15616,
     "axylo/charts/bar": 15168,
@@ -62,7 +62,7 @@
     "bare:@axylo/ssr": 0,
     "bare:@axylo/web-components": 0,
     "bare:axylo/features/animate": 0,
-    "script-tag": 109312,
+    "script-tag": 109568,
     "axylo/axylo.css": 2752,
     "axylo/base.css": 1568
   },
@@ -88,11 +88,11 @@
     "axylo/charts/calendar": 14336,
     "axylo/charts/tree": 18944,
     "axylo/charts/graph": 18944,
-    "axylo/features/tooltip": 5759,
+    "axylo/features/tooltip": 5824,
     "axylo/features/crosshair": 1999,
     "axylo/features/zoom": 3499,
     "axylo/features/brush": 2999,
-    "axylo/features/chrome": 5759
+    "axylo/features/chrome": 5823
   },
   "testGzip9Bytes": {
     "line+features": 56320,

@@ -292,9 +292,14 @@ it.each([false, true])(
       return marks;
     }
 
-    const dense = renderDense(env.width, env.height);
-    renderDense(430, 325);
-    expect(dense.every((mark) => mark.parentNode === null)).toBe(true);
+    const dense = renderDense(430, 325);
+    const parent = dense[0]!.parentNode;
+    const resized = renderDense(env.width, env.height);
+    // Resizing can split batches of coincident bubbles and require additional paths.
+    dense.forEach((mark, i) => {
+      expect(resized[i]).toBe(mark);
+      expect(mark.parentNode).toBe(parent);
+    });
     const retained = renderRetained();
     const redrawn = renderDense(env.width, env.height);
     expect(retained.every((mark) => mark.parentNode === null)).toBe(true);

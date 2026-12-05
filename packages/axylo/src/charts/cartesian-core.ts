@@ -587,10 +587,11 @@ function frameChild(parent: Element, tag: string, index: number, cls?: string): 
   }
   return el;
 }
-function trimFrame(parent: Element, keep: number, preserveClass?: string): void {
+function trimFrame(parent: Element, keep: number, preserveClass?: string, preserveAlso?: string): void {
   while (parent.children.length > keep) {
     const el = parent.children[keep]!;
-    if (preserveClass && el.getAttribute("class") === preserveClass) keep++;
+    const cls = preserveClass && el.getAttribute("class");
+    if (cls && (cls === preserveClass || cls === preserveAlso)) keep++;
     else el.remove();
   }
 }
@@ -841,7 +842,7 @@ export function renderLineFrame(
   writeAxis(yg, spec.y, spec.yDomain, plot, undefined, positions, spec.yDescending);
   drawGrid(grid, plot, positions);
   renderXTicks(xg, spec);
-  trimFrame(svg, 5, "axylo-overlay");
+  trimFrame(svg, 5, "axylo-overlay", "axylo-volume");
   return sg;
 }
 

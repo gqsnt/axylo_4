@@ -8,7 +8,7 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
-import { color, nameOf, navigateIndex, pageOf, report, svgChild } from "./basic-core.js";
+import { color, nameOf, navigateIndex, pageOf, report } from "./basic-core.js";
 import { clampIndex, xReadout, validDomains, type CartesianOptions } from "./basic-cartesian.js";
 import {
   domainOf,
@@ -19,15 +19,16 @@ import {
   type Domain,
 } from "./cartesian-core.js";
 import {
+  beginMarks,
   boxLookup,
   categoryFrame,
   categoryGeometry,
+  connectedPoints,
   denseMarkLimit,
   extensionFocusCoords,
   inRange,
   nanArray,
   numberText,
-  pointMarks,
   reportGaps,
   resolveLabel,
   round,
@@ -202,10 +203,11 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
           if (Number.isFinite(values[i]) && ++visible > denseMarkLimit) break count;
         }
     }
+    const layers = beginMarks(group);
     s.series.forEach((one, si) => {
-      const g = svgChild(group, "g", { class: "axylo-series", "data-series": si }),
+      const marks = beginMarks(layers.write("g", { class: "axylo-series", "data-series": si })),
         paint = one.color ?? color(si),
-        dots = pointMarks(g, paint, round(r), visible > denseMarkLimit);
+        dots = connectedPoints(marks, paint, round(r), visible > denseMarkLimit, "axylo-stem");
       let stems = "";
       for (let i = first; i < end; i++) {
         const xv = s.x[i]!,
@@ -231,19 +233,10 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
           : `M${round(c)},${round(base)}V${round(p)}`;
         dots.add(at, round(cx), round(cy));
       }
-      if (stems)
-        g.insertBefore(
-          svgChild(g, "path", {
-            class: "axylo-stem",
-            d: stems,
-            fill: "none",
-            stroke: paint,
-            "stroke-width": 2,
-          }),
-          g.firstChild,
-        );
-      dots.finish();
+      dots.finish(stems);
+      marks.finish();
     });
+    layers.finish();
   },
   summary: (s) =>
     `${s.options.label ?? "Lollipop chart"}: ${s.series.length} series, ${s.x.length} ${s.categories ? "categories" : "positions"}, values from ${numberText(s.valueDomain[0])} to ${numberText(s.valueDomain[1])}.`,

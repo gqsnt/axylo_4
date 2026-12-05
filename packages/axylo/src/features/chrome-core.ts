@@ -1,13 +1,6 @@
 // Shared chrome implementations for both stylesheet choices.
 import type { ChartGeometry, FeaturePlugin, ShellEvent } from "../shell/contracts.js";
-import {
-  internalsOf,
-  setAttr,
-  setAttrs,
-  svgNode,
-  svgOf,
-  type MountInternals,
-} from "../shell/runtime.js";
+import { internalsOf, setAttr, svgNode, svgOf, type MountInternals } from "../shell/runtime.js";
 import type { PolarOptions, PolarState } from "../charts/donut.js";
 import type { FunnelState } from "../charts/funnel.js";
 import { htmlEl } from "./pointer-frame.js";
@@ -78,16 +71,16 @@ function inferLegendItems(
     | undefined;
   const kind = inner?.kind;
   const rows = o?.data;
-  const item = (entry: RawSeriesEntry, i: number, hint?: LegendItem): Item => ({
+  const item = (entry: RawSeriesEntry, i: number): Item => ({
     source: entry,
     name: entry.name || entry.label || `Series ${i + 1}`,
     color: entry.color ?? legendColor(i),
     index: i,
-    kind: swatchOf(hint?.swatch ?? (kind === "cartesian" ? o?.layers?.[i]?.kind : kind)),
-    dash: hint?.dash,
+    kind: swatchOf(explicit?.[i]?.swatch ?? (kind === "cartesian" ? o?.layers?.[i]?.kind : kind)),
+    dash: explicit?.[i]?.dash,
     visible: true,
   });
-  if (explicit) return explicit.map((entry, i) => item(entry, i, entry));
+  if (explicit) return explicit.map(item);
   if (kind === "pie" || kind === "donut") {
     const polar = inner!.state() as PolarState<PolarOptions>;
     return Array.from(polar.shown, (i) => item(polar.slices[i] ?? polar.other!, i));
@@ -98,7 +91,7 @@ function inferLegendItems(
     o?.layers ??
     (kind === "funnel" ? (inner!.state() as FunnelState).stages : o?.stages) ??
     (Array.isArray(rows) ? rows : []);
-  return src.map((entry, i) => item(entry, i));
+  return src.map(item);
 }
 
 function syncSvg(svg: SVGSVGElement, items: Item[]): void {
@@ -114,8 +107,11 @@ function syncSvg(svg: SVGSVGElement, items: Item[]): void {
           const dash = el.getAttribute(DASH) || el.children[0]?.getAttribute(DASH);
           if (dash) dashSwatch(item, dash);
         }
-        if (item.shape && item.kind === 2 && el.getAttribute("fill") === "none")
-          setAttrs(item.shape, { fill: "none", stroke: item.color, "stroke-width": 1.75 });
+        if (item.shape && item.kind === 2 && el.getAttribute("fill") === "none") {
+          setAttr(item.shape, "fill", "none");
+          setAttr(item.shape, "stroke", item.color);
+          setAttr(item.shape, "stroke-width", 1.75);
+        }
       }
     }
     for (const c of el.children) visit(c);
@@ -148,8 +144,8 @@ function legendSwatch(doc: Document, item: Item, inner: MountInternals | null): 
       height: 8,
       rx: 2,
       fill: color,
+      ...(area && { stroke: color, "fill-opacity": 0.24, "stroke-width": 1.5 }),
     });
-    if (area) setAttrs(shape, { stroke: color, "fill-opacity": 0.24, "stroke-width": 1.5 });
   }
   item.shape = shape;
   dashSwatch(item);
@@ -222,18 +218,18 @@ export function createTitle(
   return {
     id: "title",
     setup(host) {
-      const doc = host.element.ownerDocument;
-      let bar: HTMLDivElement | undefined = htmlEl(doc, "div", "axylo-title-bar");
+      const part = (name: string) => htmlEl(host.element.ownerDocument, "div", `axylo-${name}`);
+      let bar: HTMLDivElement | undefined = part("title-bar");
       let previous: string | null = null;
       adoptCss?.(host.element);
-      let heading = htmlEl(doc, "div", "axylo-title");
+      let heading = part("title");
       bar.append(heading);
       const setTitle = (text: string, subtitle?: string): void => {
         if (!bar) return;
         heading.textContent = text;
         if (subtitle === undefined) return;
         let sub = bar.children[1] as HTMLElement | undefined;
-        if (subtitle && !sub) bar.append((sub = htmlEl(doc, "div", "axylo-subtitle")));
+        if (subtitle && !sub) bar.append((sub = part("subtitle")));
         if (sub) {
           sub.hidden = !subtitle;
           sub.textContent = subtitle;
@@ -247,7 +243,7 @@ export function createTitle(
         heading.id = `axylo-t-${++titleCounter}`;
         figure.insertBefore(bar, findChildByClass(figure, "axylo-stage"));
         previous = figure.getAttribute("aria-labelledby");
-        figure.setAttribute("aria-labelledby", previous ? heading.id + " " + previous : heading.id);
+        setAttr(figure, "aria-labelledby", previous ? heading.id + " " + previous : heading.id);
       };
       if (host.figure) attach();
       else host.chart.ready.then(attach, () => {});
@@ -304,6 +300,16 @@ export interface AnnotationsCapability {
   set(items: readonly AnnotationItem[]): void;
 }
 
+function appendSvg<K extends keyof SVGElementTagNameMap>(
+  parent: Element,
+  tag: K,
+  attrs: Record<string, string | number>,
+) {
+  const node = svgNode(parent.ownerDocument, tag, attrs);
+  parent.append(node);
+  return node;
+}
+
 export function annotations(
   opts: AnnotationsOptions = { items: [] },
 ): FeaturePlugin<ChromeHost, AnnotationsCapability, "annotations"> {
@@ -324,106 +330,100 @@ export function annotations(
         if (!group) {
           const overlay = host.overlay?.();
           if (!overlay) return;
-          group = svgNode(overlay.ownerDocument, "g", { class: "axylo-annotations" });
-          overlay.append(group);
+          group = appendSvg(overlay, "g", { class: "axylo-annotations" });
         }
         const g = group,
-          doc = g.ownerDocument,
           { left, top, width, height } = plot,
           right = left + width,
           bottom = top + height;
         g.replaceChildren();
-        const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-        const p = (v: number, x: boolean): number => {
-            const project = x ? geom.projectX : geom.projectY;
-            const d = x ? geom.xDomain : geom.yDomain;
-            return project
-              ? project.call(geom, v)
-              : d
-                ? (x ? left : bottom) + ((v - d[0]) / (d[1] - d[0])) * (x ? width : -height)
-                : NaN;
-          },
-          add = (
-            tag: "text" | "line" | "rect" | "circle",
-            attrs: Record<string, string | number>,
-            text?: string,
-          ) => {
-            const node = svgNode(doc, tag, attrs);
-            if (text) node.textContent = text;
-            g.append(node);
-          };
-        for (const item of items) {
-          const col = item.color ?? REF_COLOR,
-            cls = `axylo-annotation-${item.kind}`;
-          let labelX = left + 4,
-            labelY = top + 12;
-          if (item.kind === "point") {
-            const x = p(item.x, true),
-              y = p(item.y, false);
+        const placed: [left: number, right: number, baseline: number][] = [];
+        const project = (v: number, x: boolean): number => {
+          const fn = x ? geom.projectX : geom.projectY;
+          if (fn) return fn.call(geom, v);
+          const [lo, hi] = (x ? geom.xDomain : geom.yDomain) ?? [NaN, NaN];
+          return (x ? left : bottom) + ((v - lo) / (hi - lo)) * (x ? width : -height);
+        };
+        itemsLoop: for (const item of items) {
+          const { kind, label, color = REF_COLOR } = item;
+          const cls = `axylo-annotation-${kind}`;
+          let x: number, y: number;
+          if (kind === "point") {
+            x = project(item.x, true);
+            y = project(item.y, false);
             if (!(x >= left && x <= right && y >= top && y <= bottom)) continue;
-            add("circle", { class: cls, cx: x, cy: y, r: 4, fill: col });
-            labelX = x + 6;
-            labelY = Math.max(top + 11, y - 6);
+            appendSvg(g, "circle", { class: cls, cx: x, cy: y, r: 4, fill: color });
+            x += 6;
+            y -= 6;
           } else {
-            const isX = item.axis === "x",
-              low = isX ? left : top,
+            const isX = item.axis === "x";
+            const low = isX ? left : top,
               high = isX ? right : bottom;
-            const line = item.kind === "line";
-            const a = p(line ? item.value : item.from, isX);
-            let start = a;
-            let span = 0;
-            if (line) {
-              if (!(a >= low && a <= high)) continue;
-            } else {
-              const b = p(item.to, isX);
-              if (!Number.isFinite(a + b)) continue;
-              start = clamp(Math.min(a, b), low, high);
-              span = clamp(Math.max(a, b), low, high) - start;
-              if (!(span > 0)) continue;
-            }
-            const x = isX ? start : left;
-            const y = isX ? top : start;
-            if (line) {
-              add("line", {
+            const line = kind === "line";
+            const a = project(line ? item.value : item.from, isX);
+            const b = line ? a : project(item.to, isX);
+            const start = Math.max(low, Math.min(a, b));
+            const span = Math.min(high, Math.max(a, b)) - start;
+            if (!(line ? span === 0 : Number.isFinite(a + b) && span > 0)) continue;
+            x = isX ? start : left;
+            y = isX ? top : start;
+            if (line)
+              appendSvg(g, "line", {
                 class: cls,
                 x1: x,
                 y1: y,
                 x2: isX ? x : right,
                 y2: isX ? bottom : y,
-                stroke: col,
+                stroke: color,
                 "stroke-width": 1,
                 [DASH]: "4 3",
               });
-            } else {
-              add("rect", {
+            else
+              appendSvg(g, "rect", {
                 class: cls,
                 x,
                 y,
                 width: isX ? span : width,
                 height: isX ? height : span,
-                fill: col,
+                fill: color,
                 "fill-opacity": 0.12,
               });
-            }
-            labelX = x + 4;
-            if (!isX) labelY = line ? Math.max(top + 11, y - 4) : Math.min(bottom - 2, y + 12);
+            x += 4;
+            y += isX || !line ? 12 : -4;
           }
-          const label = item.label;
-          if (label) {
-            const flip = labelX + label.length * 6.5 > right - 2;
-            add(
-              "text",
-              {
+          if (!label) continue;
+          const labelWidth = label.length * 7;
+          const flip = x + labelWidth > right - 2;
+          if (flip) x = right - 4;
+          const start = flip ? x - labelWidth : x;
+          y = Math.max(top + 11, Math.min(bottom - 2, y));
+          // Try baselines in increasing distance from the mark, alternating below and above it.
+          let offset = 0;
+          while (Math.abs(offset) <= height) {
+            const base = y + offset;
+            if (
+              base >= top + 11 &&
+              base <= bottom - 2 &&
+              !placed.some(
+                ([l, r, py]) =>
+                  start < r + 2 && start + labelWidth > l - 2 && Math.abs(py - base) < 14,
+              )
+            ) {
+              placed.push([start, start + labelWidth, base]);
+              appendSvg(g, "text", {
                 class: "axylo-annotation-label axylo-text-halo",
-                x: clamp(flip ? right - 4 : labelX, left + 4, right - 4),
-                y: labelY,
-                fill: col,
+                x,
+                y: base,
+                fill: color,
                 "font-size": 11,
                 "text-anchor": flip ? "end" : "start",
-              },
-              label,
-            );
+              }).textContent = label;
+              continue itemsLoop;
+            }
+            offset = offset > 0 ? -offset : 14 - offset;
           }
+          // No baseline fits. The mark still carries its label in a native SVG title.
+          appendSvg(g.lastElementChild!, "title", {}).textContent = label;
         }
       };
 

@@ -11,7 +11,7 @@ import type {
 import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
 import { internalsOf, type TableDriver } from "../shell/runtime.js";
-import { navigateIndex, pageOf, svgChild, wrapPrepared } from "./basic-core.js";
+import { navigateIndex, pageOf, wrapPrepared } from "./basic-core.js";
 import {
   axes,
   cloudLookup,
@@ -34,6 +34,7 @@ import {
 } from "./basic-cartesian.js";
 import type { Domain, Plot } from "./cartesian-core.js";
 import { retainCircles } from "./cloud-retain.js";
+import { beginMarks } from "./extension-core.js";
 
 export interface BubbleSeries {
   readonly name?: string;
@@ -93,6 +94,7 @@ export function bubbleRadius(size: number, maxSize: number, maxRadius: number): 
 }
 
 function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): boolean {
+  const marks = beginMarks(group);
   const fin = Number.isFinite,
     ratio = env.dpr || group.ownerDocument.defaultView?.devicePixelRatio || 1,
     stride = Math.ceil(env.width * ratio) + 1,
@@ -110,13 +112,14 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
     const opaque = literal && alpha === 1,
       emit = (d: string, eff = alpha): void => {
         heavy ||= d.length >= 65_536;
-        svgChild(group, "path", {
+        marks.write("path", {
           d,
           "data-series": series,
           class: "axylo-point",
           fill: ring ? "none" : paint,
           stroke: ring ? paint : "none",
-          [ring ? "stroke-opacity" : "fill-opacity"]: eff,
+          "fill-opacity": ring ? null : eff,
+          "stroke-opacity": ring ? eff : null,
         });
       };
     let used = 0,
@@ -210,6 +213,7 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
     wide?.forEach((count, d) => add(d, count, -1));
     parts.forEach((d) => emit(d));
   }
+  marks.finish();
   return heavy;
 }
 
@@ -261,7 +265,6 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env, s.sink));
     if (!plot) return;
-    const retain = s.count <= BUBBLE_RETAIN_CUTOFF;
     const group = axes(
       svg,
       env,
@@ -274,10 +277,10 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
       undefined,
       undefined,
       undefined,
-      retain,
+      true,
     );
     group.removeAttribute("data-axylo-dense");
-    if (retain) circles(s, plot, group);
+    if (s.count <= BUBBLE_RETAIN_CUTOFF) circles(s, plot, group);
     else if (dense(s, plot, group, env)) group.setAttribute("data-axylo-dense", "");
   },
   summary: (s) =>

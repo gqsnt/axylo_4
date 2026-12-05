@@ -5,6 +5,7 @@ import type {
   LookupIndex,
   RenderEnv,
 } from "../shell/contracts.js";
+import { setAttr, updateSvg } from "../shell/runtime.js";
 import {
   diskPath,
   dotFocus,
@@ -12,7 +13,6 @@ import {
   noHit,
   report,
   resolveLabel,
-  svgChild,
 } from "./basic-core.js";
 import {
   categoryAxes,
@@ -43,8 +43,32 @@ export const nanArray = (n: number): Float64Array => new Float64Array(n).fill(Na
 
 export const denseMarkLimit = 500;
 
+/** Keep matching mark slots. Writers for a slot use null to clear optional attributes. */
+export function beginMarks(parent: Element) {
+  let at = 0;
+  return {
+    write(tag: string, attrs: Record<string, string | number | null>, text?: string): Element {
+      let node = parent.children[at++];
+      const series = attrs["data-series"];
+      if (node?.tagName !== tag) {
+        const fresh = parent.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
+        parent.insertBefore(fresh, node ?? null);
+        node?.remove();
+        node = fresh;
+      } else if (series != null && node.getAttribute("data-series") !== String(series)) {
+        // A retained slot may now belong to a series with no matching legend item.
+        node.removeAttribute("display");
+      }
+      return updateSvg(node, attrs, text);
+    },
+    finish() {
+      while (parent.children.length > at) parent.children[at]!.remove();
+    },
+  };
+}
+
 export function pointMarks(
-  parent: Element,
+  marks: ReturnType<typeof beginMarks>,
   fill: string,
   r: number,
   dense: boolean,
@@ -56,7 +80,7 @@ export function pointMarks(
     add(index: number, cx: number, cy: number) {
       if (dense) d += diskPath(round(cx - r), cy, r);
       else
-        svgChild(parent, "circle", {
+        marks.write("circle", {
           class: "axylo-point",
           "data-index": index,
           cx,
@@ -66,7 +90,35 @@ export function pointMarks(
         });
     },
     finish() {
-      if (d) svgChild(parent, "path", { class: "axylo-point", d, ...paint });
+      if (d) marks.write("path", { class: "axylo-point", d, ...paint });
+    },
+  };
+}
+
+export function connectedPoints(
+  marks: ReturnType<typeof beginMarks>,
+  paint: string,
+  radius: number,
+  dense: boolean,
+  lineClass: string,
+  dash?: string,
+) {
+  const dots = pointMarks(marks, paint, radius, dense);
+  let line: Element | undefined;
+  return {
+    add(index: number, x: number, y: number) {
+      line ??= marks.write("path", {
+        class: lineClass,
+        fill: "none",
+        stroke: paint,
+        "stroke-width": 2,
+        "stroke-dasharray": dash || null,
+      });
+      dots.add(index, x, y);
+    },
+    finish(d: string) {
+      if (line) setAttr(line, "d", d);
+      dots.finish();
     },
   };
 }
@@ -105,6 +157,7 @@ export function categoryFrame(
     valueDomain,
     categories,
     horizontal,
+    true,
   );
   const [lo, hi] = valueDomain,
     valStart = horizontal ? plot.left : plot.top + plot.height,

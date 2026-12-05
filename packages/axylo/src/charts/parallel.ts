@@ -14,7 +14,7 @@ import { mount } from "../shell/index.js";
 import { clearSvg, color, inRange, navigateIndex, noHit, pageOf, plotOf, report, resolveKeyMap, round, type BasicOptions } from "./basic-core.js";
 import { beginCursor } from "./cursor.js";
 import { inPlot } from "./basic-cartesian.js";
-import { formatExact } from "../format/fast.js";
+import { cachedNumberFormat, formatExact } from "../format/fast.js";
 import { lowerBound as searchBound, type Plot } from "./cartesian-core.js";
 import { reportGaps } from "./extension-core.js";
 import { clamp } from "./polar-core.js";
@@ -92,7 +92,7 @@ const DEFAULT_MAX = 1500;
 const midOf = (a: number, b: number): number => (Number.isFinite(a + b) ? (a + b) / 2 : a / 2 + b / 2);
 const mapOrder = <T>(s: ParallelState, f: (d: number) => T): T[] => Array.from(s.order, f);
 const rowName = (s: ParallelState, r: number): string => s.options.names?.[r] ?? `Row ${r + 1}`;
-const valueText = (s: ParallelState, d: ParallelDimension, v: number): string => {
+const valueText = (s: ParallelState, d: ParallelDimension, v: number, tick?: string): string => {
   if (!Number.isFinite(v)) return "No data";
   if (d.format)
     try {
@@ -103,7 +103,7 @@ const valueText = (s: ParallelState, d: ParallelDimension, v: number): string =>
         report(s.sink, { code: "AX160", severity: "warning", field: "format" }, __DEV__ ? "A dimension formatter threw. Default formatting is used." : "");
       s.warned = true;
     }
-  return formatExact(v, s.options.locale);
+  return tick ?? formatExact(v, s.options.locale);
 };
 
 const tenth = (v: number): number => (Math.abs(v) < 1e15 ? Math.round(v * 10) / 10 : v);
@@ -286,6 +286,7 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
     const values = mapOrder(s, (d) => s.dims[d]!.values);
     const screenX = new Float64Array(m), xs = (s.xs = new Float64Array(m)), prefixX: string[] = [];
     const scaleY = (s.scales = new Float64Array(m)), baseY = (s.bases = new Float64Array(m));
+    const halfGap = plot.width / (m - 1) / 2;
     for (let p = 0; p < m; p++) {
       const d = order[p]!, one = s.dims[d]!, x = (screenX[p] = axisX(plot, m, p)), px = (xs[p] = dense ? tenth(x) : x);
       prefixX.push(`${px},`);
@@ -297,8 +298,48 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       const lo = s.domains[2 * d]!, hi = s.domains[2 * d + 1]!;
       scaleY[p] = (one.invert ? plot.height : -plot.height) / (hi - lo);
       baseY[p] = one.invert ? plot.top : bottom;
-      for (const v of [lo, midOf(lo, hi), hi])
-        put("text", { class: "axylo-tick axylo-text-halo", x: end ? x - 4 : x + 4, y: axisY(s, plot, d, v), "text-anchor": end ? "end" : "start", "dominant-baseline": "central" }, valueText(s, one, v));
+      // Neighbours share the midpoint as a boundary. Outer axes can also use the viewBox margin.
+      const left = p === 0 ? 2 : x - halfGap + 2;
+      const right = end ? env.width - 2 : x + halfGap - 2;
+      const available = Math.max(0, right - left);
+      const magnitude = Math.max(Math.abs(lo), Math.abs(hi));
+      const notation = magnitude >= 1e15 || (magnitude > 0 && magnitude < 1e-3) ? "scientific"
+        : magnitude >= 1e4 ? "compact" : "standard";
+      const locale = s.options.locale;
+      const standardEnglish = notation === "standard" && (!locale || /^en(-us)?$/i.test(locale));
+      // Consecutive doubles have no representable midpoint for an additional tick.
+      const ticks = [...new Set([lo, midOf(lo, hi), hi])];
+      let digits = clamp(Math.floor(available / 8) - 2, 1, 6);
+      let labels: string[];
+      for (;;) {
+        const tick =
+          digits > 6
+            ? (value: number) => formatExact(value, locale)
+            : standardEnglish
+              ? (value: number) => formatExact(Number(value.toPrecision(digits)), locale)
+              : cachedNumberFormat(locale, notation + digits, {
+                  notation,
+                  maximumSignificantDigits: digits,
+                }).format;
+        labels = ticks.map(tick);
+        if (digits > 6 || new Set(labels).size === ticks.length) break;
+        digits++;
+      }
+      if (one.format) {
+        const custom = ticks.map((v, i) => valueText(s, one, v, labels[i]));
+        if (new Set(custom).size === ticks.length) labels = custom;
+      }
+      ticks.forEach((v, i) => {
+        const label = labels[i]!;
+        const estimated = label.length * 7;
+        const compress = label.length > 0 && available > 0 && estimated > available;
+        const width = Math.min(available, estimated);
+        put("text", {
+          class: "axylo-tick axylo-text-halo", x: clamp(end ? x - 4 - width : x + 4, left, right - width),
+          y: axisY(s, plot, d, v), textLength: compress ? available : null, lengthAdjust: compress ? "spacingAndGlyphs" : null,
+          "text-anchor": "start", "dominant-baseline": "central",
+        }, label);
+      });
       const b = s.options.brushes?.[d];
       if (b) {
         const y0 = axisY(s, plot, d, b[0]), y1 = axisY(s, plot, d, b[1]);

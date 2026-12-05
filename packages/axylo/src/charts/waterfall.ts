@@ -8,10 +8,11 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
-import { boxPath, navigateIndex, pageOf, report, svgChild, SERIES_PAINT } from "./basic-core.js";
+import { boxPath, navigateIndex, pageOf, report, SERIES_PAINT } from "./basic-core.js";
 import { validDomains, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, project, type Domain } from "./cartesian-core.js";
 import {
+  beginMarks,
   boxLookup,
   categoryFrame,
   categoryGeometry,
@@ -184,7 +185,8 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
     const [group, , along, catStart, vp] = frame,
       [vlo, vhi] = s.valueDomain,
       band = (0.7 * along) / Math.max(1, n),
-      series = svgChild(group, "g", { class: "axylo-series", "data-series": 0 }),
+      layers = beginMarks(group),
+      marks = beginMarks(layers.write("g", { class: "axylo-series", "data-series": 0 })),
       paths = s.dense ? new Map<string, string>() : null;
     let connectors = "";
     for (let i = 0; i < n; i++) {
@@ -224,7 +226,7 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
         height = round(rh);
       if (paths) paths.set(fill, (paths.get(fill) ?? "") + boxPath(x, y, width, height));
       else
-        svgChild(series, "rect", {
+        marks.write("rect", {
           class: "axylo-bar",
           "data-index": i,
           x,
@@ -235,9 +237,17 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
         });
     }
     if (paths)
-      for (const [fill, d] of paths) svgChild(series, "path", { class: "axylo-bar", d, fill });
+      for (const [fill, d] of paths)
+        marks.write("path", {
+          class: "axylo-bar",
+          d,
+          fill,
+          stroke: null,
+          "stroke-dasharray": null,
+          "stroke-opacity": null,
+        });
     if (connectors)
-      svgChild(series, "path", {
+      marks.write("path", {
         class: "axylo-connector",
         d: connectors,
         fill: "none",
@@ -245,6 +255,8 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
         "stroke-dasharray": "3 3",
         "stroke-opacity": 0.6,
       });
+    marks.finish();
+    layers.finish();
   },
   summary(s) {
     const n = s.labels.length,

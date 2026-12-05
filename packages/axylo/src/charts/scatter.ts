@@ -10,7 +10,7 @@ import type {
 import type { NumberText } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
 import { internalsOf, type TableDriver } from "../shell/runtime.js";
-import { navigateIndex, pageOf, svgChild, wrapPrepared } from "./basic-core.js";
+import { navigateIndex, pageOf, wrapPrepared } from "./basic-core.js";
 import {
   axes,
   cloudLookup,
@@ -34,6 +34,7 @@ import {
 } from "./basic-cartesian.js";
 import type { Domain, Plot } from "./cartesian-core.js";
 import { retainCircles } from "./cloud-retain.js";
+import { beginMarks } from "./extension-core.js";
 
 export interface ScatterSeries {
   readonly name?: string;
@@ -202,13 +203,8 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
         undefined,
         undefined,
         undefined,
-        !dense,
+        true,
       ),
-      fin = Number.isFinite,
-      ratio = env.dpr || svg.ownerDocument.defaultView?.devicePixelRatio || 1,
-      stride = Math.ceil(env.width * ratio) + 1,
-      height = Math.ceil(env.height * ratio) + 1,
-      bytes = Math.ceil((stride * height) / 8),
       projectX = cloudProjection(s.xDomain, plot.left, plot.width, dense),
       projectY = cloudProjection(s.yDomain, plot.top + plot.height, -plot.height, dense);
     group.removeAttribute("data-axylo-dense");
@@ -238,6 +234,12 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
       marks.finish();
       return;
     }
+    const marks = beginMarks(group),
+      ratio = env.dpr || svg.ownerDocument.defaultView?.devicePixelRatio || 1,
+      stride = Math.ceil(env.width * ratio) + 1,
+      rows = Math.ceil(env.height * ratio) + 1,
+      bytes = Math.ceil((stride * rows) / 8),
+      fin = Number.isFinite;
     let heavy = false;
     for (let series = 0; series < s.series.length; series++) {
       const { x: xs, y: ys, color: fill, radius: r, opacity } = s.series[series]!;
@@ -280,7 +282,7 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
         if (opaque) {
           const px = Math.round(x * ratio),
             py = Math.round(y * ratio);
-          if (bits && px >= 0 && px < stride && py >= 0 && py < height) {
+          if (bits && px >= 0 && px < stride && py >= 0 && py < rows) {
             const pixel = py * stride + px,
               byte = pixel >> 3,
               bit = 1 << (pixel & 7);
@@ -330,27 +332,29 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
       for (const d of paths) {
         if (!d) continue;
         heavy ||= d.length >= 65_536;
-        svgChild(group, "path", { ...attrs, d });
+        marks.write("path", { ...attrs, d });
       }
       if (overflowSize) {
         // Each vertex paints its own disk. Filling one compound disk path would merge overlaps
         // into one fill and lose source-over layers, especially for live paint or strokes.
         const id = `axylo-scatter-marker-${++markerId}`,
           ref = `url(#${id})`,
-          run = svgChild(group, "g", { "data-series": series, fill }),
-          marker = svgChild(run, "marker", {
-            id,
-            markerUnits: "userSpaceOnUse",
-            overflow: "visible",
-          });
-        svgChild(marker, "circle", {
+          run = beginMarks(marks.write("g", { "data-series": series, fill })),
+          marker = beginMarks(
+            run.write("marker", {
+              id,
+              markerUnits: "userSpaceOnUse",
+              overflow: "visible",
+            }),
+          );
+        marker.write("circle", {
           class: "axylo-point",
           r: radius,
           fill,
           "fill-opacity": opacity,
         });
         // End the path with an unmarked vertex so even a single overflow position has a segment.
-        svgChild(run, "path", {
+        run.write("path", {
           d: `${overflow}h1`,
           fill: "none",
           stroke: "none",
@@ -360,6 +364,7 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
         heavy ||= overflow.length >= 65_536;
       }
     }
+    marks.finish();
     if (heavy) group.setAttribute("data-axylo-dense", "");
   },
   summary: (s) =>

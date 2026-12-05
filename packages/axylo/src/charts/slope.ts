@@ -7,21 +7,22 @@ import type {
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
-import type { NumberText, TableDriver } from "../shell/runtime.js";
+import { setAttr, type NumberText, type TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
-import { color, nameOf, navigateIndex, pageOf, report, svgChild } from "./basic-core.js";
+import { color, nameOf, navigateIndex, pageOf, report } from "./basic-core.js";
 import { clampIndex, validDomains, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, fitTick, project, type Domain } from "./cartesian-core.js";
 import {
+  beginMarks,
   categoryFrame,
   categoryGeometry,
+  connectedPoints,
   denseMarkLimit,
   extensionFocusCoords,
   inRange,
   nanArray,
   nearestLookup,
   numberText,
-  pointMarks,
   reportGaps,
   resolveLabel,
   round,
@@ -71,28 +72,21 @@ const pointOf = (s: SlopeState, index: number): SlopePoint => {
   };
 };
 
-function slopeMarks(parent: Element, paint: string, dash: string, dense: boolean) {
-  const group = svgChild(parent, "g", { class: "axylo-series" });
-  return { group, paint, dash, series: "", d: "", dots: pointMarks(group, paint, 4, dense) };
-}
-
-function finishSlope(marks: ReturnType<typeof slopeMarks>): void {
-  const { group, series, d, dash, paint, dots } = marks;
-  group.setAttribute("data-series", series);
-  if (d) {
-    const attrs: Record<string, string | number> = {
-      class: "axylo-line",
-      d,
-      fill: "none",
-      stroke: paint,
-      "stroke-width": 2,
-    };
-    if (dash) attrs["stroke-dasharray"] = dash;
-    const before = group.children[0];
-    const line = svgChild(group, "path", attrs);
-    if (before) group.insertBefore(line, before);
-  }
-  dots.finish();
+function slopeMarks(layer: ReturnType<typeof beginMarks>, paint: string, dash: string, dense: boolean) {
+  const group = layer.write("g", { class: "axylo-series" });
+  const writer = beginMarks(group);
+  const dots = connectedPoints(writer, paint, 4, dense, "axylo-line", dash);
+  return {
+    writer,
+    series: "",
+    d: "",
+    add: dots.add,
+    finishLine() {
+      if (group.getAttribute("data-series") !== this.series) group.removeAttribute("display");
+      setAttr(group, "data-series", this.series);
+      dots.finish(this.d);
+    },
+  };
 }
 
 function renderSlope(
@@ -118,13 +112,14 @@ function renderSlope(
     );
   if (!frame) return;
   const [group, plot, , , vp] = frame,
+    layers = beginMarks(group),
     px = (i: number): number => round(project(i, columnDomain, plot.left, plot.width)),
     labelled: number[] = [],
     right = px(m - 1),
     availRight = env.width - right - 12;
   let guides = "";
   for (let i = 0; i < m; i++) guides += `M${px(i)},${plot.top}v${plot.height}`;
-  svgChild(group, "path", {
+  layers.write("path", {
     class: "axylo-guide",
     d: guides,
     fill: "none",
@@ -133,7 +128,9 @@ function renderSlope(
   });
   const batches =
     s.dense && !separateSeries ? new Map<string, ReturnType<typeof slopeMarks>>() : null;
-  const layer = batches ? svgChild(group, "g", {}) : group;
+  const layer = batches
+    ? beginMarks(layers.write("g", { class: null, "data-series": null, display: null }))
+    : layers;
   series.forEach((one, k) => {
     const paint = one.color ?? color(k),
       dash = DASHES[k & 3]!,
@@ -157,10 +154,10 @@ function renderSlope(
       s.cx[at] = x;
       s.cy[at] = y;
       marks.d += `${pen ? "L" : "M"}${x},${y}`;
-      marks.dots.add(at, x, y);
+      marks.add(at, x, y);
       pen = true;
     }
-    if (!batches) finishSlope(marks);
+    if (!batches) marks.finishLine();
     const endY = s.cy[k * m + m - 1]!;
     if (
       Number.isFinite(endY) &&
@@ -168,21 +165,28 @@ function renderSlope(
       labelled.every((y) => Math.abs(y - endY) >= 14)
     ) {
       labelled.push(endY);
-      const label = svgChild(
-        batches ? group : marks.group,
+      (batches ? layers : marks.writer).write(
         "text",
         {
           class: "axylo-label axylo-text-halo",
           x: right + 8,
           y: endY,
           "dominant-baseline": "central",
+          "data-series": batches ? k : null,
         },
         fitTick(nameOf(one.name, k), availRight),
       );
-      if (batches) label.setAttribute("data-series", String(k));
     }
+    if (!batches) marks.writer.finish();
   });
-  if (batches) for (const marks of batches.values()) finishSlope(marks);
+  if (batches) {
+    for (const marks of batches.values()) {
+      marks.finishLine();
+      marks.writer.finish();
+    }
+    layer.finish();
+  }
+  layers.finish();
 }
 
 export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {

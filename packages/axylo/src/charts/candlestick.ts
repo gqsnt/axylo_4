@@ -8,9 +8,9 @@ import type {
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
-import type { NumberText, TableDriver } from "../shell/runtime.js";
+import { svgNode, type NumberText, type TableDriver } from "../shell/runtime.js";
 import { mount } from "../shell/index.js";
-import { navigateIndex, noHit, pageOf, report, svgChild } from "./basic-core.js";
+import { navigateIndex, noHit, pageOf, report } from "./basic-core.js";
 import {
   axes,
   boxPath,
@@ -28,6 +28,7 @@ import {
   type CartesianOptions,
 } from "./basic-cartesian.js";
 import { domainOf, lowerBound, project, type Domain, type Plot } from "./cartesian-core.js";
+import { beginMarks } from "./extension-core.js";
 
 export interface CandlestickOptions extends CartesianOptions {
   /** Columns are borrowed, never copied. */
@@ -70,6 +71,25 @@ interface CandlestickState {
 }
 
 const rowOf = (s: CandlestickState, rank: number): number => s.order?.[rank] ?? rank;
+
+function paintBodies(
+  marks: ReturnType<typeof beginMarks>,
+  kind: "candle" | "volume",
+  paths: readonly string[],
+  colors: readonly string[],
+): void {
+  const opacity = kind === "volume" ? 0.5 : null;
+  paths.forEach((d, i) => {
+    if (d)
+      marks.write("path", {
+        class: `axylo-${kind}-${i ? "down" : "up"}`,
+        d,
+        fill: colors[i]!,
+        "fill-opacity": opacity,
+      });
+  });
+  marks.finish();
+}
 
 function pointOf(s: CandlestickState, rank: number): CandlestickPoint {
   const i = rowOf(s, rank),
@@ -214,7 +234,20 @@ export const candlestickDriver: TableDriver<
         width: full.width,
         height: full.height - pane - (pane ? 4 : 0),
       }),
-      group = axes(svg, env, price, o, s.sink, s.xDomain, s.yDomain) as SVGGElement,
+      group = axes(
+        svg,
+        env,
+        price,
+        o,
+        s.sink,
+        s.xDomain,
+        s.yDomain,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      ),
       xg = svg.children[2];
     full.left = price.left;
     full.width = price.width;
@@ -244,11 +277,9 @@ export const candlestickDriver: TableDriver<
     const end = (s.end = dense
       ? lowerBound(s.finiteX, x1, at, true, first)
       : lowerBound(s.finiteX, right + body / 2, px, false, first));
+    const bodies = ["", ""],
+      bars = ["", ""];
     let wicks = "",
-      up = "",
-      down = "",
-      volUp = "",
-      volDown = "",
       saturated = 0;
     const draw = (
       cx: number,
@@ -260,22 +291,20 @@ export const candlestickDriver: TableDriver<
       lo: number,
       vh: number,
     ): void => {
-      const rising = cc >= oo,
+      const direction = cc >= oo ? 0 : 1,
         top = py(Math.max(oo, cc)),
         height = Math.max(1, py(Math.min(oo, cc)) - top),
         rw = round(bw),
         rect = boxPath(round(left), round(top), rw, round(height));
       wicks += `M${round(cx)},${round(py(hi))}V${round(py(lo))}`;
-      if (rising) up += rect;
-      else down += rect;
+      bodies[direction] += rect;
       if (vh >= 0) {
         // The volume layer sits outside the price clip. Trim the visible tip of an entering bar there.
         const entering = !dense && (cx < full.left || cx > right),
           vl = entering ? Math.max(full.left, left) : left,
           vw = entering ? round(Math.min(right, left + bw) - vl) : rw,
           bar = `M${round(vl)},${round(base - vh)}h${vw}V${base}h${-vw}Z`;
-        if (rising) volUp += bar;
-        else volDown += bar;
+        bars[direction] += bar;
       }
     };
     if (!dense) {
@@ -361,19 +390,30 @@ export const candlestickDriver: TableDriver<
       report(
         s.sink,
         { code: "AX181", severity: "warning", field: "volume", count: saturated },
-        __DEV__ ? `${saturated} volume columns sum past the largest number and are drawn at the top of the volume scale.` : "",
+        __DEV__
+          ? `${saturated} volume columns sum past the largest number and are drawn at the top of the volume scale.`
+          : "",
       );
-    const upC = o.upColor ?? "#2a9d58",
-      downC = o.downColor ?? "#d1495b";
+    const colors = [o.upColor ?? "#2a9d58", o.downColor ?? "#d1495b"];
     group.setAttribute("data-series", "0");
-    if (wicks) svgChild(group, "path", { class: "axylo-wick", d: wicks, stroke: "currentColor", fill: "none" });
-    if (up) svgChild(group, "path", { class: "axylo-candle-up", d: up, fill: upC });
-    if (down) svgChild(group, "path", { class: "axylo-candle-down", d: down, fill: downC });
-    if (pane) {
-      const layer = svgChild(svg, "g", { class: "axylo-volume", "data-series": 0 });
-      if (volUp) svgChild(layer, "path", { class: "axylo-volume-up", d: volUp, fill: upC, "fill-opacity": 0.5 });
-      if (volDown) svgChild(layer, "path", { class: "axylo-volume-down", d: volDown, fill: downC, "fill-opacity": 0.5 });
+    const marks = beginMarks(group);
+    if (wicks)
+      marks.write("path", { class: "axylo-wick", d: wicks, stroke: "currentColor", fill: "none" });
+    paintBodies(marks, "candle", bodies, colors);
+    let volume: Element | undefined;
+    let overlay: Element | null = null;
+    for (const child of svg.children) {
+      const cls = child.getAttribute("class");
+      if (cls === "axylo-volume") volume = child;
+      else if (cls === "axylo-overlay") overlay = child;
     }
+    if (pane) {
+      volume ??= svg.insertBefore(
+        svgNode(svg.ownerDocument, "g", { class: "axylo-volume", "data-series": 0 }),
+        overlay,
+      );
+      paintBodies(beginMarks(volume), "volume", bars, colors);
+    } else volume?.remove();
   },
   summary(s) {
     const { shown } = s;
