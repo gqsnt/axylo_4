@@ -179,14 +179,19 @@ const CHARTS: readonly (readonly [string, AnyDriver, unknown])[] = [
   ["treemap (empty)", treemapDriver, { data: { id: "root", label: "Nothing", children: [] } }],
   ["sunburst (empty)", sunburstDriver, { data: { id: "root", label: "Nothing", children: [] } }],
 ];
-// Known and not repaired: these four write the same invalid frame, but they ship in `axylo/network`, whose
-// bundle has about 11 B left under its size cap and the guard costs about 18 B there. `it.fails` keeps the
-// defect on record and turns red the day it is repaired, so the marker cannot outlive the bug.
-const NOT_REPAIRED: typeof CHARTS = [
+// Tree, dendrogram, icicle and graph ship in `axylo/network` and publish their frame through the same
+// `prepareSvg` as treemap and sunburst, which is where the guard lives, so one rule covers all six.
+const NETWORK: typeof CHARTS = [
   ["tree", treeDriver, { data: HIERARCHY, layout: "tree" }],
   ["dendrogram", treeDriver, { data: HIERARCHY, layout: "dendrogram" }],
   ["icicle", treeDriver, { data: HIERARCHY, layout: "icicle" }],
   ["graph", graphDriver, GRAPH],
+  // The empty-state message of a valueless icicle is centred from the same size.
+  [
+    "icicle (empty)",
+    treeDriver,
+    { data: { id: "root", label: "Nothing", children: [] }, layout: "icicle" },
+  ],
 ];
 
 const markup = (el: Node): string => {
@@ -247,31 +252,33 @@ describe("chart.resize() with a size that is not a drawable length", () => {
   };
   for (const [w, h] of SIZES) {
     const title = `resize(${w}, ${h}) keeps the <svg> frame valid, and the next good size draws again`;
-    for (const [name, driver, options] of CHARTS)
+    for (const [name, driver, options] of [...CHARTS, ...NETWORK])
       it(`${name}: ${title}`, () => resizes(driver, options, w, h));
-    for (const [name, driver, options] of NOT_REPAIRED)
-      it.fails(`${name}: ${title}`, () => resizes(driver, options, w, h));
   }
 
-  it("for any width and height, a treemap never writes an invalid <svg> frame", async () => {
-    const doc = new DocumentFixture();
-    const { node, element } = hostIn(doc);
-    const chart = mount(element, treemapDriver, { options: { data: HIERARCHY }, size });
-    doc.flush();
-    await chart.ready;
-    // Whole pixel boxes a page can hand over, plus what a caller's arithmetic adds to them: a NaN, an
-    // infinity, a negative or a fraction. Extreme magnitudes are left out on purpose (see the lab report).
-    const length = fc.oneof(
-      fc.integer({ min: -4096, max: 4096 }),
-      fc.constantFrom(NaN, Infinity, -Infinity, -0, -0.5, 0.5),
-    );
-    fc.assert(
-      fc.property(length, length, (w, h) => {
-        chart.resize(w, h);
-        doc.flush();
-        expectValidFrame(node);
-      }),
-    );
-    chart.destroy();
-  });
+  const ANY_SIZE: typeof CHARTS = [CHARTS[0]!, NETWORK[0]!, NETWORK[2]!, NETWORK[3]!];
+  it.each(ANY_SIZE)(
+    "for any width and height, a %s never writes an invalid <svg> frame",
+    async (_name, driver, options) => {
+      const doc = new DocumentFixture();
+      const { node, element } = hostIn(doc);
+      const chart = mount(element, driver, { options, size });
+      doc.flush();
+      await chart.ready;
+      // Whole pixel boxes a page can hand over, plus what a caller's arithmetic adds to them: a NaN, an
+      // infinity, a negative or a fraction. Extreme magnitudes are left out on purpose (see the lab report).
+      const length = fc.oneof(
+        fc.integer({ min: -4096, max: 4096 }),
+        fc.constantFrom(NaN, Infinity, -Infinity, -0, -0.5, 0.5),
+      );
+      fc.assert(
+        fc.property(length, length, (w, h) => {
+          chart.resize(w, h);
+          doc.flush();
+          expectValidFrame(node);
+        }),
+      );
+      chart.destroy();
+    },
+  );
 });

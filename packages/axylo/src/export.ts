@@ -33,6 +33,9 @@ function resolve(target: ExportTarget): MountInternals {
   let inner = internalsOf(target);
   let e = 'parentElement' in target ? (target as Element).parentElement : null;
   for (; !inner && e; e = e.parentElement) inner = internalsOf(e);
+  // <axylo-chart shadow> mounts on a wrapper inside its own shadow root, which no walk up from the element
+  // reaches, so the element that works as a target in light DOM would stop working when `shadow` is set.
+  for (const child of Array.from((target as Partial<Element>).shadowRoot?.children ?? [])) inner ??= internalsOf(child);
   if (!inner) throw new Error('axylo/export: not a mounted chart');
   return inner;
 }

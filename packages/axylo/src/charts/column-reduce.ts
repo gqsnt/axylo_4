@@ -6,47 +6,84 @@ export const COLUMNS_PER_PIXEL = 2;
 export const reducible = (count: number, width: number): boolean =>
   count > 4 * COLUMNS_PER_PIXEL * Math.max(1, width);
 
-/**
- * For nondecreasing `px`, keep the first, lowest, highest and last point of each run in a pixel column,
- * in source order. This preserves the vertical extent and each connection between columns.
- * A non-finite `v` ends the run. Consecutive gaps become one marker.
- * Returns the new length.
- */
-export function reduceColumns(px: Float64Array, v: Float64Array, count: number): number {
-  let out = 0,
-    i = 0,
+type Read = (rank: number) => number;
+type Visit = (x: number, value: number) => void;
+
+/** Visit each column's first, lowest, highest and last in source order. Gaps split runs even inside a column. */
+function visitReduced(count: number, xAt: Read, valueAt: Read, visit: Visit): void {
+  const column = (rank: number) => Math.floor(xAt(rank) * COLUMNS_PER_PIXEL);
+  let stop = 0,
     previous = -1;
-  const keep = (k: number) => {
-    if (k === previous) return;
-    previous = k;
-    px[out] = px[k]!;
-    v[out++] = v[k]!;
+  const keep = (rank: number) => {
+    if (rank !== previous) visit(xAt(rank), valueAt(rank));
+    previous = rank;
   };
-  while (i < count) {
-    if (!Number.isFinite(v[i]!)) {
-      if (!out || Number.isFinite(v[out - 1]!)) {
-        keep(i);
-        v[out - 1] = NaN;
-      }
-      i++;
+  for (let i = 0; i < count;) {
+    const first = i++;
+    let min = valueAt(first),
+      max = min;
+    if (!Number.isFinite(min)) {
+      visit(xAt(first), NaN);
+      while (i < count && !Number.isFinite(valueAt(i))) i++;
       continue;
     }
-    const column = Math.floor(px[i]! * COLUMNS_PER_PIXEL);
-    let low = i,
-      high = i,
-      j = i + 1;
-    for (; j < count; j++) {
-      const value = v[j]!;
-      if (!Number.isFinite(value) || Math.floor(px[j]! * COLUMNS_PER_PIXEL) !== column) break;
-      if (value < v[low]!) low = j;
-      else if (value > v[high]!) high = j;
+    if (first >= stop) {
+      const current = column(first);
+      stop = i;
+      // Sorted x lets one probe certify a whole block without projecting its interior.
+      while (stop + 31 < count && column(stop + 31) === current) stop += 32;
+      while (stop < count && column(stop) === current) stop++;
     }
-    // Writes trail reads: `out` never passes the index being copied, so the arrays reduce in place.
-    keep(i);
+    let low = first,
+      high = first;
+    for (; i < stop; i++) {
+      const value = valueAt(i);
+      if (!Number.isFinite(value)) break;
+      if (value < min) {
+        min = value;
+        low = i;
+      } else if (value > max) {
+        max = value;
+        high = i;
+      }
+    }
+    keep(first);
     keep(Math.min(low, high));
     keep(Math.max(low, high));
-    keep(j - 1);
-    i = j;
+    keep(i - 1);
   }
+}
+
+/** Project borrowed columns as the path consumes them, including the original sample at each retained rank. */
+export function visitLane(
+  x: ArrayLike<number>,
+  values: ArrayLike<number>,
+  order: Uint32Array | null,
+  width: number,
+  projectX: (value: number) => number,
+  projectY: (value: number) => number,
+  visit: Visit,
+): void {
+  const xAt = (rank: number) => projectX(x[order?.[rank] ?? rank]!);
+  const valueAt = (rank: number) => {
+    const value = values[order?.[rank] ?? rank]!;
+    return Number.isFinite(value) ? projectY(value) : NaN;
+  };
+  if (reducible(x.length, width)) visitReduced(x.length, xAt, valueAt, visit);
+  else for (let i = 0; i < x.length; i++) visit(xAt(i), valueAt(i));
+}
+
+/** In-place reduction for already projected, nondecreasing x. Writes trail every source rank they consume. */
+export function reduceColumns(px: Float64Array, v: Float64Array, count: number): number {
+  let out = 0;
+  visitReduced(
+    count,
+    (i) => px[i]!,
+    (i) => v[i]!,
+    (x, y) => {
+      px[out] = x;
+      v[out++] = y;
+    },
+  );
   return out;
 }

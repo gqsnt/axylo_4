@@ -319,6 +319,9 @@ export function colorSlots(m: HierarchyModel, root: number, end: number): Uint8A
 export const fillForSlot = (slot: number): string => (slot ? SERIES_PAINT[slot - 1]! : ROOT_FILL);
 
 export function prepareSvg(svg: SVGSVGElement, width: number, height: number): SvgCursor {
+  // SVG rejects a NaN, infinite or negative length, and no caller draws for one, so the frame is published as 0.
+  // Here rather than in each renderer: treemap, sunburst, tree, dendrogram, icicle and graph all publish through it.
+  if (!(width >= 0 && height >= 0 && width + height < Infinity)) width = height = 0;
   setAttrs(svg, { width, height, viewBox: `0 0 ${width} ${height}` });
   // Minimal SVG hosts without parent links cannot reconcile retained nodes.
   if (!("parentNode" in svg)) clearSvg(svg);
@@ -421,7 +424,8 @@ function emptyAttrs(width: number, height: number) {
 }
 
 export function renderEmpty(out: SvgCursor, width: number, height: number): void {
-  out.write("text", emptyAttrs(width, height), EMPTY_TEXT);
+  // A box without a finite size has no centre to put the empty-state message at.
+  if (Number.isFinite(width + height)) out.write("text", emptyAttrs(width, height), EMPTY_TEXT);
 }
 
 export function renderHierarchy(
@@ -449,11 +453,8 @@ export function renderHierarchy(
   state.pick = () => -1;
   const { width, height } = env;
   // Publish the current viewport even when the box is too small to draw.
-  // SVG rejects a NaN, infinite or negative length, and nothing below draws for one, so it is published as 0.
-  const sized = width >= 0 && height >= 0 && width + height < Infinity;
-  const out = prepareSvg(svg, sized ? width : 0, sized ? height : 0);
-  // A box without a size has no centre to put the empty-state message at.
-  if (isEmptyView(m, root)) sized && renderEmpty(out, width, height);
+  const out = prepareSvg(svg, width, height);
+  if (isEmptyView(m, root)) renderEmpty(out, width, height);
   else if (width > 0 && height > 0 && Number.isFinite(width + height)) {
     let cache = state.drawCache;
     if (cache?.root !== root) {

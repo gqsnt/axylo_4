@@ -76,6 +76,8 @@ export function createSyncGroup(
   let gone = false;
   // Followers this group moved with viewFast, so a reset only re-prepares a chart whose view it changed.
   const viewed = new WeakSet<object>();
+  // The member whose pointer the peers currently show, so its leaving can take that hover back.
+  let hovering: object | null = null;
 
   const each = (from: object, run: (peer: object) => void): void => {
     if (busy) return;
@@ -130,6 +132,8 @@ export function createSyncGroup(
       else quietly(peerInner, () => peerInner.point(idx));
     };
     const index = indexOf(detail);
+    // Peer hovers raised by this propagation arrive while busy and are echoes, not a new source.
+    if (isHover && !busy) hovering = index < 0 ? null : chart;
     const seriesIndex = index >= 0 ? seriesOf(detail) : undefined;
     const key = index >= 0 && keyed && srcInner ? srcInner.keyOf(index) : null;
     each(chart, (peer) => {
@@ -174,8 +178,18 @@ export function createSyncGroup(
   const remove = (chart: SyncMember): void => {
     const off = members.get(chart);
     if (!off) return;
+    // A chart that is destroyed or unlinked under the pointer never emits the hover that ends it, so the
+    // crosshair it drew on every peer would stay until each peer was hovered itself.
+    const followed = hovering && hovering !== chart;
+    if (hovering === chart) {
+      propagateReading(chart, null, -1, true);
+      hovering = null;
+    }
     members.delete(chart);
     off();
+    // The other way round: an unlinked follower would keep a hover its source can no longer end. After off(),
+    // so that this is not read as the follower's own pointer leaving and passed on to the group.
+    if (followed) internalsOf(chart)?.hover(-1);
   };
 
   return {
@@ -236,6 +250,8 @@ export function createSyncGroup(
       gone = true;
       activeSelection = null;
       selectListeners.clear();
+      // First, while its peers are still members: they are unlinked next and could not be told afterwards.
+      if (hovering) remove(hovering as SyncMember);
       for (const chart of [...members.keys()]) remove(chart as SyncMember);
     },
   };

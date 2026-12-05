@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ChartDriver, Diagnostic, ShellHost, TablePage } from 'axylo/shell';
 import { lineDriver } from 'axylo/charts/line';
 import { tooltip } from 'axylo/features/tooltip';
+import { toCsv } from 'axylo/export';
 import {
   createAxyloChartElement,
   registerAxyloChart,
@@ -612,6 +613,41 @@ describe('@axylo/web-components', () => {
     expect(second.metrics.renderCalls).toBe(1);
     expect(second.metrics.lastValues).toEqual([5, 15]);
     expect(second.metrics.lastEnv).toEqual({ width: 820, height: 410 });
+  });
+
+  it('axylo/export takes the <axylo-chart> element itself, in light DOM and in shadow mode alike', async () => {
+    const doc = new FakeDocument();
+    const mounted = async (shadow: boolean) => {
+      const el = createRegisteredElement(doc);
+      if (shadow) el.setAttribute('shadow', '');
+      el.driver = makeSpyDriver('csv').driver;
+      el.options = { values: [3, 4] };
+      doc.body.append(el);
+      await el.ready;
+      return el;
+    };
+    // The spy driver's table is Index and Value, one row per value; export writes RFC 4180 with CRLF line ends.
+    const csv = 'Index,Value\r\n0,3\r\n1,4\r\n';
+
+    const light = await mounted(false);
+    expect(toCsv(light as unknown as Element)).toBe(csv);
+
+    // Shadow mode mounts on a wrapper inside the element's own shadow root; the element is still the chart
+    // the page holds, and what an "Export" button hands over.
+    const shadow = await mounted(true);
+    expect(shadow.shadowRoot).not.toBeNull();
+    expect(toCsv(shadow.chart!)).toBe(csv);
+    expect(toCsv(shadow as unknown as Element)).toBe(csv);
+
+    // An element with a shadow root that holds no chart is still refused, as is the element once emptied.
+    const bare = doc.createElement('div') as unknown as FakeHTMLElement;
+    bare.attachShadow({ mode: 'open' });
+    expect(() => toCsv(bare as unknown as Element)).toThrow('axylo/export: not a mounted chart');
+    shadow.remove();
+    await Promise.resolve();
+    expect(shadow.chart).toBeNull();
+    expect(() => toCsv(shadow as unknown as Element)).toThrow('axylo/export: not a mounted chart');
+    light.remove();
   });
 
   it('defaults to Light DOM and supports strict-CSP opt-in shadow mode with cached adoptedStyleSheets and zero <style> tags', async () => {

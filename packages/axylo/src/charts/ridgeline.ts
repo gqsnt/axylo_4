@@ -13,6 +13,7 @@ import { estimate } from "../stats/kde.js";
 import { alignUnstacked, type AlignedSeries } from "./aligned-core.js";
 import {
   axes,
+  cloudProjection as projection,
   inPlot,
   numberText,
   plotFor,
@@ -41,7 +42,7 @@ import {
   type Domain,
   type Plot,
 } from "./cartesian-core.js";
-import { reduceColumns, reducible } from "./column-reduce.js";
+import { visitLane } from "./column-reduce.js";
 import { adoptSeriesCursor, beginCursor } from "./cursor.js";
 import { reportGaps } from "./extension-core.js";
 
@@ -108,8 +109,9 @@ function nearestRank(lane: Lane, x: number, position: (x: number) => number): nu
   return next;
 }
 
-function ridgePaths(s: RidgelineState, plot: Plot, lane: Lane, i: number, px: Float64Array, py: Float64Array) {
-  const baseline = coordinate(projectY(s, plot, i, 0));
+function ridgePaths(s: RidgelineState, plot: Plot, lane: Lane, i: number) {
+  const py = projection(s.valueDomain, plot.top + i * s.step + s.height, -s.height);
+  const baseline = coordinate(py(0));
   let fill = "",
     stroke = "",
     dots = "",
@@ -126,35 +128,32 @@ function ridgePaths(s: RidgelineState, plot: Plot, lane: Lane, i: number, px: Fl
     }
     length = 0;
   };
-  // Project once; a lane with more points than pixel columns keeps each column's first, extreme and last points.
-  let count = lane.x.length;
-  for (let rank = 0; rank < count; rank++) {
-    const row = sourceAt(lane, rank),
-      value = lane.values[row]!;
-    px[rank] = projectX(s, plot, lane.x[row]!);
-    py[rank] = Number.isFinite(value) ? projectY(s, plot, i, value) : NaN;
-  }
-  if (reducible(count, plot.width)) count = reduceColumns(px, py, count);
-  for (let rank = 0; rank < count; rank++) {
-    const x = px[rank]!,
-      y = py[rank]!;
-    if (y !== y) {
-      close();
-      continue;
-    }
-    const sx = coordinate(x),
-      sy = coordinate(y);
-    if (!length++) {
-      run = `M${sx},${sy}`;
-      startX = x;
-    } else {
-      // Horizontal endpoint tangents keep the interpolant smooth and inside the range of its endpoints.
-      const mid = coordinate((lastX + x) / 2);
-      run += `C${mid},${coordinate(lastY)} ${mid},${sy} ${sx},${sy}`;
-    }
-    lastX = x;
-    lastY = y;
-  }
+  visitLane(
+    lane.x,
+    lane.values,
+    lane.order,
+    plot.width,
+    projection(s.xDomain, plot.left, plot.width),
+    py,
+    (x, y) => {
+      if (y !== y) {
+        close();
+        return;
+      }
+      const sx = coordinate(x),
+        sy = coordinate(y);
+      if (!length++) {
+        run = `M${sx},${sy}`;
+        startX = x;
+      } else {
+        // Horizontal endpoint tangents keep the interpolant smooth and inside the range of its endpoints.
+        const mid = coordinate((lastX + x) / 2);
+        run += `C${mid},${coordinate(lastY)} ${mid},${sy} ${sx},${sy}`;
+      }
+      lastX = x;
+      lastY = y;
+    },
+  );
   close();
   return { fill, stroke, dots };
 }
@@ -251,11 +250,8 @@ export const ridgelineDriver: TableDriver<RidgelineOptions, RidgelineState, Ridg
       true,
     );
     const marks = beginCursor(group);
-    // The projected columns are scratch space. Reuse them so dense lanes do not allocate separate buffers.
-    const length = s.lanes.reduce((longest, lane) => Math.max(longest, lane.x.length), 0);
-    const px = new Float64Array(length), py = new Float64Array(length);
     for (const [i, lane] of s.lanes.entries()) {
-      const { fill, stroke, dots } = ridgePaths(s, plot, lane, i, px, py);
+      const { fill, stroke, dots } = ridgePaths(s, plot, lane, i);
       const shared = { "data-series": i };
       if (fill)
         marks.write("path", {
