@@ -23,22 +23,17 @@ export function cachedNumberFormat(
   return format;
 }
 
-const group = (whole: string): string => whole.replace(/\B(?=(\d{3})+$)/g, ",");
-const sign = (value: number): string => (value < 0 || Object.is(value, -0) ? "-" : "");
-const magnitude = (value: number): number => Math.abs(value);
-
 function decimal(digits: string, point: number): string {
   digits = digits.replace(/0+$/, "");
   if (!digits) return "0";
   if (point <= 0) return "0." + "0".repeat(-point) + digits;
   return (
-    group(digits.slice(0, point).padEnd(point, "0")) +
+    groupDecimal(digits.slice(0, point).padEnd(point, "0")) +
     (point < digits.length ? "." + digits.slice(point) : "")
   );
 }
 
-const groupDecimal = (text: string): string =>
-  text.replace(/(?<=^-?\d+)(?=(\d{3})+\b)/g, ",").replace("Infinity", "∞");
+const groupDecimal = (text: string): string => text.replace(/(?<=^-?\d+)(?=(\d{3})+\b)/g, ",");
 
 export function formatSig6(value: number, locale?: string): string {
   const text = String(value);
@@ -56,7 +51,7 @@ function increment(digits: string): string {
 
 function plain(value: number, shift: number, fraction: number): string {
   if (!isFinite(value)) return String(value).replace("Infinity", "∞");
-  const [mantissa, exponent] = magnitude(value).toExponential().split("e");
+  const [mantissa, exponent] = Math.abs(value).toExponential().split("e");
   let digits = mantissa!.replace(".", "");
   let point = +exponent! + 1 + shift;
   const keep = point + fraction;
@@ -65,15 +60,18 @@ function plain(value: number, shift: number, fraction: number): string {
     digits = digits[keep]! >= "5" ? increment(head || "0") : head;
     if (digits.length > keep) point += digits.length - keep;
   }
-  return sign(value) + decimal(digits, point);
+  // Finite here, so the reciprocal's sign is the value's own, minus zero included.
+  return (1 / value < 0 ? "-" : "") + decimal(digits, point);
 }
 
-export function formatExact(value: number, locale?: string): string {
-  const text = String(value);
-  if (!english(locale) || text.includes("e"))
-    return cachedNumberFormat(locale, "s21", { maximumSignificantDigits: 21 }).format(value);
-  return Object.is(value, -0) ? "-0" : groupDecimal(text);
-}
+// An exponent or "Infinity" (the y) is Intl's to spell: it writes ∞ itself.
+const spell = (value: number, locale?: string, text = String(value)): string =>
+  !english(locale) || /[ey]/.test(text)
+    ? cachedNumberFormat(locale, "s21", { maximumSignificantDigits: 21 }).format(value)
+    : groupDecimal(text);
+
+export const formatExact = (value: number, locale?: string): string =>
+  english(locale) && Object.is(value, -0) ? "-0" : spell(value, locale);
 
 export const formatPercent1 = (value: number, locale?: string): string =>
   english(locale)
@@ -110,8 +108,14 @@ export function formatReadout(value: number, locale?: string): string {
   return formatFixed(value, places, locale);
 }
 
+/**
+ * Text people read or hear (summary, table, label): the full integer part and at most six digits of the
+ * fraction, counted after its leading zeros below one (F6), so 0.1 + 0.2 reads "0.3" and not the seventeen
+ * digits of its double. CSV asks the drivers for raw numbers and never comes through here.
+ */
 export const fastNumberFormatter = (locale?: string): NumberFormatter => ({
-  format: (value) => formatExact(value, locale),
+  format: (value) =>
+    spell(Math.abs(value) < 1 ? +value.toPrecision(6) : +value.toFixed(6), locale),
 });
 export const fastPercentFormatter = (locale?: string): NumberFormatter => ({
   format: (value) => formatPercent1(value, locale),

@@ -26,7 +26,7 @@ import {
   subtreeEnd,
 } from "../hierarchy/tree.js";
 import { navigate as navigateTree, type HierarchyKey } from "../hierarchy/nav.js";
-import { formatExact, formatPercent1 } from "../format/fast.js";
+import { fastNumberFormatter, formatExact, formatPercent1 } from "../format/fast.js";
 import { SERIES_PAINT, clearSvg, inRange, pageOf, plotOf } from "./basic-core.js";
 import { beginCursor, type SvgCursor } from "./cursor.js";
 import { inkOn } from "./polar-core.js";
@@ -152,7 +152,7 @@ const valueText = (state: HierarchyState, i: number): string => {
     v = m.value[i]!;
   return s === BRANCH && v === Infinity
     ? `more than ${formatExact(Number.MAX_VALUE, locale)}`
-    : formatExact(v, locale);
+    : fastNumberFormatter(locale).format(v);
 };
 const shareOf = (state: HierarchyState, i: number): string => {
   const r = ratio(state.model, i, state.rootIndex);

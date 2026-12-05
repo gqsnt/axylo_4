@@ -442,6 +442,41 @@ describe("vNext histogram", () => {
     expect(marks(el, "axylo-bin")[0]!.getAttribute("d")).toContain("H218");
   });
 
+  it("keeps a 1px gap between neighbouring bins while every bin stays at least 2px wide", () => {
+    // [left, right] of each drawn bin, as serialized.
+    const spans = (node: FakeNode) =>
+      [...marks(node, "axylo-bin")[0]!.getAttribute("d")!.matchAll(/M([^,]+),[^V]+V[^H]+H([^V]+)V/g)].map((m) => [m[1]!, m[2]!] as const);
+    // Four equal counts: without a gap the shared-edge path reads as one bar four bins wide.
+    const s = prep(histogramDriver, { values: [0.5, 1.5, 2.5, 3.5], bins: 4 });
+    const el = svg();
+    histogramDriver.measureAndRender(s, env, fake(el), 31);
+    const four = spans(el);
+    expect(four).toHaveLength(4);
+    for (let i = 1; i < 4; i++) expect(+four[i]![0] - +four[i - 1]![1]).toBeCloseTo(1, 9);
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 600 }), fc.integer({ min: 120, max: 900 }), (bins, width) => {
+        const one = prep(histogramDriver, { values: Float64Array.from({ length: bins + 1 }, (_, i) => i), bins });
+        const node = svg();
+        histogramDriver.measureAndRender(one, { ...env, width }, fake(node), 31);
+        const plot = one.plot!,
+          pitch = plot.width / one.counts.length,
+          drawn = spans(node);
+        expect(drawn).toHaveLength(one.counts.filter((c) => c > 0).length);
+        for (let i = 0, k = 0; i < one.counts.length; i++) {
+          if (!one.counts[i]) continue;
+          const [left, right] = drawn[k++]!,
+            edge = plot.left + i * pitch;
+          // The gap only exists where a bin keeps at least two thirds of its pitch as ink.
+          expect(+left - edge).toBeCloseTo(pitch >= 3 ? 1 : 0, 6);
+          expect(+right - (edge + pitch)).toBeCloseTo(0, 6);
+          // Without a gap, occupied neighbours serialize the very same edge so no antialiasing seam shows.
+          if (pitch < 3 && k > 1 && one.counts[i - 1]) expect(left).toBe(drawn[k - 2]![1]);
+        }
+      }),
+      { numRuns: 60 },
+    );
+  });
+
   it("rounds computed boundaries for display while preserving the original boundary for CSV", () => {
     const s = prep(histogramDriver, { values: [-0.809, -0.1, 0.4, 0.568], bins: 3 });
     expect(histogramDriver.readPoint(s, 1)?.text).toBe("-0.35 to 0.109 (exclusive end): 1, 25%");

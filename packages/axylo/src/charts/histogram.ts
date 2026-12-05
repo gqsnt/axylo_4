@@ -270,21 +270,14 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
         true,
       ),
       base = plot.top + plot.height;
-    let d = "",
-      right = "";
-    const wall = `,${base}V`,
-      foot = `V${base}Z`;
-    for (let i = 0; i < s.counts.length; i++) {
-      const count = s.counts[i]!;
-      if (!count) {
-        right = "";
-        continue;
-      }
-      // Adjacent occupied bins share the very same serialized edge.
-      const left = right || String(binX(s, plot, i));
-      right = String(binX(s, plot, i + 1));
-      d += `M${left}${wall}${binY(s, plot, i)}H${right}${foot}`;
-    }
+    // Bins share their edges, so without a gap equal neighbours read as one wide bar. Each bin gives its first
+    // pixel back to the page, except under 3px a bin, where the gap would erase a third or more of every bin.
+    // Without a gap, neighbours still serialize the very same edge, so no seam shows.
+    const gap = +(plot.width >= 3 * s.counts.length);
+    let d = "";
+    for (let i = 0; i < s.counts.length; i++)
+      if (s.counts[i])
+        d += `M${binX(s, plot, i) + gap},${base}V${binY(s, plot, i)}H${binX(s, plot, i + 1)}V${base}Z`;
     // The frame keeps its series group, so the bin path is reused in place instead of cleared and rebuilt.
     const marks = beginCursor(group);
     if (d) marks.write("path", { class: "axylo-bin", d, fill: s.options.color ?? color(0) });

@@ -16,7 +16,7 @@ import type {
 } from "../shell/contracts.js";
 import { mountCssChart as mount } from "./basic-core.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { formatExact, formatPercent1 } from "../format/fast.js";
+import { fastNumberFormatter, formatPercent1 } from "../format/fast.js";
 import {
   color,
   explainPreset,
@@ -113,7 +113,7 @@ export function prepareFunnel(options: FunnelOptions, sink: DiagnosticSink): Fun
     options,
     stages,
     pyramid: options.mode === "pyramid",
-    values: { format: (value) => formatExact(value, locale) },
+    values: fastNumberFormatter(locale),
     percents: { format: (value) => formatPercent1(value, locale) },
     geometry: null,
     plot: null,

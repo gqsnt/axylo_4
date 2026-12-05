@@ -52,10 +52,34 @@ export function timeTicks(min: number, max: number, count: number): number[] {
 
 export function createTimeAxis(opts: TimeAxisOptions = {}): TimeAxis {
   let span = D;
+  // Milliseconds east of UTC at `t`, read from the "GMT-8" or "GMT+5:30" the zone writes in English (plain
+  // "GMT" is none). English whatever the axis locale: other locales write other digits and minus signs.
+  const off = (t: number): number => {
+    const m = /([+-])(\d+):?(\d*)/.exec(
+      dateFormatter("en", opts.timeZone, { timeZoneName: "shortOffset" })(t),
+    );
+    return m ? +(m[1]! + M) * (+m[2]! * 60 + +m[3]!) : 0;
+  };
   return {
     ticks(min, max, count) {
       span = (max - min) / Math.max(1, count);
-      return timeTicks(min, max, count);
+      // Every zone is a multiple of 15 minutes from UTC, so steps that fine already stand on its clock, and
+      // the hour a clock change repeats keeps its ticks (9e5 ms is 15 minutes). A formatter throws near the ends
+      // of the Date range.
+      // UTC is its own wall clock, so it skips the offset formatter as well.
+      if (opts.timeZone == "UTC" || !(span > 9e5 && min > -8e15 && max < 8e15))
+        return timeTicks(min, max, count);
+      // Labels are written in the zone, so a tick has to stand where the zone's own day, month or year
+      // begins: a UTC month start is still the evening of the month before anywhere west of Greenwich, and
+      // would be labelled with that month. Ticks are laid out on the zone's wall clock and mapped back.
+      const o = off(min),
+        from = min + o,
+        to = max + off(max);
+      // The step is chosen from the time that really passes, not from a wall clock an hour longer or shorter.
+      // A first guess with the offset at the start is at most a clock change away; its own offset settles it.
+      return timeTicks(from, to, (count * (to - from)) / (max - min))
+        .map((wall) => wall - off(wall - off(wall - o)))
+        .filter((t, i, all) => t >= min && t <= max && !(t <= all[i - 1]!));
     },
     format(v) {
       if (!Number.isFinite(v)) return "No data";

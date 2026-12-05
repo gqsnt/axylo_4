@@ -156,8 +156,6 @@ function force(
   const useTree = n > EXACT_LIMIT,
     cap = useTree ? 4 * n + 16 : 0;
   const widthArr = new Float64Array(cap),
-    mx = new Float64Array(cap),
-    my = new Float64Array(cap),
     cxArr = new Float64Array(cap),
     cyArr = new Float64Array(cap),
     afx = new Float64Array(cap),
@@ -165,10 +163,7 @@ function force(
   const mass = new Int32Array(cap),
     children = new Int32Array(cap);
   const links = new Int32Array(useTree ? n : 0),
-    heads = new Int32Array(cap),
     tails = new Int32Array(cap);
-  // Each descent of at most 80 levels adds at most nine sibling pairs to the DFS.
-  const stack = new Int32Array(useTree ? 2048 : 0);
   let used = 0;
   const inverse = (d2: number): number => (d2 > 1e-4 ? 1 / d2 : 1e4);
 
@@ -181,14 +176,15 @@ function force(
     children[c] = base;
     widthArr[c] = width;
     afx[c] = afy[c] = 0;
-    let sumX = 0,
-      sumY = 0,
-      p = heads[c]!;
+    let sumX = 0, sumY = 0;
     if (base) {
       used += 4;
       mass.fill(0, base, base + 4);
     }
-    for (let i = 0; i < mc; i++) {
+    // A circular bucket needs only its tail to append in stable input order.
+    const tail = tails[c]!, first = links[tail]!;
+    links[tail] = n;
+    for (let p = first; p < n;) {
       const x = px[p]!,
         y = py[p]!,
         next = links[p]!;
@@ -196,130 +192,78 @@ function force(
       sumY += y;
       if (base) {
         const k = base + +(x >= midX) + 2 * +(y >= midY);
-        if (mass[k]) links[tails[k]!] = p;
-        else heads[k] = p;
+        if (mass[k]!++) {
+          const last = tails[k]!;
+          links[p] = links[last]!;
+          links[last] = p;
+        } else links[p] = p;
         tails[k] = p;
-        mass[k]!++;
       }
       p = next;
     }
-    mx[c] = sumX;
-    my[c] = sumY;
     cxArr[c] = sumX / mc;
     cyArr[c] = sumY / mc;
-    if (base)
+    if (base) {
       for (let q = 0; q < 4; q++) {
         if (mass[base + q]) build(base + q, q & 1 ? midX : x0, q & 2 ? midY : y0, h, depth + 1);
+        tails[base + q] = c;
       }
-  }
-
-  function repel(p: number, q: number): void {
-    let dx = px[p]! - px[q]!,
-      dy = py[p]! - py[q]!;
-    if (dx === 0 && dy === 0) ((dx = Math.cos(p + q)), (dy = Math.sin(p + q)));
-    const f = inverse(dx * dx + dy * dy);
-    fx[p]! += dx * f;
-    fy[p]! += dy * f;
-    fx[q]! -= dx * f;
-    fy[q]! -= dy * f;
-  }
-
-  function solveDual(): void {
-    let sp = 2;
-    stack[0] = stack[1] = 0;
-    while (sp > 0) {
-      const b = stack[--sp]!,
-        a = stack[--sp]!;
-      if (a === b) {
-        const base = children[a]!;
-        if (base > 0) {
-          for (let i = 0; i < 4; i++) {
-            const ci = base + i;
-            if (!mass[ci]) continue;
-            stack[sp++] = ci;
-            stack[sp++] = ci;
-            for (let j = i + 1; j < 4; j++) {
-              const cj = base + j;
-              if (mass[cj]) {
-                stack[sp++] = ci;
-                stack[sp++] = cj;
-              }
-            }
-          }
+    } else {
+      // Each point belongs to one leaf. Its cell-to-cell forces are added after the pair traversal.
+      for (let p = first; p < n;) {
+        const next = links[p]!;
+        if (mc <= LEAF_MAX) {
+          for (let q = next; q < n; q = links[q]!) repel(p, q);
         } else {
-          const mc = mass[a]!;
-          if (mc <= 1) continue;
-          if (mc <= LEAF_MAX) {
-            for (let p = heads[a]!, i = 0; i < mc; i++, p = links[p]!) {
-              for (let q = links[p]!, j = i + 1; j < mc; j++, q = links[q]!) repel(p, q);
-            }
-          } else {
-            const w = mc - 1,
-              sumX = mx[a]!,
-              sumY = my[a]!;
-            let p = heads[a]!;
-            for (let i = 0; i < mc; i++) {
-              const x = px[p]!,
-                y = py[p]!;
-              let dx = x - (sumX - x) / w,
-                dy = y - (sumY - y) / w;
-              if (dx === 0 && dy === 0) {
-                const stamp = p + 1;
-                dx = Math.cos(stamp);
-                dy = Math.sin(stamp);
-              }
-              const f = w * inverse(dx * dx + dy * dy);
-              fx[p]! += dx * f;
-              fy[p]! += dy * f;
-              p = links[p]!;
-            }
-          }
+          // A depth- or capacity-limited leaf still needs a bounded approximation for coincident points.
+          const w = mc - 1, x = px[p]!, y = py[p]!;
+          repel(p, -1, x - (sumX - x) / w, y - (sumY - y) / w, w);
         }
-        continue;
-      }
-      const dx = cxArr[a]! - cxArr[b]!,
-        dy = cyArr[a]! - cyArr[b]!;
-      const d2 = dx * dx + dy * dy;
-      const wa = widthArr[a]!,
-        wb = widthArr[b]!;
-      const wsum = wa + wb;
-      const baseA = children[a]!,
-        baseB = children[b]!;
-      if ((baseA === 0 && baseB === 0) || wsum * wsum < DUAL_THETA2 * d2) {
-        const inv = inverse(d2);
-        const fA = mass[b]! * inv,
-          fB = mass[a]! * inv;
-        afx[a]! += dx * fA;
-        afy[a]! += dy * fA;
-        afx[b]! -= dx * fB;
-        afy[b]! -= dy * fB;
-      } else {
-        const splitA = baseB === 0 || (baseA > 0 && wa >= wb),
-          base = splitA ? baseA : baseB;
-        for (let q = 0; q < 4; q++) {
-          if (mass[base + q]) {
-            stack[sp++] = splitA ? base + q : a;
-            stack[sp++] = splitA ? b : base + q;
-          }
-        }
+        links[p] = c;
+        p = next;
       }
     }
   }
 
-  function pushDown(c: number, accX: number, accY: number): void {
-    accX += afx[c]!;
-    accY += afy[c]!;
-    const base = children[c]!;
-    if (base > 0) {
-      for (let q = 0; q < 4; q++) if (mass[base + q]) pushDown(base + q, accX, accY);
+  function addForce(ax: Float64Array, ay: Float64Array, p: number, dx: number, dy: number, strength: number): void {
+    ax[p]! += dx * strength;
+    ay[p]! += dy * strength;
+  }
+
+  function repel(p: number, q: number, dx = px[p]! - px[q]!, dy = py[p]! - py[q]!, weight = 1): void {
+    if (dx === 0 && dy === 0) {
+      const stamp = p + (q < 0 ? 1 : q);
+      dx = Math.cos(stamp);
+      dy = Math.sin(stamp);
+    }
+    const f = weight * inverse(dx * dx + dy * dy);
+    addForce(fx, fy, p, dx, dy, f);
+    if (q >= 0) addForce(fx, fy, q, dx, dy, -f);
+  }
+
+  // Each recursive step descends one of two trees of depth at most 40. Reversed child order
+  // preserves the floating-point accumulation order of a last-in-first-out pair traversal.
+  function siblings(base: number): void {
+    for (let i = base + 3; i >= base; i--) {
+      if (!mass[i]) continue;
+      for (let j = base + 3; j > i; j--) if (mass[j]) solveDual(i, j);
+      if (children[i]) siblings(children[i]!);
+    }
+  }
+
+  function solveDual(a: number, b: number): void {
+    const baseA = children[a]!, baseB = children[b]!;
+    const dx = cxArr[a]! - cxArr[b]!, dy = cyArr[a]! - cyArr[b]!;
+    const d2 = dx * dx + dy * dy;
+    const wa = widthArr[a]!, wb = widthArr[b]!, wsum = wa + wb;
+    if ((!baseA && !baseB) || wsum * wsum < DUAL_THETA2 * d2) {
+      const inv = inverse(d2), fA = mass[b]! * inv, fB = mass[a]! * inv;
+      addForce(afx, afy, a, dx, dy, fA);
+      addForce(afx, afy, b, dx, dy, -fB);
     } else {
-      const mc = mass[c]!;
-      let p = heads[c]!;
-      for (let i = 0; i < mc; i++) {
-        fx[p]! += accX;
-        fy[p]! += accY;
-        p = links[p]!;
-      }
+      const splitA = !baseB || (baseA > 0 && wa >= wb), base = splitA ? baseA : baseB;
+      for (let q = base + 3; q >= base; q--)
+        if (mass[q]) solveDual(splitA ? q : a, splitA ? b : q);
     }
   }
 
@@ -332,11 +276,22 @@ function force(
         [minY, maxY] = extent(py);
       for (let i = 0; i < n; i++) links[i] = i + 1;
       used = 1;
-      heads[0] = 0;
+      links[n - 1] = 0;
+      tails[0] = n - 1;
       mass[0] = n;
       build(0, minX, minY, Math.max(maxX - minX, maxY - minY, 1e-9), 0);
-      solveDual();
-      pushDown(0, 0, 0);
+      siblings(children[0]!);
+      // After partitioning, the links lead upward: a cell to its parent, a point to its leaf.
+      for (let c = 1; c < used; c++) {
+        const parent = tails[c]!;
+        afx[c]! += afx[parent]!;
+        afy[c]! += afy[parent]!;
+      }
+      for (let p = 0; p < n; p++) {
+        const leaf = links[p]!;
+        fx[p]! += afx[leaf]!;
+        fy[p]! += afy[leaf]!;
+      }
     } else {
       for (let i = 0; i < n; i++) {
         for (let j = i + 1; j < n; j++) {
@@ -352,10 +307,8 @@ function force(
       const dx = px[t]! - px[s]!,
         dy = py[t]! - py[s]!,
         d = norm(dx, dy) * w;
-      fx[s]! += dx * d;
-      fy[s]! += dy * d;
-      fx[t]! -= dx * d;
-      fy[t]! -= dy * d;
+      addForce(fx, fy, s, dx, dy, d);
+      addForce(fx, fy, t, dx, dy, -d);
     }
     // Linear cooling with a clamped step keeps every iteration bounded, so the layout cannot diverge.
     const limit = start * (1 - it / iterations);
@@ -562,15 +515,14 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
     py = trim(y, n);
   const layout = options.layout ?? "force",
     cols = Math.ceil(Math.sqrt(n));
+  const circular = layout === "circular";
   for (let i = 0; i < n; i++) {
-    if (layout === "circular") {
-      const a = (i / n) * TURN - Math.PI / 2;
-      px[i] = Math.cos(a);
-      py[i] = Math.sin(a);
-    } else if (layout === "grid") ((px[i] = i % cols), (py[i] = (i / cols) | 0));
-    else if (px[i] !== px[i]) {
-      const r = Math.sqrt(i + 0.5),
-        a = i * GOLDEN;
+    if (layout === "grid") {
+      px[i] = i % cols;
+      py[i] = (i / cols) | 0;
+    } else if (circular || px[i] !== px[i]) {
+      const r = circular ? 1 : Math.sqrt(i + 0.5);
+      const a = circular ? (i / n) * TURN - Math.PI / 2 : i * GOLDEN;
       px[i] = r * Math.cos(a);
       py[i] = r * Math.sin(a);
     }

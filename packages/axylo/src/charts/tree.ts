@@ -150,15 +150,19 @@ function drawTree(state: TreeState, env: { readonly width: number; readonly heig
     defs?.finish();
     return;
   }
-  const { pos, leaves, maxLeaf } = state.breadth ??= breadthOf(m), depthMax = Math.max(1, m.maxDepth), radial = orient === "radial";
+  const { pos, leaves, maxLeaf } = state.breadth ??= breadthOf(m), depthMax = Math.max(1, m.maxDepth), radial = orient === "radial", hz = orient === "horizontal";
   let leftPad = PAD, rightPad = PAD;
   const margin = (chars: number, fraction: number) => Math.max(PAD, Math.min(Math.floor(env.width * fraction), Math.ceil(chars * 6.5 + 14)));
-  if (orient === "horizontal" && !paths) {
+  if (hz && !paths) {
     rightPad = margin(maxLeaf, 0.35);
     leftPad = margin(layout === "dendrogram" ? 0 : m.labels[0]!.length, 0.25);
     if (env.width - leftPad - rightPad <= 0) leftPad = rightPad = PAD;
   }
-  const hw = env.width - leftPad - rightPad, ctr = { x: PAD + w / 2, y: PAD + h / 2 }, rMax = Math.min(w, h) / 2;
+  // Radial leaf labels run outward past the ring, so the ring gives up whatever the longest one needs beyond PAD
+  // (6.5 px a character plus 7, less PAD 24: an integer, so ceil(x + 7) - 24 is exactly ceil(x - 17)),
+  // capped so labels never squeeze the tree itself below two thirds of its radius.
+  const half = Math.min(w, h) / 2, ring = radial && !paths ? Math.max(0, Math.min(Math.ceil(maxLeaf * 6.5 - 17), Math.floor(half * 0.35))) : 0;
+  const hw = env.width - leftPad - rightPad, ctr = { x: PAD + w / 2, y: PAD + h / 2 }, rMax = half - ring;
   // Circle hit radius is constant, leaving the other two geometry columns for radial links.
   for (let i = 0; i < n; i++) {
     const dep = (layout === "dendrogram" && !childCount(m, i) ? m.maxDepth : m.depth[i]!) / depthMax;
@@ -167,8 +171,8 @@ function drawTree(state: TreeState, env: { readonly width: number; readonly heig
       const r = dep * rMax, th = br * TURN * (leaves > 1 ? (leaves - 1) / leaves : 1);
       c[i] = r; d[i] = th;
       [a[i], b[i]] = polarPoint(ctr, r, th);
-    } else if (orient === "vertical") ((a[i] = PAD + br * w), (b[i] = PAD + dep * h));
-    else ((a[i] = leftPad + dep * hw), (b[i] = PAD + br * h));
+    } else if (hz) ((a[i] = leftPad + dep * hw), (b[i] = PAD + br * h));
+    else ((a[i] = PAD + br * w), (b[i] = PAD + dep * h));
   }
   let path = "";
   for (let i = 1; i < n; i++) {
@@ -185,9 +189,9 @@ function drawTree(state: TreeState, env: { readonly width: number; readonly heig
         const rm = (rp + rc) / 2, [c1x, c1y] = polarPoint(ctr, rm, ap), [c2x, c2y] = polarPoint(ctr, rm, ac);
         path += `C${c1x},${c1y} ${c2x},${c2y} ${x},${y}`;
       }
-    } else if (layout === "dendrogram") path += orient === "vertical" ? `H${x}V${y}` : `V${y}H${x}`;
-    else if (orient === "vertical") { const my = (py + y) / 2; path += `C${px},${my} ${x},${my} ${x},${y}`; }
-    else { const mx = (px + x) / 2; path += `C${mx},${py} ${mx},${y} ${x},${y}`; }
+    } else if (layout === "dendrogram") path += hz ? `V${y}H${x}` : `H${x}V${y}`;
+    else if (hz) { const mx = (px + x) / 2; path += `C${mx},${py} ${mx},${y} ${x},${y}`; }
+    else { const my = (py + y) / 2; path += `C${px},${my} ${x},${my} ${x},${y}`; }
   }
   if (path) out.write("path", { d: path, fill: "none", stroke: MUTED_INK, "stroke-width": 1, class: "axylo-edge axylo-line" });
   for (let i = 0; i < n; i++) {
@@ -202,10 +206,21 @@ function drawTree(state: TreeState, env: { readonly width: number; readonly heig
     });
     const leaf = !childCount(m, i);
     if (layout === "dendrogram" && !leaf) continue;
+    let x = a[i]! + (hz ? (leaf ? 7 : -7) : 0), y = b[i]! + (hz ? 4 : leaf ? 16 : -8),
+      anchor = hz ? (leaf ? "start" : "end") : "middle", turn: string | null = null;
+    if (radial && leaf && c[i]! > 0) {
+      // Flat labels centred under ring leaves stack on their neighbours; along the spoke each one owns its angle.
+      // Leaves read outward and the left half turns half a turn so text stays upright. Parents keep the flat
+      // label: turned inward they would all converge on the root.
+      const th = d[i]!, left = th > Math.PI;
+      [x, y] = polarPoint(ctr, c[i]! + 7, th);
+      x = +x.toFixed(2); y = +y.toFixed(2);
+      anchor = left ? "end" : "start";
+      turn = `rotate(${+((th * 180) / Math.PI - (left ? 270 : 90)).toFixed(2)} ${x} ${y})`;
+      y = +(y + 4).toFixed(2);
+    }
     out.write("text", {
-      x: a[i]! + (orient === "horizontal" ? (leaf ? 7 : -7) : 0),
-      y: b[i]! + (orient === "horizontal" ? 4 : leaf ? 16 : -8),
-      "text-anchor": orient === "horizontal" ? (leaf ? "start" : "end") : "middle",
+      x, y, "text-anchor": anchor, transform: turn,
       fill: "var(--axylo-text, currentColor)", "font-size": 12, class: "axylo-label axylo-text-halo",
     }, m.labels[i]!);
   }
