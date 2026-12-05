@@ -3,7 +3,7 @@ import type { LineHost } from "../charts/line.js";
 import { timeTicks } from "./time.js";
 import { emphasizeSeries, htmlEl } from "./pointer-frame.js";
 import { color, nameOf } from "../charts/basic-core.js";
-import { mountOf, setAttr, svgNode, updateSvg } from "../shell/runtime.js";
+import { foregrounds, mountOf, setAttr, svgNode, updateSvg } from "../shell/runtime.js";
 import { resizeCurves } from "../defaults/curves.js";
 
 /**
@@ -91,24 +91,29 @@ export function relaxLabels(
   top: number,
   bottom: number,
 ): Float64Array | null {
-  const n = want.length;
-  if (n * gap > bottom - top) return null;
+  const positions = want.slice();
+  return positionLabels(positions, gap, top, bottom) ? positions : null;
+}
+
+function positionLabels(ys: number[] | Float64Array, gap: number, top: number, bottom: number) {
+  const n = ys.length;
+  if (n * gap > bottom - top) return false;
   if (n === 1) {
-    const y = Math.max(want[0]!, top);
-    return Float64Array.of(y > bottom ? y - (y - bottom) : y);
+    const y = Math.max(ys[0]!, top);
+    ys[0] = y > bottom ? y - (y - bottom) : y;
+  } else if (n > 1) {
+    const order = [...ys.keys()].sort((a, b) => ys[a]! - ys[b]!);
+    let y = -Infinity;
+    for (const i of order) ys[i] = y = Math.max(ys[i]!, y + gap, top);
+    let over = y - bottom;
+    for (let k = n; over > 0;) {
+      const i = order[--k]!;
+      ys[i]! -= over;
+      if (!k) break;
+      over = ys[order[k - 1]!]! + gap - ys[i]!;
+    }
   }
-  const order = [...want.keys()].sort((a, b) => want[a]! - want[b]!);
-  const out = new Float64Array(n);
-  let y = -Infinity;
-  for (const i of order) out[i] = y = Math.max(want[i]!, y + gap, top);
-  let over = y - bottom;
-  for (let k = n - 1; k >= 0 && over > 0; k--) {
-    const i = order[k]!;
-    out[i]! -= over;
-    const next = order[k - 1];
-    over = next === undefined ? 0 : out[next]! + gap - out[i]!;
-  }
-  return out;
+  return true;
 }
 
 export const EDITORIAL_CSS =
@@ -149,6 +154,7 @@ export function editorial(text: EditorialText) {
       add("axylo-ed-source", text.source, false);
       const inner = mountOf(host.chart)!;
       let size: ReturnType<typeof sizeOf>;
+      let paintedSize: typeof size | undefined;
       let g: SVGGElement | undefined;
       // The host can be wider than the stage or the caller's fixed viewport.
       inner.measure = () => {
@@ -160,13 +166,15 @@ export function editorial(text: EditorialText) {
         emphasizeSeries(svg, e.type === "pointerover" && s != null ? +s : null);
       };
       const removeGroup = () => {
-        g?.removeEventListener("pointerover", focus);
-        g?.removeEventListener("pointerout", focus);
-        g?.remove();
+        if (!g) return;
+        foregrounds.delete(svg);
+        g.removeEventListener("pointerover", focus);
+        g.removeEventListener("pointerout", focus);
+        g.remove();
         g = undefined;
       };
       const draw = () => {
-        setAttr(el, "data-axylo-size", size);
+        if (size !== paintedSize) setAttr(el, "data-axylo-size", (paintedSize = size));
         const geo = host.geometry?.();
         if (!geo?.yDomain || size === "xs") {
           removeGroup();
@@ -176,30 +184,26 @@ export function editorial(text: EditorialText) {
         const { plot } = geo,
           [y0, y1] = geo.yDomain;
         const marks = svg.children[4]?.children;
-        const want = new Float64Array(series.length);
         const shown: number[] = [];
+        const ys: number[] = [];
         for (let i = 0; i < series.length; i++) {
           if (marks?.[i]?.getAttribute("display") === "none") continue;
           const s = series[i]!;
           let k = s.values.length - 1;
           while (k >= 0 && !Number.isFinite(s.values[k]!)) k--;
           if (k < 0) continue;
-          want[shown.length] =
-            plot.top + plot.height - ((s.values[k]! - y0) / (y1 - y0 || 1)) * plot.height - 4;
+          ys.push(
+            plot.top + plot.height - ((s.values[k]! - y0) / (y1 - y0 || 1)) * plot.height - 4,
+          );
           shown.push(i);
         }
-        const ys = relaxLabels(
-          want.subarray(0, shown.length),
-          13,
-          plot.top + 10,
-          plot.top + plot.height,
-        );
-        if (!ys?.length) {
+        if (!shown.length || !positionLabels(ys, 13, plot.top + 10, plot.top + plot.height)) {
           removeGroup();
           return;
         }
         if (!g) {
           g = svgNode(doc, "g", { "aria-hidden": "true" });
+          foregrounds.set(svg, g);
           g.addEventListener("pointerover", focus);
           g.addEventListener("pointerout", focus);
         }

@@ -1,4 +1,4 @@
-import { updateSvg } from "../shell/runtime.js";
+import { retainSvg, updateSvg } from "../shell/runtime.js";
 import { formatReadout, formatSig6 } from "../format/fast.js";
 import type {
   ChartGeometry,
@@ -215,53 +215,14 @@ export function categoryAxes(
   );
 }
 
-type SvgAttrs = Record<string, string | number | null>;
-
-export { updateSvg } from "../shell/runtime.js";
-
-function retainedGroup(parent: Element, offset: number, nodes = new Map<number, SVGElement>()) {
-  let next = new Map<number, SVGElement>();
-  return {
-    begin() {
-      next.clear();
-    },
-    child(key: number, tag: string, attrs: SvgAttrs, text?: string): Element {
-      const node =
-        nodes.get(key) ?? parent.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
-      next.set(key, node);
-      return updateSvg(node, attrs, text);
-    },
-    finish() {
-      // Remove obsolete siblings before comparing order so the surviving nodes can stay put.
-      for (const [key, node] of nodes) if (!next.has(key)) node.remove();
-      let i = offset;
-      for (const node of next.values()) {
-        const before = parent.children[i++];
-        if (node !== before) parent.insertBefore(node, before ?? null);
-      }
-      nodes.clear();
-      [nodes, next] = [next, nodes];
-    },
-  };
-}
-
-const retained = new WeakMap<Element, ReturnType<typeof retainedGroup>>();
+export { retainSvg, updateSvg } from "../shell/runtime.js";
 
 export function adoptSeriesMarks(
   svg: SVGSVGElement,
   _state: unknown,
   seeds: import("../shell/adopt.js").SsrSeeds,
 ): void {
-  seeds.series(svg, (group, offset, nodes) =>
-    retained.set(group, retainedGroup(group, offset, nodes)),
-  );
-}
-
-export function retainSvg(parent: Element, offset = 0) {
-  let paint = retained.get(parent);
-  if (!paint) retained.set(parent, (paint = retainedGroup(parent, offset)));
-  paint.begin();
-  return paint;
+  seeds.series(svg, retainSvg);
 }
 
 export function plotFor(

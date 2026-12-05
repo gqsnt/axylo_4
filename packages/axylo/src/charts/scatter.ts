@@ -158,12 +158,10 @@ function scatterLayers(
         }
       }
     }
-    if (index >= 0 && depth < countLimit) counts[index] = depth + 1;
-    if (!opaque && (index < 0 || (bounded && depth >= 8))) {
-      return markerLayer;
-    }
+    if (index < 0) return opaque ? 4 : markerLayer;
+    if (depth < countLimit) counts[index] = depth + 1;
     // One slot per cell on each layer keeps same-band fills disjoint.
-    return index >= 0 ? 4 * depth + (px & 1) + 2 * (py & 1) : 4;
+    return bounded && depth >= 8 ? markerLayer : 4 * depth + (px & 1) + 2 * (py & 1);
   };
 }
 
@@ -369,9 +367,7 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
         } else {
           x = round(x);
           y = round(y);
-          layer = layerFor
-            ? layerFor(Math.floor(x / size), Math.floor(y / size), x, y)
-            : markerLayer;
+          layer = layerFor?.(Math.floor(x / size), Math.floor(y / size), x, y) ?? markerLayer;
           if (layer === skipPoint) continue;
           if (layer === markerLayer) {
             overflow += `${overflow ? "L" : "M"}${x},${y}`;

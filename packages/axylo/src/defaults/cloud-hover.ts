@@ -15,8 +15,9 @@ export const cloudHover = {
     const { ownerDocument: doc, parentElement: stage } = svg;
     const view = doc.defaultView;
     if (!stage || !view?.getComputedStyle || !svg.after) return;
-    const forced = view.matchMedia?.("(forced-colors: active)");
-    const dark = view.matchMedia?.("(prefers-color-scheme: dark)");
+    let forced: MediaQueryList | undefined;
+    let dark: MediaQueryList | undefined;
+    let off: (() => void) | undefined;
     let ctx: CanvasRenderingContext2D | null | undefined;
     let paints: ReturnType<typeof styles> | undefined;
     let paintedScale = 0;
@@ -47,10 +48,6 @@ export const cloudHover = {
       return out;
     }
 
-    const off = host.chart.on?.("render", () => {
-      clear();
-      paints = undefined;
-    });
     const mount = inner as { hover: typeof hover };
     mount.hover = (index, detail, point) => {
       clear();
@@ -62,13 +59,18 @@ export const cloudHover = {
         state.count > 2_000 &&
         Number.isFinite(point.x + point.y + r) &&
         doc.activeElement !== svg &&
-        !forced?.matches &&
-        !stage.matches(".axylo-pinned")
+        !stage.matches(".axylo-pinned") &&
+        !(forced ??= view.matchMedia?.("(forced-colors: active)"))?.matches
       ) {
         if (ctx === undefined) {
           const canvas = doc.createElement("canvas");
           ctx = canvas.getContext?.("2d") ?? null;
           if (ctx) {
+            dark = view.matchMedia?.("(prefers-color-scheme: dark)");
+            off = host.chart.on?.("render", () => {
+              clear();
+              paints = undefined;
+            });
             canvas.className = "axylo-cloud-hover";
             canvas.setAttribute("aria-hidden", "true");
             canvas.style.cssText =

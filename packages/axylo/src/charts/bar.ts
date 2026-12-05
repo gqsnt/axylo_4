@@ -154,6 +154,8 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
       );
     s.dense = dense;
     const baseline = valuePixel(0);
+    // Both sides of every grouped bar close against the same value-axis coordinate.
+    const baselineText = barCoordinate(baseline);
     const axis = horizontal
       ? `M${baseline},${catStart}v${along}`
       : `M${catStart},${baseline}h${along}`;
@@ -184,7 +186,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         return horizontal
           ? boxPath(Math.min(a, b), lo, Math.abs(b - a), hi - lo)
           : boxPath(lo, Math.min(a, b), hi - lo, Math.abs(b - a));
-      const A = barCoordinate(a),
+      const A = start ? barCoordinate(a) : baselineText,
         B = barCoordinate(b),
         L = barCoordinate(lo),
         H = barCoordinate(hi),

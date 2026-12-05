@@ -172,20 +172,64 @@ export function setAttrs<T extends Element>(
   return node;
 }
 
-/** Shared by retained cartesian and polar marks so unchanged attributes are not rewritten. */
+/** Retain both the element and its leaf text across cartesian and polar redraws. */
 export function updateSvg<T extends Element>(
   node: T,
   attrs: Record<string, string | number | null>,
   text?: string,
 ): T {
-  for (const key in attrs) setAttr(node, key, attrs[key]!);
-  if (text !== undefined && node.textContent !== text) {
-    // Keep leaf text in place so retained ticks and summaries avoid child-list churn.
-    const child = node.firstChild as Text | null;
-    if (child?.nodeType === 3 && !child.nextSibling) child.data = text;
-    else node.textContent = text;
-  }
+  setAttrs(node, attrs);
+  if (text !== undefined) setText(node, text);
   return node;
+}
+
+function setText(node: Element, text: string) {
+  const child = node.firstChild as Text | null;
+  if (child?.nodeType === 3 && !child.nextSibling) {
+    if (child.data !== text) child.data = text;
+  } else if (node.textContent !== text) node.textContent = text;
+}
+
+function retainedGroup(parent: Element, offset: number, nodes = new Map<number, SVGElement>()) {
+  let next = new Map<number, SVGElement>();
+  const marks = {
+    revision: undefined as object | undefined,
+    begin() {
+      next.clear();
+    },
+    child(
+      key: number,
+      tag: string,
+      attrs: Record<string, string | number | null>,
+      text?: string,
+    ): Element {
+      const node = nodes.get(key) ?? parent.ownerDocument.createElementNS(SVG_NS, tag);
+      next.set(key, node);
+      return updateSvg(node, attrs, text);
+    },
+    finish(revision?: object) {
+      // Remove obsolete siblings before comparing order so the surviving nodes can stay put.
+      for (const [key, node] of nodes) if (!next.has(key)) node.remove();
+      let i = offset;
+      for (const node of next.values()) {
+        const before = parent.children[i++];
+        if (node !== before) parent.insertBefore(node, before ?? null);
+      }
+      nodes.clear();
+      [nodes, next] = [next, nodes];
+      marks.revision = revision;
+    },
+  };
+  return marks;
+}
+
+const retained = new WeakMap<Element, ReturnType<typeof retainedGroup>>();
+
+export function retainSvg(parent: Element, offset = 0, seed?: Map<number, SVGElement>) {
+  let paint = retained.get(parent);
+  if (seed || !paint) retained.set(parent, (paint = retainedGroup(parent, offset, seed)));
+  paint.begin();
+  return paint;
 }
 
 export function svgNode<K extends keyof SVGElementTagNameMap>(
@@ -248,6 +292,8 @@ export function hoverDetail(
   );
 }
 export type MountRecord = Omit<MountInternals, "table" | "hasKeys" | "readable" | "keyOf" | "resolveKey">;
+/** A stock feature can retain its layer above the shell's overlay. */
+export const foregrounds = new WeakMap<Element, Element>();
 const internals = new WeakMap<object, MountRecord | MountRecord[]>();
 /** The live mount behind a chart handle or host element. */
 export function mountOf(target: object): MountRecord | null {
@@ -544,7 +590,12 @@ export function mountRuntime<Options, State, Point, Delta>(
         }
         if (destroyed) return;
         syncFocusRing();
-        if (overlayEl && overlayEl !== svg.lastElementChild) svg.append(overlayEl);
+        if (
+          overlayEl &&
+          overlayEl !== svg.lastElementChild &&
+          overlayEl.nextElementSibling !== (foregrounds.get(svg) ?? overlayEl)
+        )
+          svg.append(overlayEl);
         // SSR stays live until the replacement figure has rendered.
         if (!painted) {
           if (detached()) return;
@@ -610,8 +661,7 @@ export function mountRuntime<Options, State, Point, Delta>(
     dirty |= mask;
     services.schedule(job, !painted);
   };
-  // The summary is plain text, so the retained-text path applies with no attributes.
-  const setSummary = () => updateSvg(summary, {}, driver.summary(state));
+  const setSummary = () => setText(summary, driver.summary(state));
   // Streams update the summary at most once a second, with a trailing update so the last frame is described.
   const throttleSummary = (): void => {
     if (summaryTimer) return;

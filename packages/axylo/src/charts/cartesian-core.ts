@@ -3,7 +3,7 @@
 import { report } from "./basic-core.js";
 import type { AlignedState } from "./aligned-core.js";
 import type { LineState } from "./line.js";
-import { setAttr, svgNode, updateSvg } from "../shell/runtime.js";
+import { foregrounds, setAttr, svgNode, updateSvg } from "../shell/runtime.js";
 import type { ColumnReading } from "../shell/runtime.js";
 import { formatSig6 } from "../format/fast.js";
 import { isRegularX, type RegularX } from "../features/regular-x.js";
@@ -429,6 +429,8 @@ function encodePath(
 ): string {
   const bottom = plot.top + plot.height;
   const ky = plot.height / (y1 - y0);
+  const pointAt = (rank: number, v: number, prefix = lineX(Math.round(projectedX(rank) * 10))) =>
+    prefix + coordinate(bottom - (v - y0) * ky);
   let d = "";
   const readY = order ? (k: number) => y[order[k]!]! : (k: number) => y[k]!;
   noGaps = noGaps && !order;
@@ -438,15 +440,20 @@ function encodePath(
   function put(rank: number, v: number, prefix?: string) {
     // A lone sample's round cap belongs at its exact x, even inside a snapped column.
     const dot = move && paintDots && (rank + 1 === end || !Number.isFinite(readY(rank + 1)));
-    if (!prefix || dot) prefix = lineX(Math.round(projectedX(rank) * 10));
-    const point = prefix + coordinate(bottom - (v - y0) * ky);
+    const point = pointAt(rank, v, dot ? undefined : prefix);
     d += move ? "M" + point.slice(1) + (dot ? point : "") : point;
     move = false;
   }
   if (!bucketScale) {
-    for (let k = start; k < end; k++) {
+    let k = start;
+    // A validated, gap-free run only needs the move and isolated-dot rules on its first point.
+    if (noGaps && k < end) {
+      put(k, y[k]!);
+      while (++k < end) d += pointAt(k, y[k]!);
+    }
+    for (; k < end; k++) {
       const v = readY(k);
-      if (noGaps || Number.isFinite(v)) put(k, v);
+      if (Number.isFinite(v)) put(k, v);
       else move = true;
     }
     return d;
@@ -594,11 +601,12 @@ function trimFrame(
   keep: number,
   preserveClass?: string,
   preserveAlso?: string,
+  top?: Element,
 ): void {
   let el: Element | undefined;
   while ((el = parent.children[keep])) {
-    const cls = preserveClass && el.getAttribute("class");
-    if (cls && (cls === preserveClass || cls === preserveAlso)) keep++;
+    const cls = el !== top && preserveClass && el.getAttribute("class");
+    if (el === top || (cls && (cls === preserveClass || cls === preserveAlso))) keep++;
     else el.remove();
   }
 }
@@ -863,7 +871,7 @@ export function renderLineFrame(
   drawGrid(grid, plot, positions);
   renderXTicks(xg, spec);
   if (frame !== svg) svg.append(...frame.children);
-  else if (!ownsTail) trimFrame(svg, 5, "axylo-overlay", "axylo-volume");
+  else if (!ownsTail) trimFrame(svg, 5, "axylo-overlay", "axylo-volume", foregrounds.get(svg));
   return sg;
 }
 

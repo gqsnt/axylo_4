@@ -7,7 +7,11 @@ export function resizeCurves(svg: SVGSVGElement, line: boolean): () => void {
   let basis: Plot | null = null;
   let marks: Element;
   let revision: object;
+  let previous: string | null;
   const transform = (group: Element, matrix: string | null) => {
+    // A data repaint only has resize attributes to clear after an actual scale.
+    if (group === marks && matrix === previous) return;
+    previous = matrix;
     for (const series of group.children) {
       setAttr(series, "transform", matrix);
       const stroke = line ? series : series.children[1];

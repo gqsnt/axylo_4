@@ -41,12 +41,12 @@ const groupDecimal = (text: string): string =>
   text.replace(/(?<=^-?\d+)(?=(\d{3})+\b)/g, ",").replace("Infinity", "∞");
 
 export function formatSig6(value: number, locale?: string): string {
-  if (!english(locale) || String(value).includes("e"))
-    return cachedNumberFormat(locale, "s6", { maximumSignificantDigits: 6 }).format(value);
-  if (Object.is(value, -0)) return "-0";
-  // A binary approximation to a decimal tie can round down in toPrecision.
-  const nudged = +value.toExponential().replace(/(\.\d{5})5e/, "$16e");
-  return groupDecimal(String(+nudged.toPrecision(6)).replace("1e+21", "1000000000000000000000"));
+  const text = String(value);
+  // A short decimal already fits six significant digits. Larger or exponential
+  // values use Intl's decimal rounding, including halfway cases.
+  if (text.length <= 6 && Math.abs(value) < 1000 && !text.includes("e") && english(locale))
+    return Object.is(value, -0) ? "-0" : text;
+  return cachedNumberFormat(locale, "s6", { maximumSignificantDigits: 6 }).format(value);
 }
 
 /** The shortest spelling of a double can have 17 digits, so a kept prefix can exceed 2^53. */
@@ -103,7 +103,10 @@ export function formatReadout(value: number, locale?: string): string {
   if (Number.isInteger(value)) return formatExact(value || 0, locale);
   const places = readoutFractionDigits(Math.abs(value));
   if (places > 100)
-    return cachedNumberFormat(locale, "readout-scientific", { notation: "scientific", maximumSignificantDigits: 6 }).format(value);
+    return cachedNumberFormat(locale, "readout-scientific", {
+      notation: "scientific",
+      maximumSignificantDigits: 6,
+    }).format(value);
   return formatFixed(value, places, locale);
 }
 

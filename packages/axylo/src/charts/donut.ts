@@ -21,8 +21,8 @@ import type { DiagnosticSink } from "../shell/contracts.js";
 import {
   DIRTY_DATA,
   DIRTY_SIZE,
+  retainSvg,
   setAttr,
-  updateSvg,
   type NumberText,
   type TableDriver,
 } from "../shell/runtime.js";
@@ -257,8 +257,11 @@ function sectors(
   s: PolarState<PolarOptions>,
   visit: (index: number, from: number, to: number) => void,
 ): void {
-  for (let rank = 0; rank < s.shown.length; rank++)
-    visit(s.shown[rank]!, s.ends[rank - 1] ?? 0, s.ends[rank]!);
+  for (let rank = 0, from = 0; rank < s.shown.length; rank++) {
+    const to = s.ends[rank]!;
+    if (to > from) visit(s.shown[rank]!, from, to);
+    from = to;
+  }
 }
 
 // Each series gets slots for its slice, label, swatch and leader. Other's slots stay fixed as its public index moves.
@@ -300,10 +303,12 @@ function paintLabel(
   );
 }
 
-let frames: WeakMap<SVGSVGElement, Map<number, SVGElement>> | undefined;
-
-export function adoptPolar(svg: SVGSVGElement, state: PolarState<PolarOptions>, seeds: SsrSeeds): void {
-  (frames ??= new WeakMap()).set(svg, seeds.polar(svg, state.slices.length));
+export function adoptPolar(
+  svg: SVGSVGElement,
+  state: PolarState<PolarOptions>,
+  seeds: SsrSeeds,
+): void {
+  retainSvg(svg, 0, seeds.polar(svg, state.slices.length));
 }
 
 export function polarRender(
@@ -315,20 +320,12 @@ export function polarRender(
   if (!(dirty & (DIRTY_DATA | DIRTY_SIZE)) && s.geometry) return;
   s.geometry = null;
   const { width, height } = env;
-  const cache = (frames ??= new WeakMap());
-  const previous = cache.get(svg);
-  const nodes = new Map<number, SVGElement>();
+  const marks = retainSvg(svg);
   if (!(width > 0 && height > 0 && Number.isFinite(width + height))) {
-    previous?.forEach((node) => node.remove());
-    cache.delete(svg);
+    marks.finish();
     return;
   }
-  const paint: Paint = (key, tag, attrs, text) => {
-    const node =
-      previous?.get(key) ?? svg.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
-    nodes.set(key, node);
-    updateSvg(node, attrs, text);
-  };
+  const paint = marks.child;
   setAttr(svg, "viewBox", `0 0 ${width} ${height}`);
   const n = sliceCount(s),
     x = width / 2,
@@ -343,7 +340,7 @@ export function polarRender(
   let leftCount = 0,
     rightCount = 0;
   sectors(s, (_, from, to) => {
-    if (to > from) (from + to) / 2 > Math.PI ? leftCount++ : rightCount++;
+    (from + to) / 2 > Math.PI ? leftCount++ : rightCount++;
   });
   // When the gutter is too small, labels fall back to the centred inside layout.
   const wide = width >= 320;
@@ -361,20 +358,21 @@ export function polarRender(
     s.geometry = g;
     // An interior boundary means at least two slices occupy visible angles.
     const seam = leftCount + rightCount > 1;
+    // Both paths touching a seam use the same serialized endpoints.
+    const edge: string[] = [];
     sectors(s, (i, from, to) => {
       // data-series lets legend() toggle and emphasise a slice like any other series mark.
-      if (to > from)
-        paint(sliceKey(s, i), "path", {
-          d: sectorPath(g, g.inner, g.outer, from, to),
-          class: "axylo-slice axylo-arc",
-          "data-index": i,
-          "data-series": i,
-          fill: paintOf(s, i),
-          "fill-rule": "evenodd",
-          stroke: seam ? "var(--axylo-background, var(--axylo-default-background, #ffffff))" : null,
-          "stroke-width": seam ? 1.5 : null,
-          "stroke-linejoin": seam ? "round" : null,
-        });
+      paint(sliceKey(s, i), "path", {
+        d: sectorPath(g, g.inner, g.outer, from, to, edge),
+        class: "axylo-slice axylo-arc",
+        "data-index": i,
+        "data-series": i,
+        fill: paintOf(s, i),
+        "fill-rule": "evenodd",
+        stroke: seam ? "var(--axylo-background, var(--axylo-default-background, #ffffff))" : null,
+        "stroke-width": seam ? 1.5 : null,
+        "stroke-linejoin": seam ? "round" : null,
+      });
     });
   } else paint(-5, "text", { x, y, "text-anchor": "middle" }, n ? "No positive values" : "No data");
   if (side) {
@@ -472,25 +470,13 @@ export function polarRender(
         fitRow(subtitle, g.inner * 1.6),
       );
   }
-  previous?.forEach((node, key) => {
-    if (!nodes.has(key)) node.remove();
-  });
-  // The cache owns only polar marks. Insert new marks before the shell's trailing overlay.
-  if (!previous && !svg.children.length && mode === "auto") svg.append(...nodes.values());
-  else {
-    let slot = 0;
-    for (const node of nodes.values()) {
-      const before = svg.children[slot++];
-      if (node !== before) svg.insertBefore(node, before ?? null);
-    }
-  }
-  cache.set(svg, nodes);
+  marks.finish(g);
   // Legend items are refreshed by the shell's render event, after the driver has drawn. Auto labels
   // must follow a visibility change from that refresh without waiting for a later resize.
   if (legend && visible && dirty & DIRTY_DATA) {
     queueMicrotask(() => {
       if (
-        cache.get(svg) === nodes &&
+        marks.revision === g &&
         legend.hidden !== legendHidden &&
         svg.parentNode?.parentNode === legend.parentNode
       )
@@ -510,7 +496,6 @@ function calloutLabels(
   // Each row: slice index, side (1 right, -1 left), leader start x and y, elbow x, relaxed y.
   const rows: [number, number, number, number, number][] = [];
   sectors(s, (i, from, to) => {
-    if (to <= from) return;
     const a = (from + to) / 2;
     const [x, y] = polarPoint(g, g.outer + 14, a);
     rows.push([i, a > Math.PI ? -1 : 1, a, x, y]);

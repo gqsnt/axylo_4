@@ -80,25 +80,48 @@ export function polarPoint(c: Centre, radius: number, angle: number): [number, n
 
 export const polarXY = (c: Centre, r: number, a: number): string => polarPoint(c, r, a).join();
 
-const arcSeg = (c: Centre, r: number, a: number, large: number | boolean, sweep = 1): string =>
-  `A${r},${r} 0 ${+large} ${sweep} ${polarXY(c, r, a)}`;
+const arcTo = (r: number, xy: string, large: boolean, sweep = 1): string =>
+  `A${r},${r} 0 ${+large} ${sweep} ${xy}`;
 
 /**
  * An annular sector from `from` to `to` (radians, clockwise). A sweep of a full turn or more is drawn as two
  * semicircles per ring, because a single SVG arc whose end equals its start draws nothing.
  */
-const ring = (c: Centre, r: number, from: number, s = 1): string =>
-  `M${polarXY(c, r, from)}${arcSeg(c, r, from + Math.PI, 0, s)}${arcSeg(c, r, from, 0, s)}`;
+const ring = (c: Centre, r: number, from: number, sweep = 1): string => {
+  const start = polarXY(c, r, from);
+  return `M${start}${arcTo(r, polarXY(c, r, from + Math.PI), false, sweep)}${arcTo(r, start, false, sweep)}`;
+};
 
-export function sectorPath(c: Centre, inner: number, outer: number, from: number, to: number): string {
-  if (isFullTurn(from, to)) return `${ring(c, outer, from)}Z${inner > 0 ? `${ring(c, inner, from, 0)}Z` : ""}`;
+export function sectorPath(
+  c: Centre,
+  inner: number,
+  outer: number,
+  from: number,
+  to: number,
+  edge?: string[],
+): string {
+  if (isFullTurn(from, to)) {
+    if (edge) edge.length = 0;
+    return `${ring(c, outer, from)}Z${inner > 0 ? `${ring(c, inner, from, 0)}Z` : ""}`;
+  }
   const large = to - from > Math.PI;
-  return `M${polarXY(c, outer, from)}${arcSeg(c, outer, to, large)}${inner > 0 ? `L${polarXY(c, inner, to)}${arcSeg(c, inner, from, large, 0)}` : `L${c.x},${c.y}`}Z`;
+  const sin = Math.sin(to),
+    cos = Math.cos(to);
+  const outerEnd = `${c.x + sin * outer},${c.y - cos * outer}`;
+  const innerEnd = inner > 0 ? `${c.x + sin * inner},${c.y - cos * inner}` : `${c.x},${c.y}`;
+  const d = `M${edge?.[0] ?? polarXY(c, outer, from)}${arcTo(outer, outerEnd, large)}L${innerEnd}${inner > 0 ? arcTo(inner, edge?.[1] ?? polarXY(c, inner, from), large, 0) : ""}Z`;
+  if (edge) {
+    edge[0] = outerEnd;
+    edge[1] = innerEnd;
+  }
+  return d;
 }
 
 /** An open arc stroke (gauge track and zones) along radius `r`. */
 export const arcPath = (c: Centre, r: number, from: number, to: number): string =>
-  isFullTurn(from, to) ? ring(c, r, from) : `M${polarXY(c, r, from)}${arcSeg(c, r, to, to - from > Math.PI)}`;
+  isFullTurn(from, to)
+    ? ring(c, r, from)
+    : `M${polarXY(c, r, from)}${arcTo(r, polarXY(c, r, to), to - from > Math.PI)}`;
 
 /** Closed polygon through `count` spokes; `radius(i)` gives each vertex distance. */
 export function polygonPoints(c: Centre, count: number, start: number, radius: (i: number) => number): string {
