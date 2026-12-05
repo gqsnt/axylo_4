@@ -85,8 +85,10 @@ export function renderToString<O, S, P, D = never>(
 ): SsrResult {
   const { state, diagnostics } = prepareDriver(driver, options, ssrOpts?.sink);
 
-  const width = ssrOpts?.width ?? 640;
-  const height = ssrOpts?.height ?? 360;
+  // A size parsed from a request (`Number(query.w)`) is NaN when the parameter is absent; written through, it
+  // becomes `width="NaN"` and NaN geometry in every mark, so a size that is not a number is the default.
+  const width = Number.isFinite(ssrOpts?.width) ? ssrOpts!.width! : 640;
+  const height = Number.isFinite(ssrOpts?.height) ? ssrOpts!.height! : 360;
   const dpr = ssrOpts?.dpr ?? 1;
   const given = ssrOpts?.locale ?? 'en';
   const locale = safeLocale(given);

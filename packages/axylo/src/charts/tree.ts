@@ -35,7 +35,8 @@ export interface TreeState extends HierarchyState<TreeOptions> {
 const PAD = 24;
 const RADIUS = 4;
 
-const layoutOf = (o: TreeOptions): TreeLayout => o.layout ?? "tree";
+// `||`, not `??`: an empty layout from an untyped caller (an unset select) is the default, not a fourth layout.
+const layoutOf = (o: TreeOptions): TreeLayout => o.layout || "tree";
 const orientationOf = (o: TreeOptions): TreeOrientation => {
   const ic = layoutOf(o) === "icicle", r = o.orientation ?? (ic ? "vertical" : "horizontal");
   return ic && r === "radial" ? "vertical" : r;

@@ -248,17 +248,19 @@ export function tickStep(min: number, max: number, count: number): number {
 
 /** Widens [min, max] outward to whole steps; a zero-width domain grows by one unit around its value. */
 export function niceDomain(min: number, max: number, count: number): [number, number] {
-  if (!(max > min)) {
-    const pad = Math.abs(min) * 0.1 || 1;
-    return [min - pad, max + pad];
-  }
+  // tickStep is 0 for a zero-width (or unordered) range, so lo and hi come out NaN and fall through to the pad.
   const step = tickStep(min, max, count);
   let lo = Math.floor(min / step) * step,
     hi = Math.ceil(max / step) * step;
   // Dividing a subnormal by the step can underflow to zero; step outward so the data always stays inside.
   if (lo > min) lo -= step;
   if (hi < max) hi += step;
-  return [lo, hi];
+  // Values a few rounding steps apart (0.7 + 0.2 + 0.1 against 1) have a step below the spacing of doubles
+  // there, so the lattice cannot move and would leave a datum outside a zero-width domain, which projects
+  // every mark to NaN. Such a range is one value for drawing purposes and is padded like one.
+  if (lo <= min && hi >= max) return [lo, hi];
+  const pad = Math.abs(min) * 0.1 || 1;
+  return [min - pad, max + pad];
 }
 
 export function linearTicks(min: number, max: number, count: number): number[] {
@@ -619,6 +621,28 @@ function gridPath(group: Element, plot: Plot, positions: string[]) {
   updateSvg(frameChild(group, "path", 0), { d, ...gridInk });
 }
 
+/**
+ * Values on both sides of zero read against that rule, so it takes the 3:1 axis ink instead of a
+ * grid hairline. Opt-in per entry: the rule is written only where the bundle budget pays for it.
+ */
+export function zeroGridPath(
+  group: Element,
+  plot: Plot,
+  positions: string[],
+  { y, yDomain: [lo] }: FrameSpec,
+): void {
+  gridPath(group, plot, positions);
+  // Rows follow the in-domain ticks, so the zero row's index is the count of negative ones before it.
+  const at =
+    lo < 0 && y.ticks.includes(0) && positions[y.ticks.filter((t) => t >= lo && t < 0).length];
+  if (at)
+    updateSvg(frameChild(group, "path", 1), {
+      d: `M${plot.left},${at}h${plot.width}`,
+      stroke: "var(--axylo-axis, var(--axylo-default-axis, currentColor))",
+    });
+  trimFrame(group, at ? 2 : 1);
+}
+
 function drawGridLines(grid: Element, plot: Plot, positions: string[]) {
   const x1 = plot.left,
     x2 = x1 + plot.width;
@@ -847,7 +871,7 @@ export function renderCartesianFrame(
 export function renderLineFrame(
   svg: SVGSVGElement,
   spec: FrameSpec,
-  drawGrid = gridPath,
+  drawGrid: (group: Element, plot: Plot, positions: string[], spec: FrameSpec) => void = gridPath,
   clipId = (clip: Element) => (clip.id ||= nextClipId()),
   ownsTail = false,
 ): Element {
@@ -871,7 +895,7 @@ export function renderLineFrame(
   setAttr(sg, "clip-path", `url(#${id})`);
   const positions: string[] = [];
   writeAxis(yg, spec.y, spec.yDomain, plot, undefined, positions, spec.yDescending);
-  drawGrid(grid, plot, positions);
+  drawGrid(grid, plot, positions, spec);
   renderXTicks(xg, spec);
   if (frame !== svg) svg.append(frame);
   else if (!ownsTail) trimFrame(svg, 5, "axylo-overlay", "axylo-volume", foregrounds.get(svg));

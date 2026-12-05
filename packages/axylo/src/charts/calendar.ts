@@ -238,12 +238,18 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
       runs: string[] = [],
       tail = `h${sz}v${sz}h${-sz}z`;
     let lastMonthX = -Infinity;
+    const [y0, m0, d0] = civilFromDays(s.first),
+      // A range that starts mid-month (a rolling year) opens with a stub month. Where its label would crowd out
+      // the next month's, the next month keeps the slot: otherwise the stub name sits over weeks of the next month
+      // and that month is never named. Month 13 is January of the next year in the March-based formula.
+      next = daysFromCivil(y0, m0 + 1, 1) - s.first,
+      stub = d0 > 1 && next < s.values.length && (((next + s.lead) / 7) | 0) * size < 28;
     for (let i = 0; i < s.values.length; i++) {
       const at = i + s.lead,
         col = (at / 7) | 0,
         row = at - col * 7,
         [, month, d] = civilFromDays(s.first + i);
-      if (d === 1 || !i) {
+      if (d === 1 || (!i && !stub)) {
         const mx = plot.left + col * size;
         if (mx - lastMonthX >= 28 && mx + 20 <= env.width) {
           lastMonthX = mx;

@@ -48,6 +48,7 @@ import {
   lowerBound,
   project,
   renderLineFrame,
+  zeroGridPath,
   fitYAxis,
   xOrder,
   validDomain,
@@ -333,6 +334,10 @@ function prepare(
       { kind } = input,
       side = input.yAxis ?? "left",
       field = `layers[${index}]`;
+    // An untyped caller's misspelt kind has no drawing branch: unreported, it reaches the distribution renderer
+    // without groups and throws mid-render. Reported, the chart shows its error state and the table keeps the rows.
+    if (!/^(line|area|bar|scatter|band|errorBar|boxplot|violin)$/.test(kind))
+      err("AX199", field, __DEV__ ? `Unknown layer kind ${JSON.stringify(kind)}.` : "");
     if (side !== "left" && side !== "right")
       err("AX174", field, __DEV__ ? "The layer must use the left or right axis." : "");
     const axisIndex = side === "right" ? 1 : 0,
@@ -999,7 +1004,7 @@ function measureAndRender(
     yDomain: state.l.d,
     x,
     y,
-  }, undefined, undefined, true);
+  }, zeroGridPath, undefined, true);
   const marks = beginCursor(root);
   const dpr = svg.ownerDocument.defaultView?.devicePixelRatio ?? 1,
     ratio = finite(dpr) && dpr > 0 ? dpr : 1;

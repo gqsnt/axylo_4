@@ -66,16 +66,33 @@ interface HeatmapState {
 
 // Bounded palette: dense grids batch one path per bucket, so the bucket count bounds the node count.
 const BUCKETS = 24;
+// Light then dark ramp per scheme, sequential first. The ramp's quiet end sits near its scheme's background and
+// its loud end far from it: a light-scheme ramp on a dark page would make the lowest cells (or a diverging
+// neutral) the brightest, glaring and inverting what reads as "more".
 const PALETTES = [
   [
-    [247, 251, 255],
-    [107, 174, 214],
-    [8, 48, 107],
+    [
+      [247, 251, 255],
+      [107, 174, 214],
+      [8, 48, 107],
+    ],
+    [
+      [28, 38, 56],
+      [35, 105, 170],
+      [160, 205, 245],
+    ],
   ],
   [
-    [33, 102, 172],
-    [247, 247, 247],
-    [178, 24, 43],
+    [
+      [33, 102, 172],
+      [247, 247, 247],
+      [178, 24, 43],
+    ],
+    [
+      [94, 160, 230],
+      [40, 42, 48],
+      [240, 110, 110],
+    ],
   ],
 ] as const;
 
@@ -112,9 +129,13 @@ function paint(bucket: number, stops: readonly (readonly number[])[]): string {
   return out;
 }
 
-function valueInk(hex: string): string {
-  // At this crossover, both black and white reach WCAG AA for normal text.
-  return luminance(hex.slice(1)) >= 0.179 ? "#000" : "#fff";
+function valueInk(fill: string): string {
+  // At this crossover, both black and white reach WCAG AA for normal text. A default fill is light-dark(), so
+  // each scheme's ink follows its own fill.
+  const inks = fill
+    .match(/#\w{6}/g)!
+    .map((hex) => (luminance(hex.slice(1)) >= 0.179 ? "#000" : "#fff"));
+  return inks[1] && inks[1] !== inks[0] ? `light-dark(${inks[0]},${inks[1]})` : inks[0]!;
 }
 
 const cellOf = (s: HeatmapState, index: number): HeatmapCell => {
@@ -199,7 +220,8 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
       low = mid - half;
       high = mid + half;
     }
-    let stops: readonly (readonly number[])[] = PALETTES[diverging ? 1 : 0];
+    const [light, dark] = PALETTES[diverging ? 1 : 0];
+    let stops: readonly (readonly number[])[] | null = null;
     if (color.stops !== undefined) {
       const parsed = color.stops.map((c) =>
         /^#[0-9a-f]{6}$/i.test(c) ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : null,
@@ -207,8 +229,10 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
       if (parsed.length >= 2 && parsed.every(Boolean)) stops = parsed as number[][];
       else colorBad = true;
     }
+    // Author stops are taken as given in every scheme; the defaults follow the chart's used colour scheme.
     const palette: string[] = [];
-    for (let b = 0; b < BUCKETS; b++) palette.push(paint(b, stops));
+    for (let b = 0; b < BUCKETS; b++)
+      palette.push(stops ? paint(b, stops) : `light-dark(${paint(b, light)},${paint(b, dark)})`);
     if (colorBad)
       report(
         sink,

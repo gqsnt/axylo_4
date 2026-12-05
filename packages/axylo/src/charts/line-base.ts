@@ -394,7 +394,8 @@ function renderer(
     const id = (clip.id ||= `axylo-base-clip-${++nextId}`);
     child(clip, "rect", 0, { x: left, y: top, width: plotWidth, height: plotHeight });
     const grid = child(svg, "g", 1, { class: "axylo-grid" });
-    let gridPath = "";
+    let gridPath = "",
+      zero = 0;
     for (const vertical of [false, true]) {
       const group = child(svg, "g", vertical ? 3 : 2, {
         class: vertical ? "axylo-axis axylo-y" : "axylo-axis axylo-x",
@@ -419,8 +420,11 @@ function renderer(
           if (!(t >= domain[0] && t <= domain[1])) continue;
           label = fitTick(vertical ? yLabels[i]! : formatX(t), available);
           let pos = project(t);
-          if (vertical) gridPath += `M${left},${pos}h${plotWidth}`;
-          else {
+          if (vertical) {
+            gridPath += `M${left},${pos}h${plotWidth}`;
+            // Values on both sides of zero read against that rule, so it takes the axis ink.
+            if (!t && domain[0] < 0) zero = pos;
+          } else {
             const half = label.length * 3.5;
             pos = Math.max(half, Math.min(pos, available - half));
             if (pos - half < right) continue;
@@ -450,6 +454,15 @@ function renderer(
       stroke: ink("grid", "8884"),
       fill: "none",
     });
+    if (zero)
+      child(grid, "line", 1, {
+        x1: left,
+        x2: left + plotWidth,
+        y1: zero,
+        y2: zero,
+        stroke: ink("axis", "5f6470"),
+      });
+    trim(grid, zero ? 2 : 1);
     const marks = child(svg, "g", 4, {
       class: "axylo-series",
       "clip-path": `url(#${id})`,
