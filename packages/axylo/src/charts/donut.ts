@@ -20,6 +20,7 @@ import type { DiagnosticSink } from "../shell/contracts.js";
 import {
   DIRTY_DATA,
   DIRTY_SIZE,
+  setAttr,
   updateSvg,
   type NumberText,
   type TableDriver,
@@ -323,8 +324,7 @@ export function polarRender(
     nodes.set(key, node);
     updateSvg(node, attrs, text);
   };
-  const viewBox = `0 0 ${width} ${height}`;
-  if (svg.getAttribute("viewBox") !== viewBox) svg.setAttribute("viewBox", viewBox);
+  setAttr(svg, "viewBox", `0 0 ${width} ${height}`);
   const n = sliceCount(s),
     x = width / 2,
     y = height / 2;
@@ -471,10 +471,13 @@ export function polarRender(
     if (!nodes.has(key)) node.remove();
   });
   // The cache owns only polar marks. Insert new marks before the shell's trailing overlay.
-  let slot = 0;
-  for (const node of nodes.values()) {
-    const before = svg.children[slot++];
-    if (node !== before) svg.insertBefore(node, before ?? null);
+  if (!previous && !svg.children.length && mode === "auto") svg.append(...nodes.values());
+  else {
+    let slot = 0;
+    for (const node of nodes.values()) {
+      const before = svg.children[slot++];
+      if (node !== before) svg.insertBefore(node, before ?? null);
+    }
   }
   cache.set(svg, nodes);
   // Legend items are refreshed by the shell's render event, after the driver has drawn. Auto labels

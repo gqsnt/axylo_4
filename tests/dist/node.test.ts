@@ -5,6 +5,7 @@
  * - all vNext root exports are present;
  * - calling a chart without a DOM element throws cleanly.
  */
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { fixture, inside, nodeJson } from './paths';
 
@@ -16,7 +17,7 @@ interface Probe {
   missingTarget: string | null;
 }
 
-const EXPECTED_EXPORTS = [
+const EXPECTED_ROOT_EXPORTS = [
   'area', 'areaDriver',
   'bar', 'barDriver',
   'boxplot', 'boxplotDriver',
@@ -71,8 +72,20 @@ describe.each([[[]], [['--conditions=development']]] as const)('axylo in plain N
   });
 
   it('exports the vNext chart functions, drivers, shell and features, and adds no globals on import', () => {
-    expect(probe.exports).toEqual(EXPECTED_EXPORTS);
+    expect(probe.exports).toEqual(EXPECTED_ROOT_EXPORTS);
     expect(probe.addedGlobals).toEqual([]);
+  });
+
+  it('exports line from the packed line-base subpath', () => {
+    const probe = nodeJson<{ path: string; exports: string[] }>(fixture('npm'), [
+      ...conditions, '--input-type=module', '--eval',
+      `import * as chart from 'axylo/charts/line-base';
+       console.log(JSON.stringify({ path: import.meta.resolve('axylo/charts/line-base'), exports: Object.keys(chart) }));`,
+    ]);
+    const flavour = conditions.length ? 'dev' : 'prod';
+    const entry = fixture('npm', 'node_modules/axylo/dist', flavour, 'charts/line-base.js');
+    expect(probe.path).toBe(pathToFileURL(entry).href);
+    expect(probe.exports).toEqual(['line']);
   });
 
   it('a chart function called without a DOM element throws', () => {
