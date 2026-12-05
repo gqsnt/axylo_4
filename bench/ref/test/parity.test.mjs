@@ -857,6 +857,28 @@ it("witnesses ECharts tooltip content at hover and its disappearance on leave", 
   }
 });
 
+it("uses the revision's base CSS export only for chart-only subpath consumers", async () => {
+  const { bundler, consumerRecipes } = await import("../runtime/bundles.mjs");
+  const { fileURLToPath } = await import("node:url");
+  const dir = new URL("../../../packages/axylo/", import.meta.url);
+  const { exports } = JSON.parse(readFileSync(new URL("package.json", dir)));
+  // Both manifest shapes must be buildable even when the checkout predates base.css.
+  const { "./base.css": base = exports["./style.css"], ...legacy } = exports;
+  for (const hasBase of [false, true]) {
+    const compile = bundler({
+      pkgDir: fileURLToPath(dir),
+      manifest: { exports: hasBase ? { ...legacy, "./base.css": base } : legacy },
+    });
+    for (const r of consumerRecipes.filter((r) => r.arm === "axylo")) {
+      const { entry } = await compile.consumer(r);
+      const css = r.config === "lean" && hasBase ? "base.css" : "style.css";
+      expect(entry.match(/^import "axylo\/.+\.css";$/gm)).toEqual([`import "axylo/${css}";`]);
+    }
+    const match = await compile("match-uplot", "axylo", { charts: ["line"] });
+    expect(match.entry).toContain('import "axylo/style.css";');
+  }
+});
+
 it("builds adapter-free consumer recipes separately from the timed bytes", async () => {
   const { bundler, consumerRecipes, sizeRow } = await import("../runtime/bundles.mjs");
   const { fileURLToPath } = await import("node:url");

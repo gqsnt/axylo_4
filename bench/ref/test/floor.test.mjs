@@ -12,6 +12,9 @@ import {
 } from "../spec/v3/manifest.mjs";
 import { fixture, fixtures } from "../spec/v3/fixtures.mjs";
 import { parseArgs } from "../run.mjs";
+import { canonicalHash, validateRun } from "../schema/canonical.mjs";
+import { physicalPlan } from "../runtime/schedule.mjs";
+import receipt from "./v3-fixture.json" with { type: "json" };
 
 const box = { width: 720, height: 360 };
 const byId = (id) => manifest.workloads.find((w) => w.id === id);
@@ -59,6 +62,57 @@ describe("svg-floor reference arm", () => {
     expect(parseArgs(["--preset", "floor"]).selection.arms).toEqual(["axylo", "svg-floor"]);
     expect(parseArgs(["--arms", "axylo,svg-floor"]).selection.arms).toEqual(["axylo", "svg-floor"]);
     for (const id of presets.floor) expect(supported(byId(id), "svg-floor")).toBe(true);
+  });
+  it("validates a floor receipt with both ranking and reference arms", () => {
+    const { selection } = parseArgs(["--preset", "floor"]);
+    const { axylo, env, envHash, finishedAt, runnerCommit, schema, startedAt } = receipt;
+    const cases = physicalPlan(selection, manifest).map((key) => ({
+      key,
+      status: "error",
+      reason: "Fixture has no samples",
+      animatedByDesign: false,
+      metrics: Object.fromEntries(
+        manifest.matrix
+          .find((m) => m.caseId === key.caseId)
+          .metrics.map((id) => [
+            id,
+            {
+              unit: manifest.units[id],
+              status: "unavailable",
+              samples: [],
+              blocks: [],
+              summary: null,
+            },
+          ]),
+      ),
+      evidence: { wall: [], trace: [], memory: [] },
+    }));
+    expect(cases.some(({ key }) => key.arm === "svg-floor")).toBe(true);
+    const run = {
+      schema,
+      specVersion: 3,
+      spec: manifest,
+      specHash: canonicalHash("spec", manifest),
+      axylo,
+      env,
+      envHash,
+      finishedAt,
+      runnerCommit,
+      startedAt,
+      selection,
+      cases,
+      sizes: [],
+      issues: [],
+      order: [],
+      gallery: [],
+      galleryMode: "none",
+      ratios: [],
+      bundleRatios: [],
+    };
+    expect(validateRun(run)).toBe(run);
+    expect(() => validateRun({ ...run, selection: { ...selection, arms: ["unknown"] } })).toThrow(
+      /selection/,
+    );
   });
 });
 

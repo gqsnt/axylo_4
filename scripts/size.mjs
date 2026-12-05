@@ -5,9 +5,9 @@
 //   node scripts/size.mjs --check-fresh check the existing receipt against HEAD without packing or measuring
 //   node scripts/size.mjs --no-pack     measure the fixtures already in tests/dist/fixtures
 //
-// Every row is built the way a consumer's bundler would build it: esbuild, from inside a fixture that installed
+// Each JavaScript import is built the way a consumer's bundler would build it: esbuild, from inside a fixture that installed
 // the tarball, minified, with the `production` export condition, so only the packed files and their `exports`
-// are read. The script-tag row is the two files the documented snippet loads, as shipped.
+// are read. The stylesheets and the two files the documented script-tag snippet loads are measured as shipped.
 //
 // The per-module breakdown cannot come from the packed files, which are one pre-bundled file each: it rebuilds
 // packages/axylo/src with the release build's production settings, imported from scripts/build.mjs (the
@@ -61,8 +61,9 @@ const cases = [
   bareImport('@axylo/ssr', peerExt),
   bareImport('@axylo/web-components', peerExt),
   bareImport('axylo/features/animate'),
-  { key: 'script-tag', entry: 'script tag (axylo.iife.min.js + axylo.css)', jsFile: 'axylo.iife.min.js', includeCss: true },
-  { key: 'axylo/axylo.css', entry: 'combined stylesheet (axylo/axylo.css)', includeCss: true },
+  { key: 'script-tag', entry: 'script tag (axylo.iife.min.js + axylo.css)', jsFile: 'axylo.iife.min.js', cssFile: 'axylo.css' },
+  { key: 'axylo/axylo.css', entry: 'combined stylesheet (axylo/axylo.css)', cssFile: 'axylo.css' },
+  { key: 'axylo/base.css', entry: 'base stylesheet (axylo/base.css)', cssFile: 'base.css' },
 ];
 
 // Acceptance evidence uses the same receipt labels and renders caps in KiB.
@@ -96,7 +97,8 @@ async function main() {
   const npm = path.join(fixtures, 'npm');
   const axyloFile = file => fs.readFileSync(path.join(npm, 'node_modules/axylo/dist', file));
   const css = axyloFile('axylo.css');
-  const cssGzipBytes = gzip(css);
+  const baseCss = axyloFile('base.css');
+  const cssSizes = { 'axylo.css': gzip(css), 'base.css': gzip(baseCss) };
 
   const rows = [];
   for (const c of cases) {
@@ -105,7 +107,7 @@ async function main() {
     // An empty bundle is 0 B on the wire; gzip would still add its 20-byte frame.
     const minBytes = bytes?.length ?? 0;
     const jsGzip = minBytes ? gzip(bytes) : 0;
-    const cssGzip = c.includeCss ? cssGzipBytes : 0;
+    const cssGzip = c.cssFile ? cssSizes[c.cssFile] : 0;
     const total = jsGzip + cssGzip;
     const targetBytes = targetFor(c.key);
     rows.push({
@@ -121,8 +123,8 @@ async function main() {
     'total KiB': r.totalKiB, 'target KiB': r.targetKiB, status: r.over ? 'OVER' : 'ok',
   })));
   console.log([
-    `The standalone stylesheet is ${css.length} B, ${cssGzipBytes} B gzipped.`,
-    'Lean charts and the dashboard use the stylesheet or the opt-in styles() feature for base CSS.',
+    `Lean charts and the dashboard can link axylo/base.css (${baseCss.length} B, ${cssSizes['base.css']} B gzipped) or use the opt-in styles() feature.`,
+    `Full or interactive charts can link axylo/axylo.css (${css.length} B, ${cssSizes['axylo.css']} B gzipped) for base and feature CSS.`,
     'The interactive root line and the tooltip, interactive and chrome entries carry feature CSS.',
     'The full root and script-tag JavaScript also carry base CSS through the styling exports.',
     'The script-tag total includes the linked stylesheet.',
@@ -166,7 +168,7 @@ async function main() {
     method: 'esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9',
     // Keep the tarball integrity for consumers that compare this receipt with the current pack.
     packed: { at: manifest.packedAt, axylo: manifest.packages.axylo.integrity, commit, dirty },
-    cssFileBytes: css.length, cssFileGzipBytes: cssGzipBytes, rows,
+    cssFileBytes: css.length, cssFileGzipBytes: cssSizes['axylo.css'], rows,
     breakdown: { rebuiltMinBytes: rebuilt.outputFiles[0].contents.length, splitRebuiltMinBytes: splitProd, driftBytes: splitProd - packedProd, packedMinBytes: packedProd, directories: dirs, modules },
   }, null, 1));
 

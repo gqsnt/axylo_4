@@ -98,7 +98,7 @@ export function validateRun(run) {
         (k) => uniqueStrings(s[k]) && s[k].length > 0,
       ) &&
       s.lenses.every((id) => Object.hasOwn(run.spec.lenses, id)) &&
-      s.arms.every((id) => run.spec.arms.includes(id)) &&
+      s.arms.every((id) => run.spec.arms.includes(id) || run.spec.referenceArms?.includes(id)) &&
       s.caseIds.every((id) => run.spec.matrix.some((w) => w.caseId === id)) &&
       Object.hasOwn(run.spec.presets, s.preset),
     "selection",

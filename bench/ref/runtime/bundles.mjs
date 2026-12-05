@@ -79,12 +79,17 @@ function consumerEntry(r, manifest) {
       'export {interactive} from "axylo/features/interactive";',
       'export {legend} from "axylo/features/chrome";',
     );
-  if (r.group.endsWith("+stream+zoom"))
+  const streamAndZoom = r.group.endsWith("+stream+zoom");
+  if (streamAndZoom)
     exports.push(
       'export {stream} from "axylo/features/stream";',
       'export {zoom} from "axylo/features/zoom";',
     );
-  return ['import "axylo/style.css";', ...exports].join("\n");
+  const stylesheet =
+    r.config === "lean" && !streamAndZoom && manifest.exports["./base.css"]
+      ? "axylo/base.css"
+      : "axylo/style.css";
+  return [`import "${stylesheet}";`, ...exports].join("\n");
 }
 
 function productEntry(config, arm, kinds, manifest) {

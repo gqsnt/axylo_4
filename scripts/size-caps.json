@@ -2,7 +2,7 @@
   "_meta": {
     "units": "Integer gzip9Bytes. Bare imports must produce zero raw bytes. An empty bundle counts as 0 B.",
     "ratchet": "Seed a new packed cap with measured bytes plus the greater of 1% or 64 B, rounded up to a multiple of 64 B. Keep existing caps fixed and lower them deliberately after measured reductions.",
-    "stylesheet": "axylo/axylo.css and axylo/style.css ship the same base and feature CSS and share one cap.",
+    "stylesheet": "axylo/axylo.css and axylo/style.css ship the same base and feature CSS and share one cap. axylo/base.css ships base CSS with its own cap.",
     "tests": "sourceGzip9Bytes covers source recipes with different build settings. testGzip9Bytes covers test-specific combinations and the minimum external CSS savings. Matching source and packed budgets use gzip9Bytes."
   },
   "gzip9Bytes": {
@@ -63,7 +63,8 @@
     "bare:@axylo/web-components": 0,
     "bare:axylo/features/animate": 0,
     "script-tag": 109312,
-    "axylo/axylo.css": 2752
+    "axylo/axylo.css": 2752,
+    "axylo/base.css": 1568
   },
   "sourceGzip9Bytes": {
     "base-css": 1568,

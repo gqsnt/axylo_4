@@ -10,7 +10,7 @@ export interface OpenTable {
 }
 
 export const clampPage = (page: number, total: number, size: number): number =>
-  Math.min(Math.max(0, Math.floor(page) || 0), Math.max(0, Math.ceil(total / size) - 1));
+  Math.max(0, Math.min(Math.floor(page) || 0, Math.ceil(total / size) - 1));
 
 export function openTable(
   stage: HTMLElement,

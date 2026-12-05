@@ -133,7 +133,7 @@ test('the real journeys index names all 16 journeys, covers all 7 opt-in manifes
 
   const pkg = read(resolve(repo, 'packages/axylo/package.json'));
   const expectedOptIns = Object.keys(pkg.exports)
-    .filter(k => k.startsWith('./') && k !== './axylo.css')
+    .filter(k => k.startsWith('./') && !k.endsWith('.css'))
     .map(k => `axylo/${k.slice(2)}`);
   const coveredOptIns = new Set(journeys.flatMap(j => j.entryPoints ?? []));
   assert.deepEqual([...coveredOptIns].sort(), expectedOptIns.sort());
@@ -266,10 +266,14 @@ test('readJourneys rejects unknown test titles, .skip citations, missing testFil
         './export': './dist/export.js',
         './finance': './dist/finance.js',
         './axylo.css': './dist/axylo.css',
+        './style.css': './dist/style.css',
+        './base.css': './dist/base.css',
       },
     },
     'chart.test.ts': readFileSync(resolve(fixtures, 'chart.test.ts'), 'utf8') + "\nit.skip('skipped in source', () => {});\n",
   });
+  const valid = write('valid.json', fixtureJourneys());
+  assert.doesNotThrow(() => readJourneys({ root, journeysFile: valid, matrixIds: ['F1'] }));
   const badTitle = write('bad-title.json', fixtureJourneys(list => {
     list[0].testCitations = [{ kind: 'unit', file: 'chart.test.ts', title: 'does not exist in source' }];
     return list;

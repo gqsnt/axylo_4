@@ -417,6 +417,75 @@ const peerOf = (model, lens, id, peer, metric) =>
     .row(lens, wl(model, id), metric ?? wl(model, id).primary)
     .peers.find((p) => p.peer === peer);
 
+describe("SVG floor comparisons", () => {
+  it.each([
+    ["default", []],
+    ["default", ["uplot"]],
+    ["crafted", []],
+  ])("shows the recorded floor time and paired ratio for %s alongside %j", (lens, peers) => {
+    const run = fixture();
+    const id = "line-3x120";
+    const metric = "mainThreadCpuMs";
+    run.spec.lenses = manifest.lenses;
+    run.selection = {
+      ...run.selection,
+      lenses: [lens],
+      caseIds: [id],
+      arms: ["axylo", ...peers, "svg-floor"],
+    };
+    run.cases = run.cases.filter(
+      (c) => c.key.caseId === id && c.key.config === lens && run.selection.arms.includes(c.key.arm),
+    );
+    const ax = caseOf(run, id, "axylo", lens);
+    run.cases.push({
+      key: { ...ax.key, arm: "svg-floor", config: "default" },
+      nonRanking: true,
+      metrics: {},
+    });
+    setMedian(run, id, "axylo", lens, metric, 15);
+    setMedian(run, id, "svg-floor", "default", metric, 5);
+    setRatio(run, lens, id, "svg-floor", metric, 3);
+
+    const model = buildModel(run);
+    const md = renderMarkdown(model);
+    const peerHeader = peers.length ? "uPlot | Axylo / Peer | " : "";
+    expect(md).toContain(`| Workload | Axylo | ${peerHeader}SVG floor | Axylo / SVG floor |`);
+    expect(md.split("\n").find((line) => line.startsWith(`| ${id} |`))).toMatch(
+      /\| 5\.00 ms \| 3\.000 \(3\.0× slower\) · Control \|$/,
+    );
+    const matrix = sectionOf(renderHtml(model), "matrix")
+      .split(`data-lenses="${lens}"`)[1]
+      .split("</table>")[0];
+    expect([...matrix.matchAll(/class="arm arm-([^"]+)"/g)].map((m) => m[1])).toEqual([
+      "axylo",
+      ...peers,
+      "svg-floor",
+    ]);
+    expect(matrix).toContain("SVG floor</span> <small>Axylo / SVG floor</small>");
+    const floorCell = matrix.split("<td ").at(-1);
+    expect(floorCell).toContain('class="num">5.00 ms</span>');
+    expect(floorCell).toContain('title="Axylo / SVG floor = 3.000">3.000 (3.0× slower)</span>');
+    expect(floorCell).toContain(">Control</span>");
+    expect(model.summary(lens).geomean["svg-floor"]).toBeNull();
+  });
+
+  it("keeps both peer-only reports identical when the floor is declared but has no rows", () => {
+    const run = fixture();
+    run.spec.lenses = manifest.lenses;
+    const original = buildModel(run);
+    const html = renderHtml(original);
+    const md = renderMarkdown(original);
+    expect(md).toContain(
+      "| Workload | Axylo | uPlot | Axylo / Peer | Chart.js | Axylo / Peer | ECharts | Axylo / Peer |",
+    );
+    expect(sectionOf(html, "matrix")).not.toContain("SVG floor");
+    run.selection.arms.push("svg-floor");
+    const model = buildModel(run);
+    expect(renderHtml(model)).toBe(html);
+    expect(renderMarkdown(model)).toBe(md);
+  });
+});
+
 describe("logarithmic overview forest (100× faster … 2× slower)", () => {
   const ratios = [0.01, 0.02, 0.1, 0.2, 0.5, 1.0, 2.0];
   it("has the seven owner-requested ticks in order", () => {

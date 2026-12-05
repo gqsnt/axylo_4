@@ -13,6 +13,7 @@
     "dist/axylo.iife.js",
     "dist/axylo.iife.min.js",
     "dist/axylo.css",
+    "dist/base.css",
     "dist/style.css",
     "dist/index.d.ts",
     "dist/cartesian.d.ts",
@@ -315,6 +316,7 @@
       "default": "./dist/prod/features/styles.js"
     },
     "./style.css": "./dist/style.css",
-    "./axylo.css": "./dist/axylo.css"
+    "./axylo.css": "./dist/axylo.css",
+    "./base.css": "./dist/base.css"
   }
 }

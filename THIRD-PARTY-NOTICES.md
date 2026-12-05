@@ -14,6 +14,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/axylo.css` | generated from `packages/axylo/src/theme/css.ts` plus `packages/axylo/src/theme/feel-css.ts`#feelCss through `packages/axylo/src/theme/minify.ts` | MIT |
 | `axylo` | `dist/axylo.iife.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/axylo.iife.min.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/base.css` | generated from `packages/axylo/src/theme/css.ts` through `packages/axylo/src/theme/minify.ts` | MIT |
 | `axylo` | `dist/cartesian.d.ts` | emitted from `packages/axylo/src/cartesian.ts` | MIT |
 | `axylo` | `dist/charts/aligned-core.d.ts` | emitted from `packages/axylo/src/charts/aligned-core.ts` | MIT |
 | `axylo` | `dist/charts/area.d.ts` | emitted from `packages/axylo/src/charts/area.ts` | MIT |
@@ -208,7 +209,7 @@ How the origins are checked, by `tests/dist/licence.test.ts` on the packed tarba
 - the shipped JavaScript imports nothing;
 - "built from": bundling the package's entry with the release build's settings reads only files under the
   package's own `src` directory, so no `node_modules` code is compiled into the bundles;
-- "generated from" verifies the shipped stylesheet byte for byte against the concatenated source strings after minification.
+- "generated from" verifies each shipped stylesheet byte for byte against its minified source, including the linked base stylesheet adjustments in `scripts/build.mjs`.
 - "emitted from": the declaration's source file exists;
 - any licence or copyright header found in a shipped file, or in a source file under `packages/*/src`, must
   be quoted under "Notices" below; none is today.

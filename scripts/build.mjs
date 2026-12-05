@@ -19,7 +19,7 @@ async function evaluate(entry) {
 }
 
 /**
- * The bundled base stylesheet stays small for charts without features. The standalone stylesheet also
+ * The bundled base stylesheet stays small for charts without features. The combined stylesheet also
  * carries the interaction rules for consumers loading CSS themselves.
  */
 export async function stylesheets() {
@@ -38,6 +38,12 @@ export async function stylesheets() {
 export function tightenCss(css) {
   return css.split(/("[^"]*"|'[^']*')/).map((part, i) => i % 2 ? part
     : part.replace(/([:,]) /g, '$1').replace(/ ?> ?/g, '>').replace(/ !important/g, '!important')).join('');
+}
+
+export function linkedBaseCss(css) {
+  // The marker satisfies the shell's stylesheet check while allowing features to adopt their own CSS.
+  return css.replace('--axylo-stylesheet:1', '--axylo-stylesheet:2')
+    .replace(':is(.axylo-svg,.axylo-tooltip,', ':is(.axylo-svg,');
 }
 
 /**
@@ -160,7 +166,8 @@ async function main() {
     })),
   ]);
   // For pages that prefer to load the stylesheet themselves, for example under a strict Content Security Policy;
-  // both names carry the same text.
+  // the base-only sheet can omit the tooltip from the shared reduced-motion rule.
+  fs.writeFileSync(path.join(dist, 'base.css'), linkedBaseCss(minifiedBase));
   fs.writeFileSync(path.join(dist, 'axylo.css'), minifiedCombined);
   fs.writeFileSync(path.join(dist, 'style.css'), minifiedCombined);
   execFileSync('npx', ['tsc', '-p', path.join(pkg, 'tsconfig.build.json')], { stdio: 'inherit', cwd: root });

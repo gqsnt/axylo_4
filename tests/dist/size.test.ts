@@ -25,6 +25,9 @@ describe("size target comparison", () => {
       sizeCaps.gzip9Bytes["root:line"] / 1024,
     );
     expect(SIZE_TARGETS["bare import (import 'axylo')"]).toBe(sizeCaps.gzip9Bytes["bare:axylo"]);
+    expect(SIZE_TARGETS["base stylesheet (axylo/base.css)"]).toBe(
+      sizeCaps.gzip9Bytes["axylo/base.css"] / 1024,
+    );
   });
 });
 

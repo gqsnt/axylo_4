@@ -9,6 +9,8 @@ import { servicesFor } from '../src/shell/services';
 import type { ChartDriver, DiagnosticSink, NavigationResult, ShellHost } from '../src/shell/contracts';
 import { lookupOf } from '../src/shell/runtime';
 import { createSkeleton } from '../src/shell/dom';
+import { clampPage } from '../src/shell/table';
+import fc from 'fast-check';
 
 const { sourceGzip9Bytes } = sizeCaps;
 
@@ -518,6 +520,42 @@ describe('shell focus, streaming and lookup repairs', () => {
     svg.dispatch('pointerdown');
     expect(doc.activeElement).toBe(svg);
     chart.destroy();
+  });
+
+  it('opening or turning to page 2 formats only that page, and an out-of-range page is fetched once more at the last page', async () => {
+    const doc = new FakeDocument();
+    const el = host(doc) as unknown as FakeNode;
+    const pages: number[] = [];
+    const base = makeDriver(doc).driver.table;
+    const { driver } = makeDriver(doc, { table: (s, p, n) => { pages.push(p); return base(s, p, n); } });
+    const chart = mount(el as unknown as HTMLElement, driver, { options: { values: Array.from({ length: 250 }, (_, i) => i) } });
+    await chart.ready;
+    chart.openTable(2);
+    expect(pages).toEqual([2]);
+    expect(el.find('span')[0]!.textContent).toBe('3 / 3');
+    pages.length = 0;
+    el.find('button').find((b) => b.textContent === 'Previous')!.dispatch('click');
+    expect(pages).toEqual([1]);
+    expect(el.find('span')[0]!.textContent).toBe('2 / 3');
+    pages.length = 0;
+    // This driver does not clamp, so page 99 is followed by exactly one fetch of the last page (2).
+    chart.openTable(99);
+    expect(pages).toEqual([99, 2]);
+    expect(el.find('tr')).toHaveLength(1 + 50);
+    chart.destroy();
+  });
+
+  it('clampPage keeps any page inside [0, last page], flooring it and sending NaN to 0', () => {
+    fc.assert(fc.property(fc.double(), fc.double(), fc.integer({ min: 1, max: 1000 }), (page, total, size) => {
+      // The spec'd clamp: floor, NaN to 0, never below 0, never past the last page (page 0 when there are none).
+      const reference = Math.min(Math.max(0, Math.floor(page) || 0), Math.max(0, Math.ceil(total / size) - 1));
+      expect(Object.is(clampPage(page, total, size), reference) || clampPage(page, total, size) === reference).toBe(true);
+    }));
+    expect(clampPage(99, 250, 100)).toBe(2);
+    expect(clampPage(-1, 250, 100)).toBe(0);
+    expect(clampPage(1.7, 250, 100)).toBe(1);
+    expect(clampPage(Number.NaN, 250, 100)).toBe(0);
+    expect(clampPage(3, 0, 100)).toBe(0);
   });
 
   it('table refreshes keep the scroller, pager and focus connected', async () => {

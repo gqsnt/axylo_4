@@ -530,6 +530,26 @@ describe("Wave 1B tooltip", () => {
     expect(root.adoptedStyleSheets).toHaveLength(1);
   });
 
+  it("adopts feature CSS when the linked stylesheet has the base-only marker", () => {
+    class Sheet {
+      text = "";
+      replaceSync(text: string) {
+        this.text = text;
+      }
+    }
+    const root = {
+      documentElement: {},
+      styleSheets: [new Sheet()],
+      adoptedStyleSheets: [] as Sheet[],
+      defaultView: {
+        CSSStyleSheet: Sheet,
+        getComputedStyle: () => ({ getPropertyValue: () => "2" }),
+      },
+    };
+    expect(adoptFeelCss(root as unknown as Document, AXYLO_FEEL_READOUT_CSS)).toBe(true);
+    expect(root.adoptedStyleSheets.map((sheet) => sheet.text)).toEqual([AXYLO_FEEL_READOUT_CSS]);
+  });
+
   it("writes the tip class, guide span and dot paints only when they change", async () => {
     const { chart, move, tip, byClass } = await mount(multi);
     try {

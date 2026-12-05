@@ -7,6 +7,7 @@ import sizeCaps from "../../scripts/size-caps.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { build } from "esbuild";
 import { gzipSync } from "node:zlib";
 import {
@@ -248,6 +249,30 @@ describe.each(NAMES)("%s tarball", (name) => {
       for (const f of SCRIPT_TAG.axylo) expect(files).toContain(f);
     });
 
+    it("exports a capped base stylesheet and keeps feature rules in the combined stylesheet", () => {
+      expect(pkg.exports?.["./base.css"]).toBe("./dist/base.css");
+      const resolve = createRequire(fixture("npm", "package.json")).resolve;
+      const basePath = resolve("axylo/base.css");
+      expect(basePath).toBe(installed("axylo", "dist/base.css"));
+      const base = fs.readFileSync(basePath);
+      const baseText = base.toString("utf8");
+      const combined = fs.readFileSync(installed("axylo", "dist/axylo.css"), "utf8");
+
+      expect(baseText).toContain("--axylo-stylesheet:2");
+      expect(baseText).not.toContain("--axylo-stylesheet:1");
+      expect(combined).toMatch(/--axylo-stylesheet:\s*1\b/);
+      expect(fs.readFileSync(installed("axylo", "dist/style.css"), "utf8")).toBe(combined);
+      expect(gzipSync(base, { level: 9 }).length).toBeLessThanOrEqual(gzip9Bytes["axylo/base.css"]);
+      for (const rule of ["@layer axylo", ".axylo-svg"]) {
+        expect(baseText).toContain(rule);
+        expect(combined).toContain(rule);
+      }
+      for (const selector of [".axylo-tooltip", ".axylo-legend", ".axylo-title", ".axylo-transient-svg"]) {
+        expect(baseText).not.toContain(selector);
+        expect(combined).toContain(selector);
+      }
+    });
+
     // The exact inventory, written out by hand (plan M7): every subpath ships its production and development
     // files and one self-contained declaration file (W4: ./spatial and ./hierarchy), nothing more and nothing less.
     it("ships exactly the documented inventory", () => {
@@ -269,6 +294,7 @@ describe.each(NAMES)("%s tarball", (name) => {
         ...ALWAYS,
         ...SCRIPT_TAG.axylo,
         "dist/axylo.css",
+        "dist/base.css",
         "dist/index.d.ts",
         ...subpaths.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         // vNext (M0): ./shell from the shared chunk builds, its declarations, and the ./style.css alias.

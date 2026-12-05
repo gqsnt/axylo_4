@@ -17,6 +17,7 @@ import {
   entryMotionNote,
   esc,
   fmtValue,
+  ratioDirection,
   ratioLabel,
 } from "./shared.mjs";
 
@@ -39,7 +40,7 @@ export function renderHtml(model) {
 <html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Axylo Bench v3 — ${esc(model.run.axylo?.commit?.slice(0, 10) ?? "report")}</title>
 <style>${css}${switchCss(model)}</style></head>
-<body data-lens="${model.lensIds[0]}" data-metric="${METRICS[0].id}">
+<body data-lens="${model.firstLens}" data-metric="${METRICS[0].id}">
 ${sections.header(model)}
 <main>
 ${sections.hero(model)}
@@ -95,13 +96,13 @@ export function renderMarkdown(model) {
       `| ${LENSES.find((l) => l.id === id).label} | ${s.leads} / ${s.ranked} | ${gm || "—"} | ${one(s.best)} | ${one(s.worst)} |`,
     );
   }
-  const first = model.lensIds[0];
+  const first = model.firstLens;
   const L = model.lens(first);
   out.push(
     "",
     `## Workloads (${L.label} lens, primary metric)`,
     "",
-    `| Workload | Axylo | ${L.peers.map((p) => `${ARMS[p].label} | ${RATIO_DIRECTION}`).join(" | ")} |`,
+    `| Workload | Axylo | ${L.peers.map((p) => `${ARMS[p].label} | ${ratioDirection(p)}`).join(" | ")} |`,
     `| --- | --- | ${L.peers.map(() => "--- | ---").join(" | ")} |`,
   );
   for (const w of model.workloads) {

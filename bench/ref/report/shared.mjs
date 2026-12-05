@@ -25,6 +25,8 @@ export const ARMS = {
   "svg-floor": { label: "SVG floor", glyph: "□", color: "#f87171" },
 };
 export const PEERS = ["uplot", "chartjs", "echarts"];
+export const ratioDirection = (peer) =>
+  peer === "svg-floor" ? "Axylo / " + ARMS[peer].label : RATIO_DIRECTION;
 
 export const LENSES = [
   { id: "default", label: "Default", kind: "4-way" },
@@ -193,10 +195,10 @@ export function ratioLabel(r) {
 }
 
 export const ratioTitle = (r, peer) =>
-  RATIO_DIRECTION +
+  ratioDirection(peer) +
   " = " +
   (finite(r) ? r.toFixed(3) : "n/a") +
-  (peer ? " vs " + ARMS[peer].label : "");
+  (peer && peer !== "svg-floor" ? " vs " + ARMS[peer].label : "");
 
 export function geomean(values) {
   const ok = values.filter((v) => finite(v) && v > 0);
@@ -214,7 +216,7 @@ export function mark(arm, x, y, r = 5, { hollow = false, opacity = 1 } = {}) {
   const f = (n) => n.toFixed(1);
   if (arm === "uplot")
     return `<path class="mk mk-${arm}" d="M${f(x)} ${f(y - r)}L${f(x + r)} ${f(y + r * 0.8)}H${f(x - r)}Z" ${paint}${o}/>`;
-  if (arm === "chartjs")
+  if (arm === "chartjs" || arm === "svg-floor")
     return `<rect class="mk mk-${arm}" x="${f(x - r * 0.85)}" y="${f(y - r * 0.85)}" width="${f(r * 1.7)}" height="${f(r * 1.7)}" ${paint}${o}/>`;
   if (arm === "echarts")
     return `<path class="mk mk-${arm}" d="M${f(x)} ${f(y - r * 1.15)}L${f(x + r * 1.15)} ${f(y)}L${f(x)} ${f(y + r * 1.15)}L${f(x - r * 1.15)} ${f(y)}Z" ${paint}${o}/>`;

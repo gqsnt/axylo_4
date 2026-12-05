@@ -5,7 +5,6 @@ import {
   ARMS,
   BUNDLE_GROUPS,
   HARD_WORKLOADS,
-  LENSES,
   METRICS,
   PHASES,
   RATIO_DIRECTION,
@@ -21,6 +20,7 @@ import {
   fmtValue,
   lineBundle,
   outcome,
+  ratioDirection,
   ratioLabel,
   ratioTitle,
   sizeScope,
@@ -37,10 +37,11 @@ const toggle = (name, options) =>
 
 export function header(model) {
   const { run } = model;
-  const tabs = LENSES.filter((l) => model.lensIds.includes(l.id))
+  const tabs = model.lensIds
+    .map(model.lens)
     .map(
       (l, i) =>
-        `<button type="button" role="tab" id="tab-${l.id}" data-lens="${l.id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}"><kbd>${i + 1}</kbd>${esc(l.label)} <small>${l.kind}</small></button>`,
+        `<button type="button" role="tab" id="tab-${l.id}" data-lens="${l.id}" aria-selected="${l.id === model.firstLens}" tabindex="${l.id === model.firstLens ? 0 : -1}"><kbd>${i + 1}</kbd>${esc(l.label)} <small>${l.kind}</small></button>`,
     )
     .join("");
   const s = run.sampling ?? {};
@@ -122,7 +123,7 @@ export function hero(model) {
 }
 
 export function overview(model) {
-  const legend = `<p class="legend">${["uplot", "chartjs", "echarts"].map(armTag).join("")}<span>solid = ranked</span><span>hollow = unranked</span><span>whisker = bootstrap 95% CI</span><span>ratio = ${RATIO_DIRECTION}</span><span>log scale 100× faster … 2× slower; arrow = beyond the scale</span><span>${UNRANKED.hover.pill} = hover never activated, not ranked</span></p>`;
+  const legend = `<p class="legend">${model.legendPeers.map(armTag).join("")}<span>solid = ranked</span><span>hollow = unranked</span><span>whisker = bootstrap 95% CI</span><span>ratio = ${RATIO_DIRECTION}</span><span>log scale 100× faster … 2× slower; arrow = beyond the scale</span><span>${UNRANKED.hover.pill} = hover never activated, not ranked</span></p>`;
   return section(
     "overview",
     1,
@@ -211,8 +212,11 @@ function matrixCell(a, unit, max) {
   let tint = "";
   if (ratio) {
     tint = " t-" + result;
-    if (unranked !== "hover")
-      r = `<span class="rl o-${result}" title="${esc(ratioTitle(ratio.ratio, peer))}">${ratioLabel(ratio.ratio)}</span>`;
+    if (unranked !== "hover") {
+      const label = ratioLabel(ratio.ratio);
+      const value = peer === "svg-floor" ? `${ratio.ratio.toFixed(3)} (${label})` : label;
+      r = `<span class="rl o-${result}" title="${esc(ratioTitle(ratio.ratio, peer))}">${value}</span>`;
+    }
     if (unranked) r += unrankedPill(unranked);
   }
   return `<td class="mc${tint}"><span class="bar" style="width:${Math.max(1, (a.stat.v / max) * 100).toFixed(1)}%"></span><span class="num">${esc(fmtValue(a.stat.v, unit))}</span>${marker}${ci}${r}</td>`;
@@ -231,7 +235,7 @@ export function matrix(model) {
         })
         .join("");
       const tally = model.summary(id, m.id);
-      return `<table class="matrix" data-metric="${m.id}"><caption>${esc(m.label)} · ${esc(L.label)} · ratio = ${RATIO_DIRECTION} · <span class="tally">${tally.pairs ? `${tally.wins} wins / ${tally.losses} losses over ${tally.pairs} ranked pairs` : "descriptive only, no ranked pairs"}${tally.excluded ? ` · ${tally.excluded} unranked` : ""}</span></caption><thead><tr><th scope="col">Workload</th>${L.arms.map((a) => `<th scope="col">${armTag(a)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
+      return `<table class="matrix" data-metric="${m.id}"><caption>${esc(m.label)} · ${esc(L.label)} · ratio = ${RATIO_DIRECTION} · <span class="tally">${tally.pairs ? `${tally.wins} wins / ${tally.losses} losses over ${tally.pairs} ranked pairs` : "descriptive only, no ranked pairs"}${tally.excluded ? ` · ${tally.excluded} unranked` : ""}</span></caption><thead><tr><th scope="col">Workload</th>${L.arms.map((a) => `<th scope="col">${armTag(a)}${a === "svg-floor" ? ` <small>${ratioDirection(a)}</small>` : ""}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
     }).join(""),
   );
   return section(

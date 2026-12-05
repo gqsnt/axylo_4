@@ -551,13 +551,15 @@ export function mountChart<Options, State, Point, Delta>(
       return true;
     },
   };
+  // Format only the requested page. Drivers built on pageOf clamp it themselves; one that returns the page
+  // unclamped is fetched once more at the clamped page.
   const showTable = (page = 0): void => {
-    const first = driver.table(state, 0, TABLE_PAGE_SIZE),
-      at = clampPage(page, first.total, TABLE_PAGE_SIZE);
+    const rows = driver.table(state, page, TABLE_PAGE_SIZE),
+      at = clampPage(page, rows.total, TABLE_PAGE_SIZE);
     table = openTable(
       stage,
       `${driver.kind} data`,
-      at ? driver.table(state, at, TABLE_PAGE_SIZE) : first,
+      at !== rows.page ? driver.table(state, at, TABLE_PAGE_SIZE) : rows,
       showTable,
       chart.closeTable,
       table,

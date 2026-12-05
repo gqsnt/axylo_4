@@ -105,12 +105,27 @@ export function buildModel(run, extra = {}) {
   const lensIds = LENSES.map((l) => l.id).filter((id) => run.spec?.lenses?.[id]);
   const selectedLenses = new Set(run.selection?.lenses ?? lensIds);
   const selectedArms = new Set(run.selection?.arms ?? Object.keys(ARMS));
+  const caseArms = new Set(run.cases.map((c) => c.key.arm));
+  const hasFloor = caseArms.has("svg-floor");
+  const comparisonPeers = hasFloor
+    ? [...PEERS, "svg-floor"].filter((p) => caseArms.has(p))
+    : PEERS.filter((p) => selectedArms.has(p));
   const lens = (id) => {
     const spec = run.spec.lenses[id];
     const def = LENSES.find((l) => l.id === id);
-    const peers = PEERS.filter((p) => spec.recipes[p] && selectedArms.has(p));
-    return { ...def, spec, peers, arms: ["axylo", ...peers], measured: selectedLenses.has(id) };
+    const peers = comparisonPeers.filter((p) => spec.recipes[p]);
+    const arms = ["axylo", ...peers];
+    const kind = peers.includes("svg-floor")
+      ? arms.length === 2
+        ? "1v1"
+        : arms.length + "-way"
+      : def.kind;
+    return { ...def, kind, spec, peers, arms, measured: selectedLenses.has(id) };
   };
+  const firstLens =
+    (hasFloor &&
+      lensIds.find((id) => selectedLenses.has(id) && run.spec.lenses[id].recipes["svg-floor"])) ||
+    lensIds[0];
   // An arm with no case for a workload under any recipe has no adapter for it: that is
   // "out of scope", which is different from evidence that should exist but is missing.
   const implemented = new Set(run.cases.map((c) => key(c.key.caseId, c.key.arm)));
@@ -313,6 +328,8 @@ export function buildModel(run, extra = {}) {
     workloads,
     groups: GROUPS.filter((g) => workloads.some((w) => w.group === g.id)),
     lensIds,
+    firstLens,
+    legendPeers: hasFloor ? comparisonPeers : PEERS,
     lens,
     cell,
     row,

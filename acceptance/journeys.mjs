@@ -166,7 +166,7 @@ function readPackageExports(root) {
   const optIn = [];
   for (const key of Object.keys(pkg.exports)) {
     if (key === '.') all.push('axylo');
-    else if (key.startsWith('./') && key !== './axylo.css') {
+    else if (key.startsWith('./') && !key.endsWith('.css')) {
       const name = `axylo/${key.slice(2)}`;
       all.push(name);
       optIn.push(name);
