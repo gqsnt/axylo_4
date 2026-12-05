@@ -16,7 +16,7 @@ import type {
   TablePage,
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
-import type { NumberText, TableDriver } from "../shell/runtime.js";
+import { svgNode, type NumberText, type TableDriver } from "../shell/runtime.js";
 import {
   color,
   inRange,
@@ -26,7 +26,7 @@ import {
   round,
   type BasicOptions,
 } from "./basic-core.js";
-import { prepareSvg, svgAdd } from "./hierarchy-core.js";
+import { prepareSvg } from "./hierarchy-core.js";
 import {
   INK,
   MUTED_INK,
@@ -106,6 +106,8 @@ export interface GraphState {
   readonly px: Float64Array;
   readonly py: Float64Array;
   readonly shownNode: Uint8Array;
+  readonly visible: Int32Array;
+  readonly labelOrder: Int32Array;
   readonly shownEdge: Uint8Array;
   readonly shownNodes: number;
   readonly shownEdges: number;
@@ -580,11 +582,11 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
     shownEdge = new Uint8Array(m);
   let shownNodes = n,
     shownEdges = m;
+  const order = new Int32Array(n);
+  for (let i = 0; i < n; i++) order[i] = i;
+  order.sort(degreeOrder(degree));
   if (n + m > cap) {
     shownNodes = Math.min(n, Math.max(cap - m, Math.ceil(cap / 2)));
-    const order = new Int32Array(n);
-    for (let i = 0; i < n; i++) order[i] = i;
-    order.sort(degreeOrder(degree));
     for (let k = 0; k < shownNodes; k++) shownNode[order[k]!] = 1;
     const budget = cap - shownNodes;
     shownEdges = 0;
@@ -622,6 +624,8 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
     shownNode,
     shownEdge,
     shownNodes,
+    visible: order.slice(0, shownNodes).sort(),
+    labelOrder: order.subarray(0, shownNodes),
     shownEdges,
     components,
     anyDirected,
@@ -632,24 +636,46 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
   };
 }
 
-const boxCache = new WeakMap<SVGSVGElement, Map<string, number[]>>();
+const boxCache = new WeakMap<
+  SVGSVGElement,
+  { boxes: Map<string, number[]>; texts: SVGTextElement[] }
+>();
 
 function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMask: number): void {
   if (!(dirtyMask & 3) && s.sx) return;
+  // Labels participate in the measurement batch, so their removals stay outside the retained mark cursor.
+  let labels = boxCache.get(svg);
+  if (!labels) boxCache.set(svg, (labels = { boxes: new Map(), texts: [] }));
+  for (const label of labels.texts) label.remove();
+  labels.texts.length = 0;
+  const out = prepareSvg(svg, env.width, env.height);
+  const remaining = drawGraph(s, env, out.write);
+  out.finish();
+  if (remaining > 0) drawLabels(s, env, svg, Math.min(remaining, 200), labels.boxes, labels.texts);
+}
+
+function drawGraph(
+  s: GraphState,
+  env: RenderEnv,
+  write: ReturnType<typeof prepareSvg>["write"],
+): number {
   const n = s.ids.length,
     w = env.width - 2 * PAD,
     h = env.height - 2 * PAD;
-  prepareSvg(svg, env.width, env.height);
-  const sx = (s.sx = new Float64Array(n).fill(NaN)),
-    sy = (s.sy = new Float64Array(n).fill(NaN));
+  const sx = (s.sx ??= new Float64Array(n).fill(NaN)),
+    sy = (s.sy ??= new Float64Array(n).fill(NaN));
   s.plot = null;
-  if (!n) return;
-  if (!(w > 0 && h > 0 && finite(env.width + env.height)))
-    return report(
+  if (!n) return 0;
+  if (!(w > 0 && h > 0 && finite(env.width + env.height))) {
+    sx.fill(NaN);
+    sy.fill(NaN);
+    report(
       s.sink,
       { code: "AX142", severity: "hint" },
       __DEV__ ? "The plot is too small to draw the graph." : "",
     );
+    return 0;
+  }
   s.plot = { left: PAD, top: PAD, width: w, height: h };
   const [minX, maxX] = extent(s.px),
     [minY, maxY] = extent(s.py),
@@ -657,9 +683,10 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
     spanY = maxY / 2 - minY / 2;
   const map = (v: number, lo: number, span: number, size: number): number =>
     round(PAD + (span > 0 ? ((v / 2 - lo / 2) / span) * size : size / 2));
-  for (let i = 0; i < n; i++)
-    if (s.shownNode[i])
-      ((sx[i] = map(s.px[i]!, minX, spanX, w)), (sy[i] = map(s.py[i]!, minY, spanY, h)));
+  for (const i of s.visible) {
+    sx[i] = map(s.px[i]!, minX, spanX, w);
+    sy[i] = map(s.py[i]!, minY, spanY, h);
+  }
   let plain = "",
     arrows = "",
     arrowHeads = "";
@@ -700,7 +727,7 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
   let emitted = 0;
   for (const d of [plain, arrows])
     if (d && emitted < edgeBudget)
-      (svgAdd(svg, "path", {
+      (write("path", {
         d,
         fill: "none",
         stroke: MUTED_INK,
@@ -709,91 +736,69 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
       }),
         emitted++);
   if (arrowHeads && emitted < edgeBudget)
-    (svgAdd(svg, "path", { d: arrowHeads, fill: MUTED_INK, class: "axylo-edge axylo-arrow" }),
-      emitted++);
-  for (let i = 0; i < n && emitted < cap; i++)
-    if (s.shownNode[i]) {
-      svgAdd(svg, "circle", {
-        cx: sx[i]!,
-        cy: sy[i]!,
-        r: RADIUS,
-        fill: s.paints[i]!,
-        stroke: SURFACE_INK,
-        "data-index": i,
-        class: "axylo-node axylo-point",
-      });
-      emitted++;
-    }
-  if (emitted === cap) return;
-  const order = new Int32Array(s.shownNodes);
-  for (let i = 0, oi = 0; i < n; i++) if (s.shownNode[i]) order[oi++] = i;
-  order.sort(degreeOrder(s.degree));
+    (write("path", { d: arrowHeads, fill: MUTED_INK, class: "axylo-edge axylo-arrow" }), emitted++);
+  for (const i of s.visible) {
+    write("circle", {
+      cx: sx[i]!,
+      cy: sy[i]!,
+      r: RADIUS,
+      fill: s.paints[i]!,
+      stroke: SURFACE_INK,
+      "data-index": i,
+      class: "axylo-node axylo-point",
+    });
+    emitted++;
+  }
+  return cap - emitted;
+}
 
-  const maxLabels = Math.min(cap - emitted, 200),
-    cellW = Math.max(48, env.width / 128),
-    cellH = Math.max(16, env.height / 128),
-    gCols = Math.max(1, Math.ceil(env.width / cellW)),
-    gRows = Math.max(1, Math.ceil(env.height / cellH)),
-    heads = new Int32Array(gCols * gRows).fill(-1),
-    box = new Float32Array(maxLabels * 4),
-    entryBox: number[] = [],
-    entryNext: number[] = [];
+function drawLabels(
+  s: GraphState,
+  env: RenderEnv,
+  svg: SVGSVGElement,
+  maxLabels: number,
+  cache: Map<string, number[]>,
+  texts: SVGTextElement[],
+): void {
+  const sx = s.sx!,
+    sy = s.sy!,
+    box = new Float32Array(maxLabels * 4);
   let accepted = 0;
 
+  // With at most 200 winners, both passes can reuse the same bounded rectangle buffer.
   const tryPlace = (bx: number, by: number, right: number, bottom: number): boolean => {
     if (accepted >= maxLabels || bx < 0 || by < 0 || right > env.width || bottom > env.height)
       return false;
-    const gx0 = Math.max(0, Math.floor(bx / cellW)),
-      gx1 = Math.min(gCols - 1, Math.floor(right / cellW)),
-      gy0 = Math.max(0, Math.floor(by / cellH)),
-      gy1 = Math.min(gRows - 1, Math.floor(bottom / cellH));
-    for (let gy = gy0; gy <= gy1; gy++)
-      for (let gx = gx0; gx <= gx1; gx++)
-        for (let e = heads[gy * gCols + gx]!; e >= 0; e = entryNext[e]!) {
-          const bi = entryBox[e]! * 4;
-          if (bx < box[bi + 2]! && right > box[bi]! && by < box[bi + 3]! && bottom > box[bi + 1]!)
-            return false;
-        }
-    const id = accepted++,
-      bi = id * 4;
+    const bi = accepted * 4;
+    for (let i = 0; i < bi; i += 4)
+      if (bx < box[i + 2]! && right > box[i]! && by < box[i + 3]! && bottom > box[i + 1]!)
+        return false;
     box[bi] = bx;
     box[bi + 1] = by;
     box[bi + 2] = right;
     box[bi + 3] = bottom;
-    for (let gy = gy0; gy <= gy1; gy++)
-      for (let gx = gx0; gx <= gx1; gx++) {
-        const cell = gy * gCols + gx;
-        entryNext.push(heads[cell]!);
-        heads[cell] = entryBox.push(id) - 1;
-      }
+    accepted++;
     return true;
   };
 
-  const preCull = s.shownNodes > 64,
-    texts: SVGTextElement[] = [];
+  const preCull = s.shownNodes > 64;
   const labelAt = (text: string, x: number, y: number, cls: string): void => {
     if (!text || (preCull && !tryPlace(x, y, x + Math.max(8, text.length * 6.8), y + 12))) return;
     // Keep the anchor inside the viewBox; near the right edge the label grows leftwards instead.
-    const flip = x + text.length * 6.8 > env.width - 6,
-      ax = Math.min(env.width - 6, Math.max(6, x));
-    texts.push(
-      svgAdd(
-        svg,
-        "text",
-        {
-          x: ax,
-          y: Math.min(env.height - 6, Math.max(12, y + 10)),
-          fill: INK,
-          "font-size": 11,
-          class: `${cls} axylo-text-halo`,
-          "text-anchor": flip ? "end" : "start",
-        },
-        text,
-      ) as SVGTextElement,
-    );
+    const node = svgNode(svg.ownerDocument, "text", {
+      x: clamp(x, 6, env.width - 6),
+      y: clamp(y + 10, 12, env.height - 6),
+      fill: INK,
+      "font-size": 11,
+      class: cls + " axylo-text-halo",
+      "text-anchor": x + text.length * 6.8 > env.width - 6 ? "end" : "start",
+    });
+    node.textContent = text;
+    svg.appendChild(node);
+    texts.push(node);
   };
-  for (let k = 0; k < order.length && (!preCull || accepted < maxLabels); k++) {
-    const i = order[k]!;
+  for (const i of s.labelOrder) {
+    if (preCull && accepted >= maxLabels) break;
     labelAt(s.labels[i]!, sx[i]! + RADIUS + 2, sy[i]! - 6, "axylo-label");
   }
   for (let e = 0; e < s.source.length && (!preCull || accepted < maxLabels); e++) {
@@ -811,13 +816,10 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
   if (!texts.length) return;
   const hasBBox = typeof texts[0]!.getBBox === "function";
   if (preCull && !hasBBox) return;
-  heads.fill(-1);
-  entryBox.length = entryNext.length = accepted = 0;
+  accepted = 0;
   const rejected: SVGTextElement[] = [];
-  // getBBox forces a synchronous layout per label; a box is translation-invariant relative to its anchor, so it is
-  // cached by text, anchor side and resolved font, and a pure resize measures nothing. A font change misses the key.
-  let cache = boxCache.get(svg);
-  if (!cache || cache.size > 4096) boxCache.set(svg, (cache = new Map()));
+  // Anchor-relative boxes survive resize while the text, anchor side and resolved font stay the same.
+  if (cache.size > 4096) cache.clear();
   const view = svg.ownerDocument.defaultView,
     fonts: Record<string, string> = {};
   for (const node of texts) {
@@ -828,13 +830,12 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
     const ax = Number(node.getAttribute("x")),
       ay = Number(node.getAttribute("y")),
       cls = node.getAttribute("class")!;
-    let hit: number[] | undefined, c;
+    let hit: number[] | undefined;
     if (hasBBox) {
-      if (fonts[cls] == null)
-        fonts[cls] = (c =
-          typeof view?.getComputedStyle === "function" ? view.getComputedStyle(node) : null)
-          ? c.fontFamily + c.fontSize + c.fontWeight
-          : "";
+      if (fonts[cls] == null) {
+        const font = view?.getComputedStyle?.(node);
+        fonts[cls] = font ? font.fontFamily + font.fontSize + font.fontWeight : "";
+      }
       const key = node.textContent + "\0" + node.getAttribute("text-anchor") + fonts[cls];
       if (!(hit = cache.get(key)))
         try {
@@ -846,9 +847,12 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
         } catch {}
     }
     hit ??= [0, -10, node.textContent!.length * 7.2, 2];
-    if (!tryPlace(ax + hit[0]!, ay + hit[1]!, ax + hit[2]!, ay + hit[3]!)) rejected.push(node);
+    if (tryPlace(ax + hit[0]!, ay + hit[1]!, ax + hit[2]!, ay + hit[3]!))
+      texts[accepted - 1] = node;
+    else rejected.push(node);
   }
   for (const node of rejected) node.remove();
+  texts.length = accepted;
 }
 
 function readGraph(s: GraphState, i: number): KeyboardReading<GraphPoint> | null {
@@ -911,11 +915,10 @@ function graphLookup(s: GraphState): LookupIndex {
     hit(x, y) {
       const sx = s.sx,
         sy = s.sy;
-      if (!sx || !sy) return null;
+      if (!s.plot || !sx || !sy) return null;
       let found = -1,
         best = (RADIUS + TOLERANCE) ** 2;
-      for (let i = 0; i < sx.length; i++) {
-        if (sx[i] !== sx[i]) continue;
+      for (const i of s.visible) {
         const d = (x - sx[i]!) ** 2 + (y - sy[i]!) ** 2;
         if (d <= best) ((best = d), (found = i));
       }

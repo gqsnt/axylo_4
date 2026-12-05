@@ -17,6 +17,8 @@ import { inPlot } from "./basic-cartesian.js";
 import { formatExact } from "../format/fast.js";
 import { lowerBound as searchBound, type Plot } from "./cartesian-core.js";
 import { reportGaps } from "./extension-core.js";
+import { clamp } from "./polar-core.js";
+import { selectRank } from "./select.js";
 
 export interface ParallelDimension {
   readonly key?: string;
@@ -47,6 +49,18 @@ export interface ParallelPoint {
   readonly dimension: string;
   readonly value: number | null;
 }
+// Retain the row count and iteration order even when no brush needs an index.
+class RowSpan {
+  constructor(readonly length: number) {}
+  *[Symbol.iterator]() {
+    for (let i = 0; i < this.length; i++) yield i;
+  }
+}
+type Rows = RowSpan | Uint32Array;
+const indicesOf = (rows: Rows): Uint32Array | undefined =>
+  rows instanceof RowSpan ? undefined : rows;
+const rowAt = (rows: Rows, i: number): number => indicesOf(rows)?.[i] ?? i;
+
 interface ParallelState {
   readonly options: ParallelOptions;
   readonly sink: DiagnosticSink;
@@ -54,14 +68,14 @@ interface ParallelState {
   readonly rows: number;
   /** [lo, hi] per dimension index. */
   readonly domains: Float64Array;
-  readonly group: Uint32Array;
+  readonly group: Uint32Array | undefined;
   readonly order: Uint32Array;
   /** The one exact list of rows that pass every brush, in row order; summary, table, readout, render and lookup all read it. */
-  readonly active: Uint32Array;
+  readonly active: Rows;
   readonly maxLines: number;
   plot: Plot | null;
   /** Rows actually drawn as lines (all active rows, or the deterministic sample in dense mode). */
-  drawn: Uint32Array;
+  drawn: Rows;
   xs?: Float64Array;
   scales?: Float64Array;
   bases?: Float64Array;
@@ -75,7 +89,6 @@ interface ParallelState {
 }
 
 const DEFAULT_MAX = 1500;
-const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 const midOf = (a: number, b: number): number => (Number.isFinite(a + b) ? (a + b) / 2 : a / 2 + b / 2);
 const mapOrder = <T>(s: ParallelState, f: (d: number) => T): T[] => Array.from(s.order, f);
 const rowName = (s: ParallelState, r: number): string => s.options.names?.[r] ?? `Row ${r + 1}`;
@@ -112,42 +125,59 @@ export const valueAt = (s: ParallelState, plot: Plot, d: number, y: number): num
   return hi - lo === Infinity ? (1 - t) * lo + t * hi : lo + t * (hi - lo);
 };
 
-function filter(dims: readonly ParallelDimension[], rows: number, brushes: ParallelOptions["brushes"]): Uint32Array {
-  const keys: number[] = [], lows: number[] = [], highs: number[] = [];
+function filter(
+  dims: readonly ParallelDimension[],
+  rows: number,
+  brushes: ParallelOptions["brushes"],
+): Rows {
+  const ranges: number[] = [];
   for (const k in brushes) {
-    const b = brushes[+k]!;
-    keys.push(+k);
-    lows.push(Math.min(b[0], b[1]));
-    highs.push(Math.max(b[0], b[1]));
+    const [a, b] = brushes[+k]!;
+    ranges.push(+k, Math.min(a, b), Math.max(a, b));
   }
+  if (!ranges.length) return new RowSpan(rows);
   const out = new Uint32Array(rows);
   let n = 0;
-  for (let r = 0; r < rows; r++) {
-    let ok = true;
-    for (let j = 0; j < keys.length && ok; j++) {
-      const v = dims[keys[j]!]!.values[r]!;
-      ok = v >= lows[j]! && v <= highs[j]!;
+  row: for (let r = 0; r < rows; r++) {
+    for (let j = 0; j < ranges.length; j += 3) {
+      const v = dims[ranges[j]!]!.values[r]!;
+      if (!(v >= ranges[j + 1]! && v <= ranges[j + 2]!)) continue row;
     }
-    if (ok) out[n++] = r;
+    out[n++] = r;
   }
   return out.subarray(0, n);
 }
 
 const statsOf = (out: Float64Array, at: number, values: Float64Array, count: number): void => {
-  const s = values.subarray(0, count).sort(), m = count >> 1;
-  out[at] = s[0]!;
-  out[at + 1] = s[count - 1]!;
-  out[at + 2] = count & 1 ? s[m]! : midOf(s[m - 1]!, s[m]!);
+  const middle = Math.floor(count / 2);
+  const upper = selectRank(values, middle, 0, count - 1);
+  let min = upper,
+    max = upper,
+    lower = -Infinity;
+  for (let i = 0; i < middle; i++) {
+    min = Math.min(min, values[i]!);
+    lower = Math.max(lower, values[i]!);
+  }
+  for (let i = middle + 1; i < count; i++) max = Math.max(max, values[i]!);
+  out[at] = min;
+  out[at + 1] = max;
+  out[at + 2] = count & 1 ? upper : midOf(lower, upper);
 };
 
 function pairStats(s: ParallelState): Float64Array {
-  const { active, order, dims } = s, m = dims.length, out = new Float64Array(6 * (m - 1)).fill(NaN);
-  const left = new Float64Array(active.length), right = new Float64Array(active.length);
+  const { active, order, dims } = s,
+    m = dims.length,
+    out = new Float64Array(6 * (m - 1)).fill(NaN);
+  const left = new Float64Array(active.length),
+    right = new Float64Array(active.length),
+    indices = indicesOf(active);
   for (let p = 0; p + 1 < m; p++) {
     const a = dims[order[p]!]!.values, b = dims[order[p + 1]!]!.values;
     let n = 0;
     for (let i = 0; i < active.length; i++) {
-      const r = active[i]!, u = a[r]!, v = b[r]!;
+      const r = indices?.[i] ?? i,
+        u = a[r]!,
+        v = b[r]!;
       if (Number.isFinite(u) && Number.isFinite(v)) ((left[n] = u), (right[n++] = v));
     }
     if (n) (statsOf(out, 6 * p, left, n), statsOf(out, 6 * p + 3, right, n));
@@ -196,7 +226,7 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
     const groupsIn = options.groups;
     if (groupsIn && groupsIn.length !== rows)
       return fail("groups", __DEV__ ? `groups has ${groupsIn.length} entries; there are ${rows} rows.` : "");
-    let domains: Float64Array, group: Uint32Array;
+    let domains: Float64Array, group: Uint32Array | undefined;
     if (previous && previous.dims === dims && previous.options.groups === groupsIn) {
       ({ domains, group } = previous);
     } else {
@@ -220,8 +250,8 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
         domains[2 * d] = lo;
         domains[2 * d + 1] = hi;
       }
-      group = new Uint32Array(rows);
       if (groupsIn) {
+        group = new Uint32Array(rows);
         const ids = new Map<string | number, number>();
         for (let r = 0; r < rows; r++) {
           const g = groupsIn[r]!;
@@ -243,7 +273,7 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
     if (!(plot.width > 1 && plot.height > 1) || !Number.isFinite(env.width + env.height)) {
       clearSvg(svg);
       s.plot = null;
-      s.drawn = new Uint32Array(0);
+      s.drawn = new RowSpan(0);
       return report(s.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
     }
     svg.setAttribute("viewBox", `0 0 ${env.width} ${env.height}`);
@@ -261,12 +291,12 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       prefixX.push(`${px},`);
       put("line", { class: "axylo-axis", x1: x, y1: plot.top, x2: x, y2: bottom, stroke: "currentColor", "data-dimension": d });
       // Outer headers anchor inward so they are never half-clipped by the viewBox.
-      const edge = m > 1 && p === 0 ? "start" : m > 1 && p === m - 1 ? "end" : "middle";
+      const end = p === m - 1,
+        edge = p === 0 ? "start" : end ? "end" : "middle";
       put("text", { class: "axylo-label axylo-header", x: edge === "start" ? Math.max(2, x - 4) : edge === "end" ? Math.min(env.width - 2, x + 4) : x, y: plot.top - 14, "text-anchor": edge }, one.label);
       const lo = s.domains[2 * d]!, hi = s.domains[2 * d + 1]!;
       scaleY[p] = (one.invert ? plot.height : -plot.height) / (hi - lo);
       baseY[p] = one.invert ? plot.top : bottom;
-      const end = p === m - 1;
       for (const v of [lo, midOf(lo, hi), hi])
         put("text", { class: "axylo-tick axylo-text-halo", x: end ? x - 4 : x + 4, y: axisY(s, plot, d, v), "text-anchor": end ? "end" : "start", "dominant-baseline": "central" }, valueText(s, one, v));
       const b = s.options.brushes?.[d];
@@ -292,18 +322,27 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       }
       put("path", { class: "axylo-band axylo-area", d: band, fill: color(0), "fill-opacity": 0.2, stroke: "none" });
       if (median) put("path", { class: "axylo-median", d: median, fill: "none", stroke: "currentColor", "stroke-width": 2 });
-      if (!(drawn = s.sample!)) {
-        drawn = s.sample = new Uint32Array(s.maxLines);
-        for (let i = 0; i < s.maxLines; i++) drawn[i] = active[Math.floor((i * active.length) / s.maxLines)]!;
+      let sample = s.sample;
+      if (!sample) {
+        sample = s.sample = new Uint32Array(s.maxLines);
+        const indices = indicesOf(active);
+        for (let i = 0; i < sample.length; i++) {
+          const at = Math.floor((i * active.length) / sample.length);
+          sample[i] = indices?.[at] ?? at;
+        }
       }
+      drawn = sample;
       report(s.sink, { code: "AX132", severity: "hint", count: active.length - drawn.length }, __DEV__ ? "More rows than maxLines: a min-max band and median per axis pair are drawn with a sample of lines; the table lists every row." : "");
     }
     s.drawn = drawn;
-    const buckets: (string | undefined)[] = dense ? new Array(8) : [], paintOrder: number[] = [], paths = new Map<number, string>();
+    const paths = new Map<number, string>();
+    const indices = indicesOf(drawn),
+      group = s.group;
     for (let i = 0; i < drawn.length; i++) {
-      const r = drawn[i]!, key = s.group[r]!, bucket = key & 7;
-      let d = dense ? buckets[bucket] : paths.get(key);
-      if (d === undefined) ((d = ""), dense && paintOrder.push(bucket));
+      const r = indices?.[i] ?? i,
+        g = group?.[r] ?? 0,
+        key = dense ? g & 7 : g;
+      let d = paths.get(key) ?? "";
       let pen = false;
       for (let p = 0; p < m; p++) {
         const v = values[p]![r]!;
@@ -311,13 +350,10 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
         d += (pen ? "L" : "M") + prefixX[p]! + lineY(s, plot, p, v, dense);
         pen = true;
       }
-      dense ? (buckets[bucket] = d) : paths.set(key, d);
+      paths.set(key, d);
     }
-    const stroke = (k: number, d: string): void => {
+    for (const [k, d] of paths)
       if (d) put("path", { class: "axylo-line", d, fill: "none", stroke: color(k), "stroke-opacity": dense ? 0.3 : 0.7, "stroke-width": 1.5, "data-group": k, "data-series": k });
-    };
-    if (dense) for (const k of paintOrder) stroke(k, buckets[k]!);
-    else for (const [k, d] of paths) stroke(k, d);
     c.finish();
   },
   summary(s) {
@@ -328,8 +364,18 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
   readPoint(s, index) {
     const m = s.dims.length;
     if (!inRange(index, s.active.length * m)) return null;
-    const i = (index / m) | 0, row = s.active[i]!, d = s.order[index - i * m]!, one = s.dims[d]!, v = one.values[row]!;
-    const point: ParallelPoint = { row, name: rowName(s, row), dimensionIndex: d, dimension: one.label, value: Number.isFinite(v) ? v : null };
+    const i = (index / m) | 0,
+      row = rowAt(s.active, i),
+      d = s.order[index - i * m]!,
+      one = s.dims[d]!,
+      v = one.values[row]!;
+    const point: ParallelPoint = {
+      row,
+      name: rowName(s, row),
+      dimensionIndex: d,
+      dimension: one.label,
+      value: Number.isFinite(v) ? v : null,
+    };
     return { index, point, text: `${point.name}, ${one.label}: ${valueText(s, one, v)}` };
   },
   navigate(s, index, key: NavigationKey) {
@@ -343,13 +389,15 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
   },
   table: (s, page, size, raw?: NumberText) =>
     pageOf(["Row", ...mapOrder(s, (d) => s.dims[d]!.label)], s.active.length, page, size, (i) => {
-      const r = s.active[i]!;
+      const r = rowAt(s.active, i);
       return [rowName(s, r), ...mapOrder(s, (d) => (raw ? raw(s.dims[d]!.values[r]!) : valueText(s, s.dims[d]!, s.dims[d]!.values[r]!)))];
     }),
   createLookup(s): LookupIndex {
     const plot = s.plot, m = s.dims.length, drawn = s.drawn, xs = s.xs;
     if (!plot || !drawn.length || !xs) return { hit: noHit };
-    const TOL = 6, dense = s.active.length > s.maxLines;
+    const TOL = 6,
+      dense = s.active.length > s.maxLines,
+      indices = indicesOf(drawn);
     return {
       hit(x, y) {
         if (!inPlot(plot, x, y)) return null;
@@ -359,16 +407,23 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
           if (x < x0 - TOL || x > x1 + TOL) continue;
           const a = s.dims[s.order[p]!]!.values, b = s.dims[s.order[p + 1]!]!.values, dx = x1 - x0;
           for (let i = 0; i < drawn.length; i++) {
-            const r = drawn[i]!, u = a[r]!, v = b[r]!;
+            const r = indices?.[i] ?? i,
+              u = a[r]!,
+              v = b[r]!;
             if (!Number.isFinite(u) || !Number.isFinite(v)) continue;
             const y0 = lineY(s, plot, p, u, dense), dy = lineY(s, plot, p + 1, v, dense) - y0, d2 = dx * dx + dy * dy;
             const t = d2 ? clamp(((x - x0) * dx + (y - y0) * dy) / d2, 0, 1) : 0;
             const dist = Math.hypot(x0 + dx * t - x, y0 + dy * t - y);
-            if (dist < bestD || (dist === bestD && (best < 0 || r < drawn[best]!)))
+            if (dist < bestD || (dist === bestD && (best < 0 || i < best)))
               ((bestD = dist), (best = i), (bestNear = t < 0.5 ? p : p + 1));
           }
         }
-        return best < 0 ? null : { index: lowerBound(s.active, drawn[best]!) * m + bestNear, distance: bestD };
+        return best < 0
+          ? null
+          : {
+              index: lowerBound(s.active, indices?.[best] ?? best) * m + bestNear,
+              distance: bestD,
+            };
       },
     };
   },
@@ -376,27 +431,32 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
   focusCoords(s, index) {
     const plot = s.plot, m = s.dims.length;
     if (!plot || !inRange(index, s.active.length * m)) return null;
-    const row = s.active[(index / m) | 0]!, start = index % m;
+    const row = rowAt(s.active, (index / m) | 0),
+      start = index % m;
     for (let k = 0; k < m; k++) {
       const p = k ? (k <= start ? k - 1 : k) : start, d = s.order[p]!, v = s.dims[d]!.values[row]!;
       if (Number.isFinite(v)) return { x: axisX(plot, m, p), y: axisY(s, plot, d, v), r: 5 };
     }
     return null;
   },
-  keyOf: (s, index) => (inRange(index, s.active.length * s.dims.length) ? rowName(s, s.active[(index / s.dims.length) | 0]!) : null),
+  keyOf: (s, index) =>
+    inRange(index, s.active.length * s.dims.length)
+      ? rowName(s, rowAt(s.active, (index / s.dims.length) | 0))
+      : null,
   resolveKey(s, key) {
     const m = s.dims.length, a = s.active, n = a.length;
     if (typeof key === "number") {
       const i = key >>> 0 === key ? lowerBound(a, key) : n;
-      return i < n && a[i] === key ? i * m : -1;
+      return i < n && rowAt(a, i) === key ? i * m : -1;
     }
     // Built on the first string lookup and owned by this state, so new data or brushes never read an old index.
-    const i = resolveKeyMap(s, n, (j) => rowName(s, a[j]!)).get(key);
+    const i = resolveKeyMap(s, n, (j) => rowName(s, rowAt(a, j))).get(key);
     return i === undefined ? -1 : i * m;
   },
 };
 
-const lowerBound = (a: Uint32Array, v: number): number => searchBound(a.length, v, (i) => a[i]!);
+const lowerBound = (a: Rows, v: number): number =>
+  a instanceof RowSpan ? Math.min(a.length, v) : searchBound(a.length, v, (i) => a[i]!);
 
 export type ParallelHost = ShellHost<ParallelOptions, ParallelPoint>;
 type ParallelFeature = AnyFeature<ParallelHost>;
@@ -407,8 +467,14 @@ function attachInteraction(
   update: (o: ParallelOptions) => void,
 ): () => void {
   const { svg } = inner;
-  let start: ParallelOptions | null = null, pending: ParallelOptions | null = null;
-  let mode = 0, dim = -1, from = 0, frame = 0, id = -1, moved = false;
+  let start: ParallelOptions | null = null,
+    pending: ParallelOptions | null = null;
+  let reordering = false,
+    dim = -1,
+    from = 0,
+    frame = 0,
+    id = -1,
+    moved = false;
   const st = (): ParallelState => inner.state() as ParallelState;
   const latest = (): ParallelOptions => pending ?? st().options;
   const flush = (): void => {
@@ -428,17 +494,21 @@ function attachInteraction(
     const x = ((e.clientX - box.left) * (vb?.width || box.width)) / (box.width || 1);
     const y = ((e.clientY - box.top) * (vb?.height || box.height)) / (box.height || 1);
     const m = s.dims.length;
-    return { s, x, y, p: clamp(Math.round(((x - plot.left) * (m - 1)) / plot.width), 0, m - 1) };
+    return {
+      s,
+      plot,
+      x,
+      y,
+      p: clamp(Math.round(((x - plot.left) * (m - 1)) / plot.width), 0, m - 1),
+    };
   };
-  const reorder = (d: number, to: number): ParallelOptions | null => {
+  const reorder = (d: number, target: number, relative = false): ParallelOptions | null => {
     const cur = latest(), order = Array.from(cur.order ?? st().order), here = order.indexOf(d);
+    const to = relative ? (here + target + order.length) % order.length : target;
     if (here < 0 || to === here) return null;
-    order.splice(to, 0, order.splice(here, 1)[0]!);
+    order.splice(here, 1);
+    order.splice(to, 0, d);
     return { ...cur, order };
-  };
-  const stepOrder = (d: number, delta: number): ParallelOptions | null => {
-    const s = st(), m = s.dims.length;
-    return reorder(d, ((latest().order ?? s.order).indexOf(d) + delta + m) % m);
   };
   const toggleBrush = (d: number, center: number, clearOnly = false): ParallelOptions | null => {
     const cur = latest(), brushes = { ...cur.brushes };
@@ -453,11 +523,11 @@ function attachInteraction(
   const down = (e: PointerEvent): void => {
     if (start || !e.isPrimary || e.button) return;
     const at = locate(e);
-    if (!at || Math.abs(at.x - axisX(at.s.plot!, at.s.dims.length, at.p)) > 12) return;
+    if (!at || Math.abs(at.x - axisX(at.plot, at.s.dims.length, at.p)) > 12) return;
     start = latest();
     dim = at.s.order[at.p]!;
-    mode = at.y < at.s.plot!.top ? 2 : 1;
-    from = valueAt(at.s, at.s.plot!, dim, at.y);
+    reordering = at.y < at.plot.top;
+    from = valueAt(at.s, at.plot, dim, at.y);
     moved = false;
     id = e.pointerId;
     svg.setPointerCapture?.(id);
@@ -466,8 +536,9 @@ function attachInteraction(
   const apply = (e: PointerEvent): void => {
     const at = start && e.pointerId === id ? locate(e) : null;
     if (!at) return;
-    if (mode === 1) {
-      const plot = at.s.plot!, v = valueAt(at.s, plot, dim, clamp(at.y, plot.top, plot.top + plot.height));
+    if (!reordering) {
+      const { plot } = at,
+        v = valueAt(at.s, plot, dim, clamp(at.y, plot.top, plot.top + plot.height));
       if (v === from) return;
       moved = true;
       const cur = latest();
@@ -482,7 +553,8 @@ function attachInteraction(
     if (e.type !== "pointerup") queue(start);
     else {
       apply(e);
-      const next = !moved && locate(e) && (mode === 2 ? stepOrder(dim, 1) : toggleBrush(dim, from));
+      const next =
+        !moved && locate(e) && (reordering ? reorder(dim, 1, true) : toggleBrush(dim, from));
       if (next) queue(next);
     }
     start = null;
@@ -493,10 +565,16 @@ function attachInteraction(
     if (!["[", "]", "b", "B", "Backspace", "Delete"].includes(k)) return;
     const reading = chart.readout();
     if (!reading) return;
-    const d = reading.point.dimensionIndex, dom = st().domains;
-    const next = k === "[" || k === "]"
-      ? stepOrder(d, k === "]" ? 1 : -1)
-      : toggleBrush(d, reading.point.value ?? (dom[2 * d]! + dom[2 * d + 1]!) / 2, k === "Backspace" || k === "Delete");
+    const d = reading.point.dimensionIndex,
+      dom = st().domains;
+    const next =
+      k === "[" || k === "]"
+        ? reorder(d, k === "]" ? 1 : -1, true)
+        : toggleBrush(
+            d,
+            reading.point.value ?? (dom[2 * d]! + dom[2 * d + 1]!) / 2,
+            k === "Backspace" || k === "Delete",
+          );
     if (next) (e.preventDefault(), update(next));
   };
   const evs: [string, EventListener][] = [
@@ -543,8 +621,12 @@ export function parallel(
       if (cur === prev || !r) return;
       const a = cur.active;
       if (!a.length) return inner.point(-1);
-      const { row, dimensionIndex } = r.point, pos = lowerBound(a, row);
-      inner.point((pos < a.length && a[pos] === row ? pos : Math.min(pos, a.length - 1)) * cur.dims.length + Math.max(0, cur.order.indexOf(dimensionIndex)));
+      const { row, dimensionIndex } = r.point,
+        pos = lowerBound(a, row);
+      inner.point(
+        Math.min(pos, a.length - 1) * cur.dims.length +
+          Math.max(0, cur.order.indexOf(dimensionIndex)),
+      );
     };
     (chart as { update: typeof update }).update = update;
     inner.onDestroy(attachInteraction(inner, chart, update));

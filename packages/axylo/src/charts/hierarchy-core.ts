@@ -81,7 +81,12 @@ export interface HierarchyState<O extends HierarchyOptions = HierarchyOptions> {
   focusAt: ((index: number) => FocusCoords | null) | null;
   hoverAt?: (index: number) => string | null;
   /** Scratch for the active subtree only. A drill changes which families own the palette slots. */
-  drawCache?: { readonly root: number; readonly slots: Uint8Array; readonly drawn: Uint8Array };
+  drawCache?: {
+    readonly root: number;
+    readonly end: number;
+    readonly slots: Uint8Array;
+    readonly drawn: Uint8Array;
+  };
   /** First-match key index for the active subtree, built on the first resolveKey after a drill or new model. */
   keyMap?: { readonly root: number; readonly map: Map<string, number> };
   /** This chart's clip-path id prefix, kept across repaints so ids stay stable for the life of the chart. */
@@ -288,7 +293,8 @@ export function hierarchyResolveKey(state: HierarchyState, key: SyncKey): number
 
 let clipSeq = 0;
 /** This chart's clip-path id prefix: drawn once from the module counter, then fixed for the life of the state. */
-export const clipPrefixFor = (state: HierarchyState): string => (state.clipPrefix ??= `axylo-ic-${++clipSeq}`);
+export const clipPrefixFor = (state: HierarchyState): string =>
+  (state.clipPrefix ??= `axylo-ic-${++clipSeq}`);
 
 /** Preorder color slots indexed relative to `root`: 0 for root, 1..PALETTE.length for each top-level family. */
 export function colorSlots(m: HierarchyModel, root: number, end: number): Uint8Array {
@@ -302,31 +308,13 @@ export function colorSlots(m: HierarchyModel, root: number, end: number): Uint8A
 
 export const fillForSlot = (slot: number): string => (slot ? SERIES_PAINT[slot - 1]! : ROOT_FILL);
 
-export function svgAdd(
-  parent: Element,
-  tag: string,
-  attrs: Record<string, string | number>,
-  text?: string,
-  before?: Node | null,
-): SVGElement {
-  const el = parent.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const k in attrs) el.setAttribute(k, String(attrs[k]));
-  if (text !== undefined) el.textContent = text;
-  // `?? null`: an omitted reference appends.
-  parent.insertBefore(el, before ?? null);
-  return el;
-}
-
-export function prepareSvg(
-  svg: SVGSVGElement,
-  width: number,
-  height: number,
-  keep?: boolean,
-): void {
+export function prepareSvg(svg: SVGSVGElement, width: number, height: number): SvgCursor {
   svg.setAttribute("width", `${width}`);
   svg.setAttribute("height", `${height}`);
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  if (!keep) clearSvg(svg);
+  // Minimal SVG hosts without parent links cannot reconcile retained nodes.
+  if (!("parentNode" in svg)) clearSvg(svg);
+  return beginCursor(svg);
 }
 
 /** Renders the AX192 empty-state message with zero hittable marks when the active root has no positive value. */
@@ -424,8 +412,13 @@ function emptyAttrs(width: number, height: number) {
   };
 }
 
-export function renderEmpty(svg: SVGSVGElement, width: number, height: number): void {
-  svgAdd(svg, "text", emptyAttrs(width, height), EMPTY_TEXT);
+export function renderEmpty(out: SvgCursor, width: number, height: number): void {
+  out.write("text", emptyAttrs(width, height), EMPTY_TEXT);
+}
+
+function makeDrawCache(m: HierarchyModel, root: number) {
+  const end = subtreeEnd(m, root);
+  return { root, end, slots: colorSlots(m, root, end), drawn: new Uint8Array(end - root) };
 }
 
 export function renderHierarchy(
@@ -453,21 +446,13 @@ export function renderHierarchy(
   state.pick = () => -1;
   const { width, height } = env;
   // Publish the current viewport even when the box is too small to draw.
-  prepareSvg(svg, width, height, true);
-  const out = beginCursor(svg);
-  if (isEmptyView(m, root)) out.write("text", emptyAttrs(width, height), EMPTY_TEXT);
+  const out = prepareSvg(svg, width, height);
+  if (isEmptyView(m, root)) renderEmpty(out, width, height);
   else if (width > 0 && height > 0 && Number.isFinite(width + height)) {
-    const end = subtreeEnd(m, root);
     const cache =
-      state.drawCache?.root === root
-        ? state.drawCache
-        : (state.drawCache = {
-            root,
-            slots: colorSlots(m, root, end),
-            drawn: new Uint8Array(end - root),
-          });
+      state.drawCache?.root === root ? state.drawCache : (state.drawCache = makeDrawCache(m, root));
     cache.drawn.fill(0);
-    draw(state, env, out, m, root, end, cache.drawn, cache.slots);
+    draw(state, env, out, m, root, cache.end, cache.drawn, cache.slots);
   }
   out.finish();
 }

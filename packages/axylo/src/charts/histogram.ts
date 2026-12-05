@@ -29,6 +29,7 @@ import {
   type AxisOptions,
 } from "./basic-cartesian.js";
 import { domainOf, project, type Domain, type Plot } from "./cartesian-core.js";
+import { selectRank } from "./select.js";
 
 export interface HistogramOptions extends BasicOptions {
   readonly values: ArrayLike<number>;
@@ -107,9 +108,12 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
     const warnBins = (msg: string, count?: number): void =>
       report(
         sink,
-        count === undefined
-          ? { code: "AX150", severity: "warning", field: "bins" }
-          : { code: "AX150", severity: "warning", field: "bins", count },
+        {
+          code: "AX150",
+          severity: "warning",
+          field: "bins",
+          ...(count === undefined ? {} : { count }),
+        },
         msg,
       );
     if (typeof rule === "number" && (!Number.isInteger(rule) || rule < 1 || rule > MAX_BINS)) {
@@ -164,12 +168,18 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
         if (rule === "fd") {
           const buf = new Float64Array(total);
           for (let i = 0, k = 0; i < values.length; i++) if (fin(values[i])) buf[k++] = values[i]!;
-          buf.sort();
-          const q = (p: number): number => {
-            const i = (total - 1) * p;
-            return mix(buf[Math.floor(i)]! / scale, buf[Math.ceil(i)]! / scale, i % 1);
+          let from = 0;
+          const quartile = (p: number): number => {
+            const i = (total - 1) * p,
+              lo = Math.floor(i),
+              hi = Math.ceil(i);
+            const left = selectRank(buf, lo, from, total - 1);
+            const right = hi === lo ? left : selectRank(buf, hi, hi, total - 1);
+            from = hi;
+            return mix(left / scale, right / scale, i % 1);
           };
-          width = 2 * (q(0.75) - q(0.25));
+          const q1 = quartile(0.25);
+          width = 2 * (quartile(0.75) - q1);
         } else {
           let mean = 0,
             sum = 0,

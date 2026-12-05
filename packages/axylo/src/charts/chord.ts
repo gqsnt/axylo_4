@@ -17,6 +17,7 @@ import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { fitTick } from "./cartesian-core.js";
 import { color, inRange, navigateIndex, noHit, pageOf, report, type BasicOptions } from "./basic-core.js";
 import { BG_INK, TURN, circleGeom, dotFocus, edgeKeyOf, edgeResolveKey, finite, indexNodes, isFullTurn, numberFormat, percentFormat, polarFocus, polarPoint, polarXY, readOf, sectorPath, toPolar, wrapPrepared, cursorPass, open, put, type Centre } from "./polar-core.js";
+import { selectRank } from "./select.js";
 
 export interface ChordLink {
   /** A string is a node id; a number is a node index. With `nodes` omitted, every reference is an id (numbers as `String(n)`). */
@@ -103,8 +104,14 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
         ? (bad(sink, "AX120", field, i, __DEV__ ? "Chord flows cannot be negative." : ""), false)
         : true
       : (bad(sink, "AX103", field, i, __DEV__ ? "Chord flows must be finite numbers." : ""), false);
-  if (!!options.matrix === !!options.links || (options.matrix && !Array.isArray(options.matrix)) || (options.links && !Array.isArray(options.links)))
-    return bad(sink, "AX100", "matrix", -1, __DEV__ ? "A chord diagram takes either a matrix or a link list, not both." : "");
+  if (!!options.matrix === !!options.links || !Array.isArray(options.matrix || options.links))
+    return bad(
+      sink,
+      "AX100",
+      "matrix",
+      -1,
+      __DEV__ ? "A chord diagram takes either a matrix or a link list, not both." : "",
+    );
   if (options.matrix) {
     const rows = options.matrix, n = rows.length;
     if (options.labels && options.labels.length !== n)
@@ -178,9 +185,23 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
   if (!(total > 0)) return bad(sink, "AX120", "matrix", -1, __DEV__ ? "A chord diagram needs a positive total flow." : "");
   for (let i = 0; i < n; i++) arcTotal += size[i]!;
   const padInput = options.padAngle ?? 0.04;
-  const pad = Math.min(finite(padInput) && padInput >= 0 ? padInput : 0.04, TURN / (2 * n)), span = TURN - n * pad;
-  const groupAngle = new Float64Array(n * 2), chordAngle = new Float64Array(count * 4);
-  let at = 0, lastGroup = n - 1, fullRingGroup = -1;
+  const pad = Math.min(finite(padInput) && padInput >= 0 ? padInput : 0.04, TURN / (2 * n)),
+    span = TURN - n * pad;
+  const groupAngle = new Float64Array(n * 2),
+    chordAngle = new Float64Array(count * 4);
+  let visible: Int32Array | null = null;
+  if (count > RIBBON_CAP) {
+    // All angle slots are written below, so their buffer can hold the pair indices first.
+    const order = new Int32Array(chordAngle.buffer, 0, count);
+    for (let k = 0; k < count; k++) order[k] = k;
+    const weight = (k: number) => flow[k * 2]! + flow[k * 2 + 1]!;
+    selectRank(order, RIBBON_CAP - 1, 0, count - 1, (a, b) => (weight(b) - weight(a) || a - b) < 0);
+    // Selection resolves ties by original index. Sort only the retained indices for painting.
+    visible = order.slice(0, RIBBON_CAP).sort();
+  }
+  let at = 0,
+    lastGroup = n - 1,
+    fullRingGroup = -1;
   while (offsets[lastGroup] === offsets[n]) lastGroup--;
   for (let i = 0; i < n; i++) {
     // Anchor trailing empty groups at the seam so rounding cannot give them a phantom span.
@@ -204,13 +225,7 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
     at = sub + pad;
   }
 
-  let visible: Int32Array | null = null;
-  if (count > RIBBON_CAP) {
-    const order = Int32Array.from({ length: count }, (_, k) => k);
-    const magnitude = (k: number) => flow[k * 2]! + flow[k * 2 + 1]!;
-    order.sort((a, b) => magnitude(b) - magnitude(a) || a - b);
-    // Keep the original SVG stacking order among the selected pairs.
-    visible = order.slice(0, RIBBON_CAP).sort();
+  if (visible) {
     report(sink, { code: "AX132", severity: "hint", count: count - RIBBON_CAP }, __DEV__ ? "Only the largest chord ribbons are drawn. The table lists every flow." : "");
   }
   return {
@@ -225,6 +240,9 @@ export function chordRibbonPath(cx: number, cy: number, r: number, s0: number, s
   return `M${start}A${radius} 0 ${+(s1 - s0 > Math.PI)} 1 ${polarXY(c, r, s1)}Q${centre} ${polarXY(c, r, t0)}A${radius} 0 ${+(t1 - t0 > Math.PI)} 1 ${polarXY(c, r, t1)}Q${centre} ${start}Z`;
 }
 
+const ribbonOf = (f: Centre & { readonly inner: number }, a: Float64Array, o: number): string =>
+  chordRibbonPath(f.x, f.y, f.inner, a[o]!, a[o + 1]!, a[o + 2]!, a[o + 3]!);
+
 export function chordRender(s: ChordState, env: RenderEnv, svg: SVGSVGElement, dirty: number): void {
   cursorPass(chordDraw, s, env, svg, dirty);
 }
@@ -238,15 +256,15 @@ function chordDraw(s: ChordState, { width, height }: RenderEnv, svg: SVGSVGEleme
   for (const label of s.labels) longest = Math.max(longest, label.length);
   const outer = Math.min(Math.min(width, height) / 2 - 40, width / 2 - Math.min(Math.max(40, longest * 6.5 + 16), width * 0.2));
   if (!(outer > 0)) return;
-  const ratio = s.options.innerRadiusRatio, inner = outer * (finite(ratio) && ratio > 0 && ratio < 1 ? ratio : 0.9);
-  const cx = width / 2, cy = height / 2, c = { x: cx, y: cy };
-  s.geometry = { x: cx, y: cy, inner, outer };
+  const ratio = s.options.innerRadiusRatio,
+    inner = outer * (finite(ratio) && ratio > 0 && ratio < 1 ? ratio : 0.9);
+  const c = (s.geometry = { x: width / 2, y: height / 2, inner, outer });
   const g = s.groupAngle, a = s.chordAngle;
   for (let rank = 0, count = s.visible?.length ?? s.pairs.length / 2; rank < count; rank++) {
     const k = s.visible?.[rank] ?? rank;
     const i = s.pairs[k * 2]!, paint = s.colors[i] ?? color(i), o = k * 4;
     put("path", {
-      d: chordRibbonPath(cx, cy, inner, a[o]!, a[o + 1]!, a[o + 2]!, a[o + 3]!),
+      d: ribbonOf(c, a, o),
       class: "axylo-ribbon axylo-area", "data-index": s.n + k, "data-source": i, "data-target": s.pairs[k * 2 + 1]!, fill: paint, "fill-opacity": 0.55, stroke: paint, "stroke-width": 0.5,
     });
   }
@@ -294,9 +312,10 @@ export const chordRead = (s: ChordState, index: number): KeyboardReading<ChordPo
 export const chordNavigate = (s: ChordState, index: number, key: NavigationKey): number =>
   navigateIndex(s.n + (s.pairs.length >> 1), index, key);
 export function chordTable(s: ChordState, page: number, size: number, format?: NumberText): TablePage {
+  const f = format ?? ((v: number) => s.values.format(v));
   return pageOf(["Source", "Target", "Value", "Reverse"], s.pairs.length >> 1, page, size, (k) => {
-    const p = pointOf(s, s.n + k), f = format ?? ((v: number) => s.values.format(v));
-    return [p.source!, p.target!, f(p.value), f(p.reverse)];
+    const i = 2 * k;
+    return [s.labels[s.pairs[i]!]!, s.labels[s.pairs[i + 1]!]!, f(s.flow[i]!), f(s.flow[i + 1]!)];
   });
 }
 export function chordLookup(s: ChordState): LookupIndex {
@@ -358,9 +377,7 @@ export const chordDriver: TableDriver<ChordOptions, ChordState, ChordPoint> = {
   hoverPath(s, index) {
     const f = s.geometry, o = (index - s.n) * 4, a = s.chordAngle;
     // A group or out-of-range index reads an undefined angle and fails the test.
-    return f && a[o]! >= 0
-      ? chordRibbonPath(f.x, f.y, f.inner, ...(a.subarray(o, o + 4) as unknown as [number, number, number, number]))
-      : null;
+    return f && a[o]! >= 0 ? ribbonOf(f, a, o) : null;
   },
   keyOf: edgeKeyOf,
   resolveKey: edgeResolveKey,

@@ -9,9 +9,10 @@ import { childAt, childCount, ratio } from "../hierarchy/tree.js";
 import {
   COMPOUND_THRESHOLD, ROOT_FILL, SEPARATOR, clipPrefixFor, colorSlots, fillForSlot, hierarchyGeometry, hierarchyKeyOf, hierarchyPoint,
   hierarchyResolveKey, hierarchySummary, isEmptyView,
-  prepareHierarchy, prepareSvg, renderEmpty, svgAdd, type HierarchyOptions, type HierarchyPoint, type HierarchyState,
+  prepareHierarchy, prepareSvg, renderEmpty, type HierarchyOptions, type HierarchyPoint, type HierarchyState,
 } from "./hierarchy-core.js";
-import { color, inRange, pageOf, report } from "./basic-core.js";
+import { beginCursor, type SvgCursor } from "./cursor.js";
+import { boxPath, color, inRange, pageOf, report } from "./basic-core.js";
 import { MUTED_INK, TURN, dotFocus, finite, numberFormat, polarPoint, rectFocus } from "./polar-core.js";
 
 export type TreeLayout = "tree" | "dendrogram" | "icicle";
@@ -24,6 +25,9 @@ export interface TreeOptions extends HierarchyOptions {
 export type TreePoint = HierarchyPoint;
 export interface TreeState extends HierarchyState<TreeOptions> {
   readonly sink: DiagnosticSink;
+  slots?: Uint8Array;
+  breadth?: ReturnType<typeof breadthOf>;
+  partition?: ReturnType<typeof partitionOf>;
   /** Rendered marks, read only by the lazy lookup: circle centres or tile boxes, NaN where nothing was drawn. */
   geometry: { readonly a: Float64Array; readonly b: Float64Array; readonly c: Float64Array; readonly d: Float64Array } | null;
 }
@@ -43,114 +47,133 @@ function prepareTree(options: TreeOptions, sink: DiagnosticSink, previous?: Tree
 }
 
 /** Breadth in leaf units (tidy leaf order: parents centre over their first and last child). */
-function breadthOf(m: TreeState["model"]): { pos: Float64Array; leaves: number } {
+function breadthOf(m: TreeState["model"]) {
   const n = m.count, pos = new Float64Array(n);
-  let leaves = 0;
+  let leaves = 0, maxLeaf = 0;
   // The model is already in preorder, so leaves are in paint order and children follow their parent.
-  for (let i = 0; i < n; i++) if (!childCount(m, i)) pos[i] = leaves++;
+  for (let i = 0; i < n; i++) if (!childCount(m, i)) {
+    pos[i] = leaves++;
+    maxLeaf = Math.max(maxLeaf, m.labels[i]!.length);
+  }
   for (let i = n - 1; i >= 0; i--) {
     const c = childCount(m, i);
     if (c) pos[i] = (pos[childAt(m, i, 0)]! + pos[childAt(m, i, c - 1)]!) / 2;
   }
-  return { pos, leaves };
+  return { pos, leaves, maxLeaf };
+}
+
+function partitionOf(m: TreeState["model"]) {
+  const start = new Float64Array(m.count), size = new Float64Array(m.count);
+  size[0] = 1;
+  for (let i = 0; i < m.count; i++) {
+    let at = start[i]!;
+    for (let j = 0, cc = childCount(m, i); j < cc; j++) {
+      const ch = childAt(m, i, j);
+      start[ch] = at;
+      at += size[ch] = Math.max(0, ratio(m, ch, 0) ?? 0);
+    }
+  }
+  return { start, size };
 }
 
 /** One compound path per paint, in first-use order, so a dense view adds at most one element per palette slot. */
-function emitBatched(svg: SVGSVGElement, paths: Record<string, string>, cls: string): void {
-  for (const fill in paths) svgAdd(svg, "path", { d: paths[fill]!, fill, stroke: SEPARATOR, class: cls });
+function emitBatched(out: SvgCursor, paths: Record<string, string>, cls: string): void {
+  for (const fill in paths) out.write("path", { d: paths[fill]!, fill, stroke: SEPARATOR, class: cls });
 }
 
 function renderTree(state: TreeState, env: { readonly width: number; readonly height: number }, svg: SVGSVGElement, dirtyMask: number): void {
   if (!(dirtyMask & 3) && state.geometry) return;
+  const out = prepareSvg(svg, env.width, env.height);
+  drawTree(state, env, out);
+  out.finish();
+}
+
+function drawTree(state: TreeState, env: { readonly width: number; readonly height: number }, out: SvgCursor): void {
   const m = state.model, n = m.count, layout = layoutOf(state.options), orient = orientationOf(state.options);
-  prepareSvg(svg, env.width, env.height);
-  const a = new Float64Array(n).fill(NaN), b = new Float64Array(n).fill(NaN), c = new Float64Array(n), d = new Float64Array(n);
-  state.geometry = { a, b, c, d };
+  const { a, b, c, d } = state.geometry ??= {
+    a: new Float64Array(n), b: new Float64Array(n), c: new Float64Array(n), d: new Float64Array(n),
+  };
+  a.fill(NaN);
+  b.fill(NaN);
   state.plot = null;
   const w = env.width - 2 * PAD, h = env.height - 2 * PAD;
-  if (!n || (layout === "icicle" && isEmptyView(m, 0))) return renderEmpty(svg, env.width, env.height);
+  if (!n || (layout === "icicle" && isEmptyView(m, 0))) return renderEmpty(out, env.width, env.height);
   if (!(w > 0 && h > 0 && finite(env.width + env.height)))
     return report(state.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw the tree." : "");
   state.plot = { left: PAD, top: PAD, width: w, height: h };
   // Dense trees batch marks per palette slot like treemap and sunburst; focus, hit-testing and the table read
   // the typed geometry and the model, never the DOM, so they keep one entry per node.
   // Dense views stay label-free like treemap and sunburst: their marks sit too close for labels not to collide.
-  const paths: Record<string, string> | null = n > COMPOUND_THRESHOLD ? {} : null, slots = colorSlots(m, 0, n);
+  const paths: Record<string, string> | null = n > COMPOUND_THRESHOLD ? {} : null, slots = state.slots ??= colorSlots(m, 0, n);
   if (layout === "icicle") {
-    const start = new Float64Array(n), size = new Float64Array(n);
-    size[0] = 1;
+    const { start, size } = state.partition ??= partitionOf(m);
     const vertical = orient === "vertical", breadthSpan = vertical ? w : h, depthSpan = (vertical ? h : w) / (m.maxDepth + 1);
     // Every tile paint is the same live-token form, so one feature check per render answers for all of them.
     // Live tokens resolve the ink in CSS, so a palette change also changes it. The JS contrast fallback (inkOn)
     // does not fit the network bundle budget, so older browsers keep the halo.
     const live = globalThis.CSS?.supports("color", `contrast-color(${ROOT_FILL})`);
-    let defs: SVGElement | null = null, clip = "";
+    const fits = (i: number, len: number) => (vertical ? len : depthSpan) > m.labels[i]!.length * 7 + 8
+      && (vertical ? depthSpan : len) >= 16;
+    // Clip definitions precede painted tiles; dense views never need them.
+    const defs = !paths && size.some((v, i) => v > 0 && fits(i, v * breadthSpan))
+      ? beginCursor(out.write("defs", {})) : null;
     for (let i = 0; i < n; i++) {
-      let at = start[i]!;
-      for (let j = 0, cc = childCount(m, i); j < cc; j++) {
-        const ch = childAt(m, i, j), r = ratio(m, ch, 0) ?? 0;
-        start[ch] = at;
-        at += size[ch] = r > 0 ? r : 0;
-      }
       if (!(size[i]! > 0)) continue;
       const x0 = start[i]! * breadthSpan, len = size[i]! * breadthSpan, y0 = m.depth[i]! * depthSpan;
       const x = PAD + (vertical ? x0 : y0), y = PAD + (vertical ? y0 : x0);
       const bw = vertical ? len : depthSpan, bh = vertical ? depthSpan : len, fill = fillForSlot(slots[i]!);
       a[i] = x; b[i] = y; c[i] = bw; d[i] = bh;
       if (paths) {
-        paths[fill] = (paths[fill] ?? "") + `M${x},${y}h${bw}v${bh}h${-bw}Z`;
+        paths[fill] = (paths[fill] ?? "") + boxPath(x, y, bw, bh);
         continue;
       }
-      svgAdd(svg, "rect", {
+      out.write("rect", {
         x, y, width: bw, height: bh, fill, stroke: SEPARATOR, "stroke-width": 1,
         "data-index": i, class: "axylo-tile axylo-bar",
       });
       const label = m.labels[i]!;
       // Tiles never overlap and each label is clipped to its tile, so fitted labels never collide.
-      if (bw > label.length * 7 + 8 && bh >= 16) {
-        if (!defs) {
-          clip = clipPrefixFor(state);
-          defs = svgAdd(svg, "defs", {}, undefined, svg.firstChild);
-        }
-        const cid = `${clip}-${i}`;
-        svgAdd(svgAdd(defs, "clipPath", { id: cid }), "rect", { x, y, width: bw, height: bh });
-        svgAdd(svg, "text", {
+      if (fits(i, len)) {
+        const cid = `${clipPrefixFor(state)}-${i}`;
+        const clip = beginCursor(defs!.write("clipPath", { id: cid }));
+        clip.write("rect", { x, y, width: bw, height: bh });
+        clip.finish();
+        out.write("text", {
           x: x + 4, y: y + 12, fill: live ? `contrast-color(${fill})` : "var(--axylo-text, currentColor)", "font-size": 12,
           "clip-path": `url(#${cid})`, class: "axylo-label axylo-tile-label" + (live ? "" : " axylo-text-halo"),
         }, label);
       }
     }
-    if (paths) emitBatched(svg, paths, "axylo-tile axylo-bar");
+    if (paths) emitBatched(out, paths, "axylo-tile axylo-bar");
+    defs?.finish();
     return;
   }
-  const { pos, leaves } = breadthOf(m), depthMax = Math.max(1, m.maxDepth), radial = orient === "radial";
+  const { pos, leaves, maxLeaf } = state.breadth ??= breadthOf(m), depthMax = Math.max(1, m.maxDepth), radial = orient === "radial";
   let leftPad = PAD, rightPad = PAD;
+  const margin = (chars: number, fraction: number) => Math.max(PAD, Math.min(Math.floor(env.width * fraction), Math.ceil(chars * 6.5 + 14)));
   if (orient === "horizontal" && !paths) {
-    let maxLeaf = 0;
-    for (let i = 0; i < n; i++) if (!childCount(m, i)) maxLeaf = Math.max(maxLeaf, m.labels[i]!.length);
-    rightPad = Math.max(PAD, Math.min(Math.floor(env.width * 0.35), Math.ceil(maxLeaf * 6.5 + 14)));
-    leftPad = Math.max(PAD, Math.min(Math.floor(env.width * 0.25), Math.ceil((layout === "dendrogram" ? 0 : m.labels[0]!.length) * 6.5 + 14)));
+    rightPad = margin(maxLeaf, 0.35);
+    leftPad = margin(layout === "dendrogram" ? 0 : m.labels[0]!.length, 0.25);
     if (env.width - leftPad - rightPad <= 0) leftPad = rightPad = PAD;
   }
   const hw = env.width - leftPad - rightPad, ctr = { x: PAD + w / 2, y: PAD + h / 2 }, rMax = Math.min(w, h) / 2;
-  const rad = radial ? new Float64Array(n) : null, ang = radial ? new Float64Array(n) : null;
+  // Circle hit radius is constant, leaving the other two geometry columns for radial links.
   for (let i = 0; i < n; i++) {
     const dep = (layout === "dendrogram" && !childCount(m, i) ? m.maxDepth : m.depth[i]!) / depthMax;
     const br = leaves > 1 ? pos[i]! / (leaves - 1) : 0.5;
     if (radial) {
       const r = dep * rMax, th = br * TURN * (leaves > 1 ? (leaves - 1) / leaves : 1);
-      rad![i] = r; ang![i] = th;
+      c[i] = r; d[i] = th;
       [a[i], b[i]] = polarPoint(ctr, r, th);
     } else if (orient === "vertical") ((a[i] = PAD + br * w), (b[i] = PAD + dep * h));
     else ((a[i] = leftPad + dep * hw), (b[i] = PAD + br * h));
-    c[i] = RADIUS;
   }
   let path = "";
   for (let i = 1; i < n; i++) {
     const p = m.parent[i]!, px = a[p]!, py = b[p]!, x = a[i]!, y = b[i]!;
     path += `M${px},${py}`;
     if (radial) {
-      const rp = rad![p]!, rc = rad![i]!, ap = ang![p]!, ac = ang![i]!;
+      const rp = c[p]!, rc = c[i]!, ap = d[p]!, ac = d[i]!;
       if (layout === "dendrogram") {
         if (rp > 0) {
           const [ax, ay] = polarPoint(ctr, rp, ac), diff = ac - ap;
@@ -164,27 +187,27 @@ function renderTree(state: TreeState, env: { readonly width: number; readonly he
     else if (orient === "vertical") { const my = (py + y) / 2; path += `C${px},${my} ${x},${my} ${x},${y}`; }
     else { const mx = (px + x) / 2; path += `C${mx},${py} ${mx},${y} ${x},${y}`; }
   }
-  if (path) svgAdd(svg, "path", { d: path, fill: "none", stroke: MUTED_INK, "stroke-width": 1, class: "axylo-edge axylo-line" });
+  if (path) out.write("path", { d: path, fill: "none", stroke: MUTED_INK, "stroke-width": 1, class: "axylo-edge axylo-line" });
   for (let i = 0; i < n; i++) {
     const fill = i ? fillForSlot(slots[i]!) : color(0);
     if (paths) {
       paths[fill] = (paths[fill] ?? "") + `M${a[i]! - RADIUS},${b[i]!}a4,4 0 1 0 8,0a4,4 0 1 0-8,0Z`;
       continue;
     }
-    svgAdd(svg, "circle", {
+    out.write("circle", {
       cx: a[i]!, cy: b[i]!, r: RADIUS, fill, stroke: SEPARATOR,
       "data-index": i, class: "axylo-node axylo-point",
     });
     const leaf = !childCount(m, i);
     if (layout === "dendrogram" && !leaf) continue;
-    svgAdd(svg, "text", {
+    out.write("text", {
       x: a[i]! + (orient === "horizontal" ? (leaf ? 7 : -7) : 0),
       y: b[i]! + (orient === "horizontal" ? 4 : leaf ? 16 : -8),
       "text-anchor": orient === "horizontal" ? (leaf ? "start" : "end") : "middle",
       fill: "var(--axylo-text, currentColor)", "font-size": 12, class: "axylo-label axylo-text-halo",
     }, m.labels[i]!);
   }
-  if (paths) emitBatched(svg, paths, "axylo-node axylo-point");
+  if (paths) emitBatched(out, paths, "axylo-node axylo-point");
 }
 
 function readTree(state: TreeState, i: number): KeyboardReading<TreePoint> | null {
@@ -235,7 +258,7 @@ function treeLookup(state: TreeState): LookupIndex {
           if (x >= gx && x <= gx + g.c[i]! && y >= gy && y <= gy + g.d[i]!) found = i;
         } else {
           const dist = (x - gx) ** 2 + (y - gy) ** 2;
-          if (dist <= g.c[i]! ** 2 && dist < best) ((best = dist), (found = i));
+          if (dist <= RADIUS ** 2 && dist < best) ((best = dist), (found = i));
         }
       }
       return found < 0 ? null : { index: found, distance: icicle ? 0 : Math.sqrt(best) };

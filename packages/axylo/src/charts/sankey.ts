@@ -62,6 +62,14 @@ interface SankeyState {
   readonly outflow: Float64Array;
   readonly column: Int32Array;
   readonly columns: number;
+  readonly byColumn: number[][];
+  readonly outs: number[][];
+  readonly ins: number[][];
+  readonly mass: Float64Array;
+  readonly sums: Float64Array;
+  readonly peak: number;
+  vertical?: VerticalLayout;
+  previous?: VerticalLayout;
   readonly total: number;
   readonly values: { format(value: number): string };
   readonly percents: { format(value: number): string };
@@ -70,6 +78,15 @@ interface SankeyState {
   ribbon: Float64Array | null;
   plot: PlotRect | null;
 }
+
+interface VerticalLayout {
+  height: number;
+  top: number;
+  box: Float64Array;
+  ribbon: Float64Array;
+}
+
+const lists = (n: number): number[][] => Array.from({ length: n }, () => []);
 
 const fail = (sink: DiagnosticSink, code: "AX103" | "AX120" | "AX199", index: number, message: string, severity: "error" | "warning" = "error"): null => {
   report(sink, { code, severity, field: "links", index }, message);
@@ -81,7 +98,7 @@ export function prepareSankey(options: SankeyOptions, sink: DiagnosticSink): San
   const count = labels.length, m = links.length;
   const source = new Int32Array(m), target = new Int32Array(m), weight = new Float64Array(m);
   const inflow = new Float64Array(count), outflow = new Float64Array(count);
-  const degree = new Int32Array(count), outs: number[][] = Array.from({ length: count }, () => []);
+  const degree = new Int32Array(count), outs = lists(count), ins = lists(count), mass = new Float64Array(count);
   let total = 0;
   for (let i = 0; i < m; i++) {
     const l = links[i]!;
@@ -96,7 +113,10 @@ export function prepareSankey(options: SankeyOptions, sink: DiagnosticSink): San
     outflow[s]! += l.value;
     inflow[t]! += l.value;
     degree[t]!++;
-    outs[s]!.push(t);
+    outs[s]!.push(i);
+    ins[t]!.push(i);
+    mass[s]! += l.value;
+    mass[t]! += l.value;
     total += l.value;
   }
   if (!finite(total)) return fail(sink, "AX103", -1, __DEV__ ? "The total Sankey flow overflows." : "");
@@ -105,7 +125,8 @@ export function prepareSankey(options: SankeyOptions, sink: DiagnosticSink): San
   for (let v = 0; v < count; v++) if (!degree[v]) order[tail++] = v;
   while (head < tail) {
     const v = order[head++]!;
-    for (const t of outs[v]!) {
+    for (const i of outs[v]!) {
+      const t = target[i]!;
       depth[t] = Math.max(depth[t]!, depth[v]! + 1);
       if (!--degree[t]!) order[tail++] = t;
     }
@@ -118,14 +139,20 @@ export function prepareSankey(options: SankeyOptions, sink: DiagnosticSink): San
   let maxDepth = 0;
   for (let k = count; k--; ) {
     const v = order[k]!;
-    for (const t of outs[v]!) height[v] = Math.max(height[v]!, height[t]! + 1);
+    for (const i of outs[v]!) height[v] = Math.max(height[v]!, height[target[i]!]! + 1);
     maxDepth = Math.max(maxDepth, depth[v]!);
   }
-  const column = new Int32Array(count);
-  for (let v = 0; v < count; v++)
-    column[v] =
+  const column = new Int32Array(count), byColumn = lists(maxDepth + 1), sums = new Float64Array(maxDepth + 1);
+  let peak = 0;
+  for (let v = 0; v < count; v++) {
+    const c = column[v] =
       options.align === "left" ? depth[v]! : options.align === "right" ? maxDepth - height[v]! : !outs[v]!.length && inflow[v]! + outflow[v]! > 0 ? maxDepth : depth[v]!;
+    byColumn[c]!.push(v);
+    sums[c]! += Math.max(inflow[v]!, outflow[v]!);
+    peak = Math.max(peak, sums[c]!);
+  }
   return {
+    byColumn, sums, peak, outs, ins, mass,
     options, sink, ids, labels, colors, source, target, weight, inflow, outflow, column,
     columns: maxDepth + 1, total, values: numberFormat(options.locale), percents: percentFormat(options.locale),
     nodeBox: null, ribbon: null, plot: null,
@@ -136,33 +163,53 @@ const nodeValue = (s: SankeyState, v: number): number => Math.max(s.inflow[v]!, 
 const LABEL_GAP = 12;
 
 export function sankeyLayout(s: SankeyState, x0: number, y0: number, W: number, H: number): boolean {
-  const n = s.labels.length, m = s.weight.length, C = s.columns;
+  if (!(W > 0 && H > 0 && s.peak > 0)) return false;
+  let layout = s.vertical;
+  if (layout?.height !== H || layout.top !== y0) {
+    const prior = s.previous;
+    layout = prior?.height === H && prior.top === y0 ? prior : verticalLayout(s, y0, H);
+    if (!layout) return false;
+    s.previous = s.vertical;
+    s.vertical = layout;
+  }
+  const { box, ribbon } = layout, C = s.columns;
   const nw = Math.min(Math.max(0, s.options.nodeWidth ?? 12), C > 1 ? (W / C) * 0.5 : W);
+  const step = C > 1 ? (W - nw) / (C - 1) : 0;
+  for (let v = 0; v < s.labels.length; v++) {
+    const b = v * 4;
+    box[b] = x0 + s.column[v]! * step;
+    box[b + 2] = box[b]! + nw;
+  }
+  for (let i = 0; i < s.weight.length; i++) {
+    ribbon[i * 5] = box[s.source[i]! * 4 + 2]!;
+    ribbon[i * 5 + 2] = box[s.target[i]! * 4]!;
+  }
+  s.nodeBox = box;
+  s.ribbon = ribbon;
+  return true;
+}
+
+// Pixel padding can change both the limiting column and the settled order at a new height.
+function verticalLayout(s: SankeyState, y0: number, H: number): VerticalLayout | undefined {
+  const { peak, sums, byColumn, outs, ins, mass } = s;
+  const n = s.labels.length, m = s.weight.length, C = s.columns;
   const pad = Math.max(0, s.options.nodePadding ?? 8);
-  if (!(W > 0 && H > 0) || !n) return false;
-  const sums = new Float64Array(C), sizes = new Int32Array(C);
-  for (let v = 0; v < n; v++) (sums[s.column[v]!]! += nodeValue(s, v), sizes[s.column[v]!]!++);
-  let peak = 0, ky = Infinity;
-  for (let c = 0; c < C; c++) peak = Math.max(peak, sums[c]!);
-  if (!(peak > 0)) return false;
+  let ky = Infinity;
   for (let c = 0; c < C; c++)
     if (sums[c]! > 0) {
-      const room = H - (sizes[c]! - 1) * pad;
-      if (!(room > 0)) return false;
+      const room = H - (byColumn[c]!.length - 1) * pad;
+      if (!(room > 0)) return;
       ky = Math.min(ky, room / (sums[c]! / peak));
     }
-  if (!finite(ky)) return false;
-  const px = (w: number): number => (w / peak) * ky, lists = (k: number): number[][] => Array.from({ length: k }, () => []);
-  const box = new Float64Array(n * 4), y = new Float64Array(n), tall = new Float64Array(n), byColumn = lists(C);
-  const step = C > 1 ? (W - nw) / (C - 1) : 0, at = new Float64Array(C);
+  if (!finite(ky)) return;
+  const px = (w: number): number => (w / peak) * ky;
+  const box = new Float64Array(n * 4), y = new Float64Array(n), tall = new Float64Array(n);
+  const at = new Float64Array(C);
   for (let v = 0; v < n; v++) {
-    const c = s.column[v]!, b = v * 4;
+    const c = s.column[v]!;
     y[v] = at[c]!;
     tall[v] = px(nodeValue(s, v));
     at[c]! += tall[v]! + pad;
-    byColumn[c]!.push(v);
-    box[b] = x0 + c * step;
-    box[b + 2] = box[b]! + nw;
   }
   const byY = (a: number, b: number): number => y[a]! - y[b]! || a - b;
   const settle = (list: number[]): void => {
@@ -175,8 +222,7 @@ export function sankeyLayout(s: SankeyState, x0: number, y0: number, W: number, 
     }
   };
   const iterations = clamp(Math.floor(s.options.iterations ?? 16), 0, 64);
-  const centre = new Float64Array(n), mass = new Float64Array(n), middle = new Float64Array(n);
-  for (let i = 0; i < m; i++) (mass[s.source[i]!]! += s.weight[i]!, mass[s.target[i]!]! += s.weight[i]!);
+  const centre = new Float64Array(n), middle = new Float64Array(n);
   let it = 0;
   do {
     if (iterations) {
@@ -191,25 +237,21 @@ export function sankeyLayout(s: SankeyState, x0: number, y0: number, W: number, 
     }
     byColumn.forEach(settle);
   } while (++it < iterations);
-  const ribbon = new Float64Array(m * 5), outs = lists(n), ins = lists(n);
-  for (let i = 0; i < m; i++) (outs[s.source[i]!]!.push(i), ins[s.target[i]!]!.push(i), (ribbon[i * 5 + 4] = px(s.weight[i]!)));
+  const ribbon = new Float64Array(m * 5);
+  for (let i = 0; i < m; i++) ribbon[i * 5 + 4] = px(s.weight[i]!);
   for (let v = 0; v < n; v++) {
     const b = v * 4, top = (box[b + 1] = y0 + y[v]!);
     box[b + 3] = top + tall[v]!;
     outs[v]!.sort((a, b) => y[s.target[a]!]! - y[s.target[b]!]! || a - b);
     ins[v]!.sort((a, b) => y[s.source[a]!]! - y[s.source[b]!]! || a - b);
     let o = top, p = top;
-    for (const i of outs[v]!) ((ribbon[i * 5] = box[b + 2]!), (ribbon[i * 5 + 1] = o), (o += ribbon[i * 5 + 4]!));
-    for (const i of ins[v]!) ((ribbon[i * 5 + 2] = box[b]!), (ribbon[i * 5 + 3] = p), (p += ribbon[i * 5 + 4]!));
+    for (const i of outs[v]!) ((ribbon[i * 5 + 1] = o), (o += ribbon[i * 5 + 4]!));
+    for (const i of ins[v]!) ((ribbon[i * 5 + 3] = p), (p += ribbon[i * 5 + 4]!));
   }
-  s.nodeBox = box;
-  s.ribbon = ribbon;
-  return true;
+  return { height: H, top: y0, box, ribbon };
 }
 
-export function ribbonTop(xs: number, ys: number, xt: number, yt: number, x: number): number | null {
-  if (!(xt > xs) || x < xs || x > xt) return null;
-  const f = (x - xs) / (xt - xs);
+function ribbonFraction(f: number): number {
   let lo = 0, hi = 1;
   for (let k = 0; k < 52; k++) {
     const u = (lo + hi) / 2;
@@ -217,7 +259,12 @@ export function ribbonTop(xs: number, ys: number, xt: number, yt: number, x: num
     else hi = u;
   }
   const u = (lo + hi) / 2;
-  return ys + (yt - ys) * (3 * u * u - 2 * u * u * u);
+  return 3 * u * u - 2 * u * u * u;
+}
+
+export function ribbonTop(xs: number, ys: number, xt: number, yt: number, x: number): number | null {
+  if (!(xt > xs) || x < xs || x > xt) return null;
+  return ys + (yt - ys) * ribbonFraction((x - xs) / (xt - xs));
 }
 
 export function ribbonPath(xs: number, ys: number, xt: number, yt: number, t: number): string {
@@ -326,6 +373,7 @@ export function sankeyTable(s: SankeyState, page: number, size: number, format?:
 export function sankeyLookup(s: SankeyState): LookupIndex {
   const box = s.nodeBox, rb = s.ribbon;
   if (!box || !rb) return { hit: noHit };
+  const fractions = new Map<number, number>();
   return {
     hit(x, y) {
       for (let v = 0; v < s.labels.length; v++) {
@@ -333,11 +381,19 @@ export function sankeyLookup(s: SankeyState): LookupIndex {
         if (box[o + 3]! > box[o + 1]! && x >= box[o]! && x <= box[o + 2]! && y >= box[o + 1]! && y <= box[o + 3]!)
           return { index: v, distance: 0 };
       }
+      fractions.clear();
       for (let i = s.weight.length; i--; ) {
         const o = i * 5, t = rb[o + 4]!;
-        if (!(t > 0)) continue;
-        const top = ribbonTop(rb[o]!, rb[o + 1]!, rb[o + 2]!, rb[o + 3]!, x);
-        if (top !== null && y >= top && y < top + t) return { index: s.labels.length + i, distance: 0 };
+        const xs = rb[o]!, xt = rb[o + 2]!, ys = rb[o + 1]!, yt = rb[o + 3]!;
+        if (!(t > 0 && xt > xs) || x < xs || x > xt) continue;
+        // Allow roundoff in the cubic and the endpoint subtraction before testing the exact half-open band.
+        const slack = 8 * Number.EPSILON * Math.max(Math.abs(ys), Math.abs(yt));
+        if (y < Math.min(ys, yt) - slack || y > Math.max(ys, yt) + slack + t) continue;
+        const f = (x - xs) / (xt - xs);
+        let u = fractions.get(f);
+        if (u === undefined) fractions.set(f, u = ribbonFraction(f));
+        const top = ys + (yt - ys) * u;
+        if (y >= top && y < top + t) return { index: s.labels.length + i, distance: 0 };
       }
       return null;
     },
