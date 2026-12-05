@@ -17,6 +17,7 @@ import {
   noHit,
   pageOf,
   report,
+  wrapPrepared,
   type BasicOptions,
 } from "./basic-core.js";
 import {
@@ -28,7 +29,7 @@ import {
   plotGeometry,
   type AxisOptions,
 } from "./basic-cartesian.js";
-import { domainOf, project, type Domain, type Plot } from "./cartesian-core.js";
+import { domainOf, lowerBound, project, type Domain, type Plot } from "./cartesian-core.js";
 import { selectRank } from "./select.js";
 
 export interface HistogramOptions extends BasicOptions {
@@ -49,7 +50,10 @@ interface HistogramState {
   readonly sink: DiagnosticSink;
   readonly edges: Float64Array;
   readonly edgeText: NumberText;
-  readonly counts: Float64Array;
+  // Both representations support the same numeric reduction over bin counts.
+  readonly counts: (Uint32Array | Float64Array) & {
+    reduce(fn: (sum: number, count: number) => number, initial: number): number;
+  };
   readonly total: number;
   readonly xDomain: Domain;
   readonly yDomain: Domain;
@@ -78,17 +82,9 @@ const mix = (a: number, b: number, t: number): number => {
   return Number.isFinite(span) ? a + span * t : a * (1 - t) + b * t;
 };
 
-function binAt(edges: Float64Array, value: number): number {
-  let lo = 0,
-    hi = edges.length - 2;
-  // Bins are left-closed/right-open with the global maximum included in the last bin.
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >>> 1;
-    if (edges[mid]! <= value) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo;
-}
+// The final bin includes the maximum. All earlier right edges start the next bin.
+const binAt = (edges: Float64Array, value: number): number =>
+  lowerBound(edges.length - 2, value, (i) => edges[i + 1]!, true);
 
 const binOf = (s: HistogramState, i: number): HistogramBin => ({
   start: s.edges[i]!,
@@ -153,14 +149,15 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
       );
       if (options.strict) return { ok: false };
     }
-    let edges = new Float64Array(0);
-    if (total && min === max) {
+    let edges: Float64Array;
+    if (!total) edges = new Float64Array(0);
+    else if (min === max) {
       const pad = Math.max(0.5, Math.abs(min) * 0.05);
       edges = Float64Array.of(
         Math.max(-Number.MAX_VALUE, min - pad),
         Math.min(Number.MAX_VALUE, max + pad),
       );
-    } else if (total) {
+    } else {
       let n = typeof rule === "number" ? rule : Math.ceil(1 + Math.log2(total));
       const scale = Math.max(Math.abs(min), Math.abs(max)),
         span = max / scale - min / scale;
@@ -221,32 +218,38 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
       edges = scratch.subarray(0, used);
     }
     const format = options.xAxis?.format;
-    const counts = new Float64Array(Math.max(0, edges.length - 1));
+    const n = Math.max(0, edges.length - 1);
+    // The total bounds every individual bin, including a bin containing all samples.
+    const counts = new (total <= 0xffffffff ? Uint32Array : Float64Array)(n);
+    const span = max - min;
     let highest = 0;
     for (let i = 0; i < values.length; i++) {
       const v = values[i]!;
       if (!fin(v)) continue;
-      const c = ++counts[binAt(edges, v)]!;
-      if (c > highest) highest = c;
+      // Interpolation usually finds the bin directly. Only the stored boundaries decide
+      // membership, including when rounding collapsed edges or the range overflows.
+      const guess = (((v - min) / span) * n) | 0;
+      const bin =
+        guess < n && edges[guess]! <= v && v < edges[guess + 1]!
+          ? guess
+          : v === max
+            ? n - 1
+            : binAt(edges, v);
+      highest = Math.max(highest, ++counts[bin]!);
     }
-    return {
-      ok: true,
-      dirty: 31,
-      state: {
-        options,
-        edgeText: safeFormat(
-          format && ((i) => format(edges[i]!)),
-          sink, "xAxis.format", (i) => edgeText(edges, i),
-        ),
-        sink,
-        edges,
-        counts,
-        total,
-        plot: null,
-        xDomain: total ? [edges[0]!, edges[counts.length]!] : [0, 1],
-        yDomain: highest ? domainOf(0, highest) : [0, 1],
-      },
-    };
+    return wrapPrepared({
+      options,
+      edgeText: safeFormat(format && ((i) => format(edges[i]!)), sink, "xAxis.format", (i) =>
+        edgeText(edges, i),
+      ),
+      sink,
+      edges,
+      counts,
+      total,
+      plot: null,
+      xDomain: total ? [edges[0]!, edges[counts.length]!] : [0, 1],
+      yDomain: highest ? domainOf(0, highest) : [0, 1],
+    });
   },
   measureAndRender(s, env, svg, dirty) {
     if (!(dirty & 3) && s.plot) return;
@@ -267,10 +270,21 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
         true,
       ),
       base = plot.top + plot.height;
-    let d = "";
-    for (let i = 0; i < s.counts.length; i++)
-      if (s.counts[i])
-        d += `M${binX(s, plot, i)},${base}V${binY(s, plot, i)}H${binX(s, plot, i + 1)}V${base}Z`;
+    let d = "",
+      right = "";
+    const wall = `,${base}V`,
+      foot = `V${base}Z`;
+    for (let i = 0; i < s.counts.length; i++) {
+      const count = s.counts[i]!;
+      if (!count) {
+        right = "";
+        continue;
+      }
+      // Adjacent occupied bins share the very same serialized edge.
+      const left = right || String(binX(s, plot, i));
+      right = String(binX(s, plot, i + 1));
+      d += `M${left}${wall}${binY(s, plot, i)}H${right}${foot}`;
+    }
     // The frame keeps its series group, so the bin path is reused in place instead of cleared and rebuilt.
     const marks = beginCursor(group);
     if (d) marks.write("path", { class: "axylo-bin", d, fill: s.options.color ?? color(0) });
@@ -321,7 +335,7 @@ export const histogramDriver: TableDriver<HistogramOptions, HistogramState, Hist
   },
   keyOf: (s, i) => (inRange(i, s.counts.length) ? mix(s.edges[i]!, s.edges[i + 1]!, 0.5) : null),
   resolveKey: (s, k) =>
-    typeof k === "number" && s.counts.length && k >= s.edges[0]! && k <= s.edges[s.counts.length]!
+    typeof k === "number" && s.counts.length && k >= s.xDomain[0] && k <= s.xDomain[1]
       ? binAt(s.edges, k)
       : -1,
 };

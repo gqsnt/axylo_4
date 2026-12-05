@@ -6,7 +6,7 @@
  */
 import type { FeaturePlugin } from "../shell/contracts.js";
 import { createLegend, createTitle, type ChromeHost } from "./chrome-core.js";
-import { resolveFigure } from "./legend.js";
+import { legendColor, resolveFigure } from "./legend.js";
 import { createInteractive, createTooltip } from "./readout.js";
 import { syncCharts } from "./sync-core.js";
 
@@ -35,7 +35,8 @@ export type { HoverDetail, PointerHost, TooltipOptions } from "./tooltip.js";
 export const tooltip: typeof import("./tooltip.js").tooltip = (options) => createTooltip(options);
 export const interactive: typeof import("./interactive.js").interactive = (options) =>
   createInteractive(options);
-export const legend: typeof import("./chrome.js").legend = (options) => createLegend(options);
+export const legend: typeof import("./chrome.js").legend = (options) =>
+  createLegend(legendColor, options);
 export const title: typeof import("./chrome.js").title = (options) => createTitle(options);
 export const sync: typeof import("../sync.js").syncCharts = (charts, options) =>
   syncCharts(charts, options);

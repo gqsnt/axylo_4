@@ -1,8 +1,17 @@
 // axylo/features/zoom: universal cartesian wheel zoom, drag pan, pinch zoom, and keyboard zoom/pan.
-import type { ChartGeometry, DiagnosticSink, FeaturePlugin, ShellEvent } from "../shell/contracts.js";
+import type {
+  ChartGeometry,
+  DiagnosticSink,
+  FeaturePlugin,
+  ShellEvent,
+} from "../shell/contracts.js";
 import type { LineState } from "../charts/line.js";
 import { mountOf, svgOf } from "../shell/runtime.js";
+import { validDomain } from "../charts/cartesian-core.js";
 import { committedLineData } from "./committed.js";
+import { announceView, capturePointer, listen, watchPosition } from "./pointer-frame.js";
+
+const SHORTCUTS = "aria-keyshortcuts";
 
 export interface ZoomCapability {
   reset(): void;
@@ -40,14 +49,19 @@ export interface ZoomHost {
 }
 
 type Domain = readonly [number, number];
-type Rect = { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
+type Rect = Pick<DOMRectReadOnly, "left" | "width" | "height">;
+type Contact = { x: number; y: number };
+const separation = (a: Contact, b: Contact) => Math.hypot(b.x - a.x, b.y - a.y);
 
 // Internal, for axylo/sync: listeners for domain changes this capability actually applied (wheel, pan,
 // pinch, keyboard, setDomain, reset). Lazily allocated so a bare import stays 0 B.
 let domainListeners: WeakMap<object, Set<(domain: Domain | null) => void>> | undefined;
 
 /** Internal: subscribe to applied domain changes of one zoom capability; returns the unsubscribe. */
-export function onZoomDomain(cap: ZoomCapability, listener: (domain: Domain | null) => void): () => void {
+export function onZoomDomain(
+  cap: ZoomCapability,
+  listener: (domain: Domain | null) => void,
+): () => void {
   const map = (domainListeners ??= new WeakMap());
   let set = map.get(cap);
   if (!set) map.set(cap, (set = new Set()));
@@ -71,13 +85,22 @@ function extent(x: ArrayLike<number>): [number, number] | null {
 }
 
 function fallbackExtent(o: unknown): Domain | null {
-  const opts = o as { data?: { x?: ArrayLike<number> }; x?: ArrayLike<number>; series?: readonly { x?: ArrayLike<number> }[]; layers?: readonly { x?: ArrayLike<number> }[] };
+  const opts = o as {
+    data?: { x?: ArrayLike<number> };
+    x?: ArrayLike<number>;
+    series?: readonly { x?: ArrayLike<number> }[];
+    layers?: readonly { x?: ArrayLike<number> }[];
+  };
   const single = opts.data?.x ?? opts.x;
   if (single) return extent(single);
-  let lo = Infinity, hi = -Infinity;
+  let lo = Infinity,
+    hi = -Infinity;
   for (const item of opts.series ?? opts.layers ?? []) {
     const e = item.x && extent(item.x);
-    if (e) { if (e[0] < lo) lo = e[0]; if (e[1] > hi) hi = e[1]; }
+    if (e) {
+      if (e[0] < lo) lo = e[0];
+      if (e[1] > hi) hi = e[1];
+    }
   }
   return hi > lo ? [lo, hi] : null;
 }
@@ -90,12 +113,19 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
       const factor = opts.factor ?? 1.2;
       let current: Domain | null = initial ?? null;
       let svg: SVGSVGElement | null = null,
-        view: Window | null = null,
+        offPosition: (() => void) | undefined,
+        offInput: (() => void) | undefined,
         rect: Rect | null = null,
         drag: { id: number; x: number; d: Domain; span: number } | null = null,
-        pinch: { ids: [number, number]; dist: number; midX: number; d: Domain; left: number; width: number } | null = null,
+        pinch: {
+          first: Contact;
+          second: Contact;
+          dist: number;
+          anchor: number;
+          d: Domain;
+        } | null = null,
         gone = false;
-      const pointers = new Map<number, { x: number; y: number }>();
+      const pointers = new Map<number, Contact>();
       const box = { left: 0, width: 1 };
 
       const invalidateRect = (): void => {
@@ -104,20 +134,19 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
       const offResize = host.chart.on?.("resize", invalidateRect);
       const offView = host.chart.on?.("view", (d) => {
         if (d === null) current = initial ?? null;
-        else if (Array.isArray(d) && d.length === 2 && Number.isFinite(d[0]) && Number.isFinite(d[1]) && d[1] > d[0]) current = [d[0], d[1]];
+        else if (Array.isArray(d) && d.length === 2) {
+          const domain = [d[0], d[1]] as const;
+          if (validDomain(domain)) current = domain;
+        }
       });
 
       const getBox = () => {
         const b = rect ?? svg!.getBoundingClientRect();
         if (!rect && (b.width > 0 || b.height > 0)) rect = b;
         const p = host.geometry?.()?.plot;
-        if (p && p.width > 0) {
-          box.left = b.left + p.left;
-          box.width = p.width;
-        } else {
-          box.left = b.left;
-          box.width = b.width || 1;
-        }
+        const plotWidth = p && p.width > 0 ? p.width : 0;
+        box.left = b.left + (plotWidth ? p!.left : 0);
+        box.width = plotWidth || b.width || 1;
         return box;
       };
 
@@ -127,8 +156,7 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
       };
 
       const apply = (d: Domain | undefined): void => {
-        if (gone) return;
-        if (d && !(Number.isFinite(d[0]) && Number.isFinite(d[1]) && d[1] > d[0])) return;
+        if (gone || (d && !validDomain(d))) return;
         current = d ?? null;
         // Fast path: viewFast updates the x view in-place without re-running prepare() and emits 'view' itself.
         const fast = !!d && !!host.viewFast?.(d);
@@ -137,7 +165,11 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
           const o = host.options();
           if (!o) return;
           const data = committedLineData(host.chart);
-          (host.chart.update as (next: unknown) => void)(data ? { ...o, data, xDomain: d } : { ...o, xDomain: d });
+          (host.chart.update as (next: unknown) => void)({
+            ...o,
+            ...(data && { data }),
+            xDomain: d,
+          });
           host.emit?.("view", current);
         }
         const listeners = domainListeners?.get(capability);
@@ -147,19 +179,22 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
       const base = (): Domain | null => {
         if (current) return current;
         const gd = host.geometry?.()?.xDomain;
-        if (gd && Number.isFinite(gd[0]) && Number.isFinite(gd[1]) && gd[1] > gd[0]) return gd;
+        if (validDomain(gd)) return gd;
         const data = committedLineData(host.chart);
         const st = data ? (mountOf(host.chart)?.state() as LineState | null | undefined) : null;
-        if (data) return extent(data.x) ?? (st && st.xDomain[1] > st.xDomain[0] ? st.xDomain : null);
+        if (data)
+          return extent(data.x) ?? (st && st.xDomain[1] > st.xDomain[0] ? st.xDomain : null);
         return fallbackExtent(host.options());
       };
 
       // A focused plot inside a shadow tree is retargeted to its host in the document.
-      const focused = () => ((svg!.getRootNode?.() ?? svg!.ownerDocument) as Document | ShadowRoot).activeElement;
+      const focused = () =>
+        ((svg!.getRootNode?.() ?? svg!.ownerDocument) as Document | ShadowRoot).activeElement;
 
       const wheel = (e: WheelEvent): void => {
         // Ctrl/Meta+wheel is the browser's page zoom; it is taken only when requireModifier opts into it.
-        if (!svg || (opts.requireModifier ? !e.ctrlKey && !e.metaKey && focused() !== svg : e.ctrlKey || e.metaKey)) return;
+        const pageZoom = e.ctrlKey || e.metaKey;
+        if (!svg || (opts.requireModifier ? !pageZoom && focused() !== svg : pageZoom)) return;
         const d = base();
         if (!d) return;
         e.preventDefault();
@@ -172,14 +207,20 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
         if (!svg || ((host.chart as { brush?: unknown }).brush && !e.shiftKey)) return;
         const id = e.pointerId ?? 0;
         pointers.set(id, { x: e.clientX, y: e.clientY ?? 0 });
-        if (e.pointerId !== undefined) try { svg.setPointerCapture?.(e.pointerId); } catch {}
+        capturePointer(svg, e.pointerId);
         const d = base();
         if (!d) return;
         const { left, width } = getBox();
         if (pointers.size === 2) {
           drag = null;
-          const [[id0, p0], [id1, p1]] = [...pointers.entries()] as [[number, { x: number; y: number }], [number, { x: number; y: number }]];
-          pinch = { ids: [id0, id1], dist: Math.hypot(p1.x - p0.x, p1.y - p0.y), midX: (p0.x + p1.x) / 2, d, left, width };
+          const [first, second] = pointers.values();
+          pinch = {
+            first: first!,
+            second: second!,
+            dist: separation(first!, second!),
+            anchor: ((first!.x + second!.x) / 2 - left) / width,
+            d,
+          };
         } else if (pointers.size === 1) {
           drag = { id, x: e.clientX, d, span: width };
         }
@@ -193,9 +234,8 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
           point.y = e.clientY ?? 0;
         }
         if (pinch) {
-          const a = pointers.get(pinch.ids[0]), b = pointers.get(pinch.ids[1]);
-          const dist = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
-          if (pinch.dist > 0 && dist > 0) scaleDomain(pinch.d, (pinch.midX - pinch.left) / pinch.width, pinch.dist / dist);
+          const dist = separation(pinch.first, pinch.second);
+          if (pinch.dist > 0 && dist > 0) scaleDomain(pinch.d, pinch.anchor, pinch.dist / dist);
           return;
         }
         if (!drag || id !== drag.id) return;
@@ -205,53 +245,56 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
 
       const endPointer = (e: PointerEvent): void => {
         const id = e.pointerId ?? 0;
+        const pointer = pointers.get(id);
         if (!pointers.delete(id) && drag?.id !== id) return;
-        if (e.pointerId !== undefined && e.type !== "lostpointercapture") try { svg?.releasePointerCapture?.(e.pointerId); } catch {}
-        if (pointers.size < 2) pinch = null;
+        if (e.type !== "lostpointercapture") capturePointer(svg, e.pointerId, true);
+        if (pinch && (pointer === pinch.first || pointer === pinch.second)) pinch = null;
         if (drag?.id === id) drag = null;
       };
 
       const keydown = (e: KeyboardEvent): void => {
         if (!svg) return;
         const active = focused();
-        if (active != null && active !== svg) return;
+        // Ctrl/Meta with + - 0 is the browser's page zoom (WCAG 1.4.4) and Alt chords are browser commands.
+        if ((active != null && active !== svg) || e.ctrlKey || e.metaKey || e.altKey) return;
         const key = e.key;
-        if (key === "0") { e.preventDefault?.(); apply(initial); return; }
+        if (key === "0") {
+          e.preventDefault?.();
+          apply(initial);
+          return announceView(svg, "Zoom reset");
+        }
         const d = base();
         if (!d) return;
-        if (key === "+" || key === "=" || key === "-" || key === "_") {
+        const zoomIn = key === "+" || key === "=";
+        if (zoomIn || key === "-" || key === "_") {
           e.preventDefault?.();
-          scaleDomain(d, 0.5, key === "+" || key === "=" ? 1 / factor : factor);
+          scaleDomain(d, 0.5, zoomIn ? 1 / factor : factor);
+          announceView(svg, zoomIn ? "Zoomed in" : "Zoomed out");
         } else if (e.shiftKey && (key === "ArrowLeft" || key === "ArrowRight")) {
           e.preventDefault?.();
-          const step = (d[1] - d[0]) * 0.1 * (key === "ArrowRight" ? 1 : -1);
+          const right = key === "ArrowRight";
+          const step = (d[1] - d[0]) * 0.1 * (right ? 1 : -1);
           apply([d[0] + step, d[1] + step]);
+          announceView(svg, right ? "Panned right" : "Panned left");
         }
       };
-
-      const svgEvents: readonly [string, EventListener, AddEventListenerOptions?][] = [
-        ["wheel", wheel as EventListener, { passive: false }],
-        ["pointerdown", down as EventListener],
-        ["pointermove", move as EventListener],
-        ["pointerup", endPointer as EventListener],
-        ["pointercancel", endPointer as EventListener],
-        // Capture can be lost without pointerup (element removed, devtools, OS gesture); endPointer is idempotent.
-        ["lostpointercapture", endPointer as EventListener],
-        ["keydown", keydown as EventListener],
-      ];
-
       host.chart.ready.then(
         () => {
           if (gone) return;
           svg = host.svg ?? svgOf(host.chart);
           if (!svg) return;
-          for (const [ev, fn, opt] of svgEvents) svg.addEventListener(ev, fn, opt);
-          const v = svg.ownerDocument.defaultView;
-          if (v && typeof v.addEventListener === "function") {
-            view = v;
-            view.addEventListener("scroll", invalidateRect, { passive: true, capture: true });
-            view.addEventListener("resize", invalidateRect, { passive: true });
-          }
+          offInput = listen(svg, {
+            pointerdown: down,
+            pointermove: move,
+            pointerup: endPointer,
+            pointercancel: endPointer,
+            lostpointercapture: endPointer,
+            keydown,
+          });
+          svg.addEventListener("wheel", wheel, { passive: false });
+          // Screen readers list these with the plot, so keyboard zoom is discoverable without a manual.
+          svg.setAttribute?.(SHORTCUTS, "Plus - 0 Shift+ArrowLeft Shift+ArrowRight");
+          offPosition = watchPosition(svg.ownerDocument.defaultView, invalidateRect);
         },
         () => {},
       );
@@ -271,12 +314,10 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
           domainListeners?.delete(capability);
           offResize?.();
           offView?.();
-          if (view) {
-            view.removeEventListener("scroll", invalidateRect, { capture: true });
-            view.removeEventListener("resize", invalidateRect);
-            view = null;
-          }
-          if (svg) for (const [ev, fn] of svgEvents) svg.removeEventListener(ev, fn);
+          offPosition?.();
+          offInput?.();
+          svg?.removeEventListener("wheel", wheel);
+          svg?.removeAttribute?.(SHORTCUTS);
           pointers.clear();
           drag = pinch = null;
           svg = rect = null;

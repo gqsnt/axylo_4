@@ -1,16 +1,18 @@
 // Shared chrome implementations for both stylesheet choices.
 import type { ChartGeometry, FeaturePlugin, ShellEvent } from "../shell/contracts.js";
-import { mountOf, setAttr, svgNode, svgOf, type MountRecord } from "../shell/runtime.js";
+import { mountOf, setAttr, setAttrs, svgNode, svgOf, type MountRecord } from "../shell/runtime.js";
 import type { PolarOptions, PolarState } from "../charts/donut.js";
 import type { FunnelState } from "../charts/funnel.js";
 import { htmlEl } from "./pointer-frame.js";
+import { elementRoot } from "../theme/root.js";
+import { adoptFeelCss, AXYLO_FEEL_FULL_LEGEND_CSS } from "../theme/feel-css.js";
 import { hasHiddenSeries } from "../inspection/visibility.js";
 import {
   DASH,
-  legendColor,
   dashSwatch,
   findChildByClass,
   lineShape,
+  legendItemAt,
   paintVisible,
   resolveFigure,
   setupLegend,
@@ -59,6 +61,7 @@ const swatchOf = (kind = ""): number =>
 function inferLegendItems(
   raw: unknown,
   inner: MountRecord | null,
+  palette: (index: number) => string,
   explicit?: readonly LegendItem[],
 ): Item[] {
   const o = raw as
@@ -74,23 +77,23 @@ function inferLegendItems(
   const item = (entry: RawSeriesEntry, i: number): Item => ({
     source: entry,
     name: entry.name || entry.label || `Series ${i + 1}`,
-    color: entry.color ?? legendColor(i),
+    color: entry.color ?? palette(i),
     index: i,
     kind: swatchOf(explicit?.[i]?.swatch ?? (kind === "cartesian" ? o?.layers?.[i]?.kind : kind)),
     dash: explicit?.[i]?.dash,
     visible: true,
   });
-  if (explicit) return explicit.map(item);
-  if (kind === "pie" || kind === "donut") {
+  if (!explicit && (kind === "pie" || kind === "donut")) {
     const polar = inner!.state() as PolarState<PolarOptions>;
     return Array.from(polar.shown, (i) => item(polar.slices[i] ?? polar.other!, i));
   }
   const src =
-    rows?.series ??
-    o?.series ??
-    o?.layers ??
-    (kind === "funnel" ? (inner!.state() as FunnelState).stages : o?.stages) ??
-    (Array.isArray(rows) ? rows : []);
+    explicit ||
+    (rows?.series ??
+      o?.series ??
+      o?.layers ??
+      (kind === "funnel" ? (inner!.state() as FunnelState).stages : o?.stages) ??
+      (Array.isArray(rows) ? rows : []));
   return src.map(item);
 }
 
@@ -100,7 +103,7 @@ function syncSvg(svg: SVGSVGElement, items: Item[]): void {
     const index = el.getAttribute("data-series");
     if (index !== null) {
       tagged = true;
-      const item = items.find((item) => item.index === +index);
+      const item = legendItemAt(items, +index);
       if (item) {
         paintVisible(el, item);
         if (item.kind < 2 && !item.dash) {
@@ -108,9 +111,7 @@ function syncSvg(svg: SVGSVGElement, items: Item[]): void {
           if (dash) dashSwatch(item, dash);
         }
         if (item.shape && item.kind === 2 && el.getAttribute("fill") === "none") {
-          setAttr(item.shape, "fill", "none");
-          setAttr(item.shape, "stroke", item.color);
-          setAttr(item.shape, "stroke-width", 1.75);
+          setAttrs(item.shape, { fill: "none", stroke: item.color, "stroke-width": 1.75 });
         }
       }
     }
@@ -118,11 +119,10 @@ function syncSvg(svg: SVGSVGElement, items: Item[]): void {
   };
   for (const item of items) dashSwatch(item);
   visit(svg);
-  if (!tagged) {
-    let i = 0;
-    for (const el of findChildByClass(svg, "axylo-series")?.children ?? [])
-      if (el.getAttribute("class") !== "axylo-zero" && items[i]) paintVisible(el, items[i++]);
-  }
+  if (tagged) return;
+  let i = 0;
+  for (const el of findChildByClass(svg, "axylo-series")?.children ?? [])
+    if (el.getAttribute("class") !== "axylo-zero" && items[i]) paintVisible(el, items[i++]);
 }
 
 export type { LegendCapability, LegendItem, LegendOptions } from "./legend.js";
@@ -153,9 +153,16 @@ function legendSwatch(doc: Document, item: Item, inner: MountRecord | null): SVG
   return swatch;
 }
 
+export function styledLegend(palette: (index: number) => string, opts?: LegendOptions) {
+  return createLegend(palette, opts, (element) => {
+    adoptFeelCss(elementRoot(element), AXYLO_FEEL_FULL_LEGEND_CSS);
+  });
+}
+
 const paintedMarks = new WeakMap<SVGSVGElement, [Element, string | null][]>();
 
 export function createLegend(
+  palette: (index: number) => string,
   opts: LegendOptions = {},
   adoptCss?: (element: HTMLElement) => void,
 ): FeaturePlugin<ChromeHost, LegendCapability, "legend"> {
@@ -187,7 +194,7 @@ export function createLegend(
       return setupLegend(
         host,
         opts.minItems ?? 1,
-        (raw, inner) => inferLegendItems(raw, inner, opts.items),
+        (raw, inner) => inferLegendItems(raw, inner, palette, opts.items),
         legendSwatch,
         paint,
         opts,
@@ -243,7 +250,7 @@ export function createTitle(
         heading.id = `axylo-t-${++titleCounter}`;
         figure.insertBefore(bar, findChildByClass(figure, "axylo-stage"));
         previous = figure.getAttribute("aria-labelledby");
-        setAttr(figure, "aria-labelledby", previous ? heading.id + " " + previous : heading.id);
+        setAttr(figure, "aria-labelledby", heading.id + (previous ? " " + previous : ""));
       };
       if (host.figure) attach();
       else host.chart.ready.then(attach, () => {});
@@ -396,6 +403,7 @@ export function annotations(
           const flip = x + labelWidth > right - 2;
           if (flip) x = right - 4;
           const start = flip ? x - labelWidth : x;
+          const end = start + labelWidth;
           y = Math.max(top + 11, Math.min(bottom - 2, y));
           // Try baselines in increasing distance from the mark, alternating below and above it.
           let offset = 0;
@@ -404,12 +412,9 @@ export function annotations(
             if (
               base >= top + 11 &&
               base <= bottom - 2 &&
-              !placed.some(
-                ([l, r, py]) =>
-                  start < r + 2 && start + labelWidth > l - 2 && Math.abs(py - base) < 14,
-              )
+              !placed.some(([l, r, py]) => start < r + 2 && end > l - 2 && Math.abs(py - base) < 14)
             ) {
-              placed.push([start, start + labelWidth, base]);
+              placed.push([start, end, base]);
               appendSvg(g, "text", {
                 class: "axylo-annotation-label axylo-text-halo",
                 x,

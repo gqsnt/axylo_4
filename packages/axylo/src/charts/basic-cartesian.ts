@@ -199,7 +199,9 @@ export function categoryAxes(
   gridLines = false,
 ): Element {
   return axes(
-    svg, env, plot,
+    svg,
+    env,
+    plot,
     horizontal ? { ...options, xAxis: options.yAxis, yAxis: options.xAxis } : options,
     sink,
     horizontal ? valueDomain : categoryDomain,
@@ -207,7 +209,9 @@ export function categoryAxes(
     horizontal ? undefined : categories,
     horizontal ? categories : undefined,
     horizontal ? "x" : "y",
-    horizontal, retainMarks, gridLines,
+    horizontal,
+    retainMarks,
+    gridLines,
   );
 }
 
@@ -243,8 +247,14 @@ function retainedGroup(parent: Element, offset: number, nodes = new Map<number, 
 
 const retained = new WeakMap<Element, ReturnType<typeof retainedGroup>>();
 
-export function adoptSeriesMarks(svg: SVGSVGElement, _state: unknown, seeds: import("../shell/adopt.js").SsrSeeds): void {
-  seeds.series(svg, (group, offset, nodes) => retained.set(group, retainedGroup(group, offset, nodes)));
+export function adoptSeriesMarks(
+  svg: SVGSVGElement,
+  _state: unknown,
+  seeds: import("../shell/adopt.js").SsrSeeds,
+): void {
+  seeds.series(svg, (group, offset, nodes) =>
+    retained.set(group, retainedGroup(group, offset, nodes)),
+  );
 }
 
 export function retainSvg(parent: Element, offset = 0) {
@@ -281,25 +291,13 @@ export const inPlot = (p: Plot, x: number, y: number, r = 0): boolean =>
   y + r >= p.top &&
   y - r <= p.top + p.height;
 
-export function cloudProjection(
-  domain: Domain,
-  start: number,
-  size: number,
-  quantized: boolean,
-): (value: number) => number {
+export function cloudProjection(domain: Domain, start: number, size: number) {
   const [min, max] = domain,
     span = max - min;
-  if (!Number.isFinite(span)) return (value) => project(value, domain, start, size);
-
-  const normalized = (value: number) => start + ((value - min) / span) * size;
-  // Narrow domains need subtraction before scaling. Dense paths also need the
-  // original rounding order at occupancy-cell and device-pixel boundaries.
-  if (quantized || Math.abs(min) > span) return normalized;
-  const scale = size / span,
-    offset = start - min * scale;
-  if (!scale || !Number.isFinite(offset + max * scale)) return normalized;
-  // An endpoint or an off-domain mark can touch the clip edge exactly.
-  return (value) => (value > min && value < max ? value * scale + offset : normalized(value));
+  // Divide by the span before scaling so dense cells and exact picking agree at boundaries.
+  return Number.isFinite(span)
+    ? (value: number) => start + ((value - min) / span) * size
+    : (value: number) => project(value, domain, start, size);
 }
 
 export function reuseLayer(svg: SVGSVGElement, current: Element | null, cls: string): SVGGElement {
@@ -367,14 +365,15 @@ export function ensurePointOrder(s: PointCloudState): Uint32Array | null {
       B = series[seriesAt?.[b] ?? 0]!;
     const i = rowAt?.[a] ?? a,
       j = rowAt?.[b] ?? b;
-    return A.x[i]! - B.x[j]! || A.y[i]! - B.y[j]! || a - b;
+    // Stable sorting retains source order for coincident rows.
+    return A.x[i]! - B.x[j]! || A.y[i]! - B.y[j]!;
   });
   s.order = order;
   s.orderDirty = false;
   return order;
 }
 
-export function coincidentAt(s: PointCloudState, x: number, y: number, rank: number): boolean {
+function coincidentAt(s: PointCloudState, x: number, y: number, rank: number): boolean {
   const at = s.order?.[rank] ?? rank,
     series = s.series[s.seriesAt?.[at] ?? 0]!,
     row = s.rowAt?.[at] ?? at;
@@ -383,10 +382,10 @@ export function coincidentAt(s: PointCloudState, x: number, y: number, rank: num
 
 export function coincidentSuffix(s: PointCloudState, x: number, y: number, index: number): string {
   const coincident: string[] = [];
-  let first = 0,
+  let first = index && coincidentAt(s, x, y, index - 1) ? 0 : index,
     last = index;
   while (first < last) {
-    const mid = first + Math.floor((last - first) / 2);
+    const mid = (first + last) >>> 1;
     if (coincidentAt(s, x, y, mid)) last = mid;
     else first = mid + 1;
   }
@@ -401,44 +400,52 @@ export function pointGridLookup(
   order: Uint32Array | null,
   populate: (add: (rank: number, px: number, py: number) => void) => void,
   radius = 24,
+  adaptive = false,
 ): LookupIndex {
   const { left, top, width, height } = plot;
-  const cols = Math.floor(width / radius) + 1,
-    rows = Math.floor(height / radius) + 1;
+  // Fine cells make clustered clouds cheaper to query. Padding keeps the scan inside the grid.
+  const size = adaptive ? Math.max(4, width / 512, height / 512) : radius,
+    pad = adaptive ? 7 : 1,
+    cols = Math.floor(width / size) + 1 + 2 * pad,
+    rows = Math.floor(height / size) + 1 + 2 * pad;
   const heads = new Int32Array(cols * rows).fill(-1),
-    next = new Int32Array(count);
-  const Arr = count > 4096 ? Float32Array : Float64Array;
+    links = new Int32Array(count);
+  const Arr = !adaptive && count > 4096 ? Float32Array : Float64Array;
   const xs = new Arr(count),
     ys = new Arr(count);
+  const cellAt = (offset: number) => pad + Math.floor(offset / size);
   populate((rank, px, py) => {
     if (!inPlot(plot, px, py)) return;
-    const cell = Math.floor((py - top) / radius) * cols + Math.floor((px - left) / radius);
+    const cell = cellAt(py - top) * cols + cellAt(px - left);
     xs[rank] = px;
     ys[rank] = py;
-    next[rank] = heads[cell]!;
+    links[rank] = heads[cell]!;
     heads[cell] = rank;
   });
   return {
     hit(x, y) {
       if (!inPlot(plot, x, y)) return null;
-      const cx = Math.floor((x - left) / radius),
-        cy = Math.floor((y - top) / radius);
+      const cx = cellAt(x - left),
+        cy = cellAt(y - top);
       let best = -1,
         distance = radius * radius;
-      for (let gy = Math.max(0, cy - 1); gy <= Math.min(rows - 1, cy + 1); gy++)
-        for (let gx = Math.max(0, cx - 1); gx <= Math.min(cols - 1, cx + 1); gx++)
-          for (let i = heads[gy * cols + gx]!; i >= 0; i = next[i]!) {
-            const dx = x - xs[i]!,
-              dy = y - ys[i]!,
-              d = dx * dx + dy * dy;
-            if (
-              d < distance ||
-              (d === distance && (best < 0 || (order?.[i] ?? i) > (order?.[best] ?? best)))
-            ) {
-              distance = d;
-              best = i;
+      for (let step = 1; ;) {
+        for (let gy = cy - step; gy <= cy + step; gy++)
+          for (let gx = cx - step; gx <= cx + step; gx++)
+            for (let i = heads[gy * cols + gx]!; i >= 0; i = links[i]!) {
+              const dx = x - xs[i]!,
+                dy = y - ys[i]!,
+                d = dx * dx + dy * dy;
+              if (d < distance || (d === distance && (order?.[i] ?? i) > (order?.[best] ?? best))) {
+                distance = d;
+                best = i;
+              }
             }
-          }
+        // A nearby hit bounds the remaining cells. Round outwards to keep ties on cell edges.
+        const next = adaptive ? 1 + ((Math.sqrt(distance) / size + 1e-12) | 0) : 1;
+        if (next <= step) break;
+        step = next;
+      }
       return best < 0 ? null : { index: best, distance: Math.sqrt(distance) };
     },
   };
@@ -491,32 +498,69 @@ export function cloudPoint<T extends PointCloudState["series"][number]>(
   return [si, s.series[si]!, s.rowAt?.[at] ?? at];
 }
 
-export function cloudLookup<
-  S extends PointCloudState & {
-    readonly xDomain: Domain;
-    readonly yDomain: Domain;
-    plot: Plot | null;
-  },
->(
+interface CloudState extends PointCloudState {
+  readonly xDomain: Domain;
+  readonly yDomain: Domain;
+  plot: Plot | null;
+}
+
+export function cloudAxes(
+  s: CloudState & { options: CartesianOptions; sink: DiagnosticSink },
+  env: RenderEnv,
+  svg: SVGSVGElement,
+  plot: Plot,
+): Element {
+  const group = axes(
+    svg,
+    env,
+    plot,
+    s.options,
+    s.sink,
+    s.xDomain,
+    s.yDomain,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  group.removeAttribute("data-axylo-dense");
+  return group;
+}
+
+export function cloudLookup<S extends CloudState>(
   s: S,
-  skip: (rank: number, item: S["series"][number], row: number, x: number, y: number) => boolean,
+  skip?: (item: S["series"][number], row: number) => boolean,
 ): LookupIndex {
   const plot = s.plot;
   if (!plot) return { hit: noHit };
-  const order = ensurePointOrder(s),
-    { left, top, width, height } = plot,
-    bottom = top + height;
-  return pointGridLookup(plot, s.count, order, (add) => {
-    for (let rank = 0; rank < s.count; rank++) {
-      const at = order?.[rank] ?? rank,
-        item = s.series[s.seriesAt?.[at] ?? 0]!,
-        row = s.rowAt?.[at] ?? at,
-        x = item.x[row]!,
-        y = item.y[row]!;
-      if (!skip(rank, item, row, x, y))
-        add(rank, project(x, s.xDomain, left, width), project(y, s.yDomain, bottom, -height));
-    }
-  });
+  const { left, top, width, height } = plot;
+  const order = ensurePointOrder(s);
+  return pointGridLookup(
+    plot,
+    s.count,
+    order,
+    (add) => {
+      let lastX = NaN,
+        lastY = NaN;
+      // Visiting later ranks first keeps only the last eligible source row at an exact coincidence.
+      for (let rank = s.count; rank--;) {
+        const at = order?.[rank] ?? rank,
+          item = s.series[s.seriesAt?.[at] ?? 0]!,
+          source = s.rowAt?.[at] ?? at,
+          x = item.x[source]!,
+          y = item.y[source]!;
+        if ((x === lastX && y === lastY) || skip?.(item, source)) continue;
+        add(
+          rank,
+          project((lastX = x), s.xDomain, left, width),
+          project((lastY = y), s.yDomain, top + height, -height),
+        );
+      }
+    },
+    24,
+    true,
+  );
 }
 
 export interface CloudInputSeries {
@@ -542,11 +586,26 @@ export function hexAlpha(hex: string) {
 export function prepareCloud<
   O extends CartesianOptions & { readonly series: readonly CloudInputSeries[] },
   T,
->(options: O, sink: DiagnosticSink, bubbleDiagnostics: ((sink: DiagnosticSink, invalid: number, field: string, index: number, count: number, max: number) => void) | undefined,
-  style: (entry: O["series"][number], index: number, opacity: number, radius: number) => T) {
+>(
+  options: O,
+  sink: DiagnosticSink,
+  bubbleDiagnostics:
+    | ((
+        sink: DiagnosticSink,
+        invalid: number,
+        field: string,
+        index: number,
+        count: number,
+        max: number,
+      ) => void)
+    | undefined,
+  style: (entry: O["series"][number], index: number, opacity: number, radius: number) => T,
+) {
   if (!validDomains(options, sink)) return null;
   const fin = Number.isFinite;
-  const isBubble = !!bubbleDiagnostics, findX = !options.xDomain, findY = !options.yDomain;
+  const isBubble = !!bubbleDiagnostics,
+    findX = !options.xDomain,
+    findY = !options.yDomain;
   let xmin = Infinity,
     xmax = -Infinity,
     ymin = Infinity,
@@ -593,8 +652,14 @@ export function prepareCloud<
           : "",
       );
     }
-    series.push(style(entry, s, fin(opacity) ? Math.max(0, Math.min(1, opacity)) : 1,
-      fin(radius) && radius > 0 ? radius : 3));
+    series.push(
+      style(
+        entry,
+        s,
+        fin(opacity) ? Math.max(0, Math.min(1, opacity)) : 1,
+        fin(radius) && radius > 0 ? radius : 3,
+      ),
+    );
     for (let i = 0; i < x.length; i++) {
       const a = x[i]!,
         b = y[i]!;

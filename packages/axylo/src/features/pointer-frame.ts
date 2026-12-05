@@ -110,6 +110,29 @@ export function watchPosition(view: Window | null, expire: () => void): (() => v
   return view ? listen(view, { scroll: expire, resize: expire }, true) : undefined;
 }
 
+export function announceView(svg: SVGSVGElement | null, text: string): void {
+  for (const node of svg?.parentNode?.parentElement?.children ?? []) {
+    if (node.getAttribute("aria-live") === "polite") {
+      node.textContent = text;
+      break;
+    }
+  }
+}
+
+export function capturePointer(
+  svg: SVGSVGElement | null,
+  id: number | undefined,
+  release = false,
+): void {
+  if (id === undefined) return;
+  try {
+    if (release) svg?.releasePointerCapture?.(id);
+    else svg?.setPointerCapture?.(id);
+  } catch {
+    // Synthetic or already released pointers have no capture to change.
+  }
+}
+
 export function guideLine(doc: Document, cls: string): SVGLineElement {
   return svgNode(doc, "line", {
     class: cls,

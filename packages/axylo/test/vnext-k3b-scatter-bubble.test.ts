@@ -717,3 +717,119 @@ it("keeps every rounded bubble radius and deduplicates its copies with or withou
     expect(state.keys).toBeInstanceOf(Float64Array);
   }
 });
+
+it("picks the nearest dense point even when both centers round to the same float32 pixel", () => {
+  const x = new Float64Array(4_100).fill(1_000);
+  x.set([100 + 1e-9, 100 + 1e-6]);
+  const y = new Float64Array(x.length).fill(130);
+  const size = new Float64Array(x.length).fill(1);
+  const options = { ...domains, series: [{ x, y, size }] };
+  const { svg } = stage();
+  const scatterState = prepare(scatterDriver, options);
+  const bubbleState = prepare(bubbleDriver, options);
+  scatterDriver.measureAndRender(scatterState, env, svg, 31);
+  bubbleDriver.measureAndRender(bubbleState, env, svg, 31);
+  const px = 48 + (x[0]! / 340) * 340;
+  expect(Math.fround(px)).toBe(Math.fround(48 + (x[1]! / 340) * 340));
+  for (const lookup of [
+    scatterDriver.createLookup!(scatterState),
+    bubbleDriver.createLookup!(bubbleState),
+  ]) {
+    expect(lookup.hit(px, 142)).toEqual({ index: 0, distance: 0 });
+  }
+});
+
+it("includes radius ties across a rounded cell boundary", () => {
+  const { svg } = stage();
+  const state = prepare(scatterDriver, { ...domains, series: [{ x: [10], y: [232] }] });
+  scatterDriver.measureAndRender(state, env, svg, 31);
+  const lookup = scatterDriver.createLookup!(state);
+  expect(lookup.hit(58, 16 - 8 * Number.EPSILON)).toEqual({ index: 0, distance: 24 });
+  expect(lookup.hit(58, 15.9999)).toBeNull();
+});
+
+it("matches a brute-force 24 px pick after sorting, clipping, and skipping ineligible bubbles", () => {
+  const coordinate = fc.oneof(fc.integer({ min: -2, max: 12 }), fc.constant(NaN));
+  const points = fc.array(fc.tuple(coordinate, coordinate, fc.integer({ min: -1, max: 3 })), {
+    maxLength: 45,
+  });
+  fc.assert(
+    fc.property(points, points, fc.integer({ min: 70, max: 4_000 }), (a, b, width) => {
+      const current = { ...env, width };
+      const w = width - 60;
+      const h = current.height - 40;
+      const inputs = [a, b];
+      const series = inputs.map((rows, i) => ({
+        x: Float64Array.from(rows, ([x]) => x),
+        y: Float64Array.from(rows, ([, y]) => y),
+        size: Float64Array.from(rows, ([, , size]) => size),
+        opacity: i === 1 && a.length % 2 ? 0 : 1,
+      }));
+      const options = { xDomain: [0, 10] as const, yDomain: [0, 10] as const, series };
+      const { svg } = stage();
+      const scatterState = prepare(scatterDriver, options);
+      const bubbleState = prepare(bubbleDriver, options);
+      scatterDriver.measureAndRender(scatterState, current, svg, 31);
+      bubbleDriver.measureAndRender(bubbleState, current, svg, 31);
+      const scattered = scatterDriver.createLookup!(scatterState);
+      const bubbled = bubbleDriver.createLookup!(bubbleState);
+      const rows = inputs.flatMap((rows, series) =>
+        rows.map(([x, y, size], row) => ({ x, y, size, row, series })),
+      );
+      const finite = rows.filter(({ x, y }) => Number.isFinite(x) && Number.isFinite(y));
+      const project = ({ x, y }: (typeof rows)[number]) =>
+        [48 + (x / 10) * w, 12 + h - (y / 10) * h] as const;
+      const inside = (x: number, y: number) => x >= 48 && x <= 48 + w && y >= 12 && y <= 12 + h;
+      const queries = finite.flatMap((row) => {
+        const [px, py] = project(row);
+        return [
+          [px, py],
+          [px - 24, py],
+          [px + 24, py],
+          [px + 3.75, py - 4.25],
+        ];
+      });
+      queries.push([48, 12], [48 + w, 12 + h], [48 + w / 2, 12 + h / 2]);
+
+      for (const [bubble, lookup] of [
+        [false, scattered],
+        [true, bubbled],
+      ] as const) {
+        const ranks = (bubble ? finite.filter(({ size }) => size >= 0) : finite.slice()).sort(
+          (a, b) => a.x - b.x || a.y - b.y || a.series - b.series || a.row - b.row,
+        );
+        const hasSizes = ranks.some(({ size }) => size > 0);
+        for (const [px, py] of queries) {
+          let best = -1;
+          let distance = 24 * 24;
+          if (inside(px!, py!)) {
+            for (let rank = 0; rank < ranks.length; rank++) {
+              const p = ranks[rank]!;
+              if (bubble && (!series[p.series]!.opacity || (hasSizes && !p.size))) continue;
+              const [x, y] = project(p);
+              if (!inside(x, y)) continue;
+              const dx = px! - x,
+                dy = py! - y;
+              const d = dx * dx + dy * dy;
+              const previous = ranks[best];
+              if (
+                d < distance ||
+                (d === distance &&
+                  (!previous ||
+                    p.series > previous.series ||
+                    (p.series === previous.series && p.row > previous.row)))
+              ) {
+                best = rank;
+                distance = d;
+              }
+            }
+          }
+          expect(lookup.hit(px!, py!)).toEqual(
+            best < 0 ? null : { index: best, distance: Math.sqrt(distance) },
+          );
+        }
+      }
+    }),
+    { numRuns: 80 },
+  );
+});

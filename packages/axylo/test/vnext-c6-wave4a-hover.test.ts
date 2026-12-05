@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { line, lineDriver } from "../src/charts/line";
+import { bubble, scatter } from "../src/defaults/index";
 import { crosshair } from "../src/features/crosshair";
 import { interactive } from "../src/features/interactive";
 import { tooltip } from "../src/features/tooltip";
@@ -23,7 +24,9 @@ class Node extends FakeElement {
     this.setAttribute("class", value);
   }
   get viewBox() {
-    return this.tagName === "svg" ? this.getAttribute("viewBox") : undefined;
+    if (this.tagName !== "svg") return undefined;
+    const [, , width, height] = (this.getAttribute("viewBox") ?? "").split(" ").map(Number);
+    return { baseVal: { width, height } };
   }
   get lastElementChild() {
     return this.children.at(-1) ?? null;
@@ -102,6 +105,113 @@ class Doc extends FakeDocument {
     for (const cb of batch) cb();
   }
 }
+
+it.each([
+  { kind: "scatter", r: 5 },
+  { kind: "bubble", r: 27 },
+] as const)(
+  "paints dense pointer highlights through one canvas and keeps native focus",
+  async ({ kind, r }) => {
+    const arcs: number[][] = [];
+    let clears = 0;
+    let forced = false;
+    class CloudDoc extends Doc {
+      override createElement(name: string) {
+        const el = super.createElement(name);
+        if (name === "canvas")
+          Object.assign(el, {
+            getContext: () => ({
+              canvas: el,
+              clearRect: () => clears++,
+              setTransform() {},
+              beginPath() {},
+              arc: (...args: number[]) => arcs.push(args),
+              fill() {},
+              stroke() {},
+            }),
+          });
+        return el;
+      }
+    }
+    const doc = new CloudDoc();
+    const css = vi.fn(() => ({
+      getPropertyValue: () => "",
+      position: "absolute",
+      fill: "#357",
+      stroke: "#fff",
+      strokeWidth: "2",
+      opacity: "1",
+      fillOpacity: "1",
+      strokeOpacity: "1",
+    }));
+    Object.assign(doc.defaultView as unknown as Window, {
+      getComputedStyle: css,
+      matchMedia: (query: string) => ({
+        get matches() {
+          return query.includes("forced-colors") && forced;
+        },
+      }),
+    });
+    const host = doc.createElement("div");
+    doc.body.append(host);
+    const x = new Float64Array(2_100).fill(1_000);
+    x.set([40, 110]);
+    const y = new Float64Array(x.length).fill(20);
+    const size = new Float64Array(x.length).fill(1);
+    const target = host as unknown as HTMLElement;
+    const options = {
+      xDomain: [0, 580],
+      yDomain: [0, 260],
+      series: [{ x, y, size, color: "#357" }],
+    } as const;
+    const handle = kind === "scatter" ? scatter(target, options) : bubble(target, options);
+    await handle.ready;
+    const svg = host.querySelector(".axylo-svg")!;
+    const move = (clientX: number) => {
+      svg.dispatch("pointermove", { clientX, clientY: 252 });
+      doc.flush();
+    };
+    expect(host.querySelector(".axylo-cloud-hover")).toBeNull();
+    move(88);
+    const canvas = host.querySelector(".axylo-cloud-hover")!;
+    expect(canvas.getAttribute("aria-hidden")).toBe("true");
+    expect(arcs[0]?.slice(0, 3)).toEqual([88, 252, r]);
+    const box = vi.spyOn(svg, "getBoundingClientRect");
+    css.mockClear();
+    move(158);
+    expect(arcs[1]?.slice(0, 3)).toEqual([158, 252, r]);
+    expect(host.querySelector(".axylo-cloud-hover")).toBe(canvas);
+    expect(host.querySelector(".axylo-tooltip")?.textContent).toContain("110");
+    expect(host.querySelector(".axylo-hover-dot")).toBeNull();
+    expect(box).not.toHaveBeenCalled();
+    expect(css).not.toHaveBeenCalled();
+    expect(clears).toBe(1);
+
+    svg.dispatch("pointerdown", {
+      type: "pointerdown",
+      pointerType: "touch",
+      clientX: 88,
+      clientY: 252,
+    });
+    expect(doc.activeElement).toBe(svg);
+    expect(arcs).toHaveLength(2);
+    expect(host.querySelector(".axylo-hover-dot")?.getAttribute("d")).toContain(`M${88 - r},252`);
+    expect(host.querySelector(".axylo-tooltip")?.textContent).toContain("40");
+
+    svg.blur();
+    forced = true;
+    move(88);
+    expect(arcs).toHaveLength(2);
+    expect(host.querySelector(".axylo-hover-dot")?.getAttribute("d")).toContain("252");
+    forced = false;
+    handle.focus(1);
+    expect(arcs).toHaveLength(2);
+    expect(handle.readout()?.point).toMatchObject({ x: 110 });
+    handle.destroy();
+    expect(canvas.parentNode).toBeNull();
+    expect(svg.listenerCount()).toBe(0);
+  },
+);
 
 const options = {
   data: {

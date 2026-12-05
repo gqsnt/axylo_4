@@ -11,10 +11,13 @@ import type {
 import type { NumberText } from "../shell/runtime.js";
 import { mountCssChart as mount } from "./basic-core.js";
 import type { TableDriver } from "../shell/runtime.js";
-import { color, nameOf, navigateIndex, pageOf, report, wrapPrepared } from "./basic-core.js";
+import { color, navigateIndex, nameOf, pageOf, report, wrapPrepared } from "./basic-core.js";
 import {
-  axes,
   cloudLookup,
+  cloudAxes,
+  plotGeometry,
+  pointKeyOf,
+  resolvePointKey,
   cloudPoint,
   cloudProjection,
   coincidentSuffix,
@@ -24,13 +27,10 @@ import {
   inRange,
   numberText,
   plotFor,
-  plotGeometry,
   pointFocusCoords,
-  pointKeyOf,
   prepareCloud,
   hexPaint,
   hexAlpha,
-  resolvePointKey,
   round,
   type CartesianOptions,
 } from "./basic-cartesian.js";
@@ -103,8 +103,8 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
     rows = Math.ceil(env.height * ratio) + 1,
     bytes = Math.ceil((stride * rows) / 8),
     ring = !s.maxSize,
-    projectX = cloudProjection(s.xDomain, plot.left, plot.width, true),
-    projectY = cloudProjection(s.yDomain, plot.top + plot.height, -plot.height, true),
+    projectX = cloudProjection(s.xDomain, plot.left, plot.width),
+    projectY = cloudProjection(s.yDomain, plot.top + plot.height, -plot.height),
     cellSize = ring ? 6 : 2 * s.maxRadius + 2;
   let heavy = false;
   for (let series = 0; series < s.series.length; series++) {
@@ -221,8 +221,8 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
 
 function circles(s: BubbleState, plot: Plot, group: Element): void {
   const { count, maxSize, maxRadius } = s,
-    projectX = cloudProjection(s.xDomain, plot.left, plot.width, false),
-    projectY = cloudProjection(s.yDomain, plot.top + plot.height, -plot.height, false),
+    projectX = cloudProjection(s.xDomain, plot.left, plot.width),
+    projectY = cloudProjection(s.yDomain, plot.top + plot.height, -plot.height),
     order = ensurePointOrder(s),
     ring = !maxSize,
     styles = s.series.map(({ paint, alpha }, i) => ({
@@ -254,7 +254,14 @@ function circles(s: BubbleState, plot: Plot, group: Element): void {
  */
 export const BUBBLE_RETAIN_CUTOFF = 200;
 
-function reportSizes(sink: DiagnosticSink, neg: number, firstNeg: string, firstNegIdx: number, total: number, maxSize: number) {
+function reportSizes(
+  sink: DiagnosticSink,
+  neg: number,
+  firstNeg: string,
+  firstNegIdx: number,
+  total: number,
+  maxSize: number,
+) {
   if (neg)
     report(
       sink,
@@ -288,37 +295,34 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
   kind: "bubble",
   defaultLookupMode: "nearest",
   prepare(options, sink) {
-    const base = prepareCloud<BubbleOptions, Series>(options, sink, reportSizes, (entry, index, opacity) => {
-      const paint = entry.color ?? color(index);
-      const hex = hexPaint(paint);
-      let rgb = paint;
-      if (hex?.length === 5 || hex?.length === 9) {
-        rgb = hex.slice(0, hex.length === 5 ? 4 : 7);
-        opacity *= hexAlpha(hex);
-      }
-      return { ...entry, name: nameOf(entry.name, index), paint: rgb, literal: !!hex, alpha: opacity };
-    });
+    const base = prepareCloud<BubbleOptions, Series>(
+      options,
+      sink,
+      reportSizes,
+      (entry, index, opacity) => {
+        const paint = entry.color ?? color(index);
+        const hex = hexPaint(paint);
+        let rgb = paint;
+        if (hex?.length === 5 || hex?.length === 9) {
+          rgb = hex.slice(0, hex.length === 5 ? 4 : 7);
+          opacity *= hexAlpha(hex);
+        }
+        return {
+          ...entry,
+          name: nameOf(entry.name, index),
+          paint: rgb,
+          literal: !!hex,
+          alpha: opacity,
+        };
+      },
+    );
     return wrapPrepared(base && { ...base, maxRadius: Math.max(0, options.maxRadius ?? 24) || 24 });
   },
   measureAndRender(s, env, svg, dirty) {
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env, s.sink));
     if (!plot) return;
-    const group = axes(
-      svg,
-      env,
-      plot,
-      s.options,
-      s.sink,
-      s.xDomain,
-      s.yDomain,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      true,
-    );
-    group.removeAttribute("data-axylo-dense");
+    const group = cloudAxes(s, env, svg, plot);
     if (s.count <= BUBBLE_RETAIN_CUTOFF) circles(s, plot, group);
     else if (dense(s, plot, group, env)) group.setAttribute("data-axylo-dense", "");
   },
@@ -353,24 +357,24 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
         return [item.name, raw(item.x[i]!), raw(item.y[i]!), raw(item.size[i]!)];
       },
     ),
-  createLookup: (s) =>
-    cloudLookup(s, (_, item, row) => !item.alpha || (!item.size[row] && s.maxSize > 0)),
   geometry: (s) => plotGeometry(s.plot, s.xDomain, s.yDomain),
+  createLookup: (s) =>
+    cloudLookup(s, (item, row) => !item.alpha || (!item.size[row] && s.maxSize > 0)),
   focusCoords(s, i) {
     if (!inRange(i, s.count)) return null;
-    const p = pointOf(s, i);
+    const [, { x, y, size }, row] = cloudPoint(s, i);
     return pointFocusCoords(
       s.plot,
-      p.x,
-      p.y,
+      x[row]!,
+      y[row]!,
       s.xDomain,
       s.yDomain,
-      (bubbleRadius(p.size, s.maxSize, s.maxRadius) || 2) + 3,
+      (bubbleRadius(size[row]!, s.maxSize, s.maxRadius) || 2) + 3,
     );
   },
-  hoverColor: (s, i) => cloudPoint(s, i)[1].paint,
   keyOf: pointKeyOf,
   resolveKey: resolvePointKey,
+  hoverColor: (s, i) => cloudPoint(s, i)[1].paint,
 };
 
 export type BubbleHost = ShellHost<BubbleOptions, BubblePoint>;

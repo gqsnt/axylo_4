@@ -10,26 +10,25 @@ import type {
 import type { NumberText } from "../shell/runtime.js";
 import { mountCssChart as mount } from "./basic-core.js";
 import type { TableDriver } from "../shell/runtime.js";
-import { color, nameOf, navigateIndex, pageOf, wrapPrepared } from "./basic-core.js";
+import { color, navigateIndex, nameOf, pageOf, wrapPrepared } from "./basic-core.js";
 import {
-  axes,
   cloudLookup,
+  cloudAxes,
+  plotGeometry,
+  pointKeyOf,
+  resolvePointKey,
   cloudPoint,
   cloudProjection,
-  coincidentAt,
   coincidentSuffix,
   ensurePointOrder,
   inPlot,
   inRange,
   numberText,
   plotFor,
-  plotGeometry,
   pointFocusCoords,
-  pointKeyOf,
   prepareCloud,
   hexPaint,
   hexAlpha,
-  resolvePointKey,
   round,
   type CartesianOptions,
 } from "./basic-cartesian.js";
@@ -237,31 +236,28 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
   kind: "scatter",
   defaultLookupMode: "nearest",
   prepare: (options, sink) =>
-    wrapPrepared(prepareCloud<ScatterOptions, Series>(options, sink, undefined, (entry, index, opacity, radius) => ({
-      ...entry, name: nameOf(entry.name, index), color: entry.color ?? color(index), opacity, radius
-    }))),
+    wrapPrepared(
+      prepareCloud<ScatterOptions, Series>(
+        options,
+        sink,
+        undefined,
+        (entry, index, opacity, radius) => ({
+          ...entry,
+          name: nameOf(entry.name, index),
+          color: entry.color ?? color(index),
+          opacity,
+          radius,
+        }),
+      ),
+    ),
   measureAndRender(s, env, svg, dirty) {
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env, s.sink));
     if (!plot) return;
     const dense = s.count > circleLimit,
-      group = axes(
-        svg,
-        env,
-        plot,
-        s.options,
-        s.sink,
-        s.xDomain,
-        s.yDomain,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        true,
-      ),
-      projectX = cloudProjection(s.xDomain, plot.left, plot.width, dense),
-      projectY = cloudProjection(s.yDomain, plot.top + plot.height, -plot.height, dense);
-    group.removeAttribute("data-axylo-dense");
+      group = cloudAxes(s, env, svg, plot),
+      projectX = cloudProjection(s.xDomain, plot.left, plot.width),
+      projectY = cloudProjection(s.yDomain, plot.top + plot.height, -plot.height);
     if (!dense) {
       const order = ensurePointOrder(s);
       // Use reading indices on marks while keeping coincident circles in source paint order.
@@ -436,17 +432,16 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
       const p = pointOf(s, i);
       return [p.seriesName, raw(p.x), raw(p.y)];
     }),
-  createLookup: (s) =>
-    cloudLookup(s, (rank, _, __, x, y) => rank + 1 < s.count && coincidentAt(s, x, y, rank + 1)),
   geometry: (s) => plotGeometry(s.plot, s.xDomain, s.yDomain),
+  createLookup: cloudLookup,
   focusCoords(s, i) {
     if (!inRange(i, s.count)) return null;
     const p = pointOf(s, i);
     return pointFocusCoords(s.plot, p.x, p.y, s.xDomain, s.yDomain);
   },
-  hoverColor: (s, i) => cloudPoint(s, i)[1].color,
   keyOf: pointKeyOf,
   resolveKey: resolvePointKey,
+  hoverColor: (s, i) => cloudPoint(s, i)[1].color,
 };
 
 export type ScatterHost = ShellHost<ScatterOptions, ScatterPoint>;

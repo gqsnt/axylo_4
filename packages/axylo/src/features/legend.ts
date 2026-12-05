@@ -1,6 +1,5 @@
 // Shared legend controls. Each chart adapter supplies its swatches and mark traversal.
 import { elementRoot } from "../theme/root.js";
-import { color } from "../charts/basic-core.js";
 import type { ChromeHost } from "./chrome-core.js";
 import { mountOf, setAttr, svgNode, svgOf, type MountRecord } from "../shell/runtime.js";
 import {
@@ -111,6 +110,10 @@ export const paintVisible = (el: Element, item?: Item): void => {
   setAttr(el, "display", item?.visible === false ? "none" : null);
 };
 
+export function legendItemAt(items: Item[], index: number): Item | undefined {
+  return items.find((item) => item.index === index);
+}
+
 export function setupLegend(
   host: ChromeHost,
   minItems: number,
@@ -166,18 +169,17 @@ export function setupLegend(
     if (focus) btn.focus();
   };
   const keydown = (e: KeyboardEvent): void => {
+    // Alt+Left is the browser's Back; modified keys are never legend moves.
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
     const n = container!.children.length,
-      k = e.key,
-      i =
-        k === "Home"
-          ? 0
-          : k === "End"
-            ? n - 1
-            : k === "ArrowRight" || (side && k === "ArrowDown")
-              ? (active + 1) % n
-              : k === "ArrowLeft" || (side && k === "ArrowUp")
-                ? (active + n - 1) % n
-                : -1;
+      key = e.key;
+    const step =
+      key === "ArrowRight" || (side && key === "ArrowDown")
+        ? 1
+        : key === "ArrowLeft" || (side && key === "ArrowUp")
+          ? -1
+          : 0;
+    const i = step ? (active + n + step) % n : key === "Home" ? 0 : key === "End" ? n - 1 : -1;
     if (i >= 0) {
       e.preventDefault();
       activate(i, true);
@@ -255,15 +257,15 @@ export function setupLegend(
     );
     if (
       next.length === items.length &&
-      next.every(({ name, index, color, kind, dash }, i) => {
+      next.every((item, i) => {
         const old = items[i]!;
         return (
           matches[i] === i &&
-          name === old.name &&
-          index === old.index &&
-          color === old.color &&
-          kind === old.kind &&
-          dash === old.dash
+          item.name === old.name &&
+          item.index === old.index &&
+          item.color === old.color &&
+          item.kind === old.kind &&
+          item.dash === old.dash
         );
       })
     ) {
@@ -293,7 +295,6 @@ export function setupLegend(
     return true;
   };
 
-  const at = (index: number) => items.find((item) => item.index === index);
   const apply = (item: Item, visible: boolean): void => {
     item.visible = visible;
     setSeriesVisible(chart, item.index, visible);
@@ -346,8 +347,9 @@ export function setupLegend(
   return {
     capability: {
       visible: () => items.map((item) => item.visible),
-      toggle: (index: number) => setVisible(at(index)),
-      setVisible: (index: number, visible: boolean) => setVisible(at(index), visible),
+      toggle: (index: number) => setVisible(legendItemAt(items, index)),
+      setVisible: (index: number, visible: boolean) =>
+        setVisible(legendItemAt(items, index), visible),
     },
     cleanup() {
       if (!host) return;

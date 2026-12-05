@@ -17,7 +17,7 @@ import {
   zeroDomain,
   type CartesianOptions,
 } from "./basic-cartesian.js";
-import { domainOf, project, resolveNumericX, xOrder, xValueText, type Domain, type Plot } from "./cartesian-core.js";
+import { domainOf, project, resolveNumericX, xAt, xOrder, xValueText, type Domain, type Plot } from "./cartesian-core.js";
 
 export interface AlignedSeries {
   readonly name?: string;
@@ -171,7 +171,7 @@ function alignColumns(
     plot: null,
     names: series.map((s, i) => nameOf(s.name, i)),
     colors: series.map((s, i) => s.color ?? color(i)),
-    xDomain: options.xDomain ?? domainOf(x[at(0)] ?? 0, x[at(n - 1)] ?? 1, false),
+    xDomain: options.xDomain ?? (n ? domainOf(xAt(x, at(0)), xAt(x, at(n - 1)), false) : [0, 1]),
     yDomain: pinnedY ?? (min === 0 && max === 0 ? [0, 1] : domainOf(min, max)),
     peak: Math.max(-min, max) || 1,
   };
@@ -282,7 +282,7 @@ export function alignedReading(
   const seriesIndex = index % seriesCount;
   const seriesName = s.names[seriesIndex]!;
   const y = s.ys[seriesIndex]![i]!;
-  const point: AlignedPoint = { seriesIndex, seriesName, pointIndex: i, x: s.x[i]!, y };
+  const point: AlignedPoint = { seriesIndex, seriesName, pointIndex: i, x: xAt(s.x, i), y };
   const total = stackText(s, i);
   const values = s.ys.map((column, j) => `${s.names[j]}: ${numberText(column[i]!)}`);
   if (selectedFirst && seriesIndex) values.unshift(values.splice(seriesIndex, 1)[0]!);
@@ -296,7 +296,7 @@ export function alignedReading(
           incomplete: !!s.incomplete![i],
         }
       : point,
-    text: `${s.categories?.[i] ?? s.formatX(s.x[i]!)}: ${values.join(", ")}${total ? `; ${total}` : ""}`,
+    text: `${s.categories?.[i] ?? s.formatX(point.x)}: ${values.join(", ")}${total ? `; ${total}` : ""}`,
   };
 }
 
@@ -327,7 +327,7 @@ export function alignedTable(
     (rank) => {
       const i = sourceIndex(s, rank);
       return [
-        s.categories?.[i] ?? (format ?? s.formatX)(s.x[i]!),
+        s.categories?.[i] ?? (format ?? s.formatX)(xAt(s.x, i)),
         ...s.ys.map((y) => (format ?? numberText)(y[i]!)),
         ...(s.positive ? [stackText(s, i, format)] : []),
       ];
@@ -352,7 +352,7 @@ export function alignedFocusCoords(
   const count = s.ys.length;
   if (!plot || !count || index < 0 || index >= s.x.length * count) return null;
   const i = sourceIndex(s, Math.floor(index / count));
-  const xv = s.x[i]!,
+  const xv = xAt(s.x, i),
     yv = s.bands[index % count]!.end[i]!;
   if (!Number.isFinite(xv) || !Number.isFinite(yv)) return null;
   return {
