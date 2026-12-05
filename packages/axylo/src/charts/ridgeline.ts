@@ -9,7 +9,7 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { estimate } from "../stats/kde.js";
+import { chartDensity } from "../stats/kde.js";
 import { alignUnstacked, type AlignedSeries } from "./aligned-core.js";
 import {
   axes,
@@ -185,7 +185,7 @@ export const ridgelineDriver: TableDriver<RidgelineOptions, RidgelineState, Ridg
     for (const [i, series] of options.series.entries()) {
       if (!aligned && reportGaps(sink, `series[${i}].values`, series.values) && options.strict)
         return { ok: false };
-      const density = aligned ? null : estimate(series.values, [undefined, "width", -Infinity, Infinity, 128]);
+      const density = aligned ? null : chartDensity(series.values);
       const x = aligned?.x ?? density!.grid;
       const values = aligned ? series.values : density!.density;
       const start = count;
@@ -234,7 +234,9 @@ export const ridgelineDriver: TableDriver<RidgelineOptions, RidgelineState, Ridg
       stride = 1 - s.overlap;
     s.height = plot.height / (1 + Math.max(0, laneCount - 1) * stride);
     s.step = s.height * stride;
-    const pad = 0.5 / stride;
+    // A mid-band label lands next to the previous lane's baseline once ridges overlap, so each
+    // name instead sits on its own ridge's ground line; the frame draws text 4 px below the tick.
+    const lift = Math.min(4, s.height / 2) / s.step;
     const group = axes(
       svg,
       env,
@@ -242,7 +244,7 @@ export const ridgelineDriver: TableDriver<RidgelineOptions, RidgelineState, Ridg
       s.options,
       s.sink,
       s.xDomain,
-      [-pad, Math.max(0, laneCount - 1) + pad],
+      [lift - 1 / stride, Math.max(0, laneCount - 1) + lift],
       undefined,
       s.names,
       undefined,

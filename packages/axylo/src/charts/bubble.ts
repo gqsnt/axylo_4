@@ -22,7 +22,6 @@ import {
   cloudProjection,
   coincidentSuffix,
   diskPath,
-  ensurePointOrder,
   inPlot,
   inRange,
   numberText,
@@ -223,7 +222,6 @@ function circles(s: BubbleState, plot: Plot, group: Element): void {
   const { count, maxSize, maxRadius } = s,
     projectX = cloudProjection(s.xDomain, plot.left, plot.width),
     projectY = cloudProjection(s.yDomain, plot.top + plot.height, -plot.height),
-    order = ensurePointOrder(s),
     ring = !maxSize,
     styles = s.series.map(({ paint, alpha }, i) => ({
       "data-series": String(i),
@@ -231,12 +229,18 @@ function circles(s: BubbleState, plot: Plot, group: Element): void {
       stroke: ring ? paint : "none",
       [ring ? "stroke-opacity" : "fill-opacity"]: String(alpha),
     })),
-    marks = retainCircles(group, styles, ring ? "fill-opacity" : "stroke-opacity");
-  for (let rank = 0; rank < count; rank++) {
-    const at = order?.[rank] ?? rank,
-      series = s.seriesAt?.[at] ?? 0,
-      item = s.series[series]!,
-      i = s.rowAt?.[at] ?? at,
+    marks = retainCircles(group, styles, ring ? "fill-opacity" : "stroke-opacity"),
+    sizeAt = (rank: number) => {
+      const [, item, i] = cloudPoint(s, rank);
+      return item.size[i]!;
+    },
+    // Opaque bubbles bury whatever they cover, so paint largest first; data-index keeps the x
+    // reading rank, and ties keep x order.
+    paintOrder = new Uint32Array(count)
+      .map((_, k) => k)
+      .sort((a, b) => sizeAt(b) - sizeAt(a) || a - b);
+  for (const rank of paintOrder) {
+    const [series, item, i] = cloudPoint(s, rank),
       r = bubbleRadius(item.size[i]!, maxSize, maxRadius);
     if (!item.alpha || (!r && !ring)) continue;
     const x = projectX(item.x[i]!),

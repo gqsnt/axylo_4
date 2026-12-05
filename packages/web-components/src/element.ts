@@ -13,6 +13,9 @@ import {
 } from 'axylo/shell';
 import { installStyles } from 'axylo/features/styles';
 
+/** Replaced at build time: true in the development flavour, false in production. Tests run with true. */
+declare const __DEV__: boolean;
+
 export interface AxyloChartSize {
   readonly width: number;
   readonly height: number;
@@ -49,6 +52,14 @@ export interface AxyloChartElement<
   closeTable(): void;
   focusPoint(index?: number): void;
   resize(width?: number, height?: number): void;
+  // The element's own events are CustomEvents: without these overloads a listener sees a bare `Event` and
+  // every reader of `event.detail` needs a cast. The other two restate what HTMLElement already accepts.
+  addEventListener<K extends keyof AxyloChartEventMap>(type: K, listener: (this: AxyloChartElement<Options, State, Point, Delta>, event: AxyloChartEventMap[K]) => unknown, options?: boolean | AddEventListenerOptions): void;
+  addEventListener<K extends keyof HTMLElementEventMap>(type: K, listener: (this: HTMLElement, event: HTMLElementEventMap[K]) => unknown, options?: boolean | AddEventListenerOptions): void;
+  addEventListener(type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions): void;
+  removeEventListener<K extends keyof AxyloChartEventMap>(type: K, listener: (this: AxyloChartElement<Options, State, Point, Delta>, event: AxyloChartEventMap[K]) => unknown, options?: boolean | EventListenerOptions): void;
+  removeEventListener<K extends keyof HTMLElementEventMap>(type: K, listener: (this: HTMLElement, event: HTMLElementEventMap[K]) => unknown, options?: boolean | EventListenerOptions): void;
+  removeEventListener(type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions): void;
 }
 
 export interface AxyloChartElementConstructor {
@@ -93,11 +104,16 @@ interface State {
 
 const EVENTS: readonly ShellEvent[] = ['focus', 'select', 'hover', 'view', 'diagnostic'];
 const UPGRADE_PROPS = ['driver', 'options', 'features', 'theme', 'focusable', 'size', 'shadow'] as const;
-const SHADOW_HOST_CSS = ':host{display:block}.axylo-wc-host{display:block;width:100%;height:100%}';
+// `:not([hidden])`: a bare `:host{display:block}` is an author rule, and any author rule outranks the user
+// agent's `[hidden]{display:none}`, so the `hidden` attribute would stop hiding the chart.
+// The wrapper is a <div>, block already, which pays for the `:not()`.
+const SHADOW_HOST_CSS = ':host(:not([hidden])){display:block}.axylo-wc-host{width:100%;height:100%}';
 
 // Lazily allocated on first use so a bare import executes zero top-level code (0 B).
 let realmSheets: WeakMap<object, readonly CSSStyleSheet[]> | undefined;
 let states: WeakMap<object, State> | undefined;
+// Development only: documents already told that their light-DOM element is laid out inline.
+let inlineHinted: WeakSet<object> | undefined;
 
 function stateOf(el: object): State {
   const map = (states ??= new WeakMap<object, State>());
@@ -107,7 +123,8 @@ function stateOf(el: object): State {
 }
 
 function parseDim(raw: string | null): number | undefined {
-  const n = raw ? Number(raw) : NaN;
+  // A missing or empty attribute reads as 0, which the positive check below rejects with the rest.
+  const n = Number(raw);
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
@@ -125,10 +142,8 @@ function emitEvent(el: HTMLElement, name: string, detail: unknown): void {
  * Constructable Stylesheets (`adoptedStyleSheets`). Never injects `<style>` elements (strict CSP).
  */
 function adoptShadowStyles(root: ShadowRoot, doc: Document | null): void {
-  if (!('adoptedStyleSheets' in root)) return;
-  const view = doc?.defaultView;
-  const Sheet = view ? view.CSSStyleSheet : globalThis.CSSStyleSheet;
-  if (!Sheet) return;
+  const Sheet = (doc?.defaultView ?? globalThis).CSSStyleSheet;
+  if (!Sheet || !('adoptedStyleSheets' in root)) return;
 
   const cache = (realmSheets ??= new WeakMap<object, readonly CSSStyleSheet[]>());
   let sheets = cache.get(Sheet);
@@ -206,6 +221,21 @@ function mountCurrent(el: HTMLElement, s: State): ShellChartBase<unknown, unknow
   s.c = chart;
 
   if ((w !== undefined) !== (h !== undefined)) chart.resize(w, h);
+  // A custom element is `display: inline` until a stylesheet says otherwise, and shadow mode is the only one
+  // that brings such a rule. An inline box takes no CSS width, height or aspect-ratio and gives the figure's
+  // `height: 100%` nothing to resolve against, so sizing the element in CSS silently does nothing. A chart
+  // with both dimensions fixed does not depend on that box.
+  if (__DEV__ && !s.w && (w === undefined || h === undefined)) {
+    const doc = el.ownerDocument;
+    if (!(inlineHinted ??= new WeakSet<object>()).has(doc) && doc.defaultView?.getComputedStyle(el)?.display === 'inline') {
+      inlineHinted.add(doc);
+      emitEvent(el, 'axylo-diagnostic', {
+        code: 'AX199',
+        severity: 'hint',
+        message: `<${el.localName}> is display: inline, so CSS width and height set on it are ignored. Add "${el.localName} { display: block }" to the page, or set the shadow attribute.`,
+      } satisfies Diagnostic);
+    }
+  }
   for (const ev of EVENTS) s.u.push(chart.on(ev, (detail) => emitEvent(el, `axylo-${ev}`, detail)));
   return chart;
 }
@@ -216,7 +246,7 @@ function reconcile(el: HTMLElement, s: State): void {
   if (!(flags & F_SHADOW_SET) && el.hasAttribute('shadow')) s.w = true;
 
   if (!el.isConnected || s.d == null || s.o == null) {
-    if (s.c) teardown(s);
+    teardown(s);
     settleReady(s);
     return;
   }
@@ -231,7 +261,7 @@ function reconcile(el: HTMLElement, s: State): void {
     return;
   }
 
-  if (s.c) teardown(s);
+  teardown(s);
   try {
     settleReady(s, mountCurrent(el, s).ready);
   } catch (error) {

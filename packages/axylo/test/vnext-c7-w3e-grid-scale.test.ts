@@ -139,6 +139,44 @@ describe("heatmap horizontal run merging (H3/M4)", () => {
     expect(coverage(el, s).runs).toBe(2000);
   });
 
+  it("writes ordered paths for each colour and the invalid cells before and after a resize", () => {
+    const cols = 5,
+      rows = 101,
+      pattern = [0, 0, NaN, 1, 1, 1, Infinity, 0, NaN, 0],
+      values = Float64Array.from({ length: cols * rows }, (_, i) => pattern[i % pattern.length]!);
+    const s = prep({ cols, rows, values, color: { stops: ["#000000", "#ffffff"] } });
+    const el = svgOf();
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    for (const width of [400, 539]) {
+      heatmapDriver.measureAndRender(s, { ...env, width }, el as unknown as SVGSVGElement, 3);
+      const plot = s.plot!,
+        x = (c: number) => r2(plot.left + c * (plot.width / cols)),
+        y = (r: number) => r2(plot.top + r * (plot.height / rows));
+      const box = (row: number, from: number, to: number) =>
+        `M${x(from)},${y(row)}H${x(to)}V${y(row + 1)}H${x(from)}Z`;
+      let black = "",
+        white = "",
+        crossed = "";
+      for (let r = 0; r < rows; r++) {
+        if (r % 2) {
+          black += box(r, 2, 3) + box(r, 4, 5);
+          white += box(r, 0, 1);
+          const w = r2(x(2) - x(1)),
+            h = r2(y(r + 1) - y(r));
+          crossed += `M${x(1)},${y(r)}l${w},${h}m0,${-h}l${-w},${h}`;
+        } else {
+          black += box(r, 0, 2);
+          white += box(r, 3, 5);
+        }
+      }
+      expect(byClass(el, "axylo-cell").map((p) => [p.getAttribute("fill"), p.getAttribute("d")])).toEqual([
+        ["#000000", black],
+        ["#ffffff", white],
+      ]);
+      expect(byClass(el, "axylo-cell-invalid").map((p) => p.getAttribute("d"))).toEqual([crossed]);
+    }
+  });
+
   it("extrema keep the end buckets inside merged runs", () => {
     const values = new Float64Array(30 * 30).fill(5);
     values[0] = -1000;

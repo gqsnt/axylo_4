@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { build } from 'esbuild';
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { ChartDriver } from 'axylo/shell';
 import {
@@ -444,6 +445,48 @@ describe('@axylo/ssr accessible tables', () => {
     expect(full).toContain('<th scope="col">');
     const rowCount = (full.match(/<tbody>([\s\S]*)<\/tbody>/)?.[1]?.match(/<tr>/g) ?? []).length;
     expect(rowCount).toBe(120);
+  });
+
+  it('preserves every cell and its order across pages and row caps', () => {
+    type Rows = readonly (readonly string[])[];
+    const driver: ChartDriver<Rows, Rows, never> = {
+      kind: 'test-table',
+      prepare: (rows) => ({ ok: true, state: rows, dirty: 31 }),
+      summary: () => '',
+      measureAndRender() {},
+      navigate: (_rows, index) => index,
+      readPoint: () => null,
+      table: (rows, page, pageSize) => ({
+        columns: ['A & B'],
+        rows: rows.slice(page * pageSize, (page + 1) * pageSize),
+        page,
+        pageSize,
+        total: rows.length,
+      }),
+    };
+    const cells = fc.constantFrom(
+      { text: '', html: '' },
+      { text: 'a < b & c > d', html: 'a &lt; b &amp; c &gt; d' },
+      { text: 'Café 日本 😀', html: 'Café 日本 😀' },
+      { text: 'North\vEast', html: 'North East' },
+    );
+    fc.assert(
+      fc.property(
+        fc.array(fc.array(cells, { maxLength: 4 }), { minLength: 201, maxLength: 250 }),
+        fc.oneof(fc.integer({ min: 0, max: 260 }), fc.constantFrom(0, 99, 100, 101, 199, 200, 201)),
+        (rows, maxRows) => {
+          const input = rows.map((row) => row.map((cell) => cell.text));
+          const body = rows.slice(0, maxRows)
+            .map((row) => `<tr>${row.map((cell) => `<td>${cell.html}</td>`).join('')}</tr>`)
+            .join('');
+          const html = renderTableHtml(driver, input, { maxRows, caption: '', className: '' });
+          expect(html).toBe(
+            `<table><thead><tr><th scope="col">A &amp; B</th></tr></thead><tbody>${body}</tbody></table>`,
+          );
+        },
+      ),
+      { numRuns: 1_000 },
+    );
   });
 
   it('includeTable embeds a visually-hidden accessible table inside <figure>', () => {

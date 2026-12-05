@@ -38,13 +38,16 @@ export function serializeTable<O, S, P, D>(
   const total = Math.min(page.total, limit);
   let emitted = 0;
   for (let index = 0; ; ) {
+    // Keep the result from retaining every cell's intermediate strings across pages.
+    const parts: string[] = [];
     for (const row of page.rows) {
       if (emitted >= limit) break;
-      html += '<tr>';
-      for (const cell of row) html += `<td>${escapeText(cell)}</td>`;
-      html += '</tr>';
+      parts.push('<tr>');
+      for (const cell of row) parts.push('<td>', escapeText(cell), '</td>');
+      parts.push('</tr>');
       emitted++;
     }
+    html += parts.join('');
     if (emitted >= total || (index && !page.rows.length)) break;
     page = driver.table(state, ++index, pageSize);
   }

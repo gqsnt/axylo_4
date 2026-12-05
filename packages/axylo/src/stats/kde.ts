@@ -4,9 +4,10 @@
  * from this file. Every top-level statement is a declaration, so `import 'axylo/stats'` bundles to 0 raw bytes.
  */
 
-import type { KdeResult, KdeSummary } from '../stats';
+import { bell, deposit, doubles, finite, interpolate } from './numeric';
+export { doubles, finite, interpolate } from './numeric';
 
-export const doubles = (length = 0) => new Float64Array(length);
+import type { KdeResult, KdeSummary } from '../stats';
 
 /**
  * Four stable 16-bit radix passes order finite doubles by their IEEE bits. This puts nonnegative values in
@@ -50,12 +51,6 @@ export function clamp(value: number, low: number, high: number): number {
   return value < low ? low : value > high ? high : value;
 }
 
-/** Interpolate sorted finite endpoints, including opposite signs more than MAX_VALUE apart. */
-export function interpolate(a: number, b: number, t: number): number {
-  const width = b - a;
-  return width < Infinity ? a + t * width : (1 - t) * a + t * b;
-}
-
 /**
  * The direct evaluator includes whole cells intersecting this open window. Q(8.3) ≈ 5e-17,
  * but omitting a cell at this boundary can still affect its relative density or make it exactly zero.
@@ -74,9 +69,6 @@ function upperTail(z: number): number {
     + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))));
 }
 
-/** exp(−z² / 2): the standard normal density without its 1 / √(2π), which Simpson's weight below carries. */
-const bell = (z: number) => Math.exp(-0.5 * z * z);
-
 /**
  * Φ(v) − Φ(u) for u <= v, each tail taken on its own side so neither is a difference of two values near 1. A cell
  * narrower than a tenth of the bandwidth is integrated by Simpson's rule instead (relative error below 1e-7): the
@@ -94,17 +86,10 @@ function between(u: number, v: number): number {
 /** (p − q) / h without overflow: two finite values of opposite sign can be further apart than Number.MAX_VALUE. */
 function gap(p: number, q: number, h: number): number {
   const d = p - q;
-  return Number.isFinite(d) ? d / h : p / h - q / h;
+  return finite(d) ? d / h : p / h - q / h;
 }
 
-/** An image across p is p − (x − p); keep the displacement in bandwidth units to avoid overflow. */
-function images(sample: Float64Array, h: number, a: number, b: number, visit: (origin: number, offset: number) => void) {
-  for (const x of sample) {
-    visit(x, 0);
-    if (a > -Infinity) visit(a, gap(x, a, h));
-    if (b < Infinity) visit(b, gap(x, b, h));
-  }
-}
+type VisitImages = (visit: (origin: number, displacement: number) => void) => void;
 
 /**
  * Tabulate the integrated kernel once for whole cells and once for each half-cell at the ends.
@@ -115,7 +100,7 @@ function images(sample: Float64Array, h: number, a: number, b: number, visit: (o
  * kernel's relative error below 3e-5. Integrating the pointwise bound gives the same bound on cell mass.
  * The reach cutoff is discontinuous, so cells where its absolute error matters use the direct evaluator.
  */
-function binned(sample: Float64Array, h: number, lo: number, hi: number, a: number, b: number, rho: Float64Array): boolean {
+function binned(n: number, h: number, lo: number, hi: number, rho: Float64Array, images: VisitImages): boolean {
   const last = rho.length - 1, step = (hi - lo) / last, width = step / h;
   const stride = Math.ceil(128 * width), pitch = width / stride;
   const reach = Math.ceil(REACH / pitch + stride / 2);
@@ -126,14 +111,9 @@ function binned(sample: Float64Array, h: number, lo: number, hi: number, a: numb
     step > Math.max(-lo, hi, 2 ** -900) * 2 ** -24)) return false;
 
   const bins = doubles(length), kernel = doubles(2 * reach + 1);
-  images(sample, h, a, b, (origin, displacement) => {
-    const offset = reach + (gap(origin, lo, h) - displacement) / pitch, j = Math.round(offset), t = offset - j;
-    if (j > 0 && j < length - 1) {
-      // Three adjacent Lagrange weights reproduce constant, linear and quadratic sample moments.
-      bins[j - 1]! += t * (t - 1) / 2;
-      bins[j]! += 1 - t * t;
-      bins[j + 1]! += t * (t + 1) / 2;
-    }
+  images((origin, displacement) => {
+    const pos = reach + (gap(origin, lo, h) - displacement) / pitch, j = Math.round(pos);
+    if (j > 0 && j < length - 1) deposit(bins, j, pos - j);
   });
 
   for (let k = 0; k <= last; k++) {
@@ -150,11 +130,56 @@ function binned(sample: Float64Array, h: number, lo: number, hi: number, a: numb
     sum /= lower + upper;
     // A reach crossing can change a whole cell contribution at ~5e-16 per image. In a sparse tail this
     // absolute error need not be small relative to the density. Re-evaluate such grids with exact cutoffs.
-    if (!(sum > sample.length * 1e-9)) {
+    if (!(sum > n * 1e-9)) {
       rho.fill(0);
       return false;
     }
     rho[k] = sum;
+  }
+  return true;
+}
+
+export function reflectedDensity(
+  sample: Float64Array, h: number, a: number, b: number, edge: Float64Array, rho: Float64Array,
+): boolean {
+  // L = b − a when it is finite (exact for a subnormal support, whose halves round onto each other), else from
+  // half-differences (bounds of opposite sign near ±Number.MAX_VALUE). c = 2πh / L is 0 for an open side (L infinite),
+  // where REACH · h could overflow to Infinity, and Infinity for a bandwidth far above L (the constant term only).
+  const q = b - a < Infinity ? 1 : 0.5, span = b * q - a * q, c = 2 * Math.PI * q * (h / span);
+  if (!(c * REACH >= Math.PI)) return false;
+  const constant = sample.length / 2;
+  // Cosine series of the kernel reflected in both bounds. Its terms are below 1e-17 once mπh / L > 8.85, so 48
+  // reach that at L = 2 · REACH · h; the series of the cell means is the series of each cosine's cell mean.
+  // `angle` is π times a value's fraction of [a, b], at most π: the difference to a is exact (Sterbenz) for values
+  // close to a, so a narrow support far from 0 keeps its fractions.
+  // At m · c / 2 ≥ 40 the Gaussian coefficient underflows to zero for every sample.
+  const terms = doubles(Math.min(49, Math.ceil(80 / c)));
+  const angle = (p: number) => Math.PI * ((p * q - a * q) / span);
+  // The Chebyshev recurrence needs only one cosine per sample, even at the full series length.
+  for (const x of sample) {
+    const first = Math.cos(angle(x)), twice = 2 * first;
+    let previous = 1, current = first;
+    for (let m = 1; m < terms.length; m++) {
+      terms[m]! += current;
+      const next = twice * current - previous;
+      previous = current;
+      current = next;
+    }
+  }
+  // Half of each term, and f starts at n / 2 below: a common factor that the normalization removes.
+  for (let m = 1; m < terms.length; m++) {
+    terms[m]! *= bell(m * c / 2);
+  }
+  let u = angle(edge[0]!);
+  for (let k = 0; k < rho.length; k++) {
+    const v = angle(edge[k + 1]!);
+    let f = constant;
+    // The cell mean of cos(m · s) from its antiderivative: the grid covers at least 3 / 16.6 of [a, b] here, so
+    // a cell spans more than 7e-5 and the difference of sines keeps ~1e-12 of the mean.
+    // A cell whose half steps round onto its own grid value (steps of one ulp) has no width: its mean is the point value.
+    for (let m = 1; m < terms.length; m++) f += terms[m]! * (v > u ? (Math.sin(m * v) - Math.sin(m * u)) / (m * (v - u)) : Math.cos(m * u));
+    rho[k] = Math.max(f, 0);
+    u = v;
   }
   return true;
 }
@@ -179,8 +204,15 @@ export function densityOnGrid(
   sample: Float64Array, h: number, lo: number, hi: number, a: number, b: number, points: number, peak: boolean,
   useBins = sample.length >= 1000,
 ): [grid: Float64Array, density: Float64Array] {
+  return evaluateGrid(sample, h, lo, hi, a, b, points, peak, useBins, reflectedDensity);
+}
+
+function evaluateGrid(
+  sample: Float64Array, h: number, lo: number, hi: number, a: number, b: number, points: number,
+  peak: boolean, useBins: boolean, reflect?: typeof reflectedDensity,
+): [grid: Float64Array, density: Float64Array] {
   const grid = doubles(points), edge = doubles(points + 1), rho = doubles(points);
-  const last = points - 1, n = sample.length, half = hi / 2 - lo / 2;
+  const last = points - 1, half = hi / 2 - lo / 2;
   // lo + t · (hi − lo) keeps a tight clamp's steps exact (4 points on 3 ulps are consecutive doubles); a span past
   // Number.MAX_VALUE falls back to a weighted mean of the ends. The ends are stored exactly.
   for (let k = 0; k < points; k++) grid[k] = interpolate(lo, hi, k / last);
@@ -188,54 +220,27 @@ export function densityOnGrid(
   const halfGrid = (k: number) => grid[clamp(k, 0, last)]! / 2;
   for (let k = 0; k <= points; k++) edge[k] = halfGrid(k - 1) + halfGrid(k);
 
-  // L = b − a when it is finite (exact for a subnormal support, whose halves round onto each other), else from
-  // half-differences (bounds of opposite sign near ±Number.MAX_VALUE). c = 2πh / L is 0 for an open side (L infinite),
-  // where REACH · h could overflow to Infinity, and Infinity for a bandwidth far above L (the constant term only).
-  const q = b - a < Infinity ? 1 : 0.5, span = b * q - a * q, c = 2 * Math.PI * q * (h / span);
-  if (c * REACH >= Math.PI) {
-    // Cosine series of the kernel reflected in both bounds. Its terms are below 1e-17 once mπh / L > 8.85, so 48
-    // reach that at L = 2 · REACH · h; the series of the cell means is the series of each cosine's cell mean.
-    // `angle` is π times a value's fraction of [a, b], at most π: the difference to a is exact (Sterbenz) for values
-    // close to a, so a narrow support far from 0 keeps its fractions.
-    const angle = (p: number) => Math.PI * ((p * q - a * q) / span), terms = doubles(49);
-    // The Chebyshev recurrence needs only one cosine per sample, even at the full series length.
-    for (let i = 0; i < n; i++) {
-      const first = Math.cos(angle(sample[i]!)), twice = 2 * first;
-      terms[1]! += first;
-      let previous = 1, current = first;
-      for (let m = 2; m < 49; m++) {
-        const next = twice * current - previous;
-        terms[m]! += next;
-        previous = current;
-        current = next;
-      }
+  // An image across a boundary p is p − (x − p); bandwidth units avoid overflow in the displacement.
+  const images: VisitImages = visit => {
+    for (const x of sample) {
+      visit(x, 0);
+      if (a > -Infinity) visit(a, gap(x, a, h));
+      if (b < Infinity) visit(b, gap(x, b, h));
     }
-    // Half of each term, and f starts at n / 2 below: a common factor that the normalization removes.
-    for (let m = 1; m < 49; m++) {
-      terms[m]! *= bell(m * c / 2);
-    }
-    for (let k = 0; k < points; k++) {
-      const u = angle(edge[k]!), v = angle(edge[k + 1]!);
-      let f = n / 2;
-      // The cell mean of cos(m · s) from its antiderivative: the grid covers at least 3 / 16.6 of [a, b] here, so
-      // a cell spans more than 7e-5 and the difference of sines keeps ~1e-12 of the mean.
-      // A cell whose half steps round onto its own grid value (steps of one ulp) has no width: its mean is the point value.
-      for (let m = 1; m < 49; m++) f += terms[m]! * (v > u ? (Math.sin(m * v) - Math.sin(m * u)) / (m * (v - u)) : Math.cos(m * u));
-      rho[k] = Math.max(f, 0);
-    }
-  } else if (!useBins || !binned(sample, h, lo, hi, a, b, rho)) {
+  };
+  if (!reflect?.(sample, h, a, b, edge, rho) && (!useBins || !binned(sample.length, h, lo, hi, rho, images))) {
     // Cell values are mean densities in units of half the grid width: a cell's mass times half / its width. The
     // grid here is at least 3 · h wide (L > 2 · REACH · h), so no cell's width underflows in standard units.
     // Adds one kernel to every cell within reach. `z` maps an edge to its standard score, increasing in the edge.
-    images(sample, h, a, b, (origin, offset) => {
-      const z = (e: number) => gap(e, origin, h) + offset;
+    images((origin, offset) => {
+      const z = (k: number) => gap(edge[k]!, origin, h) + offset;
       let c = 0, top = points;
       while (c < top) {
         const mid = (c + top) >>> 1;
-        if (z(edge[mid + 1]!) > -REACH) top = mid; else c = mid + 1;
+        if (z(mid + 1) > -REACH) top = mid; else c = mid + 1;
       }
-      for (let zu = z(edge[c]!); c < points && zu < REACH; c++) {
-        const zv = z(edge[c + 1]!);
+      for (let zu = z(c); c < points && zu < REACH; c++) {
+        const zv = z(c + 1);
         // A cell of no width (its half steps rounded onto its grid value, so zu = zv): `between` gives the point
         // density in standard units, and h stands for the width, so it is the point density in the same units. On a
         // clamp a few ulps wide with h far below its step, half / h would overflow before the normalization removes
@@ -247,19 +252,11 @@ export function densityOnGrid(
     });
   }
 
-  // Trapezoid weights of the grid relative to half its width, as halves first so a grid spanning
-  // ±Number.MAX_VALUE does not overflow and a tiny grid's weights stay normal.
-  let total = 0, top = 0;
-  for (let k = 0; k < points; k++) {
-    total += rho[k]! * ((halfGrid(k + 1) - halfGrid(k - 1)) / half);
-    top = Math.max(top, rho[k]!);
-  }
-  for (let k = 0; k < points; k++) rho[k] = peak ? rho[k]! / top : rho[k]! / total / half;
+  // Half-differences keep trapezoid weights finite even when the full grid spans ±MAX_VALUE.
+  const divisor = rho.reduce((total, value, k) =>
+    peak ? Math.max(total, value) : total + value * ((halfGrid(k + 1) - halfGrid(k - 1)) / half), 0);
+  for (let k = 0; k < points; k++) rho[k] = rho[k]! / divisor / (peak ? 1 : half);
   return [grid, rho];
-}
-
-export function finite(value: unknown): value is number {
-  return Number.isFinite(value);
 }
 
 /** Filter before sorting so a clamp's discarded samples never enter the moments or quantiles. */
@@ -277,7 +274,12 @@ export function extractSortedFinite(values: ArrayLike<number | null | undefined>
 export const probability = (p: number) => finite(p) && p >= 0 && p <= 1;
 
 export function sortedQuantileR7(sorted: Float64Array, p: number): number {
-  if (!sorted.length || !probability(p)) return NaN;
+  return probability(p) ? sampleQuantile(sorted, p) : NaN;
+}
+
+/** The probability is fixed by the caller or has already passed public option validation. */
+export function sampleQuantile(sorted: Float64Array, p: number): number {
+  if (!sorted.length) return NaN;
   const pos = p * (sorted.length - 1), i = Math.floor(pos), t = pos - i;
   const a = sorted[i]!, b = sorted[i + 1] ?? a;
   if (p === 0 || a === b) return a;
@@ -287,13 +289,14 @@ export function sortedQuantileR7(sorted: Float64Array, p: number): number {
 
 export function quartiles(sorted: Float64Array) {
   return {
-    min: sortedQuantileR7(sorted, 0), q1: sortedQuantileR7(sorted, 0.25), median: sortedQuantileR7(sorted, 0.5),
-    q3: sortedQuantileR7(sorted, 0.75), max: sortedQuantileR7(sorted, 1),
+    min: sampleQuantile(sorted, 0), q1: sampleQuantile(sorted, 0.25), median: sampleQuantile(sorted, 0.5),
+    q3: sampleQuantile(sorted, 0.75), max: sampleQuantile(sorted, 1),
   };
 }
 
-/** [bandwidth or undefined for the rule, normalize, clamp low, clamp high, points] */
-export type KdeSettings = readonly [h: number | undefined, normalize: 'area' | 'width', a: number, b: number, points: number];
+type GridSettings = readonly [h: number | undefined, normalize: 'area' | 'width', a: number, b: number, points: number];
+/** A user-provided clamp can require the finite-interval solver, regardless of the requested normalization. */
+export type KdeSettings = readonly [...GridSettings, reflect: typeof reflectedDensity];
 
 export function fail(detail = ''): never {
   throw new RangeError('axylo/stats' + detail);
@@ -316,15 +319,16 @@ function moments(sorted: Float64Array, q1: number, q3: number, given: number | u
   const acc = doubles(4);
   let e = 0, f = 0;
   const d = top * p || 1;
-  for (const x of sorted) {
+  for (let i = 0; i < n; i++) {
+    const x = sorted[i]!;
     const j = Math.abs(x) < 2 ** -900 ? 2 : 0, v = j ? x : x * p, s = acc[j]!, w = s + v;
     acc[j + 1]! += Math.abs(s) >= Math.abs(v) ? s - w + v : v - w + s;
     acc[j] = w;
   }
   const big = (acc[0]! + acc[1]!) / n, small = (acc[2]! + acc[3]!) / n, m = big + small * p;
   // Deviations from the rounded mean, with the correction term for its rounding (corrected two-pass).
-  for (const x of sorted) {
-    const r = (x * p - m) / d;
+  for (let i = 0; i < n; i++) {
+    const r = (sorted[i]! * p - m) / d;
     e += r;
     f += r * r;
   }
@@ -334,8 +338,13 @@ function moments(sorted: Float64Array, q1: number, q3: number, given: number | u
   return [big / p + small, given ?? Math.min(MAX, (0.9 * scale * n ** -0.2) / p || 5e-324)];
 }
 
-export function estimate(values: ArrayLike<number | null | undefined>, settings: KdeSettings): KdeResult {
-  const [given, normalize, a, b, points] = settings;
+/** Charts have open support and never need the finite-interval cosine series. */
+export function chartDensity(values: ArrayLike<number>, bandwidth?: number, points = 128): KdeResult {
+  return estimate(values, [bandwidth, 'width', -Infinity, Infinity, points]);
+}
+
+export function estimate(values: ArrayLike<number | null | undefined>, settings: KdeSettings | GridSettings): KdeResult {
+  const [given, normalize, a, b, points, reflect] = settings;
   const [sample, missing, , outside] = extractSortedFinite(values, a, b);
   const n = sample.length, stats = quartiles(sample);
   const [mean, h] = n ? moments(sample, stats.q1, stats.q3, given) : [NaN, given ?? NaN];
@@ -355,7 +364,7 @@ export function estimate(values: ArrayLike<number | null | undefined>, settings:
       lo = Math.max(a, -MAX, hi - least);
       hi = Math.min(b, MAX, lo + least);
     }
-    [grid, density] = densityOnGrid(sample, h, lo, hi, a, b, points, normalize === 'width');
+    [grid, density] = evaluateGrid(sample, h, lo, hi, a, b, points, normalize === 'width', n >= 1000, reflect);
     // Only a finite clamp can be too tight for the grid (a data-driven grid is widened above): its values must be
     // distinct and its density finite. A peak-normalized density is at most 1; an area density past Number.MAX_VALUE
     // (a support far below 2^-1022 a step) cannot be represented.

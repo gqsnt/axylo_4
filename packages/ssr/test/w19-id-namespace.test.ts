@@ -106,6 +106,34 @@ async function mountIn(
 }
 
 describe("@axylo/ssr ids stay out of the client's id namespace", () => {
+  it("rewrites references that occur before the referenced node", () => {
+    const driver: typeof lineDriver = {
+      ...lineDriver,
+      measureAndRender(_state, _env, element) {
+        const svg = element as unknown as VirtualElement;
+        const doc = svg.ownerDocument;
+        svg.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
+        const use = doc.createElementNS(SVG_NS, "use");
+        use.setAttribute("href", "#shape");
+        use.setAttribute("xlink:href", "#shape");
+        use.setAttribute("clip-path", "url(#clip)");
+        const defs = doc.createElementNS(SVG_NS, "defs");
+        const shape = doc.createElementNS(SVG_NS, "path");
+        shape.setAttribute("id", "shape");
+        const clip = doc.createElementNS(SVG_NS, "clipPath");
+        clip.setAttribute("id", "clip");
+        defs.append(shape, clip);
+        svg.append(use, defs);
+      },
+    };
+    const { html, svg } = renderToString(driver, { data: series }, { idPrefix: "tile" });
+    expect(svg).toContain(
+      '<use href="#tile-id-0" xlink:href="#tile-id-0" clip-path="url(#tile-id-1)"/>' +
+      '<defs><path id="tile-id-0"/><clipPath id="tile-id-1"/></defs>',
+    );
+    expect(html).toContain(svg);
+  });
+
   it("a chart mounted by the browser's copy never reissues an id the server sent", async () => {
     const serverIds = CASES.flatMap((c) =>
       attrValues(renderToString(c.driver, c.options, { width: 640, height: 360 }).html, "id"),

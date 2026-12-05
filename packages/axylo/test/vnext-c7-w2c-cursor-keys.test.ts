@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { align, alignedResolveKey } from "../src/charts/aligned-core";
 import { clearSvg, indexKeys, resolveKeyMap } from "../src/charts/basic-core";
-import { beginCursor } from "../src/charts/cursor";
+import { adoptRootCursor, beginCursor } from "../src/charts/cursor";
 import type { Diagnostic } from "../src/shell/contracts";
 import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
 
@@ -126,6 +126,36 @@ for (const [name, surface] of [
       expect(s.html()).toBe(html);
     });
 
+    it("shares ordered attribute names across like marks and replaces only the changed names", () => {
+      const retained = surface(),
+        fresh = surface();
+      const marks: Mark[] = [
+        { tag: "rect", attrs: { x: 1, fill: "red" } },
+        { tag: "rect", attrs: { x: 2, y: null, fill: "blue" } },
+        { tag: "rect", attrs: { x: 3, fill: "red" } },
+      ];
+      paint(retained, marks);
+      const [, keys] = adoptRootCursor.slots.get(retained.parent)!;
+      const names = keys[0],
+        nodes = childrenOf(retained);
+      expect(keys[1]).toBe(names);
+      expect(keys[2]).toBe(names);
+
+      const changed: Mark[] = [
+        { tag: "rect", attrs: { fill: "red", x: 1 } },
+        { tag: "rect", attrs: { x: 2, fill: null, y: 7 } },
+        marks[2]!,
+      ];
+      paint(retained, changed);
+      paint(fresh, changed);
+      expect(retained.html()).toBe(fresh.html());
+      childrenOf(retained).forEach((node, i) => expect(node).toBe(nodes[i]));
+      expect(keys[0]).toEqual(["fill", "x"]);
+      expect(keys[1]).toEqual(["x", "y"]);
+      expect(keys[2]).toBe(names);
+      expect(names).toEqual(["x", "fill"]);
+    });
+
     it("retained A→B serialises byte-identically to a fresh B", () => {
       const retained = surface(),
         fresh = surface();
@@ -174,7 +204,7 @@ for (const [name, surface] of [
       expect(s.html()).toBe(fresh.html());
     });
 
-    it("for any two passes, retained A→B equals fresh B", () => {
+    it("for any run of passes, retained marks serialize like fresh marks", () => {
       const key = fc.constantFrom("x", "y", "fill", "class", "d", "r");
       const mark = fc.record({
         tag: fc.constantFrom("rect", "path", "text", "circle"),
@@ -187,15 +217,20 @@ for (const [name, surface] of [
         text: fc.option(fc.constantFrom("", "t", "u"), { nil: undefined }),
       });
       fc.assert(
-        fc.property(fc.array(mark, { maxLength: 8 }), fc.array(mark, { maxLength: 8 }), (a, b) => {
-          const retained = surface(),
-            fresh = surface();
-          paint(retained, a);
-          paint(retained, b);
-          paint(fresh, b);
-          expect(retained.html()).toBe(fresh.html());
-          expect(childrenOf(retained)).toHaveLength(b.length + 2);
-        }),
+        fc.property(
+          fc.array(fc.array(mark, { maxLength: 8 }), { minLength: 2, maxLength: 5 }),
+          (passes) => {
+            const retained = surface();
+            for (const marks of passes) {
+              const fresh = surface();
+              paint(retained, marks);
+              paint(fresh, marks);
+              expect(retained.html()).toBe(fresh.html());
+              expect(childrenOf(retained)).toHaveLength(marks.length + 2);
+            }
+          },
+        ),
+        { numRuns: 1_000 },
       );
     });
   });

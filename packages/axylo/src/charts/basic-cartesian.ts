@@ -300,9 +300,7 @@ export function ensurePointOrder(s: PointCloudState): Uint32Array | null {
 }
 
 function coincidentAt(s: PointCloudState, x: number, y: number, rank: number): boolean {
-  const at = s.order?.[rank] ?? rank,
-    series = s.series[s.seriesAt?.[at] ?? 0]!,
-    row = s.rowAt?.[at] ?? at;
+  const [, series, row] = cloudPoint(s, rank);
   return series.x[row] === x && series.y[row] === y;
 }
 
@@ -315,9 +313,7 @@ export function coincidentSuffix(s: PointCloudState, x: number, y: number, index
     count = 0;
   for (let i = first; i < s.count && count < 8 && coincidentAt(s, x, y, i); i++)
     if (i !== index) {
-      suffix +=
-        (count++ ? ", " : ". Also at this position: ") +
-        s.series[s.seriesAt?.[s.order?.[i] ?? i] ?? 0]!.name;
+      suffix += (count++ ? ", " : ". Also at this position: ") + cloudPoint(s, i)[1].name;
     }
   return count ? suffix + "." : "";
 }
@@ -673,17 +669,13 @@ export function resolvePointKey(s: PointCloudState, key: SyncKey, si?: number): 
   const n = s.count,
     str = typeof key === "string";
   if (!n || (!str && typeof key !== "number")) return -1;
-  const order = ensurePointOrder(s),
-    t = si == null ? -1 : clampIndex(s.series.length, si);
+  const t = si == null ? -1 : clampIndex(s.series.length, si);
   let best = -1,
     bestD = Infinity,
     lo = Infinity,
     hi = -Infinity;
   for (let r = 0; r < n; r++) {
-    const at = order?.[r] ?? r,
-      k = s.seriesAt?.[at] ?? 0,
-      row = s.rowAt?.[at] ?? at,
-      item = s.series[k]!;
+    const [k, item, row] = cloudPoint(s, r);
     if (str) {
       if (item.labels?.[row] === key) {
         if (t < 0 || k === t) return r;

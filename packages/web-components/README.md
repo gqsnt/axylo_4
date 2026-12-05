@@ -30,11 +30,21 @@ el.options = {
 el.features = [tooltip()];
 
 el.addEventListener('axylo-focus', (event) => {
-  console.log('focused point:', (event as CustomEvent).detail);
+  console.log('focused point:', event.detail);
 });
 
 await el.ready;
 ```
+
+### Sizing the element
+
+A custom element is `display: inline` until a stylesheet says otherwise, and an inline box ignores CSS `width`, `height` and `aspect-ratio`. In light DOM (the default) give the element a box before sizing it in CSS:
+
+```css
+axylo-chart { display: block; height: 320px; }
+```
+
+Without that rule the chart still fills the width of the surrounding block and takes its 16:9 default height, but a height set on `<axylo-chart>` itself does nothing. The development build reports this once per document as an `axylo-diagnostic` hint (`AX199`). The `width` and `height` attributes (or `size`) fix the chart size without any CSS, and `shadow` mode makes the host a block by itself (and keeps the `hidden` attribute working).
 
 ### Opt-in Shadow DOM (Strict CSP)
 
@@ -74,6 +84,8 @@ When `shadow` is set, `<axylo-chart>` creates an open `ShadowRoot`, adopts Axylo
 - `resize(width?: number, height?: number)`
 
 ### Events (`{ bubbles: true, composed: true, detail }`)
+
+`AxyloChartElement` types `addEventListener` / `removeEventListener` for these names through `AxyloChartEventMap`, so `event.detail` needs no cast (`axylo-diagnostic` carries a `Diagnostic`).
 
 - `axylo-focus`
 - `axylo-select`

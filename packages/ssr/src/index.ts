@@ -9,6 +9,7 @@ export type { TableHtmlOptions };
 export type { VirtualBBox, VirtualClassList, VirtualDocumentOptions, VirtualRect, VirtualStyle } from './vdom.js';
 
 const DIRTY_ALL = 31;
+const SVG_URL = /url\(#([^)]+)\)/g;
 let ssrIdCounter = 0;
 
 export interface SsrOptions {
@@ -47,36 +48,37 @@ export interface SsrResult {
  */
 function normalizeSvgIds(root: VirtualElement, prefix: string): void {
   const idMap = new Map<string, string>();
-  const nodes: VirtualElement[] = [];
-  const walk = (el: VirtualElement): void => {
-    nodes.push(el);
+  const walk = (el: VirtualElement, visit: (el: VirtualElement) => void): void => {
+    visit(el);
+    for (let i = 0; i < el.children.length; i++) walk(el.children[i]!, visit);
+  };
+  // Forward references need all IDs first. Revisit the tree only when there are IDs to rewrite.
+  walk(root, (el) => {
     const id = el.getAttribute('id');
     if (id && !idMap.has(id)) {
       const next = `${prefix}-id-${idMap.size}`;
       idMap.set(id, next);
       el.setAttribute('id', next);
     }
-    for (let i = 0; i < el.children.length; i++) walk(el.children[i]!);
-  };
-  walk(root);
+  });
   if (idMap.size === 0) return;
 
-  for (let i = 0; i < nodes.length; i++) {
-    const el = nodes[i]!;
+  const rewrite = (match: string, ref: string): string => {
+    const mapped = idMap.get(ref);
+    return mapped ? `url(#${mapped})` : match;
+  };
+  walk(root, (el) => {
     for (const [key, value] of el.attrEntries()) {
       if (key === 'id') continue;
       if ((key === 'href' || key === 'xlink:href') && value.startsWith('#')) {
         const mapped = idMap.get(value.slice(1));
         if (mapped) el.setAttribute(key, `#${mapped}`);
       } else if (value.includes('url(#')) {
-        const replaced = value.replace(/url\(#([^)]+)\)/g, (m, ref: string) => {
-          const mapped = idMap.get(ref);
-          return mapped ? `url(#${mapped})` : m;
-        });
+        const replaced = value.replace(SVG_URL, rewrite);
         if (replaced !== value) el.setAttribute(key, replaced);
       }
     }
-  }
+  });
 }
 
 /**

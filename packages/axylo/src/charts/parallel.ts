@@ -299,10 +299,7 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       const d = order[p]!, one = s.dims[d]!, x = (screenX[p] = axisX(plot, m, p)), px = (xs[p] = dense ? tenth(x) : x);
       prefixX.push(`${px},`);
       put("line", { class: "axylo-axis", x1: x, y1: plot.top, x2: x, y2: bottom, stroke: "currentColor", "data-dimension": d });
-      // Outer headers anchor inward so they are never half-clipped by the viewBox.
-      const end = p === m - 1,
-        edge = p === 0 ? "start" : end ? "end" : "middle";
-      put("text", { class: "axylo-label axylo-header", x: edge === "start" ? Math.max(2, x - 4) : edge === "end" ? Math.min(env.width - 2, x + 4) : x, y: plot.top - 14, "text-anchor": edge }, one.label);
+      const end = p === m - 1;
       const lo = s.domains[2 * d]!, hi = s.domains[2 * d + 1]!;
       scaleY[p] = (one.invert ? plot.height : -plot.height) / (hi - lo);
       baseY[p] = one.invert ? plot.top : bottom;
@@ -310,6 +307,19 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       const left = p === 0 ? 2 : x - halfGap + 2;
       const right = end ? env.width - 2 : x + halfGap - 2;
       const available = Math.max(0, right - left);
+      // Ticks and the header share their axis's slot: text condenses to fit it, measured at about 7 px a character.
+      const fit = (cls: string, label: string, y: number, at: number, k: 0 | 0.5 | 1) => {
+        const estimated = label.length * 7, width = Math.min(available, estimated), squeeze = width > 0 && width < estimated;
+        put("text", {
+          class: cls, x: clamp(at, left + width * k, right - width + width * k), y,
+          textLength: squeeze ? available : null, lengthAdjust: squeeze ? "spacingAndGlyphs" : null,
+          "text-anchor": k ? k < 1 ? "middle" : "end" : "start", "dominant-baseline": "central",
+        }, label);
+      };
+      // A header centres on its axis and slides inward only as far as the viewBox edge needs; past 20% condensed
+      // it is cut with an ellipsis, so "Displacement" never runs over "Horsepower" on a narrow tile.
+      const label = one.label;
+      fit("axylo-label axylo-header", label.length * 5.6 > available ? label.slice(0, Math.max(1, available / 5.6 - 1)).trimEnd() + "\u2026" : label, plot.top - 18, x, 0.5);
       const magnitude = Math.max(Math.abs(lo), Math.abs(hi));
       const notation = magnitude >= 1e15 || (magnitude > 0 && magnitude < 1e-3) ? "scientific"
         : magnitude >= 1e4 ? "compact" : "standard";
@@ -337,17 +347,7 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
         const custom = ticks.map((v, i) => valueText(s, one, v, labels[i]));
         if (new Set(custom).size === ticks.length) labels = custom;
       }
-      ticks.forEach((v, i) => {
-        const label = labels[i]!;
-        const estimated = label.length * 7;
-        const compress = label.length > 0 && available > 0 && estimated > available;
-        const width = Math.min(available, estimated);
-        put("text", {
-          class: "axylo-tick axylo-text-halo", x: clamp(end ? x - 4 - width : x + 4, left, right - width),
-          y: axisY(s, plot, d, v), textLength: compress ? available : null, lengthAdjust: compress ? "spacingAndGlyphs" : null,
-          "text-anchor": "start", "dominant-baseline": "central",
-        }, label);
-      });
+      ticks.forEach((v, i) => fit("axylo-tick axylo-text-halo", labels[i]!, axisY(s, plot, d, v), end ? x - 4 : x + 4, end ? 1 : 0));
       const b = s.options.brushes?.[d];
       if (b) {
         const y0 = axisY(s, plot, d, b[0]), y1 = axisY(s, plot, d, b[1]);

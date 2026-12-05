@@ -29,6 +29,13 @@ export function boxSummary(values: ArrayLike<number | null | undefined>, k: numb
     return false;
   });
 
+  // If the sum overflowed, half-differences keep the running mean inside the finite sample range.
+  const mean = finite(sum)
+    ? sum / n
+    : sorted.reduce((m, value, i) =>
+        clamp(m + ((value / 2 - m / 2) / (i + 1)) * 2, stats.min, stats.max),
+      );
+
   return {
     count: n,
     missing,
@@ -36,24 +43,7 @@ export function boxSummary(values: ArrayLike<number | null | undefined>, k: numb
     whiskerLow,
     whiskerHigh,
     iqr,
-    mean: meanOf(sorted, sum),
+    mean,
     outliers,
   };
-}
-
-/**
- * The mean of sorted finite values. When their sum overflowed, it is the running mean, stepped by halves so no
- * difference exceeds Number.MAX_VALUE, and kept inside [min, max] where rounding would step past a bound.
- */
-function meanOf(sorted: Float64Array, sum: number): number {
-  const n = sorted.length;
-  if (finite(sum)) return sum / n;
-  const lo = sorted[0]!,
-    hi = sorted[n - 1]!;
-  let mean = lo;
-  for (let i = 1; i < n; i++) {
-    mean += ((sorted[i]! / 2 - mean / 2) / (i + 1)) * 2;
-    mean = clamp(mean, lo, hi);
-  }
-  return mean;
 }

@@ -1057,6 +1057,158 @@ describe('@axylo/web-components: a chart the shell destroyed by itself', () => {
   });
 });
 
+// The host element's own box. Expected values come from the cascade, not from the implementation: an author rule
+// (a shadow tree's `:host` rule is one) outranks the user agent's `[hidden] { display: none }` whatever its
+// specificity, and a custom element with no display rule at all is `display: inline`, a box that CSS width and
+// height do not apply to (CSS 2 section 10.2) and whose client box is 0 x 0 (CSSOM View, clientWidth).
+describe('@axylo/web-components: the host element box', () => {
+  const INLINE_HINT = /display: inline/;
+
+  async function mountWithDisplay(setup: {
+    display: string;
+    shadow?: boolean;
+    width?: string;
+    height?: string;
+    tag?: string;
+    doc?: FakeDocument;
+  }): Promise<{ doc: FakeDocument; el: AxyloChartElement & FakeHTMLElement; hints: FakeEvent[] }> {
+    const doc = setup.doc ?? new FakeDocument();
+    doc.defaultView.getComputedStyle = () => ({ display: setup.display, getPropertyValue: () => '1' });
+    const el = createRegisteredElement(doc, setup.tag);
+    const hints: FakeEvent[] = [];
+    doc.body.addEventListener('axylo-diagnostic', (e) => {
+      const event = e as FakeEvent;
+      if (INLINE_HINT.test((event.detail as Diagnostic).message ?? '')) hints.push(event);
+    });
+    if (setup.shadow) el.shadow = true;
+    if (setup.width) el.setAttribute('width', setup.width);
+    if (setup.height) el.setAttribute('height', setup.height);
+    el.driver = makeSpyDriver('box').driver;
+    el.options = { values: [1, 2, 3] };
+    doc.body.append(el);
+    await el.ready;
+    await flushMacrotask();
+    return { doc, el, hints };
+  }
+
+  it('shadow mode: no rule gives :host a display that survives the hidden attribute', async () => {
+    const { el } = await mountWithDisplay({ display: 'block', shadow: true });
+    const hostSheet = (el.shadowRoot as unknown as FakeShadowRoot).adoptedStyleSheets.find((sheet) => sheet.cssText.includes('.axylo-wc-host'))!;
+    expect(hostSheet).toBeDefined();
+
+    const hostRules = [...hostSheet.cssText.matchAll(/(:host[^{]*)\{([^}]*)\}/g)].map((m) => ({ selector: m[1]!, body: m[2]! }));
+    const shows = hostRules.filter((rule) => /display\s*:\s*(?!none)/.test(rule.body));
+    // The host is still a block box when it is not hidden ...
+    expect(shows.map((rule) => rule.body.replace(/\s/g, ''))).toEqual(['display:block']);
+    // ... and that rule must not match a hidden host, or `el.hidden = true` leaves the chart on screen.
+    for (const rule of shows) expect(rule.selector).toMatch(/:not\(\[hidden\]\)/);
+    // The mount wrapper still fills the host.
+    expect(hostSheet.cssText).toMatch(/\.axylo-wc-host\{[^}]*height:100%/);
+    expect(hostSheet.cssText).toMatch(/\.axylo-wc-host\{[^}]*width:100%/);
+  });
+
+  it('light DOM, development: one hint when the element is laid out inline and its size is left to CSS', async () => {
+    const { doc, hints } = await mountWithDisplay({ display: 'inline' });
+    expect(hints).toHaveLength(1);
+    const detail = hints[0]!.detail as Diagnostic;
+    expect(detail.code).toBe('AX199');
+    expect(detail.severity).toBe('hint');
+    // The message carries the rule to paste.
+    expect(detail.message).toContain('axylo-chart { display: block }');
+    expect(hints[0]!.bubbles).toBe(true);
+    expect(hints[0]!.composed).toBe(true);
+
+    // A dashboard of fifty charts is told once per document, not fifty times.
+    const second = await mountWithDisplay({ display: 'inline', doc });
+    expect(second.hints).toHaveLength(0);
+    expect(hints).toHaveLength(1);
+  });
+
+  it('names the tag the element was registered under', async () => {
+    const { hints } = await mountWithDisplay({ display: 'inline', tag: 'acme-chart' });
+    expect(hints).toHaveLength(1);
+    expect((hints[0]!.detail as Diagnostic).message).toContain('acme-chart { display: block }');
+    expect((hints[0]!.detail as Diagnostic).message).not.toContain('axylo-chart');
+  });
+
+  it('stays silent when the element box is not inline, is shadow-hosted, or the chart has both dimensions fixed', async () => {
+    for (const display of ['block', 'flex', 'grid', 'inline-block', 'none', 'contents']) {
+      expect((await mountWithDisplay({ display })).hints, display).toHaveLength(0);
+    }
+    // Shadow mode brings its own :host rule; the fake's computed style is not what a browser would report there.
+    expect((await mountWithDisplay({ display: 'inline', shadow: true })).hints).toHaveLength(0);
+    // width + height attributes fix the chart size, so nothing depends on the element's CSS box.
+    expect((await mountWithDisplay({ display: 'inline', width: '600', height: '300' })).hints).toHaveLength(0);
+    // One fixed dimension leaves the other to CSS.
+    expect((await mountWithDisplay({ display: 'inline', width: '600' })).hints).toHaveLength(1);
+    expect((await mountWithDisplay({ display: 'inline', height: '300' })).hints).toHaveLength(1);
+  });
+
+  it('does not break a mount in a document that cannot compute styles', async () => {
+    const doc = new FakeDocument();
+    doc.defaultView.getComputedStyle = () => null;
+    const el = createRegisteredElement(doc);
+    el.driver = makeSpyDriver('nostyle').driver;
+    el.options = { values: [1] };
+    doc.body.append(el);
+    await el.ready;
+    expect(el.chart).not.toBeNull();
+  });
+
+  it('the hint is development-only: the production bundle carries none of it', async () => {
+    const bundle = async (dev: boolean): Promise<string> =>
+      (
+        await build({
+          entryPoints: [path.resolve(import.meta.dirname, '../src/index.ts')],
+          bundle: true,
+          minify: true,
+          format: 'esm',
+          target: 'es2022',
+          external: ['axylo', 'axylo/*'],
+          write: false,
+          logLevel: 'silent',
+          define: { __DEV__: String(dev) },
+        })
+      ).outputFiles[0]!.text;
+    expect(await bundle(true)).toMatch(INLINE_HINT);
+    const prod = await bundle(false);
+    expect(prod).not.toMatch(INLINE_HINT);
+    expect(prod).not.toContain('getComputedStyle');
+    expect(prod).not.toContain('__DEV__');
+  });
+});
+
+describe('@axylo/web-components: typed element events', () => {
+  it('addEventListener/removeEventListener know the axylo-* events, so event.detail needs no cast', async () => {
+    const doc = new FakeDocument();
+    const el = createRegisteredElement(doc);
+    // The public element type alone: the fake DOM's looser signature must not be what makes this compile.
+    const typed: AxyloChartElement = el;
+    const diagnostics: Diagnostic[] = [];
+    const focused: unknown[] = [];
+    const onDiagnostic = (event: CustomEvent<Diagnostic>): void => { diagnostics.push(event.detail); };
+    typed.addEventListener('axylo-diagnostic', onDiagnostic);
+    // Contextual typing: `event` is a CustomEvent here, not a bare Event.
+    typed.addEventListener('axylo-focus', (event) => { focused.push(event.detail); });
+    // Standard DOM events and arbitrary names keep their usual signatures.
+    typed.addEventListener('click', (event) => { void event.clientX; });
+    typed.addEventListener('some-other-event', (event) => { void event.type; });
+
+    const reported: Diagnostic = { code: 'AX199', severity: 'hint', message: 'typed' };
+    el.driver = makeSpyDriver('typed').driver;
+    el.options = { values: [4, 5], emitDiagnostic: reported };
+    doc.body.append(el);
+    await el.ready;
+    el.focusPoint(1);
+    await flushMacrotask();
+
+    expect(diagnostics).toContainEqual(reported);
+    expect(focused).toEqual([{ index: 1, point: { i: 1, v: 5 }, text: 'Point 1: 5' }]);
+
+    typed.removeEventListener('axylo-diagnostic', onDiagnostic);
+  });
+});
+
 describe('@axylo/web-components bundle hygiene & gzip-9 budget', () => {
   const pkgRoot = path.resolve(import.meta.dirname, '..');
 

@@ -56,6 +56,7 @@ import {
   type FrameAxis,
   type Plot,
 } from "./cartesian-core.js";
+import { finite } from "../stats/numeric.js";
 import { boxOf, violinOf, type Box, type Violin } from "./cartesian-density.js";
 
 type Side = "left" | "right";
@@ -203,7 +204,6 @@ interface CartesianState {
   nr: boolean;
 }
 
-const finite = (v: unknown): boolean => Number.isFinite(v);
 const baseline = (k: CartesianLayer["kind"]): boolean => k === "bar" || k === "area";
 const floorOf = (s: Scale): number => (s === "log" ? 0 : -Infinity);
 const valid = (v: number | undefined, floor: number): v is number => finite(v) && v! > floor;
@@ -402,7 +402,7 @@ function prepare(
         if (count) include(lo), include(hi);
         if (violin) {
           extent.min = Math.min(extent.min, violin.grid[0]!);
-          extent.max = Math.max(extent.max, violin.grid[violin.grid.length - 1]!);
+          extent.max = Math.max(extent.max, violin.grid.at(-1)!);
         }
         groups.push({ g: group, n: count, m: mean, b, violin });
         groupRows.push(groupRows[i]! + Math.max(1, values.length));
@@ -478,7 +478,7 @@ function prepare(
       extent.max = Math.max(extent.max, max);
     }
     const size = groups ? x.length : n,
-      tableSize = groupRows?.[groupRows.length - 1] ?? n;
+      tableSize = groupRows?.at(-1) ?? n;
     let radius = 3,
       opacity = 1;
     if (kind === "scatter") {
@@ -1204,7 +1204,7 @@ export const cartesianDriver: TableDriver<CartesianOptions, CartesianState, Cart
       return `${l.nm} (${l.k}, ${l.s}): ${l.b - l.a} points, minimum ${f(l.mn)}, maximum ${f(l.mx)}, last ${f(l.lt)}.`;
     });
     const x = s.lb.length
-      ? `X groups from ${s.lb[0]} to ${s.lb[s.lb.length - 1]}.`
+      ? `X groups from ${s.lb[0]} to ${s.lb.at(-1)}.`
       : `X from ${exact(s.xd[0], s.lc)} to ${exact(s.xd[1], s.lc)}.`;
     return [
       `${label}. ${s.layers.length} layers, ${s.n} points.`,

@@ -636,7 +636,8 @@ it("keeps invalid bubble rows in CSV and keyboard and picks use visible prepared
   });
   const drawing = stage();
   bubbleDriver.measureAndRender(prepared, env, drawing.svg, 31);
-  expect(marks(drawing.node).map((p) => Number(p.getAttribute("r")))).toEqual([12, 6, 24]);
+  // Largest first (N8b painter's order), so the 24 px disc cannot bury the rows at x = 10.
+  expect(marks(drawing.node).map((p) => Number(p.getAttribute("r")))).toEqual([24, 12, 6]);
   expect(bubbleDriver.createLookup!(prepared).hit(58, 262)?.index).toBe(2);
   svg.dispatch("keydown", { key: "Home" });
   expect(chart.readout()?.point).toMatchObject({ pointIndex: 1, size: 4 });

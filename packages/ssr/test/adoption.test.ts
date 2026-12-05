@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { heatmapDriver } from "axylo/charts/heatmap";
 import { lineDriver, type LineHost } from "axylo/charts/line";
+import { sankeyDriver } from "axylo/charts/sankey";
+import type { ChartDriver } from "axylo/shell";
 import { hydrate } from "../src/client.js";
 import { renderToString } from "../src/index.js";
 import { SVG_NS, type VirtualElement } from "../src/vdom.js";
@@ -10,18 +13,22 @@ const options = {
   data: { x: [1, 2, 3, 4], series: [{ name: "A", values: [1, 3, 2, 4] }] },
 };
 const size = { width: 640, height: 360 };
-function fixture() {
+function fixture<O, S, P>(
+  driver: ChartDriver<O, S, P>,
+  options: O & { label: string },
+  frameSize = size,
+) {
   let svg!: VirtualElement;
   const rendered = renderToString(
     {
-      ...lineDriver,
+      ...driver,
       measureAndRender(s, e, el, mask) {
-        lineDriver.measureAndRender(s, e, el, mask);
+        driver.measureAndRender(s, e, el, mask);
         svg = el as unknown as VirtualElement;
       },
     },
     options,
-    { ...size, idPrefix: "test" },
+    { ...frameSize, idPrefix: "test" },
   );
   const node = (
     tag: string,
@@ -44,10 +51,10 @@ function fixture() {
       {
         class: "axylo axylo-figure",
         role: "figure",
-        "aria-label": "Trace",
+        "aria-label": options.label,
         "aria-describedby": "test-summary",
         "data-axylo-ssr": "1",
-        "data-axylo-driver": "line 1 en",
+        "data-axylo-driver": `${driver.kind} 1 en`,
       },
       [
         node(
@@ -70,7 +77,7 @@ function fixture() {
 
 describe("SSR node adoption", () => {
   it("retains the focused SVG and line across ready, input, and an update", async () => {
-    const { doc, element, figure, svg, host } = fixture();
+    const { doc, element, figure, svg, host } = fixture(lineDriver, options);
     const path = svg.children[4]!.firstElementChild!;
     svg.focus();
     let featureSvg: SVGSVGElement | null = null;
@@ -114,10 +121,69 @@ describe("SSR node adoption", () => {
     expect(host.children).toHaveLength(0);
   });
 
+  it("shares names among adopted ribbons and keeps the original marks on resize", async () => {
+    const flow = {
+      label: "Flow",
+      links: [
+        { source: "a", target: "b", value: 1 },
+        { source: "a", target: "b", value: 2 },
+        { source: "a", target: "b", value: 3 },
+      ],
+    };
+    const { doc, element, svg } = fixture(sankeyDriver, flow);
+    const ribbons = svg.children.slice(0, 3);
+    const chart = hydrate(element, sankeyDriver, { options: flow, size });
+    await chart.ready;
+    expect(doc.created).toBe(0);
+
+    const seed = sankeyDriver.adoptSvg;
+    if (typeof seed !== "object") throw new Error("Missing cursor adoption");
+    const [, keys] = seed.slots.get(svg as unknown as Element)!;
+    expect(keys[0]).toEqual(ribbons[0]!.getAttributeNames());
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).toBe(keys[0]);
+    expect(keys[3]).not.toBe(keys[0]);
+
+    const narrow = { width: 480, height: 360 };
+    chart.resize(narrow.width, narrow.height);
+    doc.flush();
+    ribbons.forEach((ribbon, i) => expect(svg.children[i]).toBe(ribbon));
+    const resized = fixture(sankeyDriver, flow, narrow);
+    expect(ribbons.map((node) => node.toHTML())).toEqual(
+      resized.svg.children.slice(0, 3).map((node) => node.toHTML()),
+    );
+    chart.destroy();
+  });
+
+  it("reconciles an adopted cursor inside a marks group", async () => {
+    const grid = {
+      label: "Grid",
+      cols: 2,
+      yLabels: ["First row", "Second row"],
+      values: Float64Array.of(1, NaN, 2, 3),
+    };
+    const { doc, element, svg } = fixture(heatmapDriver, grid);
+    const layer = svg.children[0]!;
+    const labels = layer.children.find((node) => node.getAttribute("class") === "axylo-axis")!;
+    const rows = [...labels.children];
+    const chart = hydrate(element, heatmapDriver, { options: grid, size });
+    await chart.ready;
+    expect(doc.created).toBe(0);
+
+    const narrow = { width: 280, height: 360 };
+    chart.resize(narrow.width, narrow.height);
+    doc.flush();
+    expect(svg.children[0]).toBe(layer);
+    rows.forEach((row, i) => expect(labels.children[i]).toBe(row));
+    const resized = fixture(heatmapDriver, grid, narrow);
+    expect(layer.toHTML()).toBe(resized.svg.children[0]!.toHTML());
+    chart.destroy();
+  });
+
   it.each(["version", "driver", "dpr", "locale", "geometry", "summary", "focusable"] as const)(
     "atomically replaces a %s mismatch",
     async (reason) => {
-      const { doc, element, figure, svg, host } = fixture();
+      const { doc, element, figure, svg, host } = fixture(lineDriver, options);
       if (reason === "version") figure.setAttribute("data-axylo-ssr", "2");
       if (reason === "dpr") Object.assign(doc.defaultView, { devicePixelRatio: 2 });
       if (reason === "locale") doc.documentElement.lang = "fr";
@@ -142,7 +208,7 @@ describe("SSR node adoption", () => {
   );
 
   it("releases the original figure and focus listener on cancellation or a throwing setup", async () => {
-    const { element, doc, figure, svg, host } = fixture();
+    const { element, doc, figure, svg, host } = fixture(lineDriver, options);
     const chart = hydrate(element, lineDriver, { options, size });
     chart.destroy();
     await expect(chart.ready).rejects.toThrow(/before ready/);

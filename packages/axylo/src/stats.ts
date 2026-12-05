@@ -22,7 +22,10 @@
  * Zero DOM access, zero runtime dependencies, zero top-level side effects (0 B bare import).
  */
 import { boxSummary, DEFAULT_WHISKER_FACTOR } from './stats/box';
-import { doubles, estimate, extractSortedFinite, fail, finite, probability, sortedQuantileR7, type KdeSettings } from './stats/kde';
+import {
+  doubles, estimate, extractSortedFinite, fail, finite, probability,
+  reflectedDensity, sampleQuantile, sortedQuantileR7, type KdeSettings,
+} from './stats/kde';
 
 /** An x value as the transforms group it: a category, a number or an instant. */
 export type XValue = number | string | Date;
@@ -105,9 +108,7 @@ export interface BoxPlotTransformOptions<Row> extends BoxPlotOptions {
 
 /** Computes a single R-7 quantile `p in [0, 1]` over finite values (ignores `null`/`undefined`/`NaN`/`±Infinity`). */
 export function quantile(values: ArrayLike<number | null | undefined>, p: number): number {
-  if (!probability(p)) return NaN;
-  const [sorted] = extractSortedFinite(values);
-  return sortedQuantileR7(sorted, p);
+  return probability(p) ? sampleQuantile(extractSortedFinite(values)[0], p) : NaN;
 }
 
 /** Computes multiple R-7 quantiles in one sort pass, returning a `Float64Array` aligned to `probs`. */
@@ -307,7 +308,7 @@ function kdeSettings(options: KdeOptions): KdeSettings {
   if (!Array.isArray(clamp) || clamp.length !== 2) fail();
   const [a, b] = clamp;
   if (typeof a !== 'number' || typeof b !== 'number' || !(a < b)) fail();
-  return [h, normalize, a, b, points];
+  return [h, normalize, a, b, points, reflectedDensity];
 }
 
 /** Gaussian kernel density estimate of the finite values (see `kdeConvention()`). Throws RangeError on invalid options. */

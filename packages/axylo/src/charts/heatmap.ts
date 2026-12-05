@@ -198,16 +198,16 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
       mid = color.mid ?? 0;
     if (!fin(mid)) ((colorBad = true), (mid = 0));
     const d = color.domain;
-    let accepted = false;
     if (d && fin(d[0]) && fin(d[1]) && d[0] < d[1] && (!diverging || (mid > d[0] && mid < d[1]))) {
       if (low <= high && (high < d[0] || low > d[1])) colorBad = true;
       [low, high] = d;
-      accepted = true;
-    } else if (d) colorBad = true;
-    if (!accepted && diverging && low <= high) {
-      const half = Math.max(Math.abs(low - mid), Math.abs(high - mid));
-      low = mid - half;
-      high = mid + half;
+    } else {
+      if (d) colorBad = true;
+      if (diverging && low <= high) {
+        const half = Math.max(Math.abs(low - mid), Math.abs(high - mid));
+        low = mid - half;
+        high = mid + half;
+      }
     }
     const [light, dark] = PALETTES[diverging ? 1 : 0];
     let stops = color.stops;
@@ -301,11 +301,13 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
       invalid = BUCKETS + 1,
       geometry = [cols, plot.left, plot.top, w, h].join(),
       changed = dense && geometry === s.geometry ? s.changed : -1,
-      edges: string[] = [];
+      edges: string[] = [],
+      // Share row and column text across runs and assemble each rebuilt colour path with one join.
+      parts: string[][] = [];
     const xEdge = (c: number) => (edges[c] ??= String(edge(c)));
     // A failed paint must rebuild any partially written paths on its next attempt.
     s.geometry = undefined;
-    for (let id = 1; id <= invalid; id++) if (changed & (1 << id)) paths[id] = "";
+    for (let id = 1; id <= invalid; id++) if (changed & (1 << id)) parts[id] = [];
     if (changed)
       for (let r = 0, i = 0; r < rows; r++) {
         const y0 = round(plot.top + r * h),
@@ -319,7 +321,8 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
           if (!dense || id === invalid) {
             const x = edge(c),
               width = round(edge(c + 1) - x);
-            if (id === invalid) paths[id] += `M${x},${y0}l${width},${ch}m0,${-ch}l${-width},${ch}`;
+            if (id === invalid)
+              parts[id]!.push(`M${x},${y0}l${width},${ch}m0,${-ch}l${-width},${ch}`);
             else
               out.write("rect", {
                 class: "axylo-cell",
@@ -334,13 +337,13 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
           let e = c + 1;
           while (e < cols && bins[i + 1] === id) (e++, i++);
           const x = xEdge(c);
-          paths[id] += `M${x}${upper}${xEdge(e)}${lower}${x}Z`;
+          parts[id]!.push("M", x, upper, xEdge(e), lower, x, "Z");
           c = e - 1;
         }
       }
     let heavy = s.finiteCells >= 4_096;
     for (let id = 1; id <= invalid; id++) {
-      const d = paths[id];
+      const d = parts[id] ? (paths[id] = parts[id]!.join("")) : paths[id];
       if (!d) continue;
       heavy ||= d.length >= 65_536;
       if (id === invalid)

@@ -136,9 +136,14 @@ it.each([
     bubbleDriver.measureAndRender(state, { ...env, width, height }, svg, 31);
     const marks = node.all((element) => element.tagName === "circle");
     expect(marks).toHaveLength(200);
-    for (let rank = 0; rank < marks.length; rank++) {
+    // Painter's order is largest first (N8b ledger); equal radii keep the x reading rank.
+    const paintOrder = expected
+      .map((_, rank) => rank)
+      .sort((a, b) => expected[b]!.size - expected[a]!.size || a - b);
+    for (let at = 0; at < marks.length; at++) {
+      const rank = paintOrder[at]!;
       const { x, y, size, series } = expected[rank]!;
-      expect(Object.fromEntries(marks[rank]!.attributes)).toEqual({
+      expect(Object.fromEntries(marks[at]!.attributes)).toEqual({
         cx: String(48 + ((x + 64) / 128) * (width - 60)),
         cy: String(height - 28 - ((y + 64) / 128) * (height - 40)),
         r: String(hollow ? 2 : maxRadius * Math.sqrt(size / 64)),
@@ -286,9 +291,12 @@ it.each([false, true])(
       const marks = pointMarks(node);
       expect(marks).toHaveLength(150);
       expect(marks.every((mark) => mark.tagName === "circle")).toBe(true);
-      expect(marks.map((mark) => mark.getAttribute("data-index"))).toEqual(
-        Array.from({ length: 150 }, (_, rank) => String(rank)),
-      );
+      // Every reading rank is drawn once; DOM order is the largest-first painter's order.
+      expect(
+        marks.map((mark) => Number(mark.getAttribute("data-index"))).sort((a, b) => a - b),
+      ).toEqual(Array.from({ length: 150 }, (_, rank) => rank));
+      const radii = marks.map((mark) => Number(mark.getAttribute("r")));
+      expect(radii.every((r, i) => !i || r <= radii[i - 1]!)).toBe(true);
       return marks;
     }
 

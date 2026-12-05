@@ -27,25 +27,36 @@ function polarNodes(svg: SVGSVGElement, count: number) {
   return nodes;
 }
 
+// Parallel arrays keep positional metadata without allocating a record for each SVG mark.
+export type CursorSlots = [nodes: Element[], keys: (readonly string[])[], textFlags: boolean[]];
 export interface CursorSeed {
-  readonly slots: WeakMap<Element, Slot[]>;
+  readonly slots: WeakMap<Element, CursorSlots>;
   readonly series?: boolean;
   readonly layer?: string;
 }
-type Slot = [Element, string[], boolean];
 function seedCursor(
   parent: Element,
-  cursors: WeakMap<Element, Slot[]>,
+  cursors: WeakMap<Element, CursorSlots>,
   start: number,
   end: number,
 ): void {
-  const slots: Slot[] = [];
+  const nodes: Element[] = [],
+    keys: (readonly string[])[] = [],
+    textFlags: boolean[] = [];
+  let previous: readonly string[] = [];
   for (let i = start; i < end; i++) {
-    const child = parent.children[i]!;
-    slots.push([child, child.getAttributeNames(), !child.children.length && !!child.textContent]);
-    if (child.children.length) seedCursor(child, cursors, 0, child.children.length);
+    const child = parent.children[i]!,
+      names = child.getAttributeNames(),
+      count = child.children.length;
+    let j = 0;
+    while (j < names.length && names[j] === previous[j]) j++;
+    if (j !== names.length || j !== previous.length) previous = names;
+    nodes.push(child);
+    keys.push(previous);
+    textFlags.push(!count && !!child.textContent);
+    if (count) seedCursor(child, cursors, 0, count);
   }
-  cursors.set(parent, slots);
+  cursors.set(parent, [nodes, keys, textFlags]);
 }
 
 function seedSeries(

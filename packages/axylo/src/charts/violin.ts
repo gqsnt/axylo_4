@@ -10,7 +10,7 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import type { KdeOptions, KdeResult, KdeSummary } from "../stats.js";
-import { estimate } from "../stats/kde.js";
+import { chartDensity } from "../stats/kde.js";
 import {
   axes,
   numberText,
@@ -92,7 +92,7 @@ export const violinDriver: TableDriver<ViolinOptions, ViolinState, ViolinPoint> 
     for (const [i, series] of options.series.entries()) {
       if (reportGaps(sink, `series[${i}].values`, series.values) && options.strict)
         return { ok: false };
-      const result = estimate(series.values, [bandwidth, "width", -Infinity, Infinity, points ?? 128]);
+      const result = chartDensity(series.values, bandwidth, points);
       const { grid } = result;
       if (grid.length) {
         min = Math.min(min, grid[0]!);
