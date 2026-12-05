@@ -43,7 +43,7 @@ import {
   type Plot,
 } from "./cartesian-core.js";
 import { visitLane } from "./column-reduce.js";
-import { adoptSeriesCursor, beginCursor } from "./cursor.js";
+import { adoptCategoryMarks, categoryMarks } from "./category-marks.js";
 import { reportGaps } from "./extension-core.js";
 
 export type RidgelineSeries = AlignedSeries;
@@ -161,7 +161,7 @@ function ridgePaths(s: RidgelineState, plot: Plot, lane: Lane, i: number) {
 export const ridgelineDriver: TableDriver<RidgelineOptions, RidgelineState, RidgelinePoint> = {
   kind: "ridgeline",
   cssTheme: true,
-  adoptSvg: adoptSeriesCursor,
+  adoptSvg: adoptCategoryMarks,
   preservesOverlay: true,
   prepare(options, sink) {
     const overlap = options.overlap ?? 0.45;
@@ -251,31 +251,31 @@ export const ridgelineDriver: TableDriver<RidgelineOptions, RidgelineState, Ridg
       true,
       true,
     );
-    const marks = beginCursor(group);
+    const marks = categoryMarks(group);
     for (const [i, lane] of s.lanes.entries()) {
       const { fill, stroke, dots } = ridgePaths(s, plot, lane, i);
-      const shared = { "data-series": i };
+      const key = 3 * i;
       if (fill)
-        marks.write("path", {
+        marks.child(key, "path", {
           class: "axylo-ridgeline-area",
-          ...shared,
+          "data-series": i,
           d: fill,
           fill: lane.paint,
           "fill-opacity": 0.34,
         });
       if (stroke)
-        marks.write("path", {
+        marks.child(key + 1, "path", {
           class: "axylo-ridgeline-stroke",
-          ...shared,
+          "data-series": i,
           d: stroke,
           fill: "none",
           stroke: lane.paint,
           "stroke-width": 1.5,
         });
       if (dots)
-        marks.write("path", {
+        marks.child(key + 2, "path", {
           class: "axylo-ridgeline-point",
-          ...shared,
+          "data-series": i,
           d: dots,
           fill: lane.paint,
         });

@@ -24,7 +24,7 @@ import { axes, inPlot, plotFor, plotGeometry, type AxisOptions } from "./basic-c
 import { color, dotFocus, inRange, noHit, report, type BasicOptions } from "./basic-core.js";
 import { coordinate, lowerBound, project, type Plot } from "./cartesian-core.js";
 import { visitLane } from "./column-reduce.js";
-import { adoptSeriesCursor, beginCursor } from "./cursor.js";
+import { adoptCategoryMarks, categoryMarks } from "./category-marks.js";
 import { slotDomain } from "./extension-core.js";
 
 export type HorizonSeries = Omit<AlignedSeries, "color">;
@@ -49,12 +49,13 @@ interface HorizonState extends AlignedState {
 
 const projectX = (s: HorizonState, plot: Plot, x: number): number =>
   project(x, s.xDomain, plot.left, plot.width);
+const MAX_BANDS = 32;
 const layerHeight = (value: number, band: number): number => Math.max(0, Math.min(1, value - band));
 
 /** Clip a signed piecewise-linear series at both band edges before folding it onto the baseline. */
 function fold(band: number, sign: 1 | -1, baseline: number, height: number) {
   let d = "",
-    first: string | undefined,
+    first = "",
     lastX = 0,
     last = NaN,
     run = 0;
@@ -62,24 +63,21 @@ function fold(band: number, sign: 1 | -1, baseline: number, height: number) {
     upper = band + 1;
   const y = (v: number) => coordinate(baseline - layerHeight(v, band) * height);
   const close = () => {
-    if (first !== undefined) d += `V${base}H${first}Z`;
-    first = undefined;
+    if (first) d += `V${base}H${first}Z`;
+    first = "";
   };
-  const end = () => {
-    if (run === 1 && last > band) d += `M${coordinate(lastX - 1)},${base}V${y(last)}h2V${base}Z`;
-    close();
-    run = 0;
-  };
-  const add = (x: number, value: number) => {
+  return (x: number, value: number): string => {
     if (value !== value) {
-      end();
-      return;
+      if (run === 1 && last > band) d += `M${coordinate(lastX - 1)},${base}V${y(last)}h2V${base}Z`;
+      close();
+      run = 0;
+      return d;
     }
     const v = value * sign;
     if (run++ && (last > band || v > band)) {
       const dx = x - lastX,
         dv = v - last;
-      if (first === undefined) {
+      if (!first) {
         first = coordinate(last > band ? lastX : lastX + ((band - last) / dv) * dx);
         d += `M${first},${y(last)}`;
       }
@@ -93,27 +91,19 @@ function fold(band: number, sign: 1 | -1, baseline: number, height: number) {
     }
     lastX = x;
     last = v;
-  };
-  return {
-    band,
-    sign,
-    add,
-    finish() {
-      end();
-      return d;
-    },
+    return d;
   };
 }
 
 export const horizonDriver: TableDriver<HorizonOptions, HorizonState, HorizonPoint> = {
   kind: "horizon",
   cssTheme: true,
-  adoptSvg: adoptSeriesCursor,
+  adoptSvg: adoptCategoryMarks,
   preservesOverlay: true,
   defaultLookupMode: "x",
   prepare(options, sink) {
     const bandCount = options.bands ?? 3;
-    if (!Number.isInteger(bandCount) || bandCount < 1 || bandCount > 32) {
+    if (!Number.isInteger(bandCount) || bandCount < 1 || bandCount > MAX_BANDS) {
       report(
         sink,
         { code: "AX150", severity: "warning", field: "bands" },
@@ -143,7 +133,7 @@ export const horizonDriver: TableDriver<HorizonOptions, HorizonState, HorizonPoi
       true,
       true,
     );
-    const marks = beginCursor(group);
+    const marks = categoryMarks(group);
     if (!s.x.length) {
       marks.finish();
       return;
@@ -154,9 +144,10 @@ export const horizonDriver: TableDriver<HorizonOptions, HorizonState, HorizonPoi
     for (const [i, values] of s.ys.entries()) {
       const baseline = plot.top + (i + 1) * height;
       // Feed the folds together so the reduced lane never needs a replay buffer.
-      const folds = Array.from({ length: 2 * s.bandCount }, (_, slot) =>
-        fold(Math.floor(slot / 2), slot % 2 ? -1 : 1, baseline, height),
-      );
+      const folds: ReturnType<typeof fold>[] = [];
+      for (let band = 0; band < s.bandCount; band++) {
+        folds.push(fold(band, 1, baseline, height), fold(band, -1, baseline, height));
+      }
       visitLane(
         s.x,
         values,
@@ -165,25 +156,28 @@ export const horizonDriver: TableDriver<HorizonOptions, HorizonState, HorizonPoi
         (x) => projectX(s, plot, x),
         (value) => (value / s.peak) * s.bandCount,
         (x, value) => {
-          for (let k = 0; k < folds.length; k++) folds[k]!.add(x, value);
+          for (const add of folds) add(x, value);
         },
       );
-      for (const { band, sign, finish } of folds) {
-        const d = finish();
+      // Each lane reserves both signs of every allowed band. Baseline keys are negative.
+      for (let slot = 0; slot < folds.length; slot++) {
+        // A final gap closes the last run exactly as an interior gap does.
+        const d = folds[slot]!(0, NaN),
+          band = Math.floor(slot / 2);
         if (d)
-          marks.write("path", {
+          marks.child(i * 2 * MAX_BANDS + slot, "path", {
             class: "axylo-horizon-band",
             d,
             "data-series": i,
             "data-band": band + 1,
-            "data-polarity": sign > 0 ? "positive" : "negative",
-            fill: sign > 0 ? positive : negative,
+            "data-polarity": slot % 2 ? "negative" : "positive",
+            fill: slot % 2 ? negative : positive,
             // Band k only paints where k-1 is full, so opacities compound; this makes the stacked ink 0.8(k+1)/B,
             // one even step per band, instead of a 0.24 peak at one band and indistinguishable tops at many.
             "fill-opacity": 0.8 / (s.bandCount - 0.8 * band),
           });
       }
-      marks.write("path", {
+      marks.child(-i - 1, "path", {
         class: "axylo-horizon-baseline",
         "data-series": i,
         d: `M${plot.left},${coordinate(baseline)}h${plot.width}`,

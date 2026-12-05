@@ -737,3 +737,40 @@ describe("specialized entrances on rendered marks", () => {
     },
   );
 });
+
+describe("tier 2 settles", () => {
+  // Motion policy v0: slope lines draw left to right together (no stagger); their endpoint dots arrive with them,
+  // so no series reads as "first" in a before/after comparison.
+  it("slope draws every line and endpoint at the same moment", async () => {
+    const { doc, chart } = await run((el, f) =>
+      slope(
+        el,
+        {
+          label: "Share",
+          columns: ["2020", "2024"],
+          series: [
+            { name: "A", values: [1, 3] },
+            { name: "B", values: [2, 1] },
+            { name: "C", values: [3, 4] },
+            { name: "D", values: [2, 2] },
+          ],
+        },
+        { features: [f] },
+      ),
+    );
+    const lines = marks(doc, "line"),
+      points = marks(doc, "point");
+    expect(lines).toHaveLength(4);
+    expect(points).toHaveLength(8);
+    // Solid lines draw by dash offset; dashed ones take the clip reveal so their pattern holds (C58). Both are
+    // left-to-right draws, so the zero-stagger contract below covers every line either way.
+    for (const a of lines)
+      expect(a.keyframes[0]).toMatchObject(
+        a.target.getAttribute("stroke-dasharray")
+          ? { clipPath: "inset(0 100% 0 0)" }
+          : { strokeDashoffset: "300" },
+      );
+    expect(new Set([...lines, ...points].map((a) => a.options.delay))).toEqual(new Set([0]));
+    chart.destroy();
+  });
+});

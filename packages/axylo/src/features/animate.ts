@@ -29,6 +29,8 @@ const grow = (from: string, origin = "center", to = scale(1), box = "fill-box"):
     transformBox: box,
     transformOrigin: origin,
   }));
+// SSR stubs and old engines have no Element.animate: their marks simply stay as painted.
+const motionable = (m?: Element): m is Element => typeof m?.animate == "function";
 const fade = () => [{ opacity: 0 }, { opacity: 1 }];
 // No overshoot: a mark that briefly reads past its value misstates the data.
 const pop = () => grow(scale(0));
@@ -301,7 +303,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             quiet ||
             !changed ||
             barPaths.length > 200 ||
-            !m.animate
+            !motionable(m)
           )
             continue;
           const before = new Map(old?.keys.map((k, i) => [k, old.to[i]!]));
@@ -332,7 +334,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             slid ||
             nums.length > 4000 ||
             m.hasAttribute("data-axylo-dense") ||
-            !m.animate
+            !motionable(m)
           )
             continue;
           const at = old.to[0]!;
@@ -365,7 +367,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             let motion: Animation | undefined;
             list.forEach(([from, to], i) => {
               const m = arcs.get(index[i]!);
-              if (!m || !m.animate) return;
+              if (!motionable(m)) return;
               const [a, b] = snap.from[i]!;
               const frames = Array.from({ length: SAMPLES + 1 }, (_, k) => {
                 const p = k / SAMPLES;
@@ -436,7 +438,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           const snap = remember(key, [template], [box]);
           const was = now.get(key);
           const from = update && on && was?.keys[0] === template && was.to[0];
-          if (from && typeof m.animate === "function") {
+          if (from && motionable(m)) {
             snap.from = [from];
             if (d) {
               snap.motion = play(m, [{ d: fillPath(template, from) }, { d: `path("${d}")` }]);
@@ -460,7 +462,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             const flatBox = horizontal0 ? [base, y, base, bottom] : [x, base, right, base];
             const snap = remember(key, [key], [box], [flatBox]);
             const old = now.get(key);
-            if (!live || rects.length > 200 || !m.animate) continue;
+            if (!live || rects.length > 200 || !motionable(m)) continue;
             if (update) snap.from = [old ? old.to[0]! : flatBox];
             snap.motion = morph(m, snap.from[0]!, box, update ? 0 : i * gap);
           }
@@ -482,7 +484,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             const snap = remember("wf-link", [template], [nums], [at(0)]);
             snap.at = (p) => [at(p)];
             const old = now.get("wf-link");
-            if (live && segments <= 200 && typeof link.animate === "function") {
+            if (live && segments <= 200 && motionable(link)) {
               const path = (row: number[]) => ({ d: fillPath(template, row) });
               if (!update) {
                 // Connector k extends from when step k finishes to when step k + 1 finishes.
@@ -525,7 +527,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
               return `path("M${polarXY(ring, r, gs.start)}A${r},${r} 0 0 1 ${polarXY(ring, r, mid)}A${r},${r} 0 0 1 ${polarXY(ring, r, a)}")`;
             };
             const arc = svg.querySelectorAll<SVGGeometryElement>(".axylo-arc")[0];
-            if (arc && typeof arc.animate === "function")
+            if (motionable(arc))
               play(
                 arc,
                 Array.from({ length: SAMPLES + 1 }, (_, k) => ({
@@ -533,7 +535,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
                 })),
               );
             const needle = svg.querySelectorAll<SVGGeometryElement>(".axylo-needle")[0];
-            if (needle && typeof needle.animate === "function") {
+            if (motionable(needle)) {
               snap.motion = play(
                 needle,
                 [`rotate(${a0 - angle}rad)`, "rotate(0rad)"].map((transform) => ({
@@ -575,7 +577,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             while (seen.has(key)) key += "#";
             seen.add(key);
             const snap = keyed(m, key, on);
-            if (on && !snap.motion && typeof m.animate === "function") {
+            if (on && !snap.motion && motionable(m)) {
               // A node only fades: its height is its value, so it never grows through values it does not have.
               snap.motion = play(m, link ? reveal() : fade(), {
                 ...timing,
@@ -651,14 +653,15 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
         // Preserve distinct starts across a dense specialized chart within the 180ms envelope.
         const beat = Math.min(step, 180 / (marks.length + 5));
         for (const m of marks) {
-          if (!m.animate) continue;
+          if (!motionable(m)) continue;
           const cls = m.getAttribute("class")!;
           const role = cls.split(" ")[0]!.slice(6);
           const id = m.getAttribute("data-index");
           const index = +(id ?? 0);
           const count = counts[role] ?? 0;
           counts[role] = count + 1;
-          let order = count;
+          // Slope lines are read as one before/after comparison, so they draw together (motion policy).
+          let order = kind === "slope" ? 0 : count;
           let spacing = beat;
 
           // A dash-offset draw swaps the pattern for one dash, so a dashed line would read solid until it lands;

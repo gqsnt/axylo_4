@@ -1,5 +1,6 @@
 import type { DiagnosticSink, NavigationKey, Prepared, RenderEnv } from "../shell/contracts.js";
-import { retainSvg, type NumberText } from "../shell/runtime.js";
+import type { NumberText } from "../shell/runtime.js";
+import type { SsrSeeds } from "../shell/adopt.js";
 import {
   axes,
   numberText,
@@ -8,7 +9,7 @@ import {
   safeFormat,
   type CartesianOptions,
 } from "./basic-cartesian.js";
-import type { KeyedMarks, SsrSeeds } from "../shell/adopt.js";
+import { adoptCategoryMarks, categoryMarks } from "./category-marks.js";
 import { domainOf, project, type Domain, type Plot } from "./cartesian-core.js";
 import { nanArray, reportGaps, slotDomain } from "./extension-core.js";
 import { color, nameOf, navigateIndex, wrapPrepared } from "./basic-core.js";
@@ -76,11 +77,11 @@ export function prepareDistributions<O extends DistributionOptions, T extends ob
   });
 }
 
-const firstPass = new WeakMap<Element, KeyedMarks>();
-
-export function adoptDistributions(svg: SVGSVGElement, _state: DistributionState, seeds: SsrSeeds) {
-  seeds.keyed(svg, firstPass, retainSvg);
-}
+export const adoptDistributions: (
+  svg: SVGSVGElement,
+  state: DistributionState,
+  seeds: SsrSeeds,
+) => void = adoptCategoryMarks;
 export const navigateDistribution = (s: DistributionState, i: number, key: NavigationKey) =>
   navigateIndex(s.names.length, i, key);
 export const distributionGeometry = (s: DistributionState) =>
@@ -118,7 +119,7 @@ export function renderDistributions(
     undefined,
     true,
   );
-  const marks = firstPass.get(group) ?? retainSvg(group),
+  const marks = categoryMarks(group),
     band = plot.width / s.names.length;
   let i = 0,
     key = 0;
