@@ -62,8 +62,11 @@ export function scanColumn(
   out: Extent = { min: 0, max: 0, count: 0 },
   x?: ArrayLike<number>,
 ): Extent {
-  const small = n >>> 5;
-  const index = blocks ? new Int32Array(small + (n >>> 10)) : undefined;
+  // At high density, larger blocks trade inexpensive edge reads for fewer index writes.
+  const shift = blockShift(n);
+  const small = n >>> shift;
+  const index = blocks ? new Int32Array(small + (shift === 5 ? n >>> 10 : 0)) : undefined;
+  const paired = x && ArrayBuffer.isView(values) && Number.isFinite(values[0]);
   let min = Infinity,
     max = -Infinity,
     gaps = 0;
@@ -74,7 +77,7 @@ export function scanColumn(
     superGaps = 0;
   let lastX = -Infinity,
     sorted = true;
-  const size = index ? 32 : n;
+  const size = index ? 1 << shift : n;
   for (let start = 0; start < n; start += size) {
     const end = Math.min(start + size, n),
       before = gaps;
@@ -82,94 +85,82 @@ export function scanColumn(
       high = start,
       lo = Infinity,
       hi = -Infinity;
-    // Only full blocks pre-read their lead, so a finite column is still read exactly once per value.
-    // The compare chain relies on IEEE-754 reads: a plain or sparse Array coerces null, holes and strings, so
-    // only typed arrays take it. Checked once per full block rather than hoisted, which fits the line size cap.
-    let v0: number;
-    if (end - start === 32 && ArrayBuffer.isView(values) && (v0 = values[start]!) - v0 === 0) {
-      // Finite lead: seeding lo/hi lets one compare chain classify each value; NaN fails every compare and
-      // lands in the gap branch, while an infinity widens lo/hi and is caught by the rescan below.
-      if (x) {
-        const x0 = x[start]!;
-        if (!(x0 > lastX)) sorted = false;
-        lastX = x0;
-      }
-      lo = v0;
-      hi = v0;
-      // Separate loops so V8 compiles each without a per-step x check; x stays read alongside its y.
-      if (x) {
-        for (let i = start + 1; i < end; i++) {
-          const xv = x[i]!;
-          if (!(xv > lastX)) sorted = false;
-          lastX = xv;
-          const v = values[i]!;
-          if (v < lo) {
-            lo = v;
-            low = i;
-          } else if (v > hi) {
-            hi = v;
-            high = i;
-          } else if (v !== v) gaps++;
+    let i = start;
+    if (paired) {
+      let sum = 0;
+      // Overflow is harmless: the sum only decides whether to recheck this block for gaps.
+      for (; i + 3 < end; i += 4) {
+        const x0 = x[i]!,
+          x1 = x[i + 1]!,
+          x2 = x[i + 2]!,
+          x3 = x[i + 3]!;
+        sorted &&= x0 > lastX && x1 > x0 && x2 > x1 && x3 > x2;
+        lastX = x3;
+        const a = values[i]!,
+          b = values[i + 1]!,
+          c = values[i + 2]!,
+          d = values[i + 3]!;
+        sum += a + b + c + d;
+        if (a < lo) {
+          lo = a;
+          low = i;
         }
-      } else {
-        for (let i = start + 1; i < end; i++) {
-          const v = values[i]!;
-          if (v < lo) {
-            lo = v;
-            low = i;
-          } else if (v > hi) {
-            hi = v;
-            high = i;
-          } else if (v !== v) gaps++;
+        if (a > hi) {
+          hi = a;
+          high = i;
+        }
+        if (b < lo) {
+          lo = b;
+          low = i + 1;
+        } else if (b > hi) {
+          hi = b;
+          high = i + 1;
+        }
+        if (c < lo) {
+          lo = c;
+          low = i + 2;
+        } else if (c > hi) {
+          hi = c;
+          high = i + 2;
+        }
+        if (d < lo) {
+          lo = d;
+          low = i + 3;
+        } else if (d > hi) {
+          hi = d;
+          high = i + 3;
         }
       }
-      if (lo === -Infinity || hi === Infinity) {
-        // Rare: an infinity is a gap, so redo this block's y exactly; x was already validated above.
-        gaps = before;
-        low = start;
-        high = start;
+      if (!Number.isFinite(sum)) {
         lo = Infinity;
         hi = -Infinity;
-        for (let i = start; i < end; i++) {
-          const v = values[i]!;
-          if (!Number.isFinite(v)) gaps++;
-          else {
-            if (v < lo) {
-              lo = v;
-              low = i;
-            }
-            if (v > hi) {
-              hi = v;
-              high = i;
-            }
-          }
-        }
       }
-    } else
-      // Read each x alongside its y so validating borrowed columns takes one ordered pass.
-      for (let i = start; i < end; i++) {
-        if (x) {
-          const xv = x[i]!;
-          if (!(xv > lastX)) sorted = false;
-          lastX = xv;
-        }
-        const v = values[i]!;
-        if (!Number.isFinite(v)) gaps++;
-        else {
-          if (v < lo) {
-            lo = v;
-            low = i;
-          }
-          if (v > hi) {
-            hi = v;
-            high = i;
-          }
-        }
+    }
+    const checkedX = i;
+    if (lo === Infinity) i = start;
+    for (; i < end; i++) {
+      if (x && i >= checkedX) {
+        const xv = x[i]!;
+        sorted &&= xv > lastX;
+        lastX = xv;
       }
+      const v = values[i]!;
+      if (Number.isFinite(v)) {
+        if (v < lo) {
+          lo = v;
+          low = i;
+        }
+        if (v > hi) {
+          hi = v;
+          high = i;
+        }
+      } else gaps++;
+    }
     if (lo < min) min = lo;
     if (hi > max) max = hi;
-    if (!index || end - start < 32) break;
-    index[start >>> 5] = gaps === before ? ((low - start) << 10) | (high - start) : -1;
+    if (!index || start + size > n) break;
+    index[start >>> shift] = gaps !== before ? -1 : ((low - start) << 10) | (high - start);
+    if (shift === 8) continue;
     if (lo < superMin) {
       superMin = lo;
       superLow = low;
@@ -180,7 +171,7 @@ export function scanColumn(
     }
     if (!(end & 1023)) {
       index[small + (start >>> 10)] =
-        gaps === superGaps ? ((superLow & 1023) << 10) | (superHigh & 1023) : -1;
+        gaps !== superGaps ? -1 : ((superLow & 1023) << 10) | (superHigh & 1023);
       superMin = Infinity;
       superMax = -Infinity;
       superGaps = gaps;
@@ -314,7 +305,9 @@ export function fitTick(label: string, pixels: number): string {
     : "…";
 }
 
-/** Offsets into the borrowed column, four bytes per complete 32- or 1024-sample block.
+const blockShift = (n: number) => (n >= 65536 ? 8 : 5);
+
+/** Offsets into the borrowed column, four bytes per complete block (256 samples at high density).
  * A negative entry forces the encoder to visit the gaps inside that block. */
 export function indexLine(y: ArrayLike<number>, n: number): Int32Array {
   return scanColumn(y, n, true).blocks!;
@@ -326,6 +319,8 @@ interface LineCache {
 
 const tenths: (string[] | undefined)[] = [];
 const lineXs: string[] = [];
+const lineX = (t: number) =>
+  t >= 0 && t < 16384 ? (lineXs[t] ??= "L" + t / 10 + ",") : "L" + t / 10 + ",";
 
 // These strings are derived entirely from geometry. A removed plot can release them
 // even when a sibling remains mounted: the next draw repopulates only what it uses.
@@ -354,9 +349,9 @@ function lineWindow(
   const readX = columnAt(x, order);
   const lo = lowerBound(n, x0, readX);
   const hi = lowerBound(n, x1, readX, true, lo);
-  const start = lo > 0 && lo < n ? lo - 1 : lo;
-  const end = hi > 0 && hi < n ? hi + 1 : hi;
-  const scale = dpr > 1 && Number.isFinite(dpr) ? dpr : 1;
+  const start = lo - Number(lo > 0 && lo < n);
+  const end = hi + Number(hi > 0 && hi < n);
+  const scale = dpr > 1 && dpr < Infinity ? dpr : 1;
   const kx = width / (x1 - x0);
   const projectedX = (k: number) => left + (readX(k) - x0) * kx;
   // Zero selects the sparse encoder; a bucketed view carries its device columns per CSS pixel.
@@ -431,14 +426,13 @@ function encodePath(
   let d = "";
   const readY = order ? (k: number) => y[order[k]!]! : (k: number) => y[k]!;
   noGaps = noGaps && !order;
+  const shift = blockShift(n);
+  const verticals = bucketScale === 1 && n >= 1_000_000;
   let move = true;
   function put(rank: number, v: number, prefix?: string) {
     // A lone sample's round cap belongs at its exact x, even inside a snapped column.
     const dot = move && paintDots && (rank + 1 === end || !Number.isFinite(readY(rank + 1)));
-    if (!prefix || dot) {
-      const t = Math.round(projectedX(rank) * 10);
-      prefix = t >= 0 && t < 16384 ? (lineXs[t] ??= "L" + t / 10 + ",") : "L" + t / 10 + ",";
-    }
+    if (!prefix || dot) prefix = lineX(Math.round(projectedX(rank) * 10));
     const point = prefix + coordinate(bottom - (v - y0) * ky);
     d += move ? "M" + point.slice(1) + (dot ? point : "") : point;
     move = false;
@@ -452,7 +446,9 @@ function encodePath(
     return d;
   }
   const column = (rank: number) => Math.floor(projectedX(rank) * bucketScale);
-  const lookahead = Math.ceil((2 * (end - start)) / plot.width);
+  const size = 1 << shift;
+  const mask = size - 1;
+  let span = 1024;
   let centerPrefix: string;
   if (order || n < 4096) cache = undefined;
   let blocks = cache?.indices?.[series];
@@ -461,41 +457,46 @@ function encodePath(
     const a = Math.min(low, high),
       b = Math.max(low, high);
     let previous = first - 1;
+    let vertical = false;
     for (let rank = first; rank <= last;) {
       const next = rank < a ? a : rank < b ? b : Math.max(last, rank + 1);
       // When a clip neighbor shares a bucket, keep the other end of its segment exact too.
-      put(rank, readY(rank), snap && previous >= lo && next < hi ? centerPrefix : undefined);
+      const center = snap && previous >= lo && next < hi;
+      const prefix = center ? (vertical ? "V" : centerPrefix) : undefined;
+      vertical = center && verticals && !move;
+      put(rank, readY(rank), prefix);
       previous = rank;
       rank = next;
     }
   }
   for (let k = start; k < end;) {
     const col = column(k);
-    // Two decimals keep fractional-DPR centers inside their device pixel at a third of the bytes.
-    centerPrefix = "L" + Math.round((col * 100 + 50) / bucketScale) / 100 + ",";
-    // Start near the next column at this zoom density. Wide columns still search the full window.
-    const probe = k + lookahead;
-    const stop = lowerBound(
-      probe < end && column(probe) > col ? probe : end,
-      col,
-      column,
-      true,
-      k + 1,
-    );
+    if (snap) {
+      // Fractional DPR needs hundredths to keep the center inside its device pixel.
+      centerPrefix =
+        bucketScale === 1
+          ? lineX(col * 10 + 5)
+          : "L" + Math.round((col * 100 + 50) / bucketScale) / 100 + ",";
+    }
+    // Use the last column's sample count as a bound, verified with the exact projection.
+    let bound = k + span;
+    if (!(bound < end && column(bound) > col)) bound = end;
+    const stop = column(bound - 1) === col ? bound : lowerBound(bound, col, column, true, k + 1);
+    span = stop - k;
     first = low = high = k;
     let min = Infinity,
       max = -Infinity;
     while (k < stop) {
-      if (cache && !(k & 31) && k + 32 <= stop) {
+      if (cache && !(k & mask) && k + size <= stop) {
         blocks ??= (cache.indices ??= [])[series] = indexLine(y, n);
-        const superBlock = blocks[(n >>> 5) + (k >>> 10)]!;
-        const large = !(k & 1023) && k + 1024 <= stop && superBlock >= 0;
-        const offsets = large ? superBlock : blocks[k >>> 5]!;
+        const superBlock =
+          shift === 5 && !(k & 1023) && k + 1024 <= stop ? blocks[(n >>> 5) + (k >>> 10)]! : -1;
+        const offsets = superBlock >= 0 ? superBlock : blocks[k >>> shift]!;
         if (offsets >= 0) {
           const a = k + (offsets >>> 10),
             b = k + (offsets & 1023);
           const lo = y[a]!,
-            hi = y[b]!;
+            hi = a === b ? lo : y[b]!;
           if (lo < min) {
             min = lo;
             low = a;
@@ -504,11 +505,11 @@ function encodePath(
             max = hi;
             high = b;
           }
-          k += large ? 1024 : 32;
+          k += superBlock >= 0 ? 1024 : size;
           continue;
         }
       }
-      const limit = cache ? Math.min(stop, k - (k & 31) + 32) : stop;
+      const limit = cache ? Math.min(stop, k - (k & mask) + size) : stop;
       for (; k < limit; k++) {
         const v = readY(k);
         if (noGaps || Number.isFinite(v)) {
@@ -856,9 +857,8 @@ function nearestX(
   if (!order && isRegularX(x))
     return Math.max(0, Math.min(n - 1, Math.round((target - x.start) / x.step)));
   const at = columnAt(x, order);
-  let lo = lowerBound(n - 1, target, at);
-  if (lo > 0 && target - at(lo - 1) < at(lo) - target) lo--;
-  return lo;
+  const lo = lowerBound(n - 1, target, at);
+  return lo - Number(lo > 0 && target - at(lo - 1) < at(lo) - target);
 }
 
 /**

@@ -33,7 +33,9 @@ const FOCUS_PAINT = "var(--axylo-focus, var(--axylo-default-focus, #1f5fcc))";
 const SKELETON_CHILDREN = 3;
 const SUMMARY_INTERVAL = 1000;
 const MAX_DIAGNOSTICS = 128;
-const BASE_KEYS = "ready update resize destroy focus openTable closeTable readout diagnostics on";
+const BASE_KEYS = [
+  "ready", "update", "resize", "destroy", "focus", "openTable", "closeTable", "readout", "diagnostics", "on",
+];
 const navigationKey = /^(?:Arrow(?:Left|Right|Up|Down)|Page(?:Up|Down)|Home|End|Enter| |Escape)$/;
 
 /** The runtime host: the frozen ShellHost plus a lazy lookup getter, so pointer plugins pay only on intent. */
@@ -111,6 +113,8 @@ export interface MountInternals {
   readonly point: (index?: number) => void;
   filterFocus?: (index: number, back: boolean) => number;
   legendChanged?: () => void;
+  /** Optional feature measurement in the shared read phase. */
+  measure?: () => void;
   /**
    * Pointer hover: marks the datum (index < 0 restores the keyboard ring) without announcing,
    * and emits `detail` as the one 'hover' event; callers build it with `hoverDetail` so the core stays lean.
@@ -325,7 +329,7 @@ export function mountRuntime<Options, State, Point, Delta>(
   };
 
   // Validate the whole list before any setup, so a collision installs nothing.
-  const seen = new Set(BASE_KEYS.split(" "));
+  const seen = new Set(BASE_KEYS);
   for (const f of features) {
     if (seen.has(f.id)) {
       sink.report(
@@ -399,6 +403,7 @@ export function mountRuntime<Options, State, Point, Delta>(
     const h = w && stage.clientHeight;
     width = fixedWidth ?? (h ? w : element.clientWidth);
     height = fixedHeight ?? (h || element.clientHeight);
+    inner.measure?.();
   };
   // The prepared revision already has a summary. An accepted update can invalidate it even if it reuses state.
   let initialSummaryCurrent = true;
@@ -842,8 +847,8 @@ export function mountRuntime<Options, State, Point, Delta>(
   };
   internals.set(chart, inner);
   const owners = (internals.get(element) as MountRecord[] | undefined) ?? [];
-  if (!owners.length) internals.set(element, owners);
   owners.push(inner);
+  internals.set(element, owners);
 
   try {
     // Registration is inside the rollback so a throwing observer strands nothing registered before it.

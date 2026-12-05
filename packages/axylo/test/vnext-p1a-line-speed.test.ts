@@ -163,6 +163,13 @@ describe("P1-A 2-level min/max pyramid (B1=32, B2=1024) & DPR honesty", () => {
     expect(yReads).toBeLessThan(200);
   });
 
+  it("stores one 4-byte entry per complete 256-point block at 1M samples", () => {
+    const y = new Float64Array(1_000_000);
+    const blocks = indexLine(y, y.length);
+    expect(blocks).toHaveLength(Math.floor(y.length / 256));
+    expect(blocks.byteLength).toBe(15_624);
+  });
+
   it("preserves 100% bit-for-bit DPR-1 and DPR-2 parity across 100k zoom/pan steps (cold, warm, noGaps)", () => {
     const n = 100_000;
     const x = new Float64Array(n);

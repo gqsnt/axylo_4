@@ -145,8 +145,8 @@ function scanSeries(
   for (let i = 0; i < ys.length; i++) {
     scanColumn(ys[i]!, n, !!indices, ext, !i && !ext.sorted ? x : undefined);
     // Shuffled data is drawn in rank order, so source-order blocks cannot be reused.
-    if (ext.blocks) {
-      if (ext.sorted) indices!.push(ext.blocks);
+    if (indices) {
+      if (ext.sorted) indices.push(ext.blocks!);
       else indices = undefined;
     }
     gaps += ext.count;
@@ -226,10 +226,8 @@ function prepare(
             : undefined,
       );
   if (order === false) return { ok: false };
-  if (gaps) {
-    reportGaps(sink, gaps);
-    if (options.strict) return { ok: false };
-  }
+  if (gaps) reportGaps(sink, gaps);
+  if (gaps && options.strict) return { ok: false };
   const xDomain =
     options.xDomain ??
     (n ? xRange(xAt(x, order?.[0] ?? 0), xAt(x, order?.[n - 1] ?? n - 1), n) : [-1, 1]);
@@ -304,16 +302,16 @@ function axisFormat(state: LineState, axis: "x" | "y", prev?: LineState): FrameA
   const key = `${axis}Format` as const,
     axisKey = `${axis}Axis` as const;
   const alias = options[key],
-    raw = options[axisKey]?.format,
-    custom = alias ?? raw;
+    custom = alias ?? options[axisKey]?.format;
+  const prior = prev?.formats?.[axis === "x" ? 0 : 1];
   if (
-    prev?.formats &&
+    prior &&
     prev.locale === locale &&
     prev.sink === sink &&
     prev.options[key] === alias &&
-    prev.options[axisKey]?.format === raw
+    prev.options[axisKey]?.format === options[axisKey]?.format
   )
-    return prev.formats[axis === "x" ? 0 : 1];
+    return prior;
   let reported = false;
   return (v) => {
     if (!custom || !Number.isFinite(v)) return text(v, locale);
@@ -422,7 +420,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       h = env.height,
       width = w - 60,
       height = h - 40;
-    if (!(width > 1 && height > 1) || !Number.isFinite(width + height)) {
+    if (!(width > 1 && height > 1 && width + height < Infinity)) {
       state.plot = state.spec = null;
       clearSvg(svg);
       return;
@@ -442,8 +440,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       frame.y.label === options.yAxis?.label;
     if (sameY) {
       state.plot = frame.plot;
-      paintView(state, frame);
-      return;
+      return paintView(state, frame);
     }
     const plot = (state.plot = { left: 48, top: 12, width, height });
     const y = fitYAxis(plot, w, {

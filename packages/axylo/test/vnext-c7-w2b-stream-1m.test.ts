@@ -112,7 +112,12 @@ it.each(["stream-w600", "strictly interior", "titled"] as const)(
       [120, 190, 260, 330, 400, 470].map((t) => t + 99 * Math.floor((lo - 1) / 100));
     const options = (offset: number): LineOptions => ({
       ...asOptions(xs.subarray(offset, offset + 600), ys.subarray(offset, offset + 600)),
-      xAxis: mode === "titled" ? { label: "Sample" } : mode === "strictly interior" ? { ticks: interiorTicks } : undefined,
+      xAxis:
+        mode === "titled"
+          ? { label: "Sample" }
+          : mode === "strictly interior"
+            ? { ticks: interiorTicks }
+            : undefined,
     });
     const doc = new Doc(),
       reference = new Doc();
@@ -205,7 +210,9 @@ it("rebases on clamp, cull, membership, formatter, title, span, plot and DPR cha
 });
 
 it("keeps the first label at the plot boundary when it fits inside the SVG gutter", () => {
-  const doc = new Doc(), axis = makeSvg(doc), fresh = makeSvg(doc);
+  const doc = new Doc(),
+    axis = makeSvg(doc),
+    fresh = makeSvg(doc);
   const initial = { plot, x: interior, xDomain: [0, 599] as const, dpr: 1 };
   const atLeft = { ...initial, xDomain: [100, 699] as const };
   renderXTicks(svgOf(axis), initial);
@@ -257,23 +264,22 @@ it("slides from a fixed base through reversals and fractional-pixel pans", () =>
   );
 });
 
-// Independently encode the first occurrence of each extremum at both index levels.
+// Independently encode the first occurrence of each extremum within each complete block.
 function referenceIndex(y: Float64Array) {
-  const index = new Int32Array((y.length >>> 5) + (y.length >>> 10));
-  let j = 0;
-  for (const size of [32, 1024]) {
-    for (let start = 0; start + size <= y.length; start += size) {
-      let low = start,
-        high = start,
-        finite = true;
-      for (let i = start; i < start + size; i++) {
-        const v = y[i]!;
-        if (!Number.isFinite(v)) finite = false;
-        if (v < y[low]!) low = i;
-        if (v > y[high]!) high = i;
-      }
-      index[j++] = finite ? ((low - start) << 10) | (high - start) : -1;
+  const size = 256;
+  const index = new Int32Array(Math.floor(y.length / size));
+  for (let j = 0; j < index.length; j++) {
+    const start = j * size;
+    let low = start,
+      high = start,
+      finite = true;
+    for (let i = start; i < start + size; i++) {
+      const v = y[i]!;
+      if (!Number.isFinite(v)) finite = false;
+      if (v < y[low]!) low = i;
+      if (v > y[high]!) high = i;
     }
+    index[j] = finite ? ((low - start) << 10) | (high - start) : -1;
   }
   return index;
 }
@@ -330,7 +336,7 @@ it.each([false, true])(
       gaps ? [["AX103", "series", 5]] : [],
     );
     const index = state.indices![0]!;
-    expect(index.byteLength).toBe(128_904);
+    expect(index.byteLength).toBe(15_624);
     expect(Buffer.from(index.buffer).equals(Buffer.from(referenceIndex(view).buffer))).toBe(true);
     checkPath(state, x, y);
   },

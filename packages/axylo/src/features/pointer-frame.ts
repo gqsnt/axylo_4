@@ -1,9 +1,25 @@
-import type { KeyboardReading } from "../shell/contracts.js";
-import { setAttr, setAttrs, svgNode, type MountRecord } from "../shell/runtime.js";
+import type { FocusCoords, KeyboardReading } from "../shell/contracts.js";
+import { setAttr, setAttrs, svgNode, type ColumnRow, type MountRecord } from "../shell/runtime.js";
+
+export interface ColumnOverlay {
+  readonly active: boolean;
+  contains(x: number, y: number): boolean;
+  paint(
+    header: string,
+    rows: readonly ColumnRow[],
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    point?: FocusCoords | null,
+  ): boolean;
+  clear(): void;
+}
 
 /** A tooltip dispatches the free guide after its lookup, in the same local coordinates. */
 export interface PointerReadout {
   bounds?: () => { width: number; height: number };
+  overlay?: ColumnOverlay;
   guide?: (x: number, y: number) => void;
   leave?: () => void;
 }
@@ -24,13 +40,12 @@ export function htmlEl<K extends keyof HTMLElementTagNameMap>(
 type Handlers = { [K in keyof HTMLElementEventMap]?: (event: HTMLElementEventMap[K]) => void };
 /** Listeners sit on the chart's own nodes, so teardown releases them with the figure. */
 export function listen(target: EventTarget, handlers: Handlers, capture?: boolean): () => void {
-  const toggle = (add: boolean) => {
-    const method = add ? "addEventListener" : "removeEventListener";
+  const toggle = (method: "addEventListener" | "removeEventListener") => {
     for (const type in handlers)
       target[method]?.(type, handlers[type as "click"] as EventListener, capture);
   };
-  toggle(true);
-  return () => toggle(false);
+  toggle("addEventListener");
+  return () => toggle("removeEventListener");
 }
 
 /** Respond immediately, then keep only the latest pointer position until the next frame. */
@@ -122,7 +137,9 @@ export function drawGuide(
   // A guide hidden behind the scrub guide skips its endpoint writes on every move.
   setAttrs(
     line,
-    scrub && scrub.getAttribute("display") !== "none" ? { display: "none" } : { x1, x2, y1, y2, display: null },
+    scrub && scrub.getAttribute("display") !== "none"
+      ? { display: "none" }
+      : { x1, x2, y1, y2, display: null },
   );
 }
 

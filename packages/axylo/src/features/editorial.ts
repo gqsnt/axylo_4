@@ -3,7 +3,7 @@ import type { LineHost } from "../charts/line.js";
 import { timeTicks } from "./time.js";
 import { emphasizeSeries } from "./pointer-frame.js";
 import { color, nameOf } from "../charts/basic-core.js";
-import { setAttr, svgNode, updateSvg } from "../shell/runtime.js";
+import { mountOf, setAttr, svgNode, updateSvg } from "../shell/runtime.js";
 
 /**
  * Compact number text that stays exact: the unit absorbs magnitude, the mantissa keeps every significant digit
@@ -146,20 +146,29 @@ export function editorial(text: EditorialText) {
       add("axylo-ed-sub", text.subtitle, true);
       add("axylo-ed-title", text.title, true);
       add("axylo-ed-source", text.source, false);
-      const g = svgNode(doc, "g", { "aria-hidden": "true" });
+      const inner = mountOf(host.chart)!;
+      let size: ReturnType<typeof sizeOf>;
+      let g: SVGGElement | undefined;
+      // The host can be wider than the stage or the caller's fixed viewport.
+      inner.measure = () => {
+        size = sizeOf(el.clientWidth);
+      };
       // Reuses the legend's emphasis marker so CSS dims every other series; labels carry data-ed, not data-series.
       const focus = (e: Event) => {
         const s = (e.target as Element).getAttribute?.("data-ed");
         if (svg) emphasizeSeries(svg, e.type === "pointerover" && s != null ? +s : null);
       };
-      g.addEventListener("pointerover", focus);
-      g.addEventListener("pointerout", focus);
-      let size: ReturnType<typeof sizeOf> | undefined;
+      const removeGroup = () => {
+        g?.removeEventListener("pointerover", focus);
+        g?.removeEventListener("pointerout", focus);
+        g?.remove();
+        g = undefined;
+      };
       const draw = () => {
+        setAttr(el, "data-axylo-size", size);
         const geo = host.geometry?.();
-        setAttr(el, "data-axylo-size", (size ??= sizeOf(el.clientWidth)));
         if (!svg || !geo?.yDomain || size === "xs") {
-          if (g.children.length) g.replaceChildren();
+          removeGroup();
           return;
         }
         const { series } = host.options().data;
@@ -184,41 +193,43 @@ export function editorial(text: EditorialText) {
           plot.top + 10,
           plot.top + plot.height,
         );
-        if (ys)
-          for (let j = 0; j < shown.length; j++) {
-            const i = shown[j]!;
-            const t =
-              g.children[j] ??
-              svgNode(doc, "text", {
-                class: "axylo-ed-label",
-                "text-anchor": "end",
-              });
-            updateSvg(
-              t,
-              {
-                "data-ed": i,
-                x: plot.left + plot.width - 2,
-                y: ys[j]!,
-                fill: series[i]!.color ?? color(i),
-              },
-              nameOf(series[i]!.name, i),
-            );
-            if (!t.parentNode) g.append(t);
-          }
-        for (let j = g.children.length - 1; j >= (ys?.length ?? 0); j--) g.children[j]!.remove();
-        if (ys && g !== svg.lastElementChild) svg.append(g);
+        if (!ys?.length) {
+          removeGroup();
+          return;
+        }
+        if (!g) {
+          g = svgNode(doc, "g", { "aria-hidden": "true" });
+          g.addEventListener("pointerover", focus);
+          g.addEventListener("pointerout", focus);
+        }
+        for (let j = 0; j < shown.length; j++) {
+          const i = shown[j]!;
+          const t =
+            g.children[j] ??
+            svgNode(doc, "text", {
+              class: "axylo-ed-label",
+              "text-anchor": "end",
+            });
+          updateSvg(
+            t,
+            {
+              "data-ed": i,
+              x: plot.left + plot.width - 2,
+              y: ys[j]!,
+              fill: series[i]!.color ?? color(i),
+            },
+            nameOf(series[i]!.name, i),
+          );
+          if (!t.parentNode) g.append(t);
+        }
+        for (let j = g.children.length - 1; j >= shown.length; j--) g.children[j]!.remove();
+        if (g !== svg.lastElementChild) svg.append(g);
       };
       const offRender = host.chart.on("render", draw);
-      // The shell already observes responsive charts, and fixed charts can resize explicitly.
-      const offResize = host.chart.on("resize", () => {
-        size = undefined;
-      });
       return () => {
+        inner.measure = undefined;
         offRender();
-        offResize();
-        g.removeEventListener("pointerover", focus);
-        g.removeEventListener("pointerout", focus);
-        g.remove();
+        removeGroup();
         for (const p of frame) p.remove();
         el.removeAttribute("data-axylo-size");
       };

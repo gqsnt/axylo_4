@@ -115,7 +115,7 @@ export function setupLegend(
   host: ChromeHost,
   minItems: number,
   readItems: (raw: unknown, inner: MountRecord | null) => Item[],
-  makeSwatch: (doc: Document, item: Item, inner: MountRecord | null) => SVGElement,
+  makeSwatch: (doc: Document, item: Item, inner: MountRecord | null) => SVGElement | null,
   paintMarks: (svg: SVGSVGElement, items: Item[], changed: boolean) => void,
   options?: LegendOptions,
 ) {
@@ -237,7 +237,8 @@ export function setupLegend(
       const btn = (item.button = button("axylo-legend-item"));
       btn.setAttribute("aria-pressed", String(item.visible));
       const swatch = makeSwatch(doc, item, inner);
-      btn.append(swatch, htmlEl(doc, "span", "axylo-legend-label", item.name));
+      if (swatch) btn.append(swatch);
+      btn.append(htmlEl(doc, "span", "axylo-legend-label", item.name));
       container!.append(btn);
     }
     syncReset();

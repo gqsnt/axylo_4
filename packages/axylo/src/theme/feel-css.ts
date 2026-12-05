@@ -16,12 +16,15 @@ const enum Feel {
   Legend = `@layer axylo {.axylo{.axylo-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 4px; padding: 4px 4px 2px; }.axylo-legend[hidden]{display:none}.axylo-legend button {display:inline-flex;align-items:center;gap:5px;min-height:24px;font:inherit;color:inherit;appearance: none;background:none;border:1px solid transparent;border-radius: 999px;padding: 2px 7px;cursor:pointer;transition: opacity 140ms, background-color 140ms;&:hover{background-color:rgb(127 127 127/.14);background-color:color-mix(in srgb,currentColor 10%,transparent)}&:focus-visible{outline:2px solid var(--axylo-focus,var(--axylo-default-focus));outline-offset:1px}@media (forced-colors:active){border-color:ButtonText}@media (prefers-reduced-motion:reduce){transition:none}}.axylo-legend [aria-pressed="false"] { color: var(--axylo-muted, var(--axylo-default-muted)); text-decoration: line-through; }.axylo-legend [aria-pressed="false"] .axylo-legend-swatch { opacity: .45; }}@media (forced-colors:active){.axylo .axylo-legend-swatch{opacity:1!important}}}`,
   Layout = `@layer axylo {.axylo{.axylo-legend[data-align="start"] { justify-content: flex-start; }.axylo-legend[data-align="end"] { justify-content: flex-end; }&[data-legend-side] { flex-direction: row; flex-wrap: wrap; }&[data-legend-side] > .axylo-stage { flex: 1 1 0; min-width: 0; }&[data-legend-side] > .axylo-legend { flex-direction: column; align-items: flex-start; justify-content: center; padding: 4px 8px; }&[data-legend-side]>.axylo-legend[data-align="center"]{align-items:center}&[data-legend-side]>.axylo-legend[data-align="end"]{align-items:flex-end}}}`,
   Title = `@layer axylo {.axylo{.axylo-title{font-weight:600}.axylo-subtitle{opacity:.75}&[data-legend-side] > .axylo-title-bar { flex: 0 0 100%; order: -1; }}}`,
+  Solid = `@layer axylo{.axylo .axylo-legend [data-axylo-swatch]::before{content:"";box-sizing:border-box;width:18px;height:2px;flex:none;margin-block:4px;border:1px solid var(--axylo-swatch);border-radius:1px}.axylo [aria-pressed=false][data-axylo-swatch]::before{opacity:.45}@media(forced-colors:active){.axylo [aria-pressed=false][data-axylo-swatch]::before{opacity:1}}}`,
+  LineLegend = Legend + Solid,
   FullLegend = Legend + Layout,
-  Chrome = FullLegend + Title,
+  Chrome = FullLegend + Title + Solid,
 }
 
 export const AXYLO_FEEL_READOUT_CSS = Feel.Readout;
 export const AXYLO_FEEL_LEGEND_CSS = Feel.Legend;
+export const AXYLO_LINE_LEGEND_CSS = Feel.LineLegend;
 export const AXYLO_FEEL_LEGEND_LAYOUT_CSS = Feel.Layout;
 export const AXYLO_FEEL_FULL_LEGEND_CSS = Feel.FullLegend;
 export const AXYLO_FEEL_TITLE_CSS = Feel.Title;
@@ -71,6 +74,12 @@ export function adoptFeelCss(doc: Document | ShadowRoot | null | undefined, css:
   adopted.set(sheet, css);
   sheets.push(sheet);
   return true;
+}
+
+/** Read the linked-sheet result of the adoption probe. */
+export function hasLinkedFeelCss(root: Document | ShadowRoot): boolean {
+  const count = adopted.get(root as Document);
+  return typeof count === "number" && count < 0;
 }
 
 export function adoptReadoutCss(element: HTMLElement): void {

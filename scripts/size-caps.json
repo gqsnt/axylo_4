@@ -6,8 +6,8 @@
     "tests": "sourceGzip9Bytes covers source recipes with different build settings. testGzip9Bytes covers test-specific combinations and the minimum external CSS savings. Matching source and packed budgets use gzip9Bytes."
   },
   "gzip9Bytes": {
-    "root:line": 23424,
-    "axylo": 117056,
+    "root:line": 25280,
+    "axylo": 118976,
     "axylo/charts/line": 14144,
     "axylo/charts/line-base": 7552,
     "line-base:with-base-css": 8704,
@@ -73,7 +73,7 @@
     "bare:axylo/charts/violin": 0,
     "bare:axylo/charts/ridgeline": 0,
     "bare:axylo/charts/horizon": 0,
-    "script-tag": 120256,
+    "script-tag": 122304,
     "axylo/axylo.css": 2752,
     "axylo/base.css": 1150
   },

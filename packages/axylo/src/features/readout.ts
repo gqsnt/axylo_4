@@ -37,20 +37,19 @@ import {
 import type { PointerHost, TooltipOptions } from "./tooltip.js";
 import { crosshair, type CrosshairOptions } from "./crosshair.js";
 
-const within = (target: Element | null, related: Node | null): boolean =>
-  !!related && (target === related || !!target?.contains?.(related));
-
 type Readable = LookupIndex & {
   read?(index: number): string | null;
   describe?(index: number): ColumnReading | null;
 };
 
 const TIP = "axylo-tooltip";
-const MAX_ROWS = 8;
+export const MAX_ROWS = 8;
 
 /** Keep the readout near the sample and within the stage. */
-const beside = (at: number, size: number, span: number): number =>
-  Math.max(0, Math.min(span - size, at + size + 12 <= span ? at + 12 : at - size - 12));
+export function beside(at: number, size: number, span: number): number {
+  const after = at + 12;
+  return Math.max(0, Math.min(span - size, after + size <= span ? after : at - size - 12));
+}
 
 function paintHover(
   inner: MountRecord,
@@ -84,21 +83,24 @@ export function createTooltip(
       const { svg = inner?.svg, chart } = host;
       const mode =
         opts.mode && opts.mode !== "auto" ? opts.mode : (host.defaultLookupMode ?? "nearest");
-      const attach = (node: SVGSVGElement) =>
-        bindReadout(
-          host,
-          node,
-          inner,
-          mode,
-          opts.radius ?? (mode === "x" ? Infinity : 40),
-          opts.text,
-          shared,
-        );
-      let cleanup = svg && attach(svg);
-      if (!svg)
+      let cleanup: (() => void) | undefined;
+      const attach = (node = host.svg) => {
+        if (node)
+          cleanup = bindReadout(
+            host,
+            node,
+            inner,
+            mode,
+            opts.radius ?? (mode === "x" ? Infinity : 40),
+            opts.text,
+            shared,
+          );
+      };
+      if (svg) attach(svg);
+      else
         chart.ready.then(
           () => {
-            if (host.svg && readouts.get(host) === shared) cleanup = attach(host.svg);
+            if (readouts.get(host) === shared) attach();
           },
           () => {},
         );
@@ -137,6 +139,7 @@ export function bindReadout(
   const doc = svg.ownerDocument;
   const { chart } = host;
   const driver = inner?.driver;
+  const overlay = shared?.overlay;
   if (inner) inner.paintHover = paintHover;
   const stage = svg.parentElement ?? host.figure ?? host.element;
   // Readings resolve from pointer coordinates on the svg, so the sheet may skip hit-testing dense paths here.
@@ -144,7 +147,6 @@ export function bindReadout(
   let tip: HTMLDivElement | null = null,
     rect: DOMRect | undefined,
     gone = false,
-    showing = false,
     // The datum Escape dismissed; the tip stays hidden until the pointer reaches another one.
     dismissed = -1,
     current = -1,
@@ -166,6 +168,7 @@ export function bindReadout(
     visibleRows = 0,
     // The class this module last wrote, so steady hover moves skip reading the attribute back.
     tipClass = TIP;
+  let offEscape: (() => void) | undefined;
   let columnLookup: Readable | null | undefined;
   let column: ColumnReading | null | undefined;
   let displayed: readonly ColumnRow[] | undefined;
@@ -174,7 +177,7 @@ export function bindReadout(
   const rowEls: HTMLDivElement[] = [];
   let more: HTMLDivElement | undefined;
   const stop: ((() => void) | undefined)[] = [];
-  const setStageState = (strip: boolean): void =>
+  const setStageState = (): void =>
     setAttr(
       stage,
       "class",
@@ -189,7 +192,7 @@ export function bindReadout(
   const place = (): void => {
     const el = tip!;
     if (!tipWidth) {
-      setStageState(strip);
+      setStageState();
       // The width is intrinsic to the readout. Measure again when its content or available space changes.
       tipWidth = el.offsetWidth;
       tipHeight = el.offsetHeight;
@@ -198,13 +201,9 @@ export function bindReadout(
     const y = beside(anchorY, tipHeight, height);
     const side = +(x > anchorX) + 2 * +(y > anchorY);
     const now = performance.now();
-    const moved = x !== lastX || y !== lastY;
+    const distance = Math.max(Math.abs(x - lastX), Math.abs(y - lastY));
     const name =
-      moved &&
-      !pinned &&
-      side === lastSide &&
-      Math.max(Math.abs(x - lastX), Math.abs(y - lastY)) <= 24 &&
-      now - lastPlaceMs >= 100
+      distance && !pinned && side === lastSide && distance <= 24 && now - lastPlaceMs >= 100
         ? TIP + " axylo-tip-glide"
         : TIP;
     if (name !== tipClass) el.setAttribute("class", (tipClass = name));
@@ -213,7 +212,7 @@ export function bindReadout(
     lastX = x;
     lastY = y;
     // CSSOM keeps the transform compatible with style-src 'self'.
-    if (moved) el.style.transform = `translate(${x}px,${y}px)`;
+    if (distance) el.style.transform = `translate(${x}px,${y}px)`;
   };
   const viewport = (): DOMRect => {
     if (rect) return rect;
@@ -226,11 +225,10 @@ export function bindReadout(
       if (inner) inner.legendChanged = onRender;
     }
     rect = svg.getBoundingClientRect();
-    const { width: bw, height: bh } = rect;
-    const w = svg.clientWidth || bw;
-    const h = svg.clientHeight || bh;
-    sx = bw / w || 1;
-    sy = bh / h || 1;
+    const w = svg.clientWidth || rect.width;
+    const h = svg.clientHeight || rect.height;
+    sx = rect.width / w || 1;
+    sy = rect.height / h || 1;
     width = Math.min(w, stage.clientWidth || w);
     height = Math.min(h, stage.clientHeight || h);
     strip = width < 200 || height < 120;
@@ -262,25 +260,16 @@ export function bindReadout(
       // Both circles are retained as the pointer crosses neighboring columns.
       for (let dot = 0; dot < 2; dot++) {
         let circle = scrub.children[at++];
-        const paint = dot ? "fill" : "stroke";
         if (!circle) {
-          circle = svgNode(
-            doc,
-            "circle",
-            dot
-              ? { class: "axylo-scrub-dot", r: 4, "data-axylo-transient": 1 }
-              : {
-                  class: "axylo-halo",
-                  r: 6.5,
-                  "data-axylo-transient": 1,
-                  fill: "none",
-                  "stroke-width": 3,
-                  "stroke-opacity": 0.22,
-                },
-          );
+          circle = svgNode(doc, "circle", {
+            class: dot ? "axylo-scrub-dot" : "axylo-halo",
+            r: dot ? 4 : 6.5,
+            "data-axylo-transient": 1,
+          });
+          if (!dot) setAttrs(circle, { fill: "none", "stroke-width": 3, "stroke-opacity": 0.22 });
           scrub.append(circle);
         }
-        setAttrs(circle, { cx: x, cy: y, [paint]: color });
+        setAttrs(circle, { cx: x, cy: y, [dot ? "fill" : "stroke"]: color });
       }
     }
     while (scrub.children.length > at) scrub.lastElementChild!.remove();
@@ -291,8 +280,7 @@ export function bindReadout(
     tipWidth = 0;
     snap();
   };
-  const visible = (series: number) => isSeriesVisible(chart, series);
-  const visibleRow = (r: ColumnRow): boolean => visible(r.seriesIndex);
+  const visibleRow = (r: ColumnRow): boolean => isSeriesVisible(chart, r.seriesIndex);
   const onRender = (): void => {
     // A keyboard focus paint follows the input that already placed the tip.
     if (!keyboard) {
@@ -300,12 +288,12 @@ export function bindReadout(
       snap();
     }
     keyboard = false;
-    if (!showing) return;
+    if (!offEscape) return;
     if (inner && (pinned || hasHiddenSeries(chart))) {
       const index = pinned ? pinned() : current;
       const reading = inner.readPoint(index);
-      if (!reading || !visible(seriesAt(inner, index, reading))) {
-        unpin();
+      if (!reading || !isSeriesVisible(chart, seriesAt(inner, index, reading))) {
+        pin();
         return clearHover();
       }
       if (pinned) {
@@ -314,6 +302,7 @@ export function bindReadout(
         return apply(coords?.x ?? anchorX, coords?.y ?? anchorY, reading, coords);
       }
     }
+    if (overlay?.active) return rect ? apply(anchorX, anchorY) : clearHover();
     const emphasis = stage.getAttribute("data-axylo-emphasis");
     if (emphasis) emphasizeSeries(svg, +emphasis, true);
     // A render or streamed append repaints inside the same box: re-reading geometry here would force a
@@ -351,7 +340,7 @@ export function bindReadout(
         row.append(sw, doc.createElement("span"), doc.createElement("span"));
       }
       if (row.parentNode !== el) el.append(row);
-      if (k >= visibleRows) row.hidden = false;
+      if (row.hidden) row.hidden = false;
       const cells = row.children;
       setAttr(cells[0]!.children[0]!, "fill", r.color);
       writeText(cells[1]!, r.name);
@@ -365,23 +354,24 @@ export function bindReadout(
       if (more.parentNode !== el) el.append(more);
       writeText(more, `+${extra} more`);
     }
-    if (more && more.hidden === !!extra) {
+    if (more?.hidden === !!extra) {
       more.hidden = !extra;
       tipWidth = 0;
     }
   };
 
-  const show = (open: boolean): void => {
-    showing = open;
-    tip!.hidden = !open;
-    doc[open ? "addEventListener" : "removeEventListener"]?.("keydown", key as EventListener);
-  };
-  const clearHover = (): void => {
-    if (!showing) return;
-    show(false);
-    snap();
+  const hideTip = (): void => {
+    if (tip && !tip.hidden) tip.hidden = true;
     displayed = undefined;
     if (scrub) setAttr(scrub, "display", "none");
+  };
+  const clearHover = (): void => {
+    if (!offEscape) return;
+    offEscape();
+    offEscape = undefined;
+    overlay?.clear();
+    hideTip();
+    snap();
     emphasizeSeries(svg, "");
     if (inner) inner.hover(-1, null);
     else host.emit?.("hover", null);
@@ -426,66 +416,77 @@ export function bindReadout(
     if (!rows?.[1]) rows = undefined;
     if (!pinned && rows && !rows.some(hitRow)) index = rows[0]!.index;
     if (index === dismissed) return clearHover();
-    const reading = focus?.index === index ? focus : inner?.readPoint(index);
-    const series = seriesAt(inner, index, reading ?? null);
-    if (!rows && hidden && !visible(series)) return clearHover();
+    const reading = focus?.index === index ? focus : (inner?.readPoint(index) ?? null);
+    const series = rows ? -1 : seriesAt(inner, index, reading);
+    if (!rows && hidden && !isSeriesVisible(chart, series)) return clearHover();
     const text = textOf ? textOf(index) : lookup?.read ? lookup.read(index) : reading?.text;
     if (!text || gone) return clearHover();
     dismissed = -1;
-    if (!tip) {
-      tip = div(TIP);
-      tip.setAttribute("role", "presentation");
-      // Inside the stage, chrome above the plot (title, legend) cannot shift the tip off its datum.
-      tip.addEventListener?.("pointerleave", leave);
-      stage.append(tip);
-      const Observer = doc.defaultView?.ResizeObserver;
-      if (Observer) {
-        // The observer runs after layout, including for font changes and wrapping with unchanged text length.
-        observer = new Observer(([entry]) => {
-          const box = entry?.borderBoxSize?.[0];
-          if (!box || !showing) return;
-          const w = Math.round(box.inlineSize);
-          const h = Math.round(box.blockSize);
-          if (w && (w !== tipWidth || h !== tipHeight)) {
-            tipWidth = w;
-            tipHeight = h;
-            snap();
-            place();
-          }
-        });
-        observer.observe(tip, { box: "border-box" });
-      }
-    }
     // Leave a stable route through the gap between the pointer and the readout.
     if (
       pinned ||
-      !showing ||
-      (!(rows && visibleRows && sameColumn) &&
-        (current !== index || Math.hypot(px - anchorX, py - anchorY) > 18))
+      !offEscape ||
+      (!(rows && sameColumn) && (current !== index || Math.hypot(px - anchorX, py - anchorY) > 18))
     ) {
       anchorX = px;
       anchorY = py;
     }
     current = index;
-    if (!showing) show(true);
-    if (!rows) {
-      if (visibleRows) {
-        visibleRows = tipWidth = 0;
-        tip.textContent = text;
-      } else writeText(tip, text);
+    const point = coords ?? driver?.focusCoords?.(inner!.state(), index);
+    offEscape ??= listen(doc, { keydown: key });
+    const painted =
+      rows &&
+      !focus &&
+      !pinned &&
+      overlay?.paint(column!.header, rows, anchorX, anchorY, width, height, point);
+    if (painted) hideTip();
+    else {
+      overlay?.clear();
+      if (!tip) {
+        tip = div(TIP);
+        tip.setAttribute("role", "presentation");
+        // Inside the stage, chrome above the plot (title, legend) cannot shift the tip off its datum.
+        tip.addEventListener?.("pointerleave", leave);
+        stage.append(tip);
+        const Observer = doc.defaultView?.ResizeObserver;
+        if (Observer) {
+          // The observer runs after layout, including for font changes and wrapping with unchanged text length.
+          observer = new Observer(([entry]) => {
+            const box = entry?.borderBoxSize?.[0];
+            if (!box || tip!.hidden) return;
+            const w = Math.round(box.inlineSize);
+            const h = Math.round(box.blockSize);
+            if (!w || (w === tipWidth && h === tipHeight)) return;
+            tipWidth = w;
+            tipHeight = h;
+            snap();
+            place();
+          });
+          observer.observe(tip, { box: "border-box" });
+        }
+      }
+      if (tip.hidden) tip.hidden = false;
+      if (!rows) {
+        if (visibleRows) {
+          visibleRows = tipWidth = 0;
+          tip.textContent = text;
+        } else writeText(tip, text);
+      }
+      if (rows !== displayed) {
+        if (rows) render(column!.header, rows);
+        displayed = rows;
+        syncScrub(index);
+      }
+      keyboard = !!focus && !pinned;
+      place();
     }
-    if (rows !== displayed) {
-      if (rows) render(column!.header, rows);
-      displayed = rows;
-      syncScrub(index);
-    }
-    keyboard = !!focus && !pinned;
-    place();
     if (inner) {
-      const point = coords ?? driver?.focusCoords?.(inner.state(), index);
-      const detail = hoverReading(index, reading ?? null, point, text, px, py);
-      emphasizeSeries(svg, visibleRows || series < 0 ? "" : series, !!pinned);
-      inner.hover(index, detail, point ?? null);
+      emphasizeSeries(svg, series < 0 ? "" : series, !!pinned);
+      inner.hover(
+        index,
+        hoverReading(index, reading, point, text, px, py),
+        painted ? null : (point ?? null),
+      );
     } else host.emit?.("hover", { index, px, py, label: text });
   };
 
@@ -494,6 +495,7 @@ export function bindReadout(
     const box = viewport();
     const x = (clientX - box.left) / sx,
       y = (clientY - box.top) / sy;
+    if (overlay?.contains(x, y)) return;
     apply(x, y);
     shared?.guide?.(x, y);
   };
@@ -502,31 +504,36 @@ export function bindReadout(
   const leave = (e: PointerEvent): void => {
     pointer.cancel();
     const related = e.relatedTarget as Node | null;
-    if (!pinned && !within(svg, related) && !within(tip, related)) {
-      clearHover();
-      shared?.leave?.();
-    }
+    if (
+      pinned ||
+      related === svg ||
+      svg.contains?.(related) ||
+      (tip && (related === tip || tip.contains?.(related)))
+    )
+      return;
+    clearHover();
+    shared?.leave?.();
   };
   const key = (e: KeyboardEvent): void => {
-    if (e.key !== "Escape" || !showing) return;
+    if (e.key !== "Escape" || !offEscape) return;
     dismissed = current;
     pointer.cancel();
     clearHover();
     // Unpinning hands the keyboard back to the chart, so arrow keys continue from the reading focus.
     if (pinned) {
-      unpin();
+      pin();
       svg.focus?.();
     }
   };
-  const unpin = () => {
-    pinned = undefined;
-    setStageState(strip);
+  const pin = (next?: () => number) => {
+    pinned = next;
+    setStageState();
   };
   // Click pins the active datum; a second click releases it and the readout follows the pointer again.
   const click = (): void => {
-    if (!showing) return;
-    pinned = pinned ? undefined : inner ? captureDatum(inner, current) : () => current;
-    setStageState(strip);
+    if (!offEscape) return;
+    pin(pinned ? undefined : inner ? captureDatum(inner, current) : () => current);
+    if (overlay?.active) onRender();
     snap();
   };
   const off = listen(svg, {
@@ -547,7 +554,7 @@ export function bindReadout(
   const offFocus = chart.on?.("focus", (detail) => {
     const reading = detail as KeyboardReading<unknown> | null;
     if (!reading || !inner || elementRoot(svg).activeElement !== svg) return;
-    if (pinned) unpin();
+    if (pinned) pin();
     const coords = driver?.focusCoords?.(inner.state(), reading.index);
     if (coords) {
       viewport();
@@ -563,12 +570,13 @@ export function bindReadout(
     off();
     offFocus?.();
     setAttr(stage, "data-axylo-coord", null);
+    offEscape?.();
+    overlay?.clear();
+    emphasizeSeries(svg, null);
     if (tip) {
-      if (showing) show(false);
       tip.removeEventListener?.("pointerleave", leave);
-      pinned = undefined;
-      setStageState(false);
-      emphasizeSeries(svg, null);
+      strip = false;
+      pin();
       scrub?.remove();
       tip.remove();
     }
@@ -584,7 +592,7 @@ export const snappedLineGuide: FeaturePlugin<PointerHost, void, "crosshair"> = {
     const off = host.chart.on?.("hover", (detail) => {
       const x = (detail as HoverPayload | null)?.fx;
       const plot = host.geometry?.()?.plot;
-      if (x === undefined || !plot) {
+      if (x === undefined || !plot || readouts.get(host)?.overlay?.active) {
         if (line) setAttr(line, "display", "none");
         return;
       }
