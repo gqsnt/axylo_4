@@ -1,4 +1,4 @@
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -24,7 +24,7 @@ import { axes, inPlot, plotFor, plotGeometry, type AxisOptions } from "./basic-c
 import { color, dotFocus, inRange, noHit, report, type BasicOptions } from "./basic-core.js";
 import { coordinate, lowerBound, project, type Plot } from "./cartesian-core.js";
 import { reduceColumns, reducible } from "./column-reduce.js";
-import { beginCursor } from "./cursor.js";
+import { adoptSeriesCursor, beginCursor } from "./cursor.js";
 import { slotDomain } from "./extension-core.js";
 
 export type HorizonSeries = Omit<AlignedSeries, "color">;
@@ -135,6 +135,7 @@ function fold(
 export const horizonDriver: TableDriver<HorizonOptions, HorizonState, HorizonPoint> = {
   kind: "horizon",
   cssTheme: true,
+  adoptSvg: adoptSeriesCursor,
   preservesOverlay: true,
   defaultLookupMode: "x",
   prepare(options, sink) {

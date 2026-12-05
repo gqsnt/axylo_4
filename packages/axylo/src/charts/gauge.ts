@@ -1,3 +1,4 @@
+import { adoptRootCursor } from "./cursor.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -12,7 +13,7 @@ import type {
   ShellHost,
   TablePage,
 } from "../shell/contracts.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import { cachedNumberFormat } from "../format/fast.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import {
@@ -387,6 +388,7 @@ const keys = (s: GaugeState): string[] =>
 
 export const gaugeDriver: TableDriver<GaugeOptions, GaugeState, GaugePoint> = {
   cssTheme: true,
+  adoptSvg: adoptRootCursor,
   kind: "gauge",
   defaultLookupMode: "nearest",
   prepare: (options, sink) => wrapPrepared(prepareGauge(options, sink)),

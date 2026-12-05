@@ -9,9 +9,9 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
-import { mount } from "../shell/index.js";
-import { internalsOf, type TableDriver } from "../shell/runtime.js";
-import { navigateIndex, pageOf, wrapPrepared } from "./basic-core.js";
+import { mountCssChart as mount } from "./basic-core.js";
+import type { TableDriver } from "../shell/runtime.js";
+import { color, nameOf, navigateIndex, pageOf, report, wrapPrepared } from "./basic-core.js";
 import {
   axes,
   cloudLookup,
@@ -28,6 +28,8 @@ import {
   pointFocusCoords,
   pointKeyOf,
   prepareCloud,
+  hexPaint,
+  hexAlpha,
   resolvePointKey,
   round,
   type CartesianOptions,
@@ -252,13 +254,50 @@ function circles(s: BubbleState, plot: Plot, group: Element): void {
  */
 export const BUBBLE_RETAIN_CUTOFF = 200;
 
+function reportSizes(sink: DiagnosticSink, neg: number, firstNeg: string, firstNegIdx: number, total: number, maxSize: number) {
+  if (neg)
+    report(
+      sink,
+      { code: "AX187", severity: "warning", field: firstNeg, index: firstNegIdx, count: neg },
+      __DEV__ ? `${neg} bubbles have a negative or non-finite size and are not drawn.` : "",
+    );
+  if (total && !maxSize)
+    report(
+      sink,
+      { code: "AX188", severity: "warning" },
+      __DEV__ ? "Every bubble size is zero; check that the size field is the one intended." : "",
+    );
+  if (total > 10_000)
+    report(
+      sink,
+      { code: "AX189", severity: "hint", count: total },
+      __DEV__
+        ? "More than 10,000 bubbles cover each other; consider aggregating, filtering or a heatmap."
+        : "",
+    );
+}
+
 export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> = {
   cssTheme: true,
+  adoptSvg: true,
+  dispose(_svg, state) {
+    state.bits = undefined;
+    state.keys = undefined;
+  },
   preservesOverlay: true,
   kind: "bubble",
   defaultLookupMode: "nearest",
   prepare(options, sink) {
-    const base = prepareCloud<BubbleOptions, Series>(options, sink, true);
+    const base = prepareCloud<BubbleOptions, Series>(options, sink, reportSizes, (entry, index, opacity) => {
+      const paint = entry.color ?? color(index);
+      const hex = hexPaint(paint);
+      let rgb = paint;
+      if (hex?.length === 5 || hex?.length === 9) {
+        rgb = hex.slice(0, hex.length === 5 ? 4 : 7);
+        opacity *= hexAlpha(hex);
+      }
+      return { ...entry, name: nameOf(entry.name, index), paint: rgb, literal: !!hex, alpha: opacity };
+    });
     return wrapPrepared(base && { ...base, maxRadius: Math.max(0, options.maxRadius ?? 24) || 24 });
   },
   measureAndRender(s, env, svg, dirty) {
@@ -357,11 +396,5 @@ export function bubble(
   options: BubbleOptions,
   extra?: Omit<MountOptions<BubbleOptions, readonly BubbleFeature[] | undefined>, "options">,
 ): ShellChart<BubbleOptions, BubblePoint> {
-  const chart = mount(element, bubbleDriver, { ...extra, options }),
-    inner = internalsOf(chart);
-  inner?.onDestroy(() => {
-    const s = inner.state() as BubbleState;
-    s.bits = s.keys = undefined;
-  });
-  return chart;
+  return mount(element, bubbleDriver, { ...extra, options });
 }

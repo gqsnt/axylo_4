@@ -2,7 +2,7 @@
 import { elementRoot } from "../theme/root.js";
 import { color } from "../charts/basic-core.js";
 import type { ChromeHost } from "./chrome-core.js";
-import { internalsOf, setAttr, svgNode, svgOf, type MountInternals } from "../shell/runtime.js";
+import { mountOf, setAttr, svgNode, svgOf, type MountRecord } from "../shell/runtime.js";
 import {
   clearSeriesVisibility,
   hasHiddenSeries,
@@ -114,12 +114,12 @@ export const paintVisible = (el: Element, item?: Item): void => {
 export function setupLegend(
   host: ChromeHost,
   minItems: number,
-  readItems: (raw: unknown, inner: MountInternals | null) => Item[],
-  makeSwatch: (doc: Document, item: Item, inner: MountInternals | null) => SVGElement,
+  readItems: (raw: unknown, inner: MountRecord | null) => Item[],
+  makeSwatch: (doc: Document, item: Item, inner: MountRecord | null) => SVGElement,
   paintMarks: (svg: SVGSVGElement, items: Item[], changed: boolean) => void,
   options?: LegendOptions,
 ) {
-  let inner = internalsOf(host.chart);
+  let inner = mountOf(host.chart);
   let raw = host.options();
   let items = readItems(raw, inner);
   const { chart } = host;

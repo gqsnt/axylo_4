@@ -8,7 +8,7 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import {
   navigateIndex,
   luminance,
@@ -28,7 +28,7 @@ import {
   round,
 } from "./basic-cartesian.js";
 import { fitLeft, fitTick, type Plot } from "./cartesian-core.js";
-import { beginCursor } from "./cursor.js";
+import { adoptCursors, beginCursor } from "./cursor.js";
 
 export interface HeatmapColor {
   /** `sequential` (default) runs low → high; `diverging` is centred on `mid`. */
@@ -146,6 +146,13 @@ const valueText = (v: number | null): string =>
 
 export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCell> = {
   cssTheme: true,
+  adoptSvg(svg, state, seeds) {
+    const group = svg.firstElementChild;
+    if (group?.getAttribute("class") === "axylo-heatmap") {
+      adoptCursors(group, seeds);
+      state.group = group as SVGGElement;
+    }
+  },
   kind: "heatmap",
   defaultLookupMode: "nearest",
   prepare(options, sink) {

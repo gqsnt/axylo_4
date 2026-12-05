@@ -7,7 +7,7 @@ import type {
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import type { TableDriver } from "../shell/runtime.js";
 import { report, noHit, round } from "./basic-core.js";
 import {
@@ -18,6 +18,7 @@ import {
   numberText,
   plotFor,
   pointFocusCoords,
+  adoptSeriesMarks,
   retainSvg,
   type CartesianOptions,
 } from "./basic-cartesian.js";
@@ -60,6 +61,7 @@ interface BarState extends AlignedState {
 
 export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
   cssTheme: true,
+  adoptSvg: adoptSeriesMarks,
   preservesOverlay: true,
   kind: "bar",
   defaultLookupMode: "x",

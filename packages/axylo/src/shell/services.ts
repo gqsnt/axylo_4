@@ -2,6 +2,7 @@
 // Document so a detached document and its observers are collectable; each observer disconnects when its
 // last subscriber leaves, so destroyed charts leave nothing listening.
 import type { ThemeRoot, ThemeTokens } from "./contracts.js";
+import type { NativeTheme } from "./runtime.js";
 import { attachDetachSentinel } from "./dom.js";
 
 /** A unit of frame work: every job's read runs before any job's write, so N charts cause one layout. */
@@ -24,6 +25,17 @@ const names = (): string[] =>
     .split(" ")
     .map((name) => "--axylo-" + name));
 
+export const readNativeTheme: NativeTheme = (element, view, forcedColors) => {
+  const values: Record<string, string> = {};
+  const style = view?.getComputedStyle(element);
+  if (style)
+    for (const name of names()) {
+      const value = style.getPropertyValue(name).trim();
+      if (value) values[name] = value;
+    }
+  return { values, forcedColors };
+};
+
 export interface SharedTheme extends ThemeRoot {
   subscribe(listener: () => void): () => void;
 }
@@ -34,8 +46,12 @@ export interface DocumentServices {
     listener: (rect?: DOMRectReadOnly) => void,
     stage?: Element,
   ): () => void;
-  /** The shared theme for an element, or a shared cache and invalidation fan-out over a supplied root. */
-  theme(root: Element | ThemeRoot): SharedTheme;
+  /**
+   * The shared theme for an element, or a shared cache and invalidation fan-out over a supplied root.
+   * An element root needs the native reader; CSS-only charts never read one, so their bundles omit it.
+   */
+  theme(root: ThemeRoot): SharedTheme;
+  theme(root: Element | ThemeRoot, readNative: NativeTheme): SharedTheme;
   /** Releases a mounted figure when it leaves the document. */
   watchDetach(target: Element, figure: HTMLElement, listener: () => void): () => void;
   /** `first` runs in this task's microtask; later work coalesces onto the next animation frame. */
@@ -257,7 +273,7 @@ function create(doc: Document): DocumentServices {
         if (detaches.delete(record)) stopDetach();
       };
     },
-    theme(root) {
+    theme(root: Element | ThemeRoot, readNative?: NativeTheme) {
       const theme = themes.get(root);
       if (theme) return theme;
       const supplied = "read" in root ? root : null;
@@ -275,17 +291,11 @@ function create(doc: Document): DocumentServices {
         read(): ThemeTokens {
           if (cached) return cached;
           if (supplied) return (cached = supplied.read());
-          const style = view?.getComputedStyle(element);
-          const values: Record<string, string> = {};
-          if (style)
-            for (const name of names()) {
-              const v = style.getPropertyValue(name).trim();
-              if (v) values[name] = v;
-            }
-          return (cached = {
-            values,
-            forcedColors: !!(media ?? view?.matchMedia?.(forced))?.matches,
-          });
+          return (cached = readNative!(
+            element,
+            view,
+            !!(media ?? view?.matchMedia?.(forced))?.matches,
+          ));
         },
         invalidate(): void {
           cached = null;

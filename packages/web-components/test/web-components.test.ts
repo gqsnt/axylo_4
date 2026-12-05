@@ -883,6 +883,22 @@ describe('@axylo/web-components', () => {
     await el.ready;
     expect(collectElements(el.shadowRoot!, 'div')).toHaveLength(0);
     expect(collectElements(el, 'figure')).toHaveLength(1);
+    // The shadow root outlives shadow mode, and a shadow root without a slot renders none of the host's light
+    // children: exactly one default slot must project the light-DOM chart.
+    expect(collectElements(el.shadowRoot!, 'slot')).toHaveLength(1);
+    expect(collectElements(el.shadowRoot!, 'slot')[0]!.getAttribute('name')).toBeNull();
+
+    // Back into shadow mode: the slot goes, so the shadow tree holds the chart alone; and out again leaves one slot.
+    el.shadow = true;
+    await el.ready;
+    expect(collectElements(el.shadowRoot!, 'slot')).toHaveLength(0);
+    expect(collectElements(el.shadowRoot!, 'figure')).toHaveLength(1);
+    expect(collectElements(el, 'figure')).toHaveLength(0);
+    el.shadow = false;
+    await el.ready;
+    expect(collectElements(el.shadowRoot!, 'slot')).toHaveLength(1);
+    expect(collectElements(el.shadowRoot!, 'figure')).toHaveLength(0);
+    expect(collectElements(el, 'figure')).toHaveLength(1);
 
     // Clearing driver tears down cleanly; setting again mounts fresh.
     el.driver = null;

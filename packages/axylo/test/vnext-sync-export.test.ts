@@ -218,6 +218,34 @@ describe('axylo/sync', () => {
     expect(group.size).toBe(0);
   });
 
+  it('a peer driven twice in one task is announced again afterwards: its live region returns to polite', async () => {
+    const doc = new FakeDocument();
+    const hostB = el(doc);
+    // The fake node has no selector engine; sync only asks for the live region.
+    const liveOf = (node: FakeNode): FakeNode | null => {
+      for (const c of node.children) { const hit = c.attrs.has('aria-live') ? c : liveOf(c); if (hit) return hit; }
+      return null;
+    };
+    (hostB as unknown as { querySelector: (s: string) => FakeNode | null }).querySelector = (s) => (s === '[aria-live]' ? liveOf(hostB as unknown as FakeNode) : null);
+    const a = mount(el(doc), alignedDriver, { options: aligned([1, 2, 3, 4], [1, 2, 3, 4]) });
+    const b = mount(hostB, alignedDriver, { options: aligned([1, 2, 3, 4], [5, 6, 7, 8]) });
+    await a.ready;
+    await b.ready;
+    const live = liveOf(hostB as unknown as FakeNode)!;
+    expect(live.getAttribute('aria-live')).toBe('polite');
+    const group = syncCharts([a, b]);
+    for (const moves of [1, 2, 5]) {
+      for (let i = 0; i < moves; i++) a.focus(i % 4);
+      // Silent while the source's move is being mirrored, so only the source is heard.
+      expect(live.getAttribute('aria-live')).toBe('off');
+      await new Promise((done) => setTimeout(done, 5));
+      expect(live.getAttribute('aria-live')).toBe('polite');
+    }
+    group.destroy();
+    a.destroy();
+    b.destroy();
+  });
+
   it('a host keeps every live mount: destroying the newer one restores the older', () => {
     const doc = new FakeDocument();
     const host = el(doc);

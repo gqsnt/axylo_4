@@ -15,8 +15,8 @@ import type {
   ShellHost,
   TablePage,
 } from "../shell/contracts.js";
-import { mount } from "../shell/index.js";
-import { svgNode, type NumberText, type TableDriver } from "../shell/runtime.js";
+import { mountCssChart as mount } from "./basic-core.js";
+import { svgNode, updateSvg, type NumberText, type TableDriver } from "../shell/runtime.js";
 import {
   color,
   inRange,
@@ -26,6 +26,7 @@ import {
   round,
   type BasicOptions,
 } from "./basic-core.js";
+import { adoptCursors } from "./cursor.js";
 import { prepareSvg } from "./hierarchy-core.js";
 import {
   INK,
@@ -219,7 +220,7 @@ function force(
       dy = py[p]! - py[q]!;
     if (dx === 0 && dy === 0) ((dx = Math.cos(p + q)), (dy = Math.sin(p + q)));
     const d2 = dx * dx + dy * dy,
-      f = d2 > 1e-4 ? 1 / d2 : 1e4;
+      f = (d2 > 1e-4 ? 1 / d2 : 1e4);
     fx[p]! += dx * f;
     fy[p]! += dy * f;
     fx[q]! -= dx * f;
@@ -276,7 +277,7 @@ function force(
                 dy = Math.sin(stamp);
               }
               const d2 = dx * dx + dy * dy,
-                f = w * (d2 > 1e-4 ? 1 / d2 : 1e4);
+                f = w * ((d2 > 1e-4 ? 1 / d2 : 1e4));
               fx[p]! += dx * f;
               fy[p]! += dy * f;
               p = links[p]!;
@@ -294,7 +295,7 @@ function force(
       const baseA = children[a]!,
         baseB = children[b]!;
       if ((baseA === 0 && baseB === 0) || wsum * wsum < DUAL_THETA2 * d2) {
-        const inv = d2 > 1e-4 ? 1 / d2 : 1e4;
+        const inv = (d2 > 1e-4 ? 1 / d2 : 1e4);
         const fA = mass[b]! * inv,
           fB = mass[a]! * inv;
         afx[a]! += dx * fA;
@@ -513,7 +514,7 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
     inDegree = new Int32Array(n),
     outDegree = new Int32Array(n),
     parent = new Int32Array(n),
-    rawDeg = new Int32Array(n);
+    rawStart = new Int32Array(n + 1);
   for (let i = 0; i < n; i++) parent[i] = i;
   const find = (i: number): number => {
     while (parent[i] !== i) i = parent[i] = parent[parent[i]!]!;
@@ -526,20 +527,23 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
     degree[t]!++;
     if (directedEdge[e]) (outDegree[s]!++, inDegree[t]!++);
     parent[find(s)] = find(t);
-    if (s !== t) (rawDeg[s]!++, rawDeg[t]!++);
+    if (s !== t) (rawStart[s + 1]!++, rawStart[t + 1]!++);
   }
   let components = 0;
-  for (let i = 0; i < n; i++) if (find(i) === i) components++;
-  const rawStart = new Int32Array(n + 1);
-  for (let i = 0; i < n; i++) rawStart[i + 1] = rawStart[i]! + rawDeg[i]!;
-  const cursor = rawStart.slice(0, n),
+  for (let i = 0; i < n; i++) {
+    // Each connected component has exactly one union-find root.
+    if (parent[i] === i) components++;
+    rawStart[i + 1]! += rawStart[i]!;
+    parent[i] = i;
+  }
+  const adjStart = rawStart.slice(),
     rawAdj = new Int32Array(rawStart[n]!);
   for (let e = 0; e < m; e++) {
     const s = source[e]!,
       t = target[e]!;
-    if (s !== t) ((rawAdj[cursor[s]!++] = t), (rawAdj[cursor[t]!++] = s));
+    if (s !== t) ((rawAdj[adjStart[s]!++] = t), (rawAdj[adjStart[t]!++] = s));
   }
-  const adjStart = new Int32Array(n + 1);
+  adjStart[0] = 0;
   let write = 0;
   for (let i = 0; i < n; i++) {
     const s0 = rawStart[i]!,
@@ -582,8 +586,7 @@ function prepareGraph(options: GraphOptions, sink: DiagnosticSink): GraphState |
     shownEdge = new Uint8Array(m);
   let shownNodes = n,
     shownEdges = m;
-  const order = new Int32Array(n);
-  for (let i = 0; i < n; i++) order[i] = i;
+  const order = parent;
   order.sort(degreeOrder(degree));
   if (n + m > cap) {
     shownNodes = Math.min(n, Math.max(cap - m, Math.ceil(cap / 2)));
@@ -646,12 +649,10 @@ function renderGraph(s: GraphState, env: RenderEnv, svg: SVGSVGElement, dirtyMas
   // Labels participate in the measurement batch, so their removals stay outside the retained mark cursor.
   let labels = boxCache.get(svg);
   if (!labels) boxCache.set(svg, (labels = { boxes: new Map(), texts: [] }));
-  for (const label of labels.texts) label.remove();
-  labels.texts.length = 0;
   const out = prepareSvg(svg, env.width, env.height);
   const remaining = drawGraph(s, env, out.write);
   out.finish();
-  if (remaining > 0) drawLabels(s, env, svg, Math.min(remaining, 200), labels.boxes, labels.texts);
+  drawLabels(s, env, svg, clamp(remaining, 0, 200), labels.boxes, labels.texts);
 }
 
 function drawGraph(
@@ -763,6 +764,7 @@ function drawLabels(
   const sx = s.sx!,
     sy = s.sy!,
     box = new Float32Array(maxLabels * 4);
+  let used = 0;
   let accepted = 0;
 
   // With at most 200 winners, both passes can reuse the same bounded rectangle buffer.
@@ -785,23 +787,20 @@ function drawLabels(
   const labelAt = (text: string, x: number, y: number, cls: string): void => {
     if (!text || (preCull && !tryPlace(x, y, x + Math.max(8, text.length * 6.8), y + 12))) return;
     // Keep the anchor inside the viewBox; near the right edge the label grows leftwards instead.
-    const node = svgNode(svg.ownerDocument, "text", {
-      x: clamp(x, 6, env.width - 6),
-      y: clamp(y + 10, 12, env.height - 6),
-      fill: INK,
-      "font-size": 11,
-      class: cls + " axylo-text-halo",
+    const attrs = {
+      x: clamp(x, 6, env.width - 6), y: clamp(y + 10, 12, env.height - 6),
+      fill: INK, "font-size": 11, class: cls + " axylo-text-halo",
       "text-anchor": x + text.length * 6.8 > env.width - 6 ? "end" : "start",
-    });
-    node.textContent = text;
-    svg.appendChild(node);
-    texts.push(node);
+    };
+    const node = texts[used] ??= svg.appendChild(svgNode(svg.ownerDocument, "text", {}));
+    used++;
+    updateSvg(node, attrs, text);
   };
   for (const i of s.labelOrder) {
-    if (preCull && accepted >= maxLabels) break;
+    if (!maxLabels || preCull && accepted >= maxLabels) break;
     labelAt(s.labels[i]!, sx[i]! + RADIUS + 2, sy[i]! - 6, "axylo-label");
   }
-  for (let e = 0; e < s.source.length && (!preCull || accepted < maxLabels); e++) {
+  for (let e = 0; maxLabels > 0 && e < s.source.length && (!preCull || accepted < maxLabels); e++) {
     const label = s.edgeLabels[e]!;
     if (!label || !s.shownEdge[e]) continue;
     const a = s.source[e]!,
@@ -813,7 +812,8 @@ function drawLabels(
       "axylo-edge-label axylo-label",
     );
   }
-  if (!texts.length) return;
+  while (texts.length > used) texts.pop()!.remove();
+  if (!used) return;
   const hasBBox = typeof texts[0]!.getBBox === "function";
   if (preCull && !hasBBox) return;
   accepted = 0;
@@ -936,6 +936,12 @@ function graphSummary(s: GraphState): string {
 
 export const graphDriver: TableDriver<GraphOptions, GraphState, GraphPoint> = {
   cssTheme: true,
+  adoptSvg(svg, _state, seeds) {
+    // Font measurement can select different labels in the browser. Seed only the geometry cursor.
+    const texts = seeds.graphTexts(svg);
+    adoptCursors(svg, seeds, 0, svg.children.length - texts.length);
+    boxCache.set(svg, { boxes: new Map(), texts });
+  },
   kind: "graph",
   defaultLookupMode: "nearest",
   prepare: (options, sink) => wrapPrepared(prepareGraph(options, sink)),

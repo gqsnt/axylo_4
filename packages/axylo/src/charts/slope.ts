@@ -8,7 +8,7 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import { setAttr, type NumberText, type TableDriver } from "../shell/runtime.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import { color, nameOf, navigateIndex, pageOf, report } from "./basic-core.js";
 import { clampIndex, validDomains, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, fitTick, project, type Domain } from "./cartesian-core.js";
@@ -191,6 +191,7 @@ function renderSlope(
 
 export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
   cssTheme: true,
+  adoptSvg: true,
   kind: "slope",
   defaultLookupMode: "nearest",
   prepare(options, sink) {

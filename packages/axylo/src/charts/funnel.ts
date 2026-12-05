@@ -1,3 +1,4 @@
+import { adoptRootCursor } from "./cursor.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -13,7 +14,7 @@ import type {
   ShellHost,
   TablePage,
 } from "../shell/contracts.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { formatExact, formatPercent1 } from "../format/fast.js";
 import {
@@ -339,6 +340,7 @@ export function funnelLookup(s: FunnelState): LookupIndex {
 
 export const funnelDriver: TableDriver<FunnelOptions, FunnelState, FunnelPoint> = {
   cssTheme: true,
+  adoptSvg: adoptRootCursor,
   kind: "funnel",
   defaultLookupMode: "nearest",
   prepare(options, sink) {

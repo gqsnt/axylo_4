@@ -1,3 +1,4 @@
+import { adoptRootCursor } from "./cursor.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -12,7 +13,7 @@ import type {
   ShellHost,
   TablePage,
 } from "../shell/contracts.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { fitTick } from "./cartesian-core.js";
 import { color, inRange, navigateIndex, noHit, pageOf, report, type BasicOptions } from "./basic-core.js";
@@ -351,6 +352,7 @@ export function chordLookup(s: ChordState): LookupIndex {
 
 export const chordDriver: TableDriver<ChordOptions, ChordState, ChordPoint> = {
   cssTheme: true,
+  adoptSvg: adoptRootCursor,
   kind: "chord",
   defaultLookupMode: "nearest",
   prepare: (options, sink) => wrapPrepared(prepareChord(options, sink)),

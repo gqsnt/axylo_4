@@ -9,8 +9,8 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { mount } from "../shell/index.js";
-import { beginCursor } from "./cursor.js";
+import { mountCssChart as mount } from "./basic-core.js";
+import { adoptSeriesCursor, beginCursor } from "./cursor.js";
 import {
   color,
   navigateIndex,
@@ -99,6 +99,7 @@ const binOf = (s: HistogramState, i: number): HistogramBin => ({
 
 export const histogramDriver: TableDriver<HistogramOptions, HistogramState, HistogramBin> = {
   cssTheme: true,
+  adoptSvg: adoptSeriesCursor,
   kind: "histogram",
   defaultLookupMode: "x",
   prepare(options, sink) {

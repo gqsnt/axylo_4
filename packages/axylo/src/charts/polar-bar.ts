@@ -1,3 +1,4 @@
+import { adoptRootCursor } from "./cursor.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -13,7 +14,7 @@ import type {
   ShellHost,
   TablePage,
 } from "../shell/contracts.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { fitTick } from "./cartesian-core.js";
 import { color, inRange, nameOf, navigateIndex, noHit, pageOf, report, resolveLabel, type BasicOptions } from "./basic-core.js";
@@ -195,6 +196,7 @@ export function polarBarLookup(s: PolarBarState): LookupIndex {
 
 export const polarBarDriver: TableDriver<PolarBarOptions, PolarBarState, PolarBarPoint> = {
   cssTheme: true,
+  adoptSvg: adoptRootCursor,
   kind: "polarBar",
   defaultLookupMode: "nearest",
   prepare: (options, sink) => wrapPrepared(preparePolarBar(options, sink)),

@@ -1,4 +1,4 @@
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -42,7 +42,7 @@ import {
   type Plot,
 } from "./cartesian-core.js";
 import { reduceColumns, reducible } from "./column-reduce.js";
-import { beginCursor } from "./cursor.js";
+import { adoptSeriesCursor, beginCursor } from "./cursor.js";
 import { reportGaps } from "./extension-core.js";
 
 export type RidgelineSeries = AlignedSeries;
@@ -162,6 +162,7 @@ function ridgePaths(s: RidgelineState, plot: Plot, lane: Lane, i: number, px: Fl
 export const ridgelineDriver: TableDriver<RidgelineOptions, RidgelineState, RidgelinePoint> = {
   kind: "ridgeline",
   cssTheme: true,
+  adoptSvg: adoptSeriesCursor,
   preservesOverlay: true,
   prepare(options, sink) {
     const overlap = options.overlap ?? 0.45;

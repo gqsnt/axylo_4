@@ -1,3 +1,4 @@
+import { adoptRootCursor } from "./cursor.js";
 // axylo/charts/sunburst: the vNext sunburst driver on axylo/shell; shares the typed-array hierarchy engine.
 import type {
   AnyFeature,
@@ -7,7 +8,7 @@ import type {
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import type { TableDriver } from "../shell/runtime.js";
 import {
   COMPOUND_THRESHOLD,
@@ -41,6 +42,7 @@ export type SunburstState = HierarchyState<SunburstOptions>;
 
 export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, SunburstPoint> = {
   cssTheme: true,
+  adoptSvg: adoptRootCursor,
   kind: "sunburst",
   defaultLookupMode: "nearest",
   prepare: prepareHierarchy,

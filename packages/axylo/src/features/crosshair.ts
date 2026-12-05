@@ -1,6 +1,6 @@
 // axylo/features/crosshair: transient SVG guides for standalone and paired pointer input.
 import type { FeaturePlugin } from "../shell/contracts.js";
-import { internalsOf, setAttr } from "../shell/runtime.js";
+import { mountOf, setAttr } from "../shell/runtime.js";
 import type { PointerHost } from "./tooltip.js";
 import {
   drawGuide,
@@ -29,7 +29,7 @@ export function crosshair(
   return {
     id: "crosshair",
     setup(host) {
-      const inner = internalsOf(host.chart);
+      const inner = mountOf(host.chart);
       if (NON_CARTESIAN.test(inner?.kind ?? "")) return;
       let svg = host.svg ?? inner?.svg;
       let vertical: SVGLineElement | undefined, horizontal: SVGLineElement | undefined;

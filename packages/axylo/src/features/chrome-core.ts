@@ -1,6 +1,6 @@
 // Shared chrome implementations for both stylesheet choices.
 import type { ChartGeometry, FeaturePlugin, ShellEvent } from "../shell/contracts.js";
-import { internalsOf, setAttr, svgNode, svgOf, type MountInternals } from "../shell/runtime.js";
+import { mountOf, setAttr, svgNode, svgOf, type MountRecord } from "../shell/runtime.js";
 import type { PolarOptions, PolarState } from "../charts/donut.js";
 import type { FunnelState } from "../charts/funnel.js";
 import { htmlEl } from "./pointer-frame.js";
@@ -58,7 +58,7 @@ const swatchOf = (kind = ""): number =>
 
 function inferLegendItems(
   raw: unknown,
-  inner: MountInternals | null,
+  inner: MountRecord | null,
   explicit?: readonly LegendItem[],
 ): Item[] {
   const o = raw as
@@ -127,7 +127,7 @@ function syncSvg(svg: SVGSVGElement, items: Item[]): void {
 
 export type { LegendCapability, LegendItem, LegendOptions } from "./legend.js";
 
-function legendSwatch(doc: Document, item: Item, inner: MountInternals | null): SVGElement {
+function legendSwatch(doc: Document, item: Item, inner: MountRecord | null): SVGElement {
   const { kind, color } = item;
   const swatch = swatchSvg(doc, [18, 16, 10, 12][kind]!);
   const area = kind === 1;
@@ -164,7 +164,7 @@ export function createLegend(
     setup(host) {
       adoptCss?.(host.element);
       const { chart } = host;
-      const inner = internalsOf(chart);
+      const inner = mountOf(chart);
       const retainedLine = inner?.kind === "line" && inner.driver.preservesOverlay;
       const paint = (svg: SVGSVGElement, items: Item[], changed: boolean) => {
         const children = retainedLine ? svg.children[4]?.children : undefined;

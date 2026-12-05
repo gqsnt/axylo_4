@@ -1,3 +1,4 @@
+import type { SsrSeeds } from "../shell/adopt.js";
 import type {
   FocusCoords,
   KeyboardReading,
@@ -15,7 +16,7 @@ import type {
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import type { DiagnosticSink } from "../shell/contracts.js";
 import {
   DIRTY_DATA,
@@ -300,6 +301,10 @@ function paintLabel(
 }
 
 let frames: WeakMap<SVGSVGElement, Map<number, SVGElement>> | undefined;
+
+export function adoptPolar(svg: SVGSVGElement, state: PolarState<PolarOptions>, seeds: SsrSeeds): void {
+  (frames ??= new WeakMap()).set(svg, seeds.polar(svg, state.slices.length));
+}
 
 export function polarRender(
   s: PolarState<PolarOptions>,
@@ -667,6 +672,7 @@ export const polarResolveKey = (s: PolarState<PolarOptions>, key: SyncKey): numb
 
 export const donutDriver: TableDriver<DonutOptions, PolarState<DonutOptions>, DonutSlice> = {
   cssTheme: true,
+  adoptSvg: adoptPolar,
   preservesOverlay: true,
   kind: "donut",
   defaultLookupMode: "nearest",

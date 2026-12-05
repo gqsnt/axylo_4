@@ -82,7 +82,7 @@ const BARRELS = [
   "network",
   "parallel",
 ];
-const VNEXT = [...BARRELS, "shell", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A, ...E1B, ...E2A, ...E2B, ...E2C, ...C15, ...S1, ...UX];
+const VNEXT = [...BARRELS, "shell", "shell/adopt", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A, ...E1B, ...E2A, ...E2B, ...E2C, ...C15, ...S1, ...UX];
 
 /** Relative .js modules reachable under `tree` (`dist/prod` or `dist/dev`) from the listed vNext entries. */
 function jsClosure(
@@ -301,8 +301,12 @@ describe.each(NAMES)("%s tarball", (name) => {
         // vNext (M0): ./shell from the shared chunk builds, its declarations, and the ./style.css alias.
         "dist/prod/shell.js",
         "dist/dev/shell.js",
+        "dist/prod/shell/adopt.js",
+        "dist/dev/shell/adopt.js",
         "dist/shell/index.d.ts",
         "dist/shell/contracts.d.ts",
+        "dist/shell/adopt.d.ts",
+        "dist/shell/dom.d.ts",
         "dist/style.css",
         // M1-A: the opt-in ./features/styles entry.
         "dist/prod/features/styles.js",

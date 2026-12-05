@@ -118,6 +118,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/dev/parallel.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/polar.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/shell.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/shell/adopt.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/spatial.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/stats.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/sync.js` | built from `packages/axylo/src` | MIT |
@@ -207,10 +208,13 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/prod/parallel.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/polar.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/shell.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/shell/adopt.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/spatial.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/stats.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/sync.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/shell/adopt.d.ts` | emitted from `packages/axylo/src/shell/adopt.ts` | MIT |
 | `axylo` | `dist/shell/contracts.d.ts` | emitted from `packages/axylo/src/shell/contracts.ts` | MIT |
+| `axylo` | `dist/shell/dom.d.ts` | emitted from `packages/axylo/src/shell/dom.ts` | MIT |
 | `axylo` | `dist/shell/index.d.ts` | emitted from `packages/axylo/src/shell/index.ts` | MIT |
 | `axylo` | `dist/shell/runtime.d.ts` | emitted from `packages/axylo/src/shell/runtime.ts` | MIT |
 | `axylo` | `dist/spatial.d.ts` | emitted from `packages/axylo/src/spatial.ts` | MIT |

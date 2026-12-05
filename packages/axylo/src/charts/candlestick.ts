@@ -9,7 +9,7 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import { svgNode, type NumberText, type TableDriver } from "../shell/runtime.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import { navigateIndex, noHit, pageOf, report } from "./basic-core.js";
 import {
   axes,
@@ -112,6 +112,7 @@ export const candlestickDriver: TableDriver<
   CandlestickPoint
 > = {
   cssTheme: true,
+  adoptSvg: true,
   kind: "candlestick",
   defaultLookupMode: "x",
   prepare(options, sink) {

@@ -60,6 +60,9 @@ const seriesOf = (detail: unknown): number | undefined => {
   return typeof s === 'number' ? s : undefined;
 };
 
+// Live regions muted until their queued restore; shared so two groups driving one peer cannot cross restores.
+let muted: WeakSet<Element> | undefined;
+
 export function createSyncGroup(
   options: SyncOptions = {},
   adoptCss?: (element: HTMLElement) => void,
@@ -101,14 +104,16 @@ export function createSyncGroup(
   // A peer driven by another chart repaints its reading but stays silent, so a screen reader hears the source only.
   const quietly = (peerInner: MountInternals, run: () => void): void => {
     const live = peerInner.element.querySelector?.('[aria-live]') ?? null;
-    const was = live?.getAttribute('aria-live') ?? null;
-    if (live) live.setAttribute('aria-live', 'off');
-    try {
-      run();
-    } finally {
+    // One mute and one restore per task and region: a second move before the restore would otherwise read back
+    // its own 'off' as the value to restore and leave the peer silent for good.
+    if (live && !(muted ??= new WeakSet()).has(live)) {
+      const was = live.getAttribute('aria-live')!;
+      muted.add(live);
+      live.setAttribute('aria-live', 'off');
       // Restored after the mutation is queued, so the peer's own later readings are announced again.
-      if (live && was !== null) setTimeout(() => live.setAttribute('aria-live', was), 0);
+      setTimeout(() => { muted!.delete(live); live.setAttribute('aria-live', was); }, 0);
     }
+    run();
   };
 
   const propagateReading = (chart: object, srcInner: MountInternals | null, detail: unknown, isHover: boolean): void => {

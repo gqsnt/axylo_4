@@ -4,6 +4,15 @@ type Attrs = Record<string, string | number | null>;
 type Slot = [node: Element, keys: string[], text: boolean];
 
 const cursors = new WeakMap<Element, Slot[]>();
+type Seeds = import("../shell/adopt.js").SsrSeeds;
+
+export function adoptCursors(parent: Element, seeds: Seeds, start = 0, end = parent.children.length): void {
+  seeds.cursor(parent, cursors, start, end);
+}
+// A cursor's owner supplies its cache; the opt-in hydrator does the tree walk.
+export const adoptRootCursor = { slots: cursors };
+export const adoptSeriesCursor = { slots: cursors, series: true };
+
 export function beginCursor(parent: Element, before: Element | null = null) {
   let slots = cursors.get(parent);
   if (!slots) cursors.set(parent, (slots = []));

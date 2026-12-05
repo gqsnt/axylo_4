@@ -1,6 +1,6 @@
 import { line as leanLine, type LineOptions } from "../charts/line.js";
 import { color, nameOf } from "../charts/basic-core.js";
-import { internalsOf } from "../shell/runtime.js";
+import { mountOf } from "../shell/runtime.js";
 import { elementRoot } from "../theme/root.js";
 import {
   dashSwatch,
@@ -20,7 +20,7 @@ const lineReadout = {
   id: "tooltip",
   setup(host: PointerHost) {
     adoptReadoutCss(host.element);
-    return bindReadout(host, host.svg!, internalsOf(host.chart), "x", Infinity);
+    return bindReadout(host, host.svg!, mountOf(host.chart), "x", Infinity);
   },
 } as const;
 

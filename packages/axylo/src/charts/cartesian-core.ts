@@ -452,6 +452,7 @@ function encodePath(
     return d;
   }
   const column = (rank: number) => Math.floor(projectedX(rank) * bucketScale);
+  const lookahead = Math.ceil((2 * (end - start)) / plot.width);
   let centerPrefix: string;
   if (order || n < 4096) cache = undefined;
   let blocks = cache?.indices?.[series];
@@ -472,8 +473,8 @@ function encodePath(
     const col = column(k);
     // Two decimals keep fractional-DPR centers inside their device pixel at a third of the bytes.
     centerPrefix = "L" + Math.round((col * 100 + 50) / bucketScale) / 100 + ",";
-    // Most columns fit in one superblock. Wider columns still search the full window.
-    const probe = k + 1024;
+    // Start near the next column at this zoom density. Wide columns still search the full window.
+    const probe = k + lookahead;
     const stop = lowerBound(
       probe < end && column(probe) > col ? probe : end,
       col,
@@ -819,6 +820,7 @@ export function renderLineFrame(
   spec: FrameSpec,
   drawGrid = gridPath,
   clipId = (clip: Element) => (clip.id ||= nextClipId()),
+  ownsTail = false,
 ): Element {
   const { plot } = spec;
   // Build chrome off the live tree; its completed slots can enter in one operation.
@@ -840,8 +842,8 @@ export function renderLineFrame(
   writeAxis(yg, spec.y, spec.yDomain, plot, undefined, positions, spec.yDescending);
   drawGrid(grid, plot, positions);
   renderXTicks(xg, spec);
-  if (frame === svg) trimFrame(svg, 5, "axylo-overlay", "axylo-volume");
-  else svg.append(...frame.children);
+  if (frame !== svg) svg.append(...frame.children);
+  else if (!ownsTail) trimFrame(svg, 5, "axylo-overlay", "axylo-volume");
   return sg;
 }
 
