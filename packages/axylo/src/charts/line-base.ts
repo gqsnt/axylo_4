@@ -8,7 +8,7 @@ import type {
   ShellChartBase,
   ShellEvent,
 } from "../shell/contracts.js";
-import { attachDetachSentinel } from "../shell/dom.js";
+import { attachDetachSentinel, pageLocale, rejectionDetail } from "../shell/dom.js";
 
 import { openTable, TABLE_PAGE_SIZE, type OpenTable } from "../shell/table.js";
 import { report } from "./basic-core.js";
@@ -503,9 +503,9 @@ export function line(element: HTMLElement, options: LineOptions, extra?: BaseOpt
       throw new Error(`axylo/line-base: unsupported ${field}`);
     }
   }
-  const create = (o: LineOptions) => prepare(o, sink, doc.documentElement.lang || "en");
+  const create = (o: LineOptions) => prepare(o, sink, pageLocale(doc));
   let model = create(options);
-  if (!model) throw new Error("axylo/shell: options rejected");
+  if (!model) throw new Error("axylo/shell: options rejected" + (__DEV__ ? rejectionDetail(diagnostics) : ""));
   const focusable = extra?.focusable !== false;
   const html = <K extends keyof HTMLElementTagNameMap>(tag: K, classes: string) => {
     const node = doc.createElement(tag);

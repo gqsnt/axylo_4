@@ -103,7 +103,7 @@ describe("packed browser diagnostics match the reference", () => {
               await chart.ready;
               return { rejected: false, heard, stored: chart.diagnostics() };
             } catch (error) {
-              if (!(error instanceof Error) || error.message !== "axylo/shell: options rejected")
+              if (!(error instanceof Error) || !error.message.startsWith("axylo/shell: options rejected"))
                 throw error;
               return { rejected: true, heard, stored: [] };
             } finally {

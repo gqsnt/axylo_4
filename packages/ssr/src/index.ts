@@ -66,6 +66,18 @@ function normalizeSvgIds(root: VirtualElement, prefix: string): void {
   }
 }
 
+/**
+ * Server locales arrive as `en_US`, a raw Accept-Language value or an empty string; Intl throws a RangeError on
+ * each, which would turn one malformed request header into a failed page. Falls back to English.
+ */
+function safeLocale(locale: string): string {
+  try {
+    return Intl.getCanonicalLocales(locale.trim().replace('_', '-'))[0]!;
+  } catch {
+    return 'en';
+  }
+}
+
 export function renderToString<O, S, P, D = never>(
   driver: ChartDriver<O, S, P, D>,
   options: O,
@@ -76,7 +88,8 @@ export function renderToString<O, S, P, D = never>(
   const width = ssrOpts?.width ?? 640;
   const height = ssrOpts?.height ?? 360;
   const dpr = ssrOpts?.dpr ?? 1;
-  const locale = ssrOpts?.locale ?? 'en';
+  const given = ssrOpts?.locale ?? 'en';
+  const locale = safeLocale(given);
   const forcedColors = ssrOpts?.forcedColors ?? false;
   const themeValues = ssrOpts?.themeValues ?? {};
   const idPrefix = ssrOpts?.idPrefix;
@@ -130,7 +143,7 @@ export function renderToString<O, S, P, D = never>(
     ? serializeTable(driver, state, `${label} data`, ssrOpts.maxTableRows ?? 500, hidden)
     : '';
   return {
-    html: `<figure class="axylo axylo-figure" role="figure" aria-label="${escapeAttr(label)}" aria-describedby="${id}" data-axylo-ssr="1" data-axylo-driver="${escapeAttr(`${driver.kind} ${dpr} ${locale}`)}"><p class="${hidden}" id="${id}">${escapeText(summaryText)}</p>${stageHtml}${table}<div class="${hidden}" aria-live="polite" aria-atomic="true"></div></figure>`,
+    html: `<figure class="axylo axylo-figure" role="figure" aria-label="${escapeAttr(label)}" aria-describedby="${id}" data-axylo-ssr="1" data-axylo-driver="${escapeAttr(`${driver.kind} ${dpr} ${given}`)}"><p class="${hidden}" id="${id}">${escapeText(summaryText)}</p>${stageHtml}${table}<div class="${hidden}" aria-live="polite" aria-atomic="true"></div></figure>`,
     svg: svgHtml,
     summary: summaryText,
     diagnostics,

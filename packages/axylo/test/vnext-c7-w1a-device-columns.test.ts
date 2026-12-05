@@ -306,12 +306,16 @@ function envelope(
   return { snapped, original };
 }
 
-const vertices = (path: string): Vertex[] =>
-  Array.from(path.matchAll(/([ML])([^,]+),([^ML]+)/g), ([, cmd, x, y]) => [
-    cmd!,
-    Number(x),
-    Number(y),
-  ]);
+function vertices(path: string): Vertex[] {
+  let x = NaN;
+  return Array.from(
+    path.matchAll(/([ML])([^,]+),([^MLV]+)|V([^MLV]+)/g),
+    ([, cmd, px, y, verticalY]) => {
+      if (cmd) x = Number(px);
+      return [cmd ?? "L", x, Number(y ?? verticalY)];
+    },
+  );
+}
 const diagonals = (points: Vertex[]) =>
   points.filter(
     ([cmd, x, y], i) => cmd === "L" && x !== points[i - 1]![1] && y !== points[i - 1]![2],

@@ -65,6 +65,11 @@ describe('K1a stylesheet (spec L2–L4, A5, DX6)', () => {
     expect(minified).not.toContain('@container');
   });
 
+  it('keeps changing summaries in one line within the clipped screen-reader box', () => {
+    expect(minified).toMatch(/\.axylo-visually-hidden\{[^}]*clip-path:\s*inset\(50%\)\s*!important/);
+    expect(minified).toMatch(/\.axylo-visually-hidden\{[^}]*white-space:\s*nowrap\s*!important/);
+  });
+
   it('minifies to at most the base CSS gzip-9 cap', () => {
     const bytes = gzipSync(minified, { level: 9 }).length;
     expect(bytes).toBeLessThanOrEqual(sourceGzip9Bytes['base-css']);

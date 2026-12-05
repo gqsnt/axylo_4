@@ -65,7 +65,7 @@ export function scanColumn(
   // At high density, larger blocks trade inexpensive edge reads for fewer index writes.
   const shift = blockShift(n);
   const small = n >>> shift;
-  const index = blocks ? new Int32Array(small + (shift === 5 ? n >>> 10 : 0)) : undefined;
+  const index = blocks ? new Int32Array(small + (shift === 8 ? 0 : n >>> 10)) : undefined;
   const paired = x && ArrayBuffer.isView(values) && Number.isFinite(values[0]);
   let min = Infinity,
     max = -Infinity,
@@ -311,7 +311,8 @@ export function fitTick(label: string, pixels: number): string {
     : "…";
 }
 
-const blockShift = (n: number) => (n >= 65536 ? 8 : 5);
+// A 256-sample block rarely fits a device column when a medium-size line is zoomed.
+const blockShift = (n: number) => (n >= 262_144 ? 8 : n >= 65536 ? 4 : 5);
 
 /** Offsets into the borrowed column, four bytes per complete block (256 samples at high density).
  * A negative entry forces the encoder to visit the gaps inside that block. */
@@ -429,13 +430,14 @@ function encodePath(
 ): string {
   const bottom = plot.top + plot.height;
   const ky = plot.height / (y1 - y0);
-  const pointAt = (rank: number, v: number, prefix = lineX(Math.round(projectedX(rank) * 10))) =>
-    prefix + coordinate(bottom - (v - y0) * ky);
+  const pointAt = (rank: number, v: number, prefix?: string) =>
+    (prefix ?? lineX(Math.round(projectedX(rank) * 10))) + coordinate(bottom - (v - y0) * ky);
   let d = "";
-  const readY = order ? (k: number) => y[order[k]!]! : (k: number) => y[k]!;
+  const readY = (k: number) => y[order?.[k] ?? k]!;
   noGaps = noGaps && !order;
   const shift = blockShift(n);
-  const verticals = bucketScale === 1 && n >= 1_000_000;
+  // A vertical command preserves the stroke when consecutive snapped vertices share x.
+  const verticals = bucketScale === 1 && n >= 65536;
   let move = true;
   function put(rank: number, v: number, prefix?: string) {
     // A lone sample's round cap belongs at its exact x, even inside a snapped column.
@@ -445,15 +447,9 @@ function encodePath(
     move = false;
   }
   if (!bucketScale) {
-    let k = start;
-    // A validated, gap-free run only needs the move and isolated-dot rules on its first point.
-    if (noGaps && k < end) {
-      put(k, y[k]!);
-      while (++k < end) d += pointAt(k, y[k]!);
-    }
-    for (; k < end; k++) {
+    for (let k = start; k < end; k++) {
       const v = readY(k);
-      if (Number.isFinite(v)) put(k, v);
+      if (noGaps || Number.isFinite(v)) put(k, v);
       else move = true;
     }
     return d;
@@ -491,10 +487,15 @@ function encodePath(
           ? lineX(col * 10 + 5)
           : "L" + Math.round((col * 100 + 50) / bucketScale) / 100 + ",";
     }
-    // Use the last column's sample count as a bound, verified with the exact projection.
-    let bound = k + span;
-    if (!(bound < end && column(bound) > col)) bound = end;
-    const stop = column(bound - 1) === col ? bound : lowerBound(bound, col, column, true, k + 1);
+    // Adjacent device columns often differ by just one sample. Verify both edges with the exact projection.
+    let stop = Math.min(end, k + span);
+    if (stop < end && column(stop) === col) {
+      stop++;
+      if (stop < end && column(stop) === col) stop = lowerBound(end, col, column, true, stop + 1);
+    } else if (stop > k + 1 && column(stop - 1) !== col) {
+      stop--;
+      if (column(stop - 1) !== col) stop = lowerBound(stop, col, column, true, k + 1);
+    }
     span = stop - k;
     first = low = high = k;
     let min = Infinity,
@@ -503,7 +504,7 @@ function encodePath(
       if (cache && !(k & mask) && k + size <= stop) {
         blocks ??= (cache.indices ??= [])[series] = indexLine(y, n);
         const superBlock =
-          shift === 5 && !(k & 1023) && k + 1024 <= stop ? blocks[(n >>> 5) + (k >>> 10)]! : -1;
+          shift !== 8 && !(k & 1023) && k + 1024 <= stop ? blocks[(n >>> shift) + (k >>> 10)]! : -1;
         const offsets = superBlock >= 0 ? superBlock : blocks[k >>> shift]!;
         if (offsets >= 0) {
           const a = k + (offsets >>> 10),

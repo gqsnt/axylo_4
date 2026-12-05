@@ -45,10 +45,20 @@ type Readable = LookupIndex & {
 const TIP = "axylo-tooltip";
 export const MAX_ROWS = 8;
 
-/** Keep the readout near the sample and within the stage. */
-export function beside(at: number, size: number, span: number): number {
-  const after = at + 12;
-  return Math.max(0, Math.min(span - size, after + size <= span ? after : at - size - 12));
+/**
+ * Keep the readout near the sample and within the stage, preferring the side after `at`. A finger covers the
+ * contact point and the hand spreads below it, so for `touch` the readout prefers the side before, 32 px clear,
+ * and goes after only when there is no room.
+ */
+export function beside(at: number, size: number, span: number, touch?: boolean): number {
+  const gap = touch ? 32 : 12;
+  return Math.max(
+    0,
+    Math.min(
+      span - size,
+      (touch ? at < size + gap : at + gap + size <= span) ? at + gap : at - size - gap,
+    ),
+  );
 }
 
 function paintHover(
@@ -165,6 +175,8 @@ export function bindReadout(
     lastSide = -1,
     lastPlaceMs = 0,
     keyboard = false,
+    // The last pointer was a finger, so the readout goes above it.
+    touch = false,
     visibleRows = 0,
     // The class this module last wrote, so steady hover moves skip reading the attribute back.
     tipClass = TIP;
@@ -198,7 +210,7 @@ export function bindReadout(
       tipHeight = el.offsetHeight;
     }
     const x = strip ? 0 : beside(anchorX, tipWidth, width);
-    const y = beside(anchorY, tipHeight, height);
+    const y = beside(anchorY, tipHeight, height, touch);
     const side = +(x > anchorX) + 2 * +(y > anchorY);
     const now = performance.now();
     const distance = Math.max(Math.abs(x - lastX), Math.abs(y - lastY));
@@ -538,12 +550,13 @@ export function bindReadout(
   };
   const off = listen(svg, {
     pointermove(e) {
-      if (e.pointerType === "touch") lastSide = -1;
+      if ((touch = e.pointerType === "touch")) lastSide = -1;
       pointer.move(e);
     },
     pointerdown(e) {
       // Touch and pen have no hover. A tap inspects while leaving page scrolling alone.
       if (!e.pointerType || e.pointerType === "mouse") return;
+      touch = e.pointerType === "touch";
       lastSide = -1;
       move(e.clientX, e.clientY);
     },

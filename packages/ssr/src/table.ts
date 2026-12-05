@@ -65,7 +65,11 @@ export function prepareDriver<O, S, P, D = never>(
   };
   const prepared = driver.prepare(options, sink);
   if (!prepared.ok) {
-    const codes = diagnostics.map((d) => d.code).join(', ');
+    // A server log is often the only place this surfaces, so name the field and (in development) the reason.
+    const codes = diagnostics
+      .filter((d) => d.severity === 'error')
+      .map((d) => d.code + (d.field ? ` ${d.field}${d.index === undefined ? '' : `[${d.index}]`}` : '') + (d.message ? `: ${d.message}` : ''))
+      .join(', ');
     throw new Error(`@axylo/ssr: driver "${driver.kind}" rejected options${codes ? ` (${codes})` : ''}`);
   }
   return { state: prepared.state, diagnostics };

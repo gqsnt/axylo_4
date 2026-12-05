@@ -19,7 +19,7 @@ import type {
   ThemeTokens,
 } from "./contracts.js";
 import { readNativeTheme, servicesFor, type FrameJob } from "./services.js";
-import { createSkeleton, isSsrChild, type Skeleton } from "./dom.js";
+import { createSkeleton, isSsrChild, rejectionDetail, type Skeleton } from "./dom.js";
 import { clampPage, openTable, TABLE_PAGE_SIZE, type OpenTable } from "./table.js";
 
 export const DIRTY_DATA = 1,
@@ -36,7 +36,7 @@ const MAX_DIAGNOSTICS = 128;
 const BASE_KEYS = [
   "ready", "update", "resize", "destroy", "focus", "openTable", "closeTable", "readout", "diagnostics", "on",
 ];
-const navigationKey = /^(?:Arrow(?:Left|Right|Up|Down)|Page(?:Up|Down)|Home|End|Enter| |Escape)$/;
+const navigationKey = /^(Arrow(Left|Right|Up|Down)|Page(Up|Down)|Home|End|Enter| |Escape)$/;
 
 /** The runtime host: the frozen ShellHost plus a lazy lookup getter, so pointer plugins pay only on intent. */
 export interface RuntimeHost<Options, Point, Delta> extends ShellHost<Options, Point, Delta> {
@@ -393,7 +393,7 @@ export function mountRuntime<Options, State, Point, Delta>(
   }
 
   const first = driver.prepare(mountOptions.options, sink);
-  if (!first.ok) throw new Error("axylo/shell: options rejected");
+  if (!first.ok) throw new Error("axylo/shell: options rejected" + (__DEV__ ? rejectionDetail(log) : ""));
 
   const ssrChildren = () => [...(element.children ?? [])].filter(isSsrChild);
   let doc = element.ownerDocument;
@@ -704,13 +704,12 @@ export function mountRuntime<Options, State, Point, Delta>(
   };
   function handleEvent(event: Event): void {
     const key = (event as KeyboardEvent).key as NavigationKey;
-    // DOM adapters can supply a typeless event with an empty key for pointer input.
-    if (event.type === "pointerdown" || !(event.type || key)) {
-      svg.focus();
-      return;
-    }
-    if (!navigationKey.test(key)) return;
-    if ((event as KeyboardEvent).shiftKey && (key === "ArrowLeft" || key === "ArrowRight")) return;
+    // Only keyboard input names a key: a pointerdown has none and a DOM adapter may send an empty one.
+    if (!key) return svg.focus();
+    const chord = event as KeyboardEvent;
+    // Alt+Left is the browser's Back and Ctrl/Cmd+Home/End scroll the page: a chord is never chart navigation.
+    if (!navigationKey.test(key) || chord.altKey || chord.ctrlKey || chord.metaKey) return;
+    if (chord.shiftKey && (key === "ArrowLeft" || key === "ArrowRight")) return;
     event.preventDefault();
     const result = driver.navigate(state, cursor, key);
     const entry = typeof result === "number" ? undefined : result;

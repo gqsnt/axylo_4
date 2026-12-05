@@ -1,3 +1,5 @@
+import type { Diagnostic } from "./contracts.js";
+
 // The frame-1 skeleton: exactly five shell elements, so screen readers get the summary and live region before any paint.
 const SVG = 'http://www.w3.org/2000/svg';
 const SENTINEL = 'axylo-shell-sentinel';
@@ -15,6 +17,38 @@ export interface Skeleton {
 }
 
 export const isSsrChild = (child: Element): boolean => child.getAttribute?.(SSR) != null;
+
+/**
+ * The page language as a tag Intl accepts. `lang` is author text, not a checked tag: `en_US`, a stray space or
+ * an empty value would make every Intl constructor throw and take the chart's first frame with it.
+ */
+export function pageLocale(doc: Document): string {
+  try {
+    return Intl.getCanonicalLocales(doc.documentElement.lang.trim().replace("_", "-"))[0]!;
+  } catch {
+    return "en";
+  }
+}
+
+/**
+ * Why options were refused, appended to the thrown error in development builds. A first mount has no listener
+ * yet, so without a `sink` the diagnostic that names the field would otherwise be unreachable.
+ */
+export function rejectionDetail(diagnostics: readonly Diagnostic[] | undefined): string {
+  const errors = (diagnostics ?? []).filter((d) => d.severity === "error");
+  return errors.length
+    ? ": " +
+        errors
+          .slice(0, 3)
+          .map(
+            (d) =>
+              d.code +
+              (d.field ? ` ${d.field}${d.index === undefined ? "" : `[${d.index}]`}` : "") +
+              (d.message ? ` (${d.message})` : ""),
+          )
+          .join("; ")
+    : "";
+}
 
 export function createSkeleton(doc: Document, label: string, summaryText: string, focusable = true): Skeleton {
   const html = <K extends keyof HTMLElementTagNameMap>(tag: K, classes: string) => {

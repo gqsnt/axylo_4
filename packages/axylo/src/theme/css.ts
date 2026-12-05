@@ -78,8 +78,9 @@ ${forced}
   }
 
   .axylo-visually-hidden {
+    /* A streaming summary still updates for assistive technology. Avoid wrapping it inside 1px. */
     position: absolute !important; width: 1px !important; height: 1px !important;
-    overflow: hidden !important; clip-path: inset(50%) !important; contain: strict !important;
+    clip-path: inset(50%) !important; white-space: nowrap !important; contain: strict !important;
   }
   /* The figure fills a container that has a definite height; otherwise it is as tall as its content. */
   .axylo-figure {
@@ -105,7 +106,7 @@ ${forced}
      * .axylo .axylo-svg text without a fill of its own gets the theme ink, while a fill attribute on the text or
      * an ancestor (and the .axylo-axis rule) still wins; a rule on text itself would beat those attributes.
      */
-    .axylo-svg { display: block; position: absolute; left: 0; top: 0; overflow: hidden; contain: layout paint; fill: var(--axylo-text, currentColor); }
+    .axylo-svg { display: block; position: absolute; left: 0; top: 0; overflow: hidden; contain: content; fill: var(--axylo-text, currentColor); }
     .axylo-axis { fill: var(--axylo-axis, var(--axylo-default-axis)); font-size: var(--axylo-axis-size, 12px); }
     .axylo-note { font-size: max(12px, .875em); color: var(--axylo-text, currentColor); fill: var(--axylo-muted, var(--axylo-default-muted)); }
     .axylo-svg:focus-visible {

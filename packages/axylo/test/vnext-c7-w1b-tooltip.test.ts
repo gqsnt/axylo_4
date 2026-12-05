@@ -1,5 +1,7 @@
+import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { line, lineDriver, type LineOptions } from "../src/charts/line";
+import { beside } from "../src/features/readout";
 import { tooltip, type TooltipOptions } from "../src/features/tooltip";
 import { setSeriesVisible } from "../src/inspection/visibility";
 import type { LookupIndex } from "../src/shell/contracts";
@@ -578,5 +580,78 @@ describe("Wave 1B tooltip", () => {
     } finally {
       chart.destroy();
     }
+  });
+});
+
+// A finger covers the contact point and the hand spreads below it, so a readout placed below-right of a touch
+// (the mouse placement) is hidden exactly while the user scrubs. Fixture: an 80 x 24 tip in a 640 x 300 stage.
+describe("W12 touch readout clears the finger", () => {
+  const box = (transform: string) => {
+    const [x, y] = transform.match(/-?[\d.]+/g)!.map(Number);
+    return { left: x!, top: y!, right: x! + 80, bottom: y! + 24 };
+  };
+  const touch = (svg: Box, type: string, clientX: number, clientY: number) =>
+    svg.dispatch(type, { type, pointerType: "touch", clientX, clientY });
+
+  it("puts the touch readout 32 px above the contact, and the mouse one below-right", async () => {
+    const { chart, doc, svg, move, tip } = await mount(motion);
+    try {
+      move(300, 140);
+      // Mouse: 12 px right of and below the pointer, as before.
+      expect(tip().style.transform).toBe("translate(312px,152px)");
+      touch(svg, "pointerdown", 500, 140);
+      doc.flush();
+      // Beside as before: 500 + 12. Above: 140 - 24 - 32.
+      expect(tip().style.transform).toBe("translate(512px,84px)");
+      expect(box(tip().style.transform).bottom).toBeLessThanOrEqual(140 - 32);
+      // A horizontal scrub keeps it above the finger.
+      touch(svg, "pointermove", 300, 140);
+      doc.flush();
+      expect(tip().style.transform).toBe("translate(312px,84px)");
+      // The mouse returns: the readout returns below-right of the pointer.
+      move(300, 140);
+      expect(tip().style.transform).toBe("translate(312px,152px)");
+    } finally {
+      chart.destroy();
+    }
+  });
+
+  it("drops below the finger only when the top edge leaves no room, and stays inside the stage", async () => {
+    const { chart, doc, svg, tip } = await mount(motion);
+    try {
+      touch(svg, "pointerdown", 60, 20);
+      doc.flush();
+      // 20 - 24 - 32 < 0, so it goes 32 px below: 20 + 32.
+      expect(tip().style.transform).toBe("translate(72px,52px)");
+      // At the right edge it flips left of the contact as before: 630 - 80 - 12.
+      touch(svg, "pointermove", 630, 20);
+      doc.flush();
+      expect(tip().style.transform).toBe("translate(538px,52px)");
+      expect(box(tip().style.transform).right).toBeLessThanOrEqual(640);
+    } finally {
+      chart.destroy();
+    }
+  });
+
+  it("for any contact with room above, the lifted box ends 32 px above it and stays in the span", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 400 }),
+        fc.integer({ min: 0, max: 1000 }),
+        fc.integer({ min: 0, max: 2000 }),
+        (size, extra, at0) => {
+          const span = size + extra;
+          const at = at0 % (span + 1);
+          const y = beside(at, size, span, true);
+          expect(y).toBeGreaterThanOrEqual(0);
+          expect(y).toBeLessThanOrEqual(Math.max(0, span - size));
+          if (at - size - 32 >= 0) expect(y + size).toBeLessThanOrEqual(at - 32);
+          else if (at + 32 + size <= span) expect(y).toBeGreaterThanOrEqual(at + 32);
+          // Without lift the mouse placement is unchanged: 12 px after, else 12 px before.
+          const m = beside(at, size, span);
+          if (at + 12 + size <= span) expect(m).toBe(at + 12);
+        },
+      ),
+    );
   });
 });
