@@ -9,11 +9,11 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import { navigateIndex, noHit, pageOf, report, SERIES_PAINT, type BasicOptions } from "./basic-core.js";
 import { inRange, numberText, plotFor, plotGeometry, reuseLayer, round } from "./basic-cartesian.js";
 import type { Plot } from "./cartesian-core.js";
-import { beginCursor } from "./cursor.js";
+import { adoptCursors, beginCursor } from "./cursor.js";
 
 type CalendarData =
   | { readonly dates: readonly string[]; readonly values: ArrayLike<number>; readonly entries?: never }
@@ -99,6 +99,13 @@ const pointOf = (s: CalendarState, index: number): CalendarPoint => {
 
 export const calendarDriver: TableDriver<CalendarOptions, CalendarState, CalendarPoint> = {
   cssTheme: true,
+  adoptSvg(svg, state, seeds) {
+    const group = svg.firstElementChild;
+    if (group?.getAttribute("class") === "axylo-calendar") {
+      adoptCursors(group, seeds);
+      state.group = group as SVGGElement;
+    }
+  },
   kind: "calendar",
   defaultLookupMode: "nearest",
   prepare(options, sink) {

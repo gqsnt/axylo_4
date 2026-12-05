@@ -5,7 +5,7 @@ import type { AnyFeature, ShellEvent } from "../shell/contracts.js";
 import type { PolarState, PolarOptions } from "../charts/donut.js";
 import type { GaugeState } from "../charts/gauge.js";
 import type { HierarchyState } from "../charts/hierarchy-core.js";
-import { internalsOf } from "../shell/runtime.js";
+import { mountOf } from "../shell/runtime.js";
 
 export interface AnimateOptions {
   /** Milliseconds per mark (default 420); zero or less turns the feature off. */
@@ -99,7 +99,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
         }
         played = true;
 
-        const inner = internalsOf(host.chart);
+        const inner = mountOf(host.chart);
         const svg = host.svg ?? inner?.svg;
         const view = svg?.ownerDocument.defaultView;
         const media = (q: string) => view?.matchMedia?.(q).matches;

@@ -1,4 +1,4 @@
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -21,7 +21,7 @@ import {
 } from "./basic-cartesian.js";
 import { color, nameOf, navigateIndex, pageOf, report, type BasicOptions } from "./basic-core.js";
 import { coordinate, domainOf, project, type Domain, type Plot } from "./cartesian-core.js";
-import { beginCursor } from "./cursor.js";
+import { adoptSeriesCursor, beginCursor } from "./cursor.js";
 import {
   boxLookup,
   extensionFocusCoords,
@@ -68,6 +68,7 @@ interface ViolinState {
 export const violinDriver: TableDriver<ViolinOptions, ViolinState, ViolinPoint> = {
   kind: "violin",
   cssTheme: true,
+  adoptSvg: adoptSeriesCursor,
   preservesOverlay: true,
   prepare(options, sink) {
     const { bandwidth, points } = options;

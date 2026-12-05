@@ -81,6 +81,8 @@ interface State {
   z?: AxyloChartSize;
   w: boolean;
   h: HTMLDivElement | null;
+  /** The slot that projects the light-DOM chart once shadow mode has been left. */
+  l?: HTMLSlotElement;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   c: ShellChartBase<any, any> | null;
   u: (() => void)[];
@@ -150,13 +152,20 @@ function mountTarget(el: HTMLElement, s: State): HTMLElement {
     if (!s.h) {
       const host = el.ownerDocument.createElement('div');
       host.className = 'axylo-wc-host';
+      s.l?.remove();
+      s.l = undefined;
       sr.append(host);
       s.h = host;
     }
     return s.h;
   }
-  s.h?.remove();
-  s.h = null;
+  if (s.h) {
+    // An attached shadow root cannot be detached, and without a slot it hides every light child: leaving shadow
+    // mode must project the light-DOM chart, or it is mounted but never rendered.
+    s.h.remove();
+    s.h = null;
+    el.shadowRoot!.append((s.l = el.ownerDocument.createElement('slot')));
+  }
   return el;
 }
 

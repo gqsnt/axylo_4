@@ -6,9 +6,10 @@ import type {
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import type { TableDriver } from "../shell/runtime.js";
 import {
+  adoptPolar,
   polarRender,
   polarSummary,
   polarRead,
@@ -31,6 +32,7 @@ export interface PieSlice extends DonutSlice {}
 
 export const pieDriver: TableDriver<PieOptions, PolarState<PieOptions>, PieSlice> = {
   cssTheme: true,
+  adoptSvg: adoptPolar,
   kind: "pie",
   defaultLookupMode: "nearest",
   prepare: (options, sink) => wrapPrepared(preparePolar(options, sink, 0, "pie")),

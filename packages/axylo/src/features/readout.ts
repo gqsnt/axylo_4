@@ -9,13 +9,13 @@ import type {
 } from "../shell/contracts.js";
 import {
   hoverReading,
-  internalsOf,
+  mountOf,
   setAttr,
   setAttrs,
   svgNode,
   type ColumnReading,
   type ColumnRow,
-  type MountInternals,
+  type MountRecord,
   type HoverPayload,
 } from "../shell/runtime.js";
 import { hasHiddenSeries, isSeriesVisible } from "../inspection/visibility.js";
@@ -53,7 +53,7 @@ const beside = (at: number, size: number, span: number): number =>
   Math.max(0, Math.min(span - size, at + size + 12 <= span ? at + 12 : at - size - 12));
 
 function paintHover(
-  inner: MountInternals,
+  inner: MountRecord,
   mark: SVGElement,
   index: number,
   point: boolean,
@@ -78,7 +78,7 @@ export function createTooltip(
     id: "tooltip",
     setup(host) {
       adoptCss?.(host.element);
-      const inner = internalsOf(host.chart);
+      const inner = mountOf(host.chart);
       const shared: PointerReadout = {};
       readouts.set(host, shared);
       const { svg = inner?.svg, chart } = host;
@@ -128,7 +128,7 @@ export function createInteractive(
 export function bindReadout(
   host: PointerHost,
   svg: SVGSVGElement,
-  inner: MountInternals | null,
+  inner: MountRecord | null,
   mode: LookupMode,
   radius: number,
   textOf?: TooltipOptions["text"],
@@ -579,7 +579,7 @@ export function bindReadout(
 export const snappedLineGuide: FeaturePlugin<PointerHost, void, "crosshair"> = {
   id: "crosshair",
   setup(host) {
-    const inner = internalsOf(host.chart)!;
+    const inner = mountOf(host.chart)!;
     let line: SVGLineElement | undefined;
     const off = host.chart.on?.("hover", (detail) => {
       const x = (detail as HoverPayload | null)?.fx;

@@ -1,14 +1,32 @@
+import { clampPage } from "../shell/table.js";
+import { mountRuntime, svgNode } from "../shell/runtime.js";
 import type {
+  AnyFeature,
+  ChartDriver,
   ChartGeometry,
   Diagnostic,
   DiagnosticSink,
   FocusCoords,
+  MountOptions,
   NavigationKey,
   PlotRect,
   Prepared,
+  ShellHost,
   SyncKey,
   TablePage,
 } from "../shell/contracts.js";
+
+/** Built-in drivers paint with CSS. Only a supplied ThemeRoot needs a snapshot. */
+export function mountCssChart<O, S, P, D = never>(
+  element: HTMLElement,
+  driver: ChartDriver<O, S, P, D> & { readonly cssTheme?: true },
+  options: MountOptions<
+    NoInfer<O>,
+    readonly AnyFeature<ShellHost<NoInfer<O>, NoInfer<P>, NoInfer<D>>>[] | undefined
+  >,
+) {
+  return mountRuntime(element, driver, options, undefined);
+}
 
 export interface BasicOptions {
   readonly label?: string;
@@ -48,7 +66,7 @@ export function pageOf(
   row: (index: number) => readonly string[],
 ): TablePage {
   const size = Number.isFinite(pageSize) ? Math.max(1, Math.floor(pageSize)) : 1;
-  const at = Math.max(0, Math.min(Math.floor(page) || 0, Math.ceil(total / size) - 1));
+  const at = clampPage(page, total, size);
   const rows: (readonly string[])[] = [];
   for (let i = at * size; i < Math.min(total, (at + 1) * size); i++) rows.push(row(i));
   return { columns, rows, total, page: at, pageSize: size };
@@ -82,8 +100,7 @@ export function svgChild(
   attrs: Record<string, string | number>,
   text?: string,
 ): SVGElement {
-  const node = parent.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const key in attrs) node.setAttribute(key, String(attrs[key]));
+  const node = svgNode(parent.ownerDocument, tag as keyof SVGElementTagNameMap, attrs);
   if (text !== undefined) node.textContent = text;
   parent.appendChild(node);
   return node;

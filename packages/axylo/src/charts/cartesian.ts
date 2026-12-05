@@ -1,6 +1,6 @@
 import { cachedNumberFormat, formatReadout } from "../format/fast.js";
 import { mount } from "../shell/index.js";
-import { beginCursor, type SvgCursor } from "./cursor.js";
+import { adoptCursors, beginCursor, type SvgCursor } from "./cursor.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -40,7 +40,6 @@ import {
   noHit,
   pageOf,
   report,
-  svgChild,
   type BasicOptions,
 } from "./basic-core.js";
 import {
@@ -48,7 +47,7 @@ import {
   linearTicks,
   lowerBound,
   project,
-  renderCartesianFrame,
+  renderLineFrame,
   fitYAxis,
   xOrder,
   validDomain,
@@ -961,16 +960,17 @@ function measureAndRender(
     report(state.sk, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw." : "");
   state.nr = narrow;
   if (narrow || state.error || !state.hd) {
-    clearSvg(svg);
+    if (svg.children[0]?.localName === "defs") clearSvg(svg);
+    const notes = beginCursor(svg);
     if (w > 0) {
-      svgChild(
-        svg,
+      notes.write(
         "text",
         { x: 8, y: Math.min(24, h / 2) },
         state.error ? "Chart data could not be plotted." : state.hd ? "View the data in the table." : "No data to plot.",
       );
-      if (state.nt) svgChild(svg, "text", { x: 8, y: Math.min(42, h * 0.75) }, state.nt);
+      if (state.nt) notes.write("text", { x: 8, y: Math.min(42, h * 0.75) }, state.nt);
     }
+    notes.finish();
     return;
   }
   state.plot = plot;
@@ -993,13 +993,13 @@ function measureAndRender(
       },
     });
   }
-  const root = renderCartesianFrame(svg, {
+  const root = renderLineFrame(svg, {
     plot,
     xDomain: state.xd,
     yDomain: state.l.d,
     x,
     y,
-  });
+  }, undefined, undefined, true);
   const marks = beginCursor(root);
   const dpr = svg.ownerDocument.defaultView?.devicePixelRatio ?? 1,
     ratio = finite(dpr) && dpr > 0 ? dpr : 1;
@@ -1017,30 +1017,30 @@ function measureAndRender(
       layer.finish();
     }
   marks.finish();
-  const axisLine = (parent: Element, at: number): void => {
-    svgChild(parent, "path", {
+  const tail = beginCursor(svg);
+  const axisLine = (out: SvgCursor, at: number): void => {
+    out.write("path", {
       d: `M${at},${plot.top}v${plot.height}`,
       stroke: "currentColor",
       fill: "none",
     });
   };
-  axisLine(svg, plot.left);
+  axisLine(tail, plot.left);
   if (state.r) {
     const rightAxis = frameAxis(state.r, tickCount, env.locale, state.sk, "Right Y");
     const edge = plot.left + plot.width,
       center = plot.top + plot.height / 2;
-    const g = svgChild(svg, "g", { class: "axylo-axis axylo-y-right", "data-axis": "right" });
-    axisLine(g, edge);
+    const g = tail.write("g", { class: "axylo-axis axylo-y-right", "data-axis": "right" });
+    const right = beginCursor(g);
+    axisLine(right, edge);
     for (const t of rightAxis.ticks)
-      svgChild(
-        g,
+      right.write(
         "text",
         { x: edge + 6, y: project(t, state.r.d, plot.top + plot.height, -plot.height) + 4 },
         rightAxis.format(t),
       );
     if (rightAxis.label)
-      svgChild(
-        g,
+      right.write(
         "text",
         {
           x: w - 12,
@@ -1051,8 +1051,10 @@ function measureAndRender(
         },
         rightAxis.label,
       );
+    right.finish();
   }
-  if (state.nt) svgChild(svg, "text", { class: "axylo-note", x: 8, y: h - 25 }, state.nt);
+  if (state.nt) tail.write("text", { class: "axylo-note", x: 8, y: h - 25 }, state.nt);
+  tail.finish();
 }
 
 const exact = (v: number | undefined, locale: string): string =>
@@ -1172,6 +1174,11 @@ function createLookup(state: CartesianState): LookupIndex {
 
 export const cartesianDriver: TableDriver<CartesianOptions, CartesianState, CartesianPoint> = {
   kind: "cartesian",
+  adoptSvg(svg, _state, seeds) {
+    const framed = svg.children[0]?.localName === "defs";
+    if (framed && svg.children[4]) adoptCursors(svg.children[4], seeds);
+    adoptCursors(svg, seeds, framed ? 5 : 0);
+  },
   defaultLookupMode: "nearest",
   prepare,
   measureAndRender,

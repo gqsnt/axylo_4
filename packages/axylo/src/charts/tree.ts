@@ -3,7 +3,7 @@ import type {
   AnyFeature, CapabilitiesOf, DiagnosticSink, FeatureIdCheck, KeyboardReading, LookupIndex, MountOptions,
   NavigationKey, NavigationResult, Prepared, ShellChart, ShellHost, TablePage,
 } from "../shell/contracts.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { childAt, childCount, ratio } from "../hierarchy/tree.js";
 import {
@@ -11,7 +11,7 @@ import {
   hierarchyResolveKey, hierarchySummary, isEmptyView,
   prepareHierarchy, prepareSvg, renderEmpty, type HierarchyOptions, type HierarchyPoint, type HierarchyState,
 } from "./hierarchy-core.js";
-import { beginCursor, type SvgCursor } from "./cursor.js";
+import { adoptRootCursor, beginCursor, type SvgCursor } from "./cursor.js";
 import { boxPath, color, inRange, pageOf, report } from "./basic-core.js";
 import { MUTED_INK, TURN, dotFocus, finite, numberFormat, polarPoint, rectFocus } from "./polar-core.js";
 
@@ -268,6 +268,7 @@ function treeLookup(state: TreeState): LookupIndex {
 
 export const treeDriver: TableDriver<TreeOptions, TreeState, TreePoint> = {
   cssTheme: true,
+  adoptSvg: adoptRootCursor,
   kind: "tree",
   defaultLookupMode: "nearest",
   prepare: prepareTree,

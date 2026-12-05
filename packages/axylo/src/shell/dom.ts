@@ -17,35 +17,27 @@ export interface Skeleton {
 export const isSsrChild = (child: Element): boolean => child.getAttribute?.(SSR) != null;
 
 export function createSkeleton(doc: Document, label: string, summaryText: string, focusable = true): Skeleton {
-  const figure = doc.createElement('figure');
-  const summaryId = nextId();
-  // .axylo scopes the shipped stylesheet, including the table bounds under .axylo-stage.
-  figure.className = 'axylo axylo-figure';
-  figure.setAttribute('role', 'figure');
-  figure.setAttribute('aria-label', label);
-  figure.setAttribute('aria-describedby', summaryId);
-  const summary = doc.createElement('p');
-  summary.className = 'axylo-sr axylo-visually-hidden';
-  summary.id = summaryId;
+  const html = <K extends keyof HTMLElementTagNameMap>(tag: K, classes: string) => {
+    const node = doc.createElement(tag);
+    node.className = classes;
+    return node;
+  };
+  const hidden = 'axylo-sr axylo-visually-hidden';
+  const figure = html('figure', 'axylo axylo-figure');
+  const summary = html('p', hidden);
+  const stage = html('div', 'axylo-stage');
+  const svg = doc.createElementNS(SVG, 'svg');
+  const live = html('div', hidden);
+  summary.id = nextId();
   summary.textContent = summaryText;
-  const stage = doc.createElement('div');
-  stage.className = 'axylo-stage';
-  const svg = doc.createElementNS(SVG, 'svg') as SVGSVGElement;
-  svg.setAttribute('class', 'axylo-svg');
-  if (focusable) {
-    svg.setAttribute('tabindex', '0');
-    svg.setAttribute('role', 'application');
-    svg.setAttribute('aria-roledescription', 'chart');
-    // An application role must carry a name, or axe reports an unnamed landmark.
-    svg.setAttribute('aria-label', label || 'Interactive chart');
-  } else {
-    svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', label);
-  }
-  const live = doc.createElement('div');
-  live.className = 'axylo-sr axylo-visually-hidden';
-  live.setAttribute('aria-live', 'polite');
-  live.setAttribute('aria-atomic', 'true');
+  const attributes = (node: Element, attrs: Record<string, string>) => {
+    for (const name in attrs) node.setAttribute(name, attrs[name]!);
+  };
+  attributes(figure, { role: 'figure', 'aria-label': label, 'aria-describedby': summary.id });
+  attributes(svg, { class: 'axylo-svg', 'aria-label': focusable ? label || 'Interactive chart' : label,
+    role: focusable ? 'application' : 'img' });
+  if (focusable) attributes(svg, { tabindex: '0', 'aria-roledescription': 'chart' });
+  attributes(live, { 'aria-live': 'polite', 'aria-atomic': 'true' });
   stage.append(svg);
   figure.append(summary, stage, live);
   return { figure, summary, stage, svg, live };

@@ -12,11 +12,9 @@ import {
   boxPath,
   clampIndex,
   clearSvg,
-  color,
   diskPath,
   dotFocus,
   inRange,
-  nameOf,
   noHit,
   report,
   round,
@@ -217,8 +215,7 @@ type SvgAttrs = Record<string, string | number | null>;
 
 export { updateSvg } from "../shell/runtime.js";
 
-function retainedGroup(parent: Element, offset: number) {
-  let nodes = new Map<number, SVGElement>();
+function retainedGroup(parent: Element, offset: number, nodes = new Map<number, SVGElement>()) {
   let next = new Map<number, SVGElement>();
   return {
     begin() {
@@ -245,6 +242,10 @@ function retainedGroup(parent: Element, offset: number) {
 }
 
 const retained = new WeakMap<Element, ReturnType<typeof retainedGroup>>();
+
+export function adoptSeriesMarks(svg: SVGSVGElement, _state: unknown, seeds: import("../shell/adopt.js").SsrSeeds): void {
+  seeds.series(svg, (group, offset, nodes) => retained.set(group, retainedGroup(group, offset, nodes)));
+}
 
 export function retainSvg(parent: Element, offset = 0) {
   let paint = retained.get(parent);
@@ -529,12 +530,23 @@ export interface CloudInputSeries {
   readonly opacity?: number;
 }
 
+/** Literal SVG fills are the only paints whose effective alpha can be determined before rendering. */
+export function hexPaint(paint: string) {
+  return /^#(?:[\da-f]{3,4}|[\da-f]{6}(?:[\da-f]{2})?)$/i.exec(paint.trim())?.[0];
+}
+export function hexAlpha(hex: string) {
+  return hex.length === 5 || hex.length === 9
+    ? parseInt(hex.slice(hex.length === 5 ? 4 : 7), 16) / (hex.length === 5 ? 15 : 255)
+    : 1;
+}
 export function prepareCloud<
   O extends CartesianOptions & { readonly series: readonly CloudInputSeries[] },
   T,
->(options: O, sink: DiagnosticSink, isBubble: boolean) {
+>(options: O, sink: DiagnosticSink, bubbleDiagnostics: ((sink: DiagnosticSink, invalid: number, field: string, index: number, count: number, max: number) => void) | undefined,
+  style: (entry: O["series"][number], index: number, opacity: number, radius: number) => T) {
   if (!validDomains(options, sink)) return null;
   const fin = Number.isFinite;
+  const isBubble = !!bubbleDiagnostics, findX = !options.xDomain, findY = !options.yDomain;
   let xmin = Infinity,
     xmax = -Infinity,
     ymin = Infinity,
@@ -581,32 +593,8 @@ export function prepareCloud<
           : "",
       );
     }
-    const paint = entry.color ?? color(s);
-    let alpha = fin(opacity) ? Math.max(0, Math.min(1, opacity)) : 1;
-    if (isBubble) {
-      // Only literal hex has a fixed alpha at the mark. CSS paints stay live.
-      const hex = /^#(?:[\da-f]{3,4}|[\da-f]{6}(?:[\da-f]{2})?)$/i.exec(paint.trim())?.[0];
-      let rgb = paint;
-      if (hex?.length === 5 || hex?.length === 9) {
-        const s4 = hex.length === 5;
-        rgb = hex.slice(0, s4 ? 4 : 7);
-        alpha *= parseInt(hex.slice(rgb.length), 16) / (s4 ? 15 : 255);
-      }
-      series.push({
-        ...entry,
-        name: nameOf(entry.name, s),
-        paint: rgb,
-        literal: !!hex,
-        alpha,
-      } as T);
-    } else
-      series.push({
-        ...entry,
-        name: nameOf(entry.name, s),
-        color: paint,
-        radius: fin(radius) && radius > 0 ? radius : 3,
-        opacity: alpha,
-      } as T);
+    series.push(style(entry, s, fin(opacity) ? Math.max(0, Math.min(1, opacity)) : 1,
+      fin(radius) && radius > 0 ? radius : 3));
     for (let i = 0; i < x.length; i++) {
       const a = x[i]!,
         b = y[i]!;
@@ -625,10 +613,14 @@ export function prepareCloud<
       if (a < lastX || (a === lastX && b < lastY)) sorted = false;
       lastX = a;
       lastY = b;
-      if (a < xmin) xmin = a;
-      if (a > xmax) xmax = a;
-      if (b < ymin) ymin = b;
-      if (b > ymax) ymax = b;
+      if (findX) {
+        if (a < xmin) xmin = a;
+        if (a > xmax) xmax = a;
+      }
+      if (findY) {
+        if (b < ymin) ymin = b;
+        if (b > ymax) ymax = b;
+      }
       total++;
     }
   }
@@ -638,26 +630,7 @@ export function prepareCloud<
       { code: "AX103", severity: "warning", field, index: first, count: bad },
       __DEV__ ? "Points with a non-finite coordinate are omitted." : "",
     );
-  if (neg)
-    report(
-      sink,
-      { code: "AX187", severity: "warning", field: firstNeg, index: firstNegIdx, count: neg },
-      __DEV__ ? `${neg} bubbles have a negative or non-finite size and are not drawn.` : "",
-    );
-  if (isBubble && total && !maxSize)
-    report(
-      sink,
-      { code: "AX188", severity: "warning" },
-      __DEV__ ? "Every bubble size is zero; check that the size field is the one intended." : "",
-    );
-  if (isBubble && total > 10_000)
-    report(
-      sink,
-      { code: "AX189", severity: "hint", count: total },
-      __DEV__
-        ? "More than 10,000 bubbles cover each other; consider aggregating, filtering or a heatmap."
-        : "",
-    );
+  bubbleDiagnostics?.(sink, neg, firstNeg, firstNegIdx, total, maxSize);
   if (series.length > 8)
     report(
       sink,

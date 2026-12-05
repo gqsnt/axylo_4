@@ -13,6 +13,7 @@ import {
   axes,
   plotFor,
   numberText,
+  adoptSeriesMarks,
   retainSvg,
   updateSvg,
   type CartesianOptions,
@@ -54,6 +55,7 @@ const STOPS = [
 
 export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
   cssTheme: true,
+  adoptSvg: adoptSeriesMarks,
   preservesOverlay: true,
   kind: "area",
   defaultLookupMode: "x",

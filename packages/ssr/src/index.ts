@@ -1,8 +1,8 @@
 // @axylo/ssr: zero-DOM, zero-dependency, strict-CSP server-side rendering for axylo drivers.
 import type { ChartDriver, Diagnostic, DiagnosticSink, RenderEnv } from 'axylo/shell';
 import { compact, type CompactOptions } from 'axylo/charts/compact';
-import { buildTableElement, prepareDriver, renderTableHtml, resolveFigureLabel, type TableHtmlOptions } from './table.js';
-import { SVG_NS, VirtualDocument, VirtualElement } from './vdom.js';
+import { serializeTable, prepareDriver, renderTableHtml, resolveFigureLabel, type TableHtmlOptions } from './table.js';
+import { escapeAttr, escapeText, SVG_NS, VirtualDocument, VirtualElement } from './vdom.js';
 
 export { renderTableHtml, VirtualDocument, VirtualElement };
 export type { TableHtmlOptions };
@@ -50,7 +50,7 @@ function normalizeSvgIds(root: VirtualElement, prefix: string): void {
 
   for (let i = 0; i < nodes.length; i++) {
     const el = nodes[i]!;
-    for (const [key, value] of [...el.attrEntries()]) {
+    for (const [key, value] of el.attrEntries()) {
       if (key === 'id') continue;
       if ((key === 'href' || key === 'xlink:href') && value.startsWith('#')) {
         const mapped = idMap.get(value.slice(1));
@@ -86,18 +86,6 @@ export function renderToString<O, S, P, D = never>(
   const label = resolveFigureLabel(options, driver.kind);
   const summaryText = driver.summary(state);
 
-  const figure = doc.createElement('figure');
-  figure.className = 'axylo axylo-figure';
-  figure.setAttribute('role', 'figure');
-  figure.setAttribute('aria-label', label);
-  figure.setAttribute('aria-describedby', summaryId);
-  figure.setAttribute('data-axylo-ssr', '1');
-
-  const summaryEl = doc.createElement('p');
-  summaryEl.className = 'axylo-sr axylo-visually-hidden';
-  summaryEl.id = summaryId;
-  summaryEl.textContent = summaryText;
-
   const stage = doc.createElement('div');
   stage.className = 'axylo-stage';
 
@@ -110,11 +98,6 @@ export function renderToString<O, S, P, D = never>(
   svg.setAttribute('aria-label', label || 'Interactive chart');
   svg.clientWidth = width;
   svg.clientHeight = height;
-
-  const live = doc.createElement('div');
-  live.className = 'axylo-sr axylo-visually-hidden';
-  live.setAttribute('aria-live', 'polite');
-  live.setAttribute('aria-atomic', 'true');
 
   stage.append(svg);
 
@@ -134,23 +117,21 @@ export function renderToString<O, S, P, D = never>(
 
   if (idPrefix !== undefined) normalizeSvgIds(svg, idPrefix);
 
-  if (ssrOpts?.includeTable) {
-    const table = buildTableElement(
-      doc,
-      driver,
-      state,
-      `${label} data`,
-      ssrOpts.maxTableRows ?? 500,
-      'axylo-sr axylo-visually-hidden',
-    );
-    figure.append(summaryEl, stage, table, live);
-  } else {
-    figure.append(summaryEl, stage, live);
-  }
-
+  // The standalone SVG and the figure share these exact bytes, including normalized fragment IDs.
+  const stageHtml = stage.toHTML();
+  // Text and attribute values are escaped, so a literal opening SVG tag can only start a child.
+  // Custom drivers may decorate the stage or draw siblings; in that case serialize the requested root itself.
+  const svgHtml = stage.children.length === 1 && stage.firstElementChild === svg
+    ? stageHtml.slice(stageHtml.indexOf('<svg'), -'</div>'.length)
+    : svg.toHTML();
+  const id = escapeAttr(summaryId);
+  const hidden = 'axylo-sr axylo-visually-hidden';
+  const table = ssrOpts?.includeTable
+    ? serializeTable(driver, state, `${label} data`, ssrOpts.maxTableRows ?? 500, hidden)
+    : '';
   return {
-    html: figure.toHTML(),
-    svg: svg.toHTML(),
+    html: `<figure class="axylo axylo-figure" role="figure" aria-label="${escapeAttr(label)}" aria-describedby="${id}" data-axylo-ssr="1" data-axylo-driver="${escapeAttr(`${driver.kind} ${dpr} ${locale}`)}"><p class="${hidden}" id="${id}">${escapeText(summaryText)}</p>${stageHtml}${table}<div class="${hidden}" aria-live="polite" aria-atomic="true"></div></figure>`,
+    svg: svgHtml,
     summary: summaryText,
     diagnostics,
   };

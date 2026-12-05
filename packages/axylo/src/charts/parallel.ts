@@ -9,10 +9,10 @@ import type {
   ShellChart,
   ShellHost,
 } from "../shell/contracts.js";
-import { internalsOf, type MountInternals, type NumberText, type TableDriver } from "../shell/runtime.js";
-import { mount } from "../shell/index.js";
+import { mountOf, type MountRecord, type NumberText, type TableDriver } from "../shell/runtime.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import { clearSvg, color, inRange, navigateIndex, noHit, pageOf, plotOf, report, resolveKeyMap, round, type BasicOptions } from "./basic-core.js";
-import { beginCursor } from "./cursor.js";
+import { adoptRootCursor, beginCursor } from "./cursor.js";
 import { inPlot } from "./basic-cartesian.js";
 import { cachedNumberFormat, formatExact } from "../format/fast.js";
 import { lowerBound as searchBound, type Plot } from "./cartesian-core.js";
@@ -194,6 +194,7 @@ const lineY = (s: ParallelState, plot: Plot, p: number, v: number, dense: boolea
 
 export const parallelDriver: TableDriver<ParallelOptions, ParallelState, ParallelPoint> = {
   cssTheme: true,
+  adoptSvg: adoptRootCursor,
   kind: "parallel",
   defaultLookupMode: "nearest",
   prepare(options, sink, previous) {
@@ -503,7 +504,7 @@ export type ParallelHost = ShellHost<ParallelOptions, ParallelPoint>;
 type ParallelFeature = AnyFeature<ParallelHost>;
 
 function attachInteraction(
-  inner: MountInternals,
+  inner: MountRecord,
   chart: { readout(): { readonly point: ParallelPoint } | null },
   update: (o: ParallelOptions) => void,
 ): () => void {
@@ -652,7 +653,7 @@ export function parallel(
   options: ParallelOptions,
   extra?: Omit<MountOptions<ParallelOptions, readonly ParallelFeature[] | undefined>, "options">,
 ): ShellChart<ParallelOptions, ParallelPoint> {
-  const chart = mount(element, parallelDriver, { ...extra, options }), inner = internalsOf(chart);
+  const chart = mount(element, parallelDriver, { ...extra, options }), inner = mountOf(chart);
   if (inner) {
     const orig = chart.update.bind(chart);
     const update = (next: ParallelOptions): void => {

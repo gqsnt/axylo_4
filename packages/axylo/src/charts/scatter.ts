@@ -8,9 +8,9 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import type { NumberText } from "../shell/runtime.js";
-import { mount } from "../shell/index.js";
-import { internalsOf, type TableDriver } from "../shell/runtime.js";
-import { navigateIndex, pageOf, wrapPrepared } from "./basic-core.js";
+import { mountCssChart as mount } from "./basic-core.js";
+import type { TableDriver } from "../shell/runtime.js";
+import { color, nameOf, navigateIndex, pageOf, wrapPrepared } from "./basic-core.js";
 import {
   axes,
   cloudLookup,
@@ -22,12 +22,13 @@ import {
   inPlot,
   inRange,
   numberText,
-  opaquePaint,
   plotFor,
   plotGeometry,
   pointFocusCoords,
   pointKeyOf,
   prepareCloud,
+  hexPaint,
+  hexAlpha,
   resolvePointKey,
   round,
   type CartesianOptions,
@@ -46,6 +47,11 @@ export interface ScatterSeries {
 }
 export interface ScatterOptions extends CartesianOptions {
   readonly series: readonly ScatterSeries[];
+  /**
+   * Coalesce filled interiors of dense radius-three clouds at device pixel ratio 1.
+   * Applies to Float64Array columns with an opaque hex fill. Use with fill-only marks.
+   */
+  readonly pixelCull?: boolean;
 }
 export interface ScatterPoint {
   readonly seriesIndex: number;
@@ -102,20 +108,6 @@ function cellIndex(cells: Float64Array, key: number): number {
   return -1;
 }
 
-function literalAlpha(paint: string, opacity: number): number | null {
-  // Only literal hex guarantees the alpha at the mark. Theme paints can still change in CSS.
-  const hex = /^#(?:[\da-f]{3,4}|[\da-f]{6}(?:[\da-f]{2})?)$/i.exec(paint.trim())?.[0];
-  if (!hex) return null;
-  return (
-    opacity *
-    (hex.length === 5
-      ? parseInt(hex.slice(4), 16) / 15
-      : hex.length === 9
-        ? parseInt(hex.slice(7), 16) / 255
-        : 1)
-  );
-}
-
 const skipPoint = -1,
   markerLayer = -2;
 
@@ -131,8 +123,7 @@ function scatterLayers(
   const capCopies = maxDepth < length,
     capacity = 1 << Math.min(18, 2 + Math.ceil(Math.log2(Math.max(2, length)))),
     cellStride = Math.floor(width / size) + 1,
-    cellHeight = Math.floor(height / size) + 1,
-    gridSize = cellStride * cellHeight,
+    gridSize = cellStride * (Math.floor(height / size) + 1),
     countLimit = bounded ? (capCopies ? Math.max(8, maxDepth) : 8) : length,
     Counts = countLimit <= 255 ? Uint8Array : countLimit <= 65535 ? Uint16Array : Uint32Array,
     grid = !opaque && gridSize <= 1 << 18 ? new Counts(gridSize) : null,
@@ -140,8 +131,9 @@ function scatterLayers(
   let cells: Float64Array | null = null,
     copies: Float64Array | null = null;
   return (px: number, py: number, x: number, y: number) => {
-    const cell =
-      grid && px >= 0 && py >= 0 && px < cellStride && py < cellHeight ? py * cellStride + px : -1;
+    const position = py * cellStride + px,
+      cell =
+        grid && px >= 0 && py >= 0 && px < cellStride && position < grid.length ? position : -1;
     const counts = cell >= 0 ? grid! : (cells ??= new Float64Array(capacity * 2));
     // Hash slots interleave keys and counts. A missing slot must still paint its point.
     const index = cell >= 0 ? cell : cellIndex(cells!, cellKey(px, py));
@@ -179,13 +171,75 @@ function scatterLayers(
 const circleLimit = 2_000;
 let markerId = 0;
 
+function culledPath(
+  xs: Float64Array,
+  ys: Float64Array,
+  projectX: (value: number) => number,
+  projectY: (value: number) => number,
+  plot: Plot,
+  stride: number,
+  rows: number,
+  tail: string,
+): string {
+  const words = (stride + 31) >> 5,
+    centers = new Uint32Array(words * rows);
+  // The dense SVG projection, so culled and drawn centers round to the same device pixel.
+  for (let i = 0; i < xs.length; i++) {
+    const x = projectX(xs[i]!),
+      y = projectY(ys[i]!);
+    if (!inPlot(plot, x, y, 3)) continue;
+    // Clip limits keep both coordinates positive and below the int32 range.
+    const px = (x + 0.5) | 0,
+      at = ((y + 0.5) | 0) * words + (px >> 5);
+    centers[at]! |= 1 << (px & 31);
+  }
+  let d = "";
+  // Every occupied center covers its inscribed 4 × 4 square.
+  const filled = (i: number) => {
+    const v = centers[i - words]! | centers[i]! | centers[i + words]! | centers[i + 2 * words]!;
+    return (v | (v << 1) | (v >>> 1) | (v >>> 2)) === -1;
+  };
+  for (let col = 0; col + 1 < words; col += 2) {
+    let start = 3;
+    for (let y = 3; y < rows - 4; y++) {
+      const i = y * words + col;
+      if (filled(i) && filled(i + 1)) continue;
+      const h = y - start;
+      if (h >= 6) {
+        d += `M${col << 5},${start}v${h}h64v${-h}Z`;
+        // Only erase centers whose entire disk fits inside the rectangle.
+        for (let j = (start + 3) * words + col; j <= i - 3 * words; j += words) {
+          centers[j]! &= 7;
+          centers[j + 1]! &= 0xe0000000;
+        }
+      }
+      start = y + 1;
+    }
+  }
+  for (let i = 0; i < centers.length; i++) {
+    let bits = centers[i]!;
+    while (bits) {
+      const x = ((i % words) << 5) + 31 - Math.clz32(bits & -bits);
+      d += `M${x - 3},${(i / words) | 0}${tail}`;
+      bits &= bits - 1;
+    }
+  }
+  return d;
+}
+
 export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoint> = {
   cssTheme: true,
+  adoptSvg: true,
+  dispose(_svg, state) {
+    state.bits = undefined;
+  },
   preservesOverlay: true,
   kind: "scatter",
   defaultLookupMode: "nearest",
   prepare: (options, sink) =>
-    wrapPrepared(prepareCloud<ScatterOptions, Series>(options, sink, false)),
+    wrapPrepared(prepareCloud<ScatterOptions, Series>(options, sink, undefined, (entry, index, opacity, radius) => ({
+      ...entry, name: nameOf(entry.name, index), color: entry.color ?? color(index), opacity, radius
+    }))),
   measureAndRender(s, env, svg, dirty) {
     if (!(dirty & 3) && s.plot) return;
     const plot = (s.plot = plotFor(svg, env, s.sink));
@@ -244,32 +298,50 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
     for (let series = 0; series < s.series.length; series++) {
       const { x: xs, y: ys, color: fill, radius: r, opacity } = s.series[series]!;
       if (!opacity) continue;
-      const opaque = opacity === 1 && opaquePaint(fill),
+      const attrs = { class: "axylo-point", "data-series": series, fill, "fill-opacity": opacity };
+      const writePath = (d: string) => {
+        if (!d) return;
+        heavy ||= d.length >= 65_536;
+        marks.write("path", { ...attrs, d });
+      };
+      const hex = hexPaint(fill),
+        alpha = hex && hexAlpha(hex) * opacity,
+        opaque = alpha === 1,
+        radius = Math.max(0.01, round(r)),
+        diameter = 2 * radius,
+        arc = `a${radius},${radius} 0 1 0 `,
+        tail = `${arc}${diameter},0${arc}${-diameter},0Z`,
         pixels = opaque && bytes <= 1 << 20,
         // Keep the existing individual alpha layers at the first batched count.
         bounded = s.count > circleLimit + 1 && !opaque,
-        alpha = bounded ? literalAlpha(fill, opacity) : null,
-        maxDepth =
-          alpha && alpha < 1 ? Math.ceil(Math.log(1 / 255) / Math.log1p(-alpha)) : Infinity,
+        maxDepth = bounded && alpha ? Math.ceil(Math.log(1 / 255) / Math.log1p(-alpha)) : Infinity,
         hollow = bounded && fill.trim() === "none";
+      if (
+        s.options.pixelCull &&
+        xs.length >= 50_000 &&
+        xs instanceof Float64Array &&
+        ys instanceof Float64Array &&
+        opaque &&
+        r === 3 &&
+        ratio === 1 &&
+        stride * rows <= 1 << 20 &&
+        fin(s.xDomain[1] - s.xDomain[0] + (s.yDomain[1] - s.yDomain[0]))
+      ) {
+        writePath(culledPath(xs, ys, projectX, projectY, plot, stride, rows, tail));
+        continue;
+      }
       if (pixels) {
         if ((s.bits?.length ?? 0) < bytes) s.bits = new Uint8Array(bytes);
         else s.bits!.fill(0, 0, bytes);
       }
       const bits = pixels ? s.bits! : null,
-        radius = Math.max(0.01, round(r)),
-        diameter = 2 * radius,
-        arc = `a${radius},${radius} 0 1 0 `,
-        tail = `${arc}${diameter},0${arc}${-diameter},0Z`,
         wholePixels = opaque && ratio === 1 && Number.isInteger(radius),
         size = diameter + 0.02,
         layerFor = hollow
           ? null
           : scatterLayers(env.width, env.height, size, xs.length, opaque, bounded, maxDepth),
         paths: string[] = [];
-      let solid = "",
-        overflow = "",
-        overflowSize = 0;
+      let overflow = "";
       for (let i = 0; i < xs.length; i++) {
         const ax = xs[i]!,
           ay = ys[i]!;
@@ -292,21 +364,12 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
             layer = layerFor!(px, py, x, y);
             if (layer < 0) continue;
           }
-          if (wholePixels) {
-            if (layer === 0) {
-              solid += `M${px - radius},${py}${tail}`;
-              continue;
-            }
-            left = px - radius;
-            y = py;
-          } else {
-            if (fin(px + py)) {
-              x = px / ratio;
-              y = py / ratio;
-            }
-            left = round(round(x) - radius);
-            y = round(y);
+          if (wholePixels || fin(px + py)) {
+            x = px / ratio;
+            y = py / ratio;
           }
+          left = wholePixels ? x - radius : round(round(x) - radius);
+          if (!wholePixels) y = round(y);
         } else {
           x = round(x);
           y = round(y);
@@ -315,26 +378,15 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
             : markerLayer;
           if (layer === skipPoint) continue;
           if (layer === markerLayer) {
-            overflow += `${overflowSize++ ? "L" : "M"}${x},${y}`;
+            overflow += `${overflow ? "L" : "M"}${x},${y}`;
             continue;
           }
           left = round(x - radius);
         }
         paths[layer] = (paths[layer] ?? "") + `M${left},${y}${tail}`;
       }
-      if (solid) paths[0] = solid;
-      const attrs = {
-        class: "axylo-point",
-        "data-series": series,
-        fill,
-        "fill-opacity": opacity,
-      };
-      for (const d of paths) {
-        if (!d) continue;
-        heavy ||= d.length >= 65_536;
-        marks.write("path", { ...attrs, d });
-      }
-      if (overflowSize) {
+      for (const d of paths) writePath(d);
+      if (overflow) {
         // Each vertex paints its own disk. Filling one compound disk path would merge overlaps
         // into one fill and lose source-over layers, especially for live paint or strokes.
         const id = `axylo-scatter-marker-${++markerId}`,
@@ -420,10 +472,5 @@ export function scatter(
   options: ScatterOptions,
   extra?: Omit<MountOptions<ScatterOptions, readonly ScatterFeature[] | undefined>, "options">,
 ): ShellChart<ScatterOptions, ScatterPoint> {
-  const chart = mount(element, scatterDriver, { ...extra, options }),
-    inner = internalsOf(chart);
-  inner?.onDestroy(() => {
-    (inner.state() as ScatterState).bits = undefined;
-  });
-  return chart;
+  return mount(element, scatterDriver, { ...extra, options });
 }

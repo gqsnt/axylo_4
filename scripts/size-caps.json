@@ -7,7 +7,7 @@
   },
   "gzip9Bytes": {
     "root:line": 23424,
-    "axylo": 115520,
+    "axylo": 117056,
     "axylo/charts/line": 14144,
     "axylo/charts/line-base": 7552,
     "line-base:with-base-css": 8704,
@@ -73,7 +73,7 @@
     "bare:axylo/charts/violin": 0,
     "bare:axylo/charts/ridgeline": 0,
     "bare:axylo/charts/horizon": 0,
-    "script-tag": 118848,
+    "script-tag": 120256,
     "axylo/axylo.css": 2752,
     "axylo/base.css": 1150
   },

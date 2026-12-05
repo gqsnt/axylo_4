@@ -15,7 +15,7 @@ import type {
   ShellHost,
   TablePage,
 } from "../shell/contracts.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import { DIRTY_DATA, setAttr } from "../shell/runtime.js";
 import type { ColumnReading, TableDriver } from "../shell/runtime.js";
 import {
@@ -406,6 +406,7 @@ function mountedFrame(state: LineState, svg: Element) {
 
 export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStreamDelta> = {
   cssTheme: true,
+  adoptSvg: true,
   preservesOverlay: true,
   kind: "line",
   defaultLookupMode: "x",

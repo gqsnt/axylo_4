@@ -7,7 +7,7 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import { boxPath, navigateIndex, pageOf, report, SERIES_PAINT } from "./basic-core.js";
 import { validDomains, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, project, type Domain } from "./cartesian-core.js";
@@ -77,6 +77,7 @@ const pointOf = (s: WaterfallState, index: number): WaterfallPoint => ({
 
 export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, WaterfallPoint> = {
   cssTheme: true,
+  adoptSvg: true,
   kind: "waterfall",
   defaultLookupMode: "x",
   prepare(options, sink) {

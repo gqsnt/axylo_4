@@ -7,7 +7,7 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import { color, nameOf, navigateIndex, pageOf, report } from "./basic-core.js";
 import { clampIndex, xReadout, validDomains, type CartesianOptions } from "./basic-cartesian.js";
 import {
@@ -92,6 +92,7 @@ const pointOf = (s: LollipopState, index: number): LollipopPoint => {
 
 export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, LollipopPoint> = {
   cssTheme: true,
+  adoptSvg: true,
   kind: "lollipop",
   defaultLookupMode: "x",
   prepare(options, sink) {

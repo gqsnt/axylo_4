@@ -9,7 +9,7 @@ Zero-DOM, zero-dependency, strict-CSP server-side rendering and zero-flash atomi
 - **Strict-CSP compliant** — zero inline `style=""` attributes in serialized HTML/SVG output.
 - **Accessible by default** — emits the exact `<figure>` shell (`role="figure"`, `aria-label`, `aria-describedby`, visually-hidden summary, polite `aria-live` region), optional embedded accessible `<table>`, and standalone `renderTableHtml()`.
 - **Deterministic IDs** — pass `idPrefix` for byte-for-byte deterministic summary and SVG `<clipPath>` IDs across server renders.
-- **Zero-flash atomic hydration (`@axylo/ssr/client`)** — `hydrate()` mounts the live chart and replaces `[data-axylo-ssr]` on first paint while preserving keyboard focus.
+- **In-place hydration (`@axylo/ssr/client`)** — matching figures keep their SVG and marks while the driver computes client geometry, binds its retained nodes, and enables input. Hydration checks the SSR format, driver, locale, pixel ratio, accessible shell, and dimensions. Incompatible frames and drivers without adoption support use the atomic first-paint replacement. Graph labels are measured again with client font metrics. Use the paired shell build that exports `adoptServerFrame`.
 
 ## Usage
 

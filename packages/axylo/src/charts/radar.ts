@@ -1,3 +1,4 @@
+import { adoptRootCursor } from "./cursor.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -12,7 +13,7 @@ import type {
   ShellHost,
   TablePage,
 } from "../shell/contracts.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import {
   color,
@@ -376,6 +377,7 @@ export function radarLookup(s: RadarState): LookupIndex {
 
 export const radarDriver: TableDriver<RadarOptions, RadarState, RadarPoint> = {
   cssTheme: true,
+  adoptSvg: adoptRootCursor,
   kind: "radar",
   defaultLookupMode: "nearest",
   prepare: (options, sink) => wrapPrepared(prepareRadar(options, sink)),

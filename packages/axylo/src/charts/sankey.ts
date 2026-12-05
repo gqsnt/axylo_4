@@ -1,3 +1,4 @@
+import { adoptRootCursor } from "./cursor.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -13,7 +14,7 @@ import type {
   ShellHost,
   TablePage,
 } from "../shell/contracts.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { fitTick } from "./cartesian-core.js";
 import { color, inRange, navigateIndex, noHit, pageOf, report, type BasicOptions } from "./basic-core.js";
@@ -402,6 +403,7 @@ export function sankeyLookup(s: SankeyState): LookupIndex {
 
 export const sankeyDriver: TableDriver<SankeyOptions, SankeyState, SankeyPoint> = {
   cssTheme: true,
+  adoptSvg: adoptRootCursor,
   kind: "sankey",
   defaultLookupMode: "nearest",
   prepare: (options, sink) => wrapPrepared(prepareSankey(options, sink)),

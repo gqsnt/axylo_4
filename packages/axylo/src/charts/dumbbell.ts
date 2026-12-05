@@ -7,7 +7,7 @@ import type {
   ShellHost,
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import { navigateIndex, pageOf, report, SERIES_PAINT } from "./basic-core.js";
 import { validDomains, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, project, type Domain } from "./cartesian-core.js";
@@ -70,6 +70,7 @@ const pointOf = (s: DumbbellState, index: number): DumbbellPoint => {
 
 export const dumbbellDriver: TableDriver<DumbbellOptions, DumbbellState, DumbbellPoint> = {
   cssTheme: true,
+  adoptSvg: true,
   kind: "dumbbell",
   defaultLookupMode: "nearest",
   prepare(options, sink) {

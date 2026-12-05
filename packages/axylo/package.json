@@ -31,6 +31,8 @@
     "dist/shell/index.d.ts",
     "dist/shell/contracts.d.ts",
     "dist/shell/runtime.d.ts",
+    "dist/shell/adopt.d.ts",
+    "dist/shell/dom.d.ts",
     "dist/charts",
     "dist/features"
   ],
@@ -44,6 +46,11 @@
       "types": "./dist/shell/index.d.ts",
       "development": "./dist/dev/shell.js",
       "default": "./dist/prod/shell.js"
+    },
+    "./shell/adopt": {
+      "types": "./dist/shell/adopt.d.ts",
+      "development": "./dist/dev/shell/adopt.js",
+      "default": "./dist/prod/shell/adopt.js"
     },
     "./cartesian": {
       "types": "./dist/cartesian.d.ts",

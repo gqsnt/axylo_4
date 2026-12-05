@@ -1,5 +1,5 @@
 import type { KeyboardReading } from "../shell/contracts.js";
-import { setAttr, setAttrs, svgNode, type MountInternals } from "../shell/runtime.js";
+import { setAttr, setAttrs, svgNode, type MountRecord } from "../shell/runtime.js";
 
 /** A tooltip dispatches the free guide after its lookup, in the same local coordinates. */
 export interface PointerReadout {
@@ -127,7 +127,7 @@ export function drawGuide(
 }
 
 /** Create a separate viewport on intent so hover writes leave the chart's SVG alone. */
-export function guideLayer(inner: MountInternals): SVGElement {
+export function guideLayer(inner: MountRecord): SVGElement {
   if (inner.guides) return inner.guides();
   const { svg, host } = inner;
   const fallback = host.overlay!;
@@ -168,7 +168,7 @@ export interface SeriesIdentity {
 }
 
 export function seriesAt(
-  inner: MountInternals | null,
+  inner: MountRecord | null,
   index: number,
   reading?: KeyboardReading<unknown> | null,
 ): number {
@@ -217,8 +217,9 @@ function seriesOf(options: unknown): readonly SeriesIdentity[] | undefined {
 }
 
 /** Bind a pin to the driver's exact domain key and the series that supplied the reading. */
-export function captureDatum(inner: MountInternals, index: number): () => number {
-  const key = inner.keyOf(index);
+export function captureDatum(inner: MountRecord, index: number): () => number {
+  const keyAt = (i: number) => inner.driver.keyOf?.(inner.state(), i);
+  const key = keyAt(index);
   if (key == null) return () => index;
   const initial = seriesAt(inner, index);
   let series = initial < 0 ? undefined : initial;
@@ -229,8 +230,9 @@ export function captureDatum(inner: MountInternals, index: number): () => number
       series = next ? matchSeries(source, next).indexOf(series) : -1;
       source = next;
     }
-    const at = series === -1 ? -1 : inner.resolveKey(key, series);
-    // Peer sync can resolve a nearby key; a pin stays on the exact value.
-    return at >= 0 && inner.keyOf(at) === key ? at : -1;
+    const at = series === -1 ? -1 : inner.driver.resolveKey?.(inner.state(), key, series);
+    // Peer sync can resolve a nearby key; a pin stays on the exact value. A driver without
+    // resolveKey leaves `at` undefined, and `undefined >= 0` is false, so that pin is gone too.
+    return at! >= 0 && keyAt(at!) === key ? at! : -1;
   };
 }

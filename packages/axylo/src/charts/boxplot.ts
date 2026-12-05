@@ -1,4 +1,4 @@
-import { mount } from "../shell/index.js";
+import { mountCssChart as mount } from "./basic-core.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -29,7 +29,7 @@ import {
   type BasicOptions,
 } from "./basic-core.js";
 import { domainOf, project, type Domain, type Plot } from "./cartesian-core.js";
-import { beginCursor } from "./cursor.js";
+import { adoptSeriesCursor, beginCursor } from "./cursor.js";
 import {
   boxLookup,
   extensionFocusCoords,
@@ -83,6 +83,7 @@ function outlierText(box: BoxSummary, format: NumberText): string {
 export const boxplotDriver: TableDriver<BoxplotOptions, BoxplotState, BoxplotPoint> = {
   kind: "boxplot",
   cssTheme: true,
+  adoptSvg: adoptSeriesCursor,
   preservesOverlay: true,
   prepare(options, sink) {
     const factor = options.whiskerFactor ?? DEFAULT_WHISKER_FACTOR;
