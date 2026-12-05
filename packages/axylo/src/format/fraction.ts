@@ -17,18 +17,24 @@ export function decimalDigits(mantissa: string): string {
     : mantissa.slice(start);
 }
 
-/**
- * Fraction digits a readout shows for a shown value: enough for six significant digits of the fraction,
- * not counting its leading zeros (123456.75 → 2, 0.000123456 → 9, 0.30000000000000004 → 6).
- */
-export function readoutFractionDigits(abs: number): number {
-  if (!abs || !Number.isFinite(abs)) return 0;
-  const [mantissa, exponent] = toDecimal(abs);
-  return fractionDigitsOf(decimalDigits(mantissa), exponent + 1);
+const MIXED_FRACTION_DIGITS = 3;
+
+/** Fractional precision for an unscaled value; integers have no fractional digits. */
+export function readoutFractionDigits(value: number): number {
+  return Number.isInteger(value) ? 0 : nonIntegerFractionDigits(value);
+}
+
+export function nonIntegerFractionDigits(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  if (Math.abs(value) >= 1) return MIXED_FRACTION_DIGITS;
+  // A nonzero normalized mantissa starts with a significant digit. Its exponent
+  // gives the leading zeros exactly, including just below powers of ten.
+  const exponent = Number(value.toExponential().split("e")[1]);
+  return SIGNIFICANT_FRACTION_DIGITS - (exponent + 1);
 }
 
 export function fractionDigitsOf(digits: string, point: number): number {
-  if (point > 0) return point < digits.length ? 3 : 0;
+  if (point > 0) return point < digits.length ? MIXED_FRACTION_DIGITS : 0;
   for (let i = Math.max(0, point); i < digits.length; i++) {
     if (digits.charCodeAt(i) !== 48) return i - point + SIGNIFICANT_FRACTION_DIGITS;
   }

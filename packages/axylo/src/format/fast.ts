@@ -1,4 +1,4 @@
-import { readoutFractionDigits } from "./fraction.js";
+import { nonIntegerFractionDigits } from "./fraction.js";
 
 export interface NumberFormatter {
   format(value: number): string;
@@ -44,11 +44,6 @@ export function formatSig6(value: number, locale?: string): string {
   return cachedNumberFormat(locale, "s6", { maximumSignificantDigits: 6 }).format(value);
 }
 
-/** The shortest spelling of a double can have 17 digits, so a kept prefix can exceed 2^53. */
-function increment(digits: string): string {
-  return digits.replace(/\d9*$/, (tail) => String(+tail[0]! + 1) + "0".repeat(tail.length - 1));
-}
-
 function plain(value: number, shift: number, fraction: number): string {
   if (!isFinite(value)) return String(value).replace("Infinity", "∞");
   const [mantissa, exponent] = Math.abs(value).toExponential().split("e");
@@ -57,7 +52,8 @@ function plain(value: number, shift: number, fraction: number): string {
   const keep = point + fraction;
   if (keep < digits.length) {
     const head = digits.slice(0, Math.max(0, keep));
-    digits = digits[keep]! >= "5" ? increment(head || "0") : head;
+    // A round-trip decimal can keep 16 digits before a carry, beyond safe integer precision.
+    digits = digits[keep]! >= "5" ? String(BigInt(head) + 1n) : head;
     if (digits.length > keep) point += digits.length - keep;
   }
   // Finite here, so the reciprocal's sign is the value's own, minus zero included.
@@ -65,13 +61,15 @@ function plain(value: number, shift: number, fraction: number): string {
 }
 
 // An exponent or "Infinity" (the y) is Intl's to spell: it writes ∞ itself.
-const spell = (value: number, locale?: string, text = String(value)): string =>
-  !english(locale) || /[ey]/.test(text)
-    ? cachedNumberFormat(locale, "s21", { maximumSignificantDigits: 21 }).format(value)
-    : groupDecimal(text);
+function spell(value: number, locale?: string): string {
+  const text = String(value);
+  return english(locale) && !/[ey]/.test(text)
+    ? groupDecimal(text)
+    : cachedNumberFormat(locale, "s21", { maximumSignificantDigits: 21 }).format(value);
+}
 
 export const formatExact = (value: number, locale?: string): string =>
-  english(locale) && Object.is(value, -0) ? "-0" : spell(value, locale);
+  Object.is(value, -0) && english(locale) ? "-0" : spell(value, locale);
 
 export const formatPercent1 = (value: number, locale?: string): string =>
   english(locale)
@@ -87,23 +85,23 @@ export const formatPercentExact = (value: number, locale?: string): string =>
         value,
       );
 
+function localizedFixed(value: number, maxFrac: number, locale?: string): string {
+  return cachedNumberFormat(locale, "f" + maxFrac, { maximumFractionDigits: maxFrac }).format(value);
+}
+
 export function formatFixed(value: number, maxFrac: number, locale?: string): string {
-  if (!english(locale))
-    return cachedNumberFormat(locale, "f" + maxFrac, { maximumFractionDigits: maxFrac }).format(
-      value,
-    );
+  if (!english(locale)) return localizedFixed(value, maxFrac, locale);
   if (!(maxFrac >= 0 && maxFrac <= 100)) throw new RangeError("maximumFractionDigits out of range");
   return plain(value, 0, Math.floor(maxFrac));
 }
 
-/** Full integer part and six significant fractional digits (F6), including leading fractional zeros. */
+/** Keep the full integer part and count fractional precision after any leading zeros below one. */
 export function formatReadout(value: number, locale?: string): string {
-  if (Number.isInteger(value)) return formatExact(value || 0, locale);
-  const places = readoutFractionDigits(Math.abs(value));
+  if (Number.isInteger(value)) return spell(value || 0, locale);
+  const places = nonIntegerFractionDigits(value);
   // Past a hundred places only the exponent can be read.
-  return places > 100
-    ? tickText(value, locale, formatExact)
-    : formatFixed(value, places, locale);
+  if (places > 100) return tickText(value, locale, formatExact);
+  return english(locale) ? plain(value, 0, places) : localizedFixed(value, places, locale);
 }
 
 /**

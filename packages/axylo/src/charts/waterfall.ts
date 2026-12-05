@@ -216,18 +216,21 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
     for (let i = 0; i < n; i++) {
       const c = project(i, categoryDomain, catStart, along),
         v0 = s.kinds[i] ? 0 : (s.total[i - 1] ?? 0),
-        v1 = s.total[i]!;
+        v1 = s.total[i]!,
+        b = vp(v1);
       if (i < n - 1) {
-        const t = vp(s.total[i]!),
-          next = project(i + 1, categoryDomain, catStart, along);
-        connectors += horizontal
-          ? `M${round(t)},${round(c + band / 2)}V${round(next - band / 2)}`
-          : `M${round(c + band / 2)},${round(t)}H${round(next - band / 2)}`;
+        const from = round(c + band / 2),
+          // vp clamps, so an off-scale total would draw on the plot edge and read as the bound itself. It
+          // collapses to zero length (butt caps paint nothing) to keep the entrance's one segment per pair.
+          to =
+            v1 < vlo || v1 > vhi
+              ? from
+              : round(project(i + 1, categoryDomain, catStart, along) - band / 2);
+        connectors += horizontal ? `M${round(b)},${from}V${to}` : `M${from},${round(b)}H${to}`;
       }
       if (!Number.isFinite(s.delta[i]) || Math.max(v0, v1) < vlo || Math.min(v0, v1) > vhi)
         continue;
       const a = vp(v0),
-        b = vp(v1),
         lo = Math.min(a, b),
         size = Math.max(Math.abs(b - a), 1),
         mid = (a + b) / 2,
@@ -292,7 +295,7 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
   },
   summary(s) {
     const n = s.labels.length,
-      end = n ? s.total[n - 1]! : 0;
+      end = s.total[n - 1] ?? 0;
     return `${s.options.label ?? "Waterfall chart"}: ${n} steps, starting at 0 and ending at ${numberText(end)}, net change ${numberText(end)}.`;
   },
   readPoint(s, index) {
