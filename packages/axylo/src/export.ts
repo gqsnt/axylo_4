@@ -8,6 +8,8 @@
  * columns (x plus one column per series, as line and area do) are written from those columns with
  * round-trip number text, so no precision is lost to the reader's display formatter; streamed rows the chart
  * has committed are included. Other drivers (and custom drivers) are written from their table, cell for cell.
+ * A text cell a spreadsheet would run as a formula (a label such as `=HYPERLINK(...)` or `@SUM(...)`) is
+ * written with a leading apostrophe so it opens as text; numbers, negative ones included, are untouched.
  *
  * SVG: a clone of the chart's own stage with the paint each element computes in its document (fill, stroke,
  * text styles) written as attributes, so the file renders the same without the page's CSS custom properties.
@@ -35,11 +37,24 @@ function resolve(target: ExportTarget): MountInternals {
   return inner;
 }
 
-const cell = (v: string): string => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+export interface CsvOptions {
+  /**
+   * 'escape' (default) writes a leading apostrophe before a text cell that opens with `=`, `+`, `-`, `@`, tab
+   * or carriage return, which spreadsheets otherwise evaluate. 'keep' writes labels verbatim, for a file that
+   * only a parser will read.
+   */
+  readonly formulas?: 'escape' | 'keep';
+}
+
+const quote = (v: string): string => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+// Labels are the page's data, often its users' data, and the file is opened by someone else's spreadsheet.
+// Anything Number() reads as finite is a plain number literal, which no spreadsheet runs.
+const inert = (v: string): string => quote(/^[=+\-@\t\r]/.test(v) && !Number.isFinite(Number(v)) ? "'" + v : v);
 const REQUEST = 500;
 
 /** Every row as CSV (RFC 4180, CRLF line ends), header first; numbers are exact, never display text. */
-export function toCsv(target: ExportTarget): string {
+export function toCsv(target: ExportTarget, options: CsvOptions = {}): string {
+  const cell = options.formulas === 'keep' ? quote : inert;
   const inner = resolve(target);
   const first = inner.table(0, REQUEST, rawNumber);
   // The driver may cap the page size; trust the size it reports and require it to stay stable.

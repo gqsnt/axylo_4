@@ -30,7 +30,7 @@ import {
   type HierarchyPoint,
   type HierarchyState,
 } from "./hierarchy-core.js";
-import { layoutSunburst, pickSunburst, sectorPath } from "../hierarchy/sunburst/layout.js";
+import { layoutRings, pickSunburst, sectorPath } from "../hierarchy/sunburst/layout.js";
 
 export type SunburstOptions = HierarchyOptions;
 export type SunburstPoint = HierarchyPoint;
@@ -48,21 +48,22 @@ export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, Sunburs
       const cx = e.width / 2,
         cy = e.height / 2,
         rad = Math.min(cx, cy);
-      const g = layoutSunburst(m, root, cx, cy, rad);
+      const g = layoutRings(m, root, end, cx, cy, rad);
       for (let i = root; i < end; i++) {
-        const a0 = g.a0[i]!,
-          a1 = g.a1[i]!,
-          r0 = g.r0[i]!,
-          r1 = g.r1[i]!;
+        const slot = i - root;
+        const a0 = g.a0[slot]!,
+          a1 = g.a1[slot]!,
+          r0 = g.r0[slot]!,
+          r1 = g.r1[slot]!;
         if (!(r1 > r0 && a1 > a0 && (a1 - a0) * r1 >= 0.5)) continue;
-        drawn[i - root] = 1;
+        drawn[slot] = 1;
         const d = sectorPath(cx, cy, r0, r1, a0, a1),
-          slot = slots[i - root]!;
-        if (paths) paths[slot] += d;
+          colorSlot = slots[slot]!;
+        if (paths) paths[colorSlot] += d;
         else
           out.write("path", {
             d,
-            fill: fillForSlot(slot),
+            fill: fillForSlot(colorSlot),
             stroke: SEPARATOR,
             "stroke-width": 1,
             "data-index": i,
@@ -75,7 +76,7 @@ export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, Sunburs
           arcW = da * rm,
           am = (a0 + a1) / 2,
           text = m.labels[i]!,
-          ink = inks[slot]!;
+          ink = inks[colorSlot]!;
         if (i === root) {
           if (!r0 && r1 >= 22) addLabel(out, "arc", fitLabel(text, r1 * 1.7, 6.2), cx, cy, ink);
           continue;
@@ -109,16 +110,21 @@ export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, Sunburs
       }
       if (drawn[0]) s.plot = { left: cx - rad, top: cy - rad, width: rad * 2, height: rad * 2 };
       s.focusAt = (i) => {
-        if (!drawn[i - root]) return null;
-        const a0 = g.a0[i]!,
-          a1 = g.a1[i]!,
-          r0 = g.r0[i]!,
-          r = !r0 && a1 - a0 >= 6.283 ? 0 : (r0 + g.r1[i]!) / 2,
+        const slot = i - root;
+        if (!drawn[slot]) return null;
+        const a0 = g.a0[slot]!,
+          a1 = g.a1[slot]!,
+          r0 = g.r0[slot]!,
+          r = !r0 && a1 - a0 >= 6.283 ? 0 : (r0 + g.r1[slot]!) / 2,
           a = (a0 + a1) / 2;
         return { x: cx + Math.sin(a) * r, y: cy - Math.cos(a) * r, r: 6 };
       };
-      s.hoverAt = (i) =>
-        drawn[i - root] ? sectorPath(cx, cy, g.r0[i]!, g.r1[i]!, g.a0[i]!, g.a1[i]!) : null;
+      s.hoverAt = (i) => {
+        const slot = i - root;
+        return drawn[slot]
+          ? sectorPath(cx, cy, g.r0[slot]!, g.r1[slot]!, g.a0[slot]!, g.a1[slot]!)
+          : null;
+      };
       s.pick = (x, y) => {
         const i = pickSunburst(m, g, x, y);
         return i >= 0 && drawn[i - root] ? i : -1;

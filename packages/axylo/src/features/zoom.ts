@@ -93,16 +93,13 @@ function fallbackExtent(o: unknown): Domain | null {
   };
   const single = opts.data?.x ?? opts.x;
   if (single) return extent(single);
-  let lo = Infinity,
-    hi = -Infinity;
+  // The union of the per-series extents is the extent of their ends.
+  const ends: number[] = [];
   for (const item of opts.series ?? opts.layers ?? []) {
     const e = item.x && extent(item.x);
-    if (e) {
-      if (e[0] < lo) lo = e[0];
-      if (e[1] > hi) hi = e[1];
-    }
+    if (e) ends.push(...e);
   }
-  return hi > lo ? [lo, hi] : null;
+  return extent(ends);
 }
 
 export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapability, "zoom"> {
@@ -204,7 +201,8 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
 
       const down = (e: PointerEvent): void => {
         // With brush() on the same chart, brush owns the plain drag and pan needs Shift, so captures never clash.
-        if (!svg || ((host.chart as { brush?: unknown }).brush && !e.shiftKey)) return;
+        // A secondary button opens the context menu, which takes the pointerup with it: its pan would never end.
+        if (!svg || e.button || ((host.chart as { brush?: unknown }).brush && !e.shiftKey)) return;
         const id = e.pointerId ?? 0;
         pointers.set(id, { x: e.clientX, y: e.clientY ?? 0 });
         capturePointer(svg, e.pointerId);
@@ -252,6 +250,14 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
         if (drag?.id === id) drag = null;
       };
 
+      // A menu opened mid-gesture (Ctrl+click on macOS is a primary button) keeps the release for itself, so
+      // the gesture ends here; teardown ends one the same way.
+      const menu = (): void => {
+        for (const id of pointers.keys()) capturePointer(svg, id, true);
+        pointers.clear();
+        drag = pinch = null;
+      };
+
       const keydown = (e: KeyboardEvent): void => {
         if (!svg) return;
         const active = focused();
@@ -289,6 +295,7 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
             pointerup: endPointer,
             pointercancel: endPointer,
             lostpointercapture: endPointer,
+            contextmenu: menu,
             keydown,
           });
           svg.addEventListener("wheel", wheel, { passive: false });
@@ -318,8 +325,7 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
           offInput?.();
           svg?.removeEventListener("wheel", wheel);
           svg?.removeAttribute?.(SHORTCUTS);
-          pointers.clear();
-          drag = pinch = null;
+          menu();
           svg = rect = null;
         },
       };

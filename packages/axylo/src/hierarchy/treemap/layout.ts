@@ -16,6 +16,8 @@ export interface TreemapLayoutOptions {
 
 export interface TreemapGeometry {
   readonly root: number;
+  /** Model index of the first geometry slot. */
+  readonly offset?: number;
   /** Per node; NaN outside the laid-out subtree. */
   readonly x: Float64Array;
   readonly y: Float64Array;
@@ -34,49 +36,66 @@ function worst(sum: number, min: number, max: number, side: number): number {
 }
 
 export function layoutTreemap(m: HierarchyModel, root: number, rect: TreemapRect, options: TreemapLayoutOptions): TreemapGeometry {
-  const n = m.count;
-  const x = new Float64Array(n).fill(NaN), y = new Float64Array(n).fill(NaN);
-  const w = new Float64Array(n).fill(NaN), h = new Float64Array(n).fill(NaN);
-  const header = new Float64Array(n);
-  const inner = new Float64Array(n * 4).fill(NaN);
-  x[root] = rect.x; y[root] = rect.y; w[root] = Math.max(0, rect.width); h[root] = Math.max(0, rect.height);
-  const end = subtreeEnd(m, root);
+  const inner = new Float64Array(m.count * 4).fill(NaN);
+  const tiles = layoutTiles(m, root, subtreeEnd(m, root), rect, options, 0, () => new Float64Array(m.count).fill(NaN),
+    (slot, x, y, w, h) => {
+      const at = slot * 4;
+      inner[at] = x; inner[at + 1] = y; inner[at + 2] = w; inner[at + 3] = h;
+    });
+  return { ...tiles, inner };
+}
+
+/** A chart needs coordinates only for the active preorder interval; the model-indexed helper also records branch interiors. */
+export function layoutTiles(
+  m: HierarchyModel, root: number, end: number, rect: TreemapRect, options: TreemapLayoutOptions,
+  offset = root, column = () => new Float64Array(end - root),
+  recordInner?: (slot: number, x: number, y: number, width: number, height: number) => void,
+): Omit<TreemapGeometry, 'inner'> {
+  const first = root - offset;
+  const x = column(), y = column(), w = column(), h = column();
+  const header = new Float64Array(x.length);
+  x[first] = rect.x; y[first] = rect.y; w[first] = Math.max(0, rect.width); h[first] = Math.max(0, rect.height);
   // Scratch for one branch's children, sorted by weight; sized once for the largest family.
   let order = new Int32Array(16);
   let area = new Float64Array(16);
-  let share = new Float64Array(0);
   // Pre-order: every parent's rectangle is known before its children are visited.
   for (let p = root; p < end; p++) {
     const k = childCount(m, p);
     if (k === 0) continue;
-    const px = x[p]!, py = y[p]!, pw = w[p]!, ph = h[p]!;
+    const slot = p - offset;
+    const px = x[slot]!, py = y[slot]!, pw = w[slot]!, ph = h[slot]!;
     let head = 0, pad = 0;
     if (p !== root) {
       head = ph >= options.header * 2 && pw >= options.header * 2 ? options.header : 0;
       pad = pw > options.padding * 4 && ph - head > options.padding * 4 ? options.padding : 0;
     }
-    header[p] = head;
+    header[slot] = head;
     const ix = px + pad, iy = py + head, iw = Math.max(0, pw - 2 * pad), ih = Math.max(0, ph - head - pad);
-    inner[p * 4] = ix; inner[p * 4 + 1] = iy; inner[p * 4 + 2] = iw; inner[p * 4 + 3] = ih;
+    recordInner?.(slot, ix, iy, iw, ih);
     if (order.length < k) { order = new Int32Array(k * 2); area = new Float64Array(k * 2); }
     // Shares of this parent, from the subtree-local scaled totals: a small branch beside a huge one keeps its
     // own exact split when drilled, whatever the magnitudes elsewhere in the tree.
     let total = 0;
-    if (share.length < n) share = new Float64Array(n);
-    for (let c = 0; c < k; c++) { const child = childAt(m, p, c); order[c] = child; const s = ratio(m, child, p) ?? 0; share[child] = s; total += s; }
+    // A child's width is unused until squarify places it. Borrow that slot for its share while sorting.
+    for (let c = 0; c < k; c++) {
+      const child = childAt(m, p, c), at = child - offset;
+      order[c] = at;
+      w[at] = ratio(m, child, p) ?? 0;
+      total += w[at]!;
+    }
     // Largest first; ties keep the caller's order, so the same input always gives the same tiles.
-    order.subarray(0, k).sort((a, b) => share[b]! - share[a]! || a - b);
+    order.subarray(0, k).sort((a, b) => w[b]! - w[a]! || a - b);
     const full = iw * ih;
     let positive = 0;
     for (let c = 0; c < k; c++) {
-      area[c] = total > 0 ? (share[order[c]!]! / total) * full : 0;
+      area[c] = total > 0 ? (w[order[c]!]! / total) * full : 0;
       if (area[c]! > 0) positive = c + 1;
     }
     // Children with nothing to show get an empty tile at the inner corner: present, never overlapping.
     for (let c = positive; c < k; c++) { const child = order[c]!; x[child] = ix; y[child] = iy; w[child] = 0; h[child] = 0; }
     squarify(order, area, positive, ix, iy, iw, ih, x, y, w, h);
   }
-  return { root, x, y, w, h, header, inner };
+  return { root, offset, x, y, w, h, header };
 }
 
 function squarify(
@@ -85,8 +104,6 @@ function squarify(
   x: Float64Array, y: Float64Array, w: Float64Array, h: Float64Array,
 ): void {
   let i = 0;
-  let remaining = 0;
-  for (let c = 0; c < count; c++) remaining += area[c]!;
   while (i < count) {
     const side = Math.min(rw, rh);
     let sum = area[i]!;
@@ -103,10 +120,8 @@ function squarify(
       }
     } else {
       j = count;
-      sum = remaining;
     }
     const last = j === count;
-    remaining -= sum;
     if (rw >= rh) {
       // A column along the left edge of what is left.
       const t = last ? rw : rh > 0 ? sum / rh : 0;
@@ -135,15 +150,15 @@ function squarify(
 }
 
 /** The deepest tile under a point, or -1. Tiles of one parent never overlap, so the walk down is unique. */
-export function pickTreemap(m: HierarchyModel, g: TreemapGeometry, px: number, py: number): number {
+export function pickTreemap(m: HierarchyModel, g: Omit<TreemapGeometry, 'inner'>, px: number, py: number): number {
   const inside = (i: number) => w[i]! > 0 && h[i]! > 0 && px >= x[i]! && px < x[i]! + w[i]! && py >= y[i]! && py < y[i]! + h[i]!;
-  const { x, y, w, h } = g;
-  if (!inside(g.root)) return -1;
+  const { x, y, w, h, offset = 0 } = g;
+  if (!inside(g.root - offset)) return -1;
   let node = g.root;
   for (;;) {
     const k = childCount(m, node);
     let next = -1;
-    for (let c = 0; c < k; c++) { const child = childAt(m, node, c); if (inside(child)) { next = child; break; } }
+    for (let c = 0; c < k; c++) { const child = childAt(m, node, c); if (inside(child - offset)) { next = child; break; } }
     if (next < 0) return node;
     node = next;
   }

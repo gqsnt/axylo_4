@@ -31,7 +31,7 @@ import {
   type HierarchyPoint,
   type HierarchyState,
 } from "./hierarchy-core.js";
-import { layoutTreemap, pickTreemap } from "../hierarchy/treemap/layout.js";
+import { layoutTiles, pickTreemap } from "../hierarchy/treemap/layout.js";
 
 export type TreemapOptions = HierarchyOptions;
 export type TreemapPoint = HierarchyPoint;
@@ -46,40 +46,42 @@ export const treemapDriver: TableDriver<TreemapOptions, TreemapState, TreemapPoi
   measureAndRender: (state, env, svg, dirtyMask) =>
     renderHierarchy(state, env, svg, dirtyMask, "axylo-tile", (s, e, out, m, cache, paths, inks) => {
       const { root, end, drawn, slots } = cache;
-      const g = layoutTreemap(
+      const g = layoutTiles(
         m,
         root,
+        end,
         { x: 0, y: 0, width: e.width, height: e.height },
         { header: 16, padding: 2 },
       );
       for (let i = root; i < end; i++) {
-        const x = g.x[i]!,
-          y = g.y[i]!,
-          w = g.w[i]!,
-          h = g.h[i]!;
+        const slot = i - root;
+        const x = g.x[slot]!,
+          y = g.y[slot]!,
+          w = g.w[slot]!,
+          h = g.h[slot]!;
         if (!(w > 0 && h > 0)) continue;
-        drawn[i - root] = 1;
-        const slot = slots[i - root]!;
+        drawn[slot] = 1;
+        const colorSlot = slots[slot]!;
         if (paths) {
-          const p = m.parent[i]!;
+          const p = m.parent[i]! - root;
           if (
             i > root &&
-            slots[p - root] === slot &&
-            drawn[p - root] &&
+            slots[p] === colorSlot &&
+            drawn[p] &&
             g.x[p] === x &&
             g.y[p] === y &&
             g.w[p] === w &&
             g.h[p] === h
           )
             continue;
-          paths[slot] += boxPath(x, y, w, h);
+          paths[colorSlot] += boxPath(x, y, w, h);
         } else {
           out.write("rect", {
             x,
             y,
             width: w,
             height: h,
-            fill: fillForSlot(slot),
+            fill: fillForSlot(colorSlot),
             stroke: SEPARATOR,
             "stroke-width": 1,
             "data-index": i,
@@ -88,21 +90,25 @@ export const treemapDriver: TableDriver<TreemapOptions, TreemapState, TreemapPoi
           // A branch names itself in its 16 px header strip; without the strip its children cover it.
           if (!inks || i === root) continue;
           const branch = m.childStart[i + 1]! > m.childStart[i]!;
-          if (branch ? g.header[i]! >= 16 && w >= 38 && h >= 16 : w >= 34 && h >= 18)
+          if (branch ? g.header[slot]! >= 16 && w >= 38 && h >= 16 : w >= 34 && h >= 18)
             addLabel(
               out,
               "tile",
               fitLabel(m.labels[i]!, w - 8, branch ? 6.2 : 6.5),
               branch ? x + 4 : x + w / 2,
               branch ? y + 8.5 : y + h / 2,
-              inks[slot]!,
+              inks[colorSlot]!,
               branch ? { "text-anchor": "start", "font-weight": 600 } : {},
             );
         }
       }
       if (drawn[0]) s.plot = { left: 0, top: 0, width: e.width, height: e.height };
-      s.focusAt = (i) =>
-        drawn[i - root] ? { x: g.x[i]!, y: g.y[i]!, width: g.w[i]!, height: g.h[i]! } : null;
+      s.focusAt = (i) => {
+        const slot = i - root;
+        return drawn[slot]
+          ? { x: g.x[slot]!, y: g.y[slot]!, width: g.w[slot]!, height: g.h[slot]! }
+          : null;
+      };
       s.pick = (x, y) => {
         let i = pickTreemap(m, g, x, y);
         while (i >= 0 && !drawn[i - root]) i = i === root ? -1 : m.parent[i]!;

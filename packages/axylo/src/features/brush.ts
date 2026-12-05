@@ -214,7 +214,10 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
 
       const down = (e: PointerEvent): void => {
         // Shift+drag belongs to zoom() pan when both are mounted, so only one feature captures the pointer.
-        if (!svg || gone || ((host.chart as { zoom?: unknown }).zoom && e.shiftKey)) return;
+        // A secondary button opens the context menu, which takes the pointerup with it: its drag would never
+        // end, and where the release does arrive it would clear the selection as an empty click.
+        if (!svg || gone || e.button || ((host.chart as { zoom?: unknown }).zoom && e.shiftKey))
+          return;
         const box = getBox();
         const plot = plotOf(box);
         const px = clamp(e.clientX - box.left, plot.left, plot.left + plot.width);
@@ -301,6 +304,16 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
 
       const up = (e: PointerEvent): void => endDrag(e, false);
       const cancel = (e: PointerEvent): void => endDrag(e, true);
+      // A menu opened mid-drag (Ctrl+click on macOS is a primary button) keeps the release for itself: only
+      // the preview goes, the selection the reader already made stays.
+      const menu = (): void => {
+        if (!drag) return;
+        const { id } = drag;
+        drag = null;
+        capturePointer(svg, id, true);
+        if (current && mode === "select") paintRange(current);
+        else hideRect();
+      };
 
       const keydown = (e: KeyboardEvent): void => {
         if (e.key !== "Escape" || (!drag && current === null)) return;
@@ -333,6 +346,7 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
             pointercancel: cancel,
             // A capture lost before pointerup cancels the preview.
             lostpointercapture: cancel,
+            contextmenu: menu,
             keydown,
           });
           offPosition = watchPosition(svg.ownerDocument.defaultView, invalidateBox);

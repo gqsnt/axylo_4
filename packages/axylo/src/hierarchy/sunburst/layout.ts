@@ -12,6 +12,8 @@ export const TURN = 6.283185307179586;
 
 export interface SunburstGeometry {
   readonly root: number;
+  /** Model index of the first geometry slot. */
+  readonly offset?: number;
   readonly cx: number;
   readonly cy: number;
   readonly radius: number;
@@ -25,36 +27,47 @@ export interface SunburstGeometry {
 }
 
 export function layoutSunburst(m: HierarchyModel, root: number, cx: number, cy: number, radius: number): SunburstGeometry {
-  const n = m.count;
-  const a0 = new Float64Array(n).fill(NaN), a1 = new Float64Array(n).fill(NaN);
-  const r0 = new Float64Array(n).fill(NaN), r1 = new Float64Array(n).fill(NaN);
-  const end = subtreeEnd(m, root);
+  return layoutRings(m, root, subtreeEnd(m, root), cx, cy, radius, 0, () => new Float64Array(m.count).fill(NaN));
+}
+
+/** Model indices stay stable for picking even when the visible branch starts at geometry slot zero. */
+export function layoutRings(
+  m: HierarchyModel, root: number, end: number, cx: number, cy: number, radius: number,
+  offset = root, column = () => new Float64Array(end - root),
+): SunburstGeometry {
+  const first = root - offset;
+  const a0 = column(), a1 = column(), r0 = column(), r1 = column();
   const base = m.depth[root]!;
   let levels = 0;
   for (let i = root; i < end; i++) levels = Math.max(levels, m.depth[i]! - base);
   const ring = Math.max(0, radius) / (levels + 1);
-  a0[root] = 0; a1[root] = TURN; r0[root] = 0; r1[root] = ring;
+  a0[first] = 0; a1[first] = TURN; r0[first] = 0; r1[first] = ring;
   for (let p = root; p < end; p++) {
     const k = childCount(m, p);
     if (k === 0) continue;
-    // Shares of this parent from the subtree-local scaled totals (see tree.ts `ratio`).
+    // Hold each cumulative share in its endpoint slot until the total is known.
     let total = 0;
     let last = -1;
-    for (let c = 0; c < k; c++) { const s = ratio(m, childAt(m, p, c), p) ?? 0; total += s; if (s > 0) last = c; }
-    const start = a0[p]!, span = a1[p]! - start;
-    let cum = 0;
     for (let c = 0; c < k; c++) {
       const child = childAt(m, p, c);
-      const s = ratio(m, child, p) ?? 0;
-      const from = total > 0 ? start + span * (cum / total) : start;
-      cum += s;
-      const to = c === last ? a1[p]! : total > 0 && s > 0 ? start + span * (cum / total) : from;
-      a0[child] = from; a1[child] = to;
+      const share = ratio(m, child, p) ?? 0;
+      total += share;
+      a1[child - offset] = total;
+      if (share > 0) last = c;
+    }
+    const start = a0[p - offset]!, stop = a1[p - offset]!, span = stop - start;
+    let angle = start;
+    for (let c = 0; c < k; c++) {
+      const child = childAt(m, p, c);
+      const slot = child - offset;
+      a0[slot] = angle;
+      angle = total > 0 ? start + span * (a1[slot]! / total) : start;
+      a1[slot] = c === last ? stop : angle;
       const d = m.depth[child]! - base;
-      r0[child] = d * ring; r1[child] = (d + 1) * ring;
+      r0[slot] = d * ring; r1[slot] = (d + 1) * ring;
     }
   }
-  return { root, cx, cy, radius, ring, a0, a1, r0, r1 };
+  return { root, offset, cx, cy, radius, ring, a0, a1, r0, r1 };
 }
 
 /** Point at angle `a` (clockwise from 12 o'clock) and radius `r`. */
@@ -63,6 +76,7 @@ export const polar = (cx: number, cy: number, a: number, r: number): readonly [n
 
 /** The node under a point, or -1: the deepest arc whose ring and span contain it. Follows child links from the drilled root only (one ring per step), never scanning the subtree. */
 export function pickSunburst(m: HierarchyModel, g: SunburstGeometry, px: number, py: number): number {
+  const { offset = 0 } = g;
   const dx = px - g.cx, dy = py - g.cy;
   const r = Math.hypot(dx, dy);
   if (!(g.ring > 0) || r > g.radius) return -1;
@@ -76,11 +90,11 @@ export function pickSunburst(m: HierarchyModel, g: SunburstGeometry, px: number,
     let next = -1;
     const k = childCount(m, node);
     for (let c = 0; c < k; c++) {
-      const child = childAt(m, node, c);
-      if (g.a1[child]! > g.a0[child]! && a >= g.a0[child]! && a < g.a1[child]!) { next = child; break; }
+      const child = childAt(m, node, c), slot = child - offset;
+      if (g.a1[slot]! > g.a0[slot]! && a >= g.a0[slot]! && a < g.a1[slot]!) { next = child; break; }
     }
     if (next < 0) return -1;
-    if (r < g.r1[next]!) return r >= g.r0[next]! ? next : -1;
+    if (r < g.r1[next - offset]!) return r >= g.r0[next - offset]! ? next : -1;
     node = next;
   }
 }
