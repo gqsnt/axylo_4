@@ -1,6 +1,6 @@
 # Theming
 
-Copy the package's `dist/style.css` to a same-origin URL and link it in the document head. A bundler can also extract the `axylo/style.css` export into an external stylesheet. Each shadow root that contains charts needs the stylesheet in that root. Use the factories in `axylo/features/external-css` when the host supplies the CSS.
+Copy the package's `dist/style.css` to a same-origin URL and link it in the document head. A bundler can also extract the `axylo/style.css` export into an external stylesheet. Each shadow root that contains charts needs the stylesheet in that root. Use the factories in `axylo/features/external-css` when the host supplies the CSS. `axylo/axylo.css` is the complete stylesheet, the same as `axylo/style.css`, and covers those factories. `axylo/base.css` is a lean base stylesheet: it carries the theme tokens and the chart's base styles but no feature styles, so use it with the default features, which adopt their own CSS.
 
 ## The custom properties
 

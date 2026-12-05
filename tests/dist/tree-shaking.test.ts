@@ -21,7 +21,7 @@ const { gzip9Bytes, testGzip9Bytes } = sizeCaps;
 const ENTRIES = [
   'axylo', 'axylo/shell', 'axylo/cartesian', 'axylo/finance', 'axylo/spatial', 'axylo/hierarchy',
   'axylo/stats', 'axylo/sync', 'axylo/export', 'axylo/polar', 'axylo/funnel', 'axylo/flow', 'axylo/network', 'axylo/parallel',
-  ...['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph', 'parallel'].map(c => `axylo/charts/${c}`),
+  ...['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph', 'parallel', 'boxplot', 'violin', 'ridgeline', 'horizon'].map(c => `axylo/charts/${c}`),
   ...['tooltip', 'external-css', 'zoom', 'stream', 'time', 'rows', 'styles'].map(f => `axylo/features/${f}`),
 ];
 

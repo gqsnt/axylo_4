@@ -2,7 +2,7 @@
  * The vNext subpaths, as packed (phase M3). Node only: bundles are built with esbuild from the npm fixture that
  * installed the tarball, so every import resolves to the packed files through the fixture guard.
  *
- * - package.json: every vNext export (root, shell, the families, stats/sync/export, the 13 charts and the
+ * - package.json: every vNext export (root, shell, the families, stats/sync/export, the charts and the
  *   features) names a types, development and default file, and each was packed; the legacy `./static` and
  *   `./stream` entries are retired; the two stylesheets are plain file exports.
  * - A bare import under either condition reads the file the condition names and bundles to 0 raw bytes.
@@ -19,7 +19,7 @@ import { fixture, fixtureGuard, installed, out, packedJson } from './paths';
 const cwd = fixture('npm');
 const { gzip9Bytes } = sizeCaps;
 
-const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph', 'parallel'];
+const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph', 'parallel', 'boxplot', 'violin', 'ridgeline', 'horizon'];
 const FEATURES = ['tooltip', 'interactive', 'external-css', 'zoom', 'stream', 'time', 'rows', 'styles'];
 /** Export key -> its source base under dist/<flavour>/ and dist/ (declarations). */
 const SUBPATHS: Record<string, { js: string; types: string }> = {

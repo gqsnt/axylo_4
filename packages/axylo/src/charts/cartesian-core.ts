@@ -666,7 +666,7 @@ function writeAxis(
   let complete = relative;
   let clamped = false;
   let same = base?.layout === layout && previous?.size === axis.ticks.length;
-  let edge = 0;
+  let lastRight = -Infinity;
   for (let i = 0; i < axis.ticks.length; i++) {
     const t = axis.ticks[i]!;
     if (t < lo || t > hi) {
@@ -684,19 +684,24 @@ function writeAxis(
     } else {
       if (!axis.labels) labels.set(key, label);
       if (cached !== label) same = false;
+      const right = left + width + 10;
+      label = fitTick(label, right);
       const half = label.length * 3.5;
-      const limit = left + width + 10 - half;
-      p = Math.min(project(t, domain, left, width), limit);
-      if (p - half < edge) {
+      const projected = relative
+        ? origin + subpixel(((t - first) / span) * width)
+        : project(t, domain, left, width);
+      p = Math.min(projected, right - half);
+      if (p - half < lastRight) {
         complete = false;
         continue;
       }
-      edge = p + half + 4;
-      if (relative) {
-        const projected = origin + subpixel(((t - first) / span) * width);
-        clamped ||= projected > limit;
-        p = Math.min(projected, limit);
+      clamped ||= p < projected;
+      if (p < half) {
+        // A first label pinned to the left gutter cannot slide with the group.
+        p = half;
+        complete = false;
       }
+      lastRight = p + half + 6;
     }
     positions.push(p);
     texts.push(label);

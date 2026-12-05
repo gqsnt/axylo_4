@@ -108,7 +108,7 @@ ${forced}
      * an ancestor (and the .axylo-axis rule) still wins; a rule on text itself would beat those attributes.
      */
     .axylo-svg { display: block; position: absolute; left: 0; top: 0; overflow: hidden; contain: layout paint; fill: var(--axylo-text, currentColor); }
-    .axylo-axis { fill: var(--axylo-axis, var(--axylo-default-axis)); font-size: 12px; }
+    .axylo-axis { fill: var(--axylo-axis, var(--axylo-default-axis)); font-size: var(--axylo-axis-size, 12px); }
     .axylo-cartesian-table-button { position: absolute; right: 0; bottom: 0; z-index: 1; }
     .axylo-note { font-size: max(12px, .875em); color: var(--axylo-text, currentColor); fill: var(--axylo-muted, var(--axylo-default-muted)); }
     /* The chart's focus stops (svg, table scroller, pager buttons) share one ring. */

@@ -43,7 +43,7 @@ function targetFor(key) {
   return targetBytes;
 }
 
-const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph', 'parallel', 'compact'];
+const CHARTS = ['line', 'area', 'bar', 'histogram', 'scatter', 'donut', 'pie', 'treemap', 'sunburst', 'cartesian', 'candlestick', 'heatmap', 'bubble', 'waterfall', 'lollipop', 'dumbbell', 'slope', 'calendar', 'radar', 'polar-bar', 'gauge', 'bullet', 'funnel', 'sankey', 'chord', 'tree', 'graph', 'parallel', 'boxplot', 'violin', 'ridgeline', 'horizon', 'compact'];
 const FEATURES = ['tooltip', 'crosshair', 'animate', 'interactive', 'zoom', 'brush', 'chrome', 'stream'];
 const row = (key, entry, contents, external) => ({ key, entry, contents, external });
 const exportAll = (label, specifier, external) => row(specifier, `${label} (export * from '${specifier}')`, `export * from '${specifier}';`, external);
@@ -61,6 +61,7 @@ const cases = [
   bareImport('@axylo/ssr', peerExt),
   bareImport('@axylo/web-components', peerExt),
   bareImport('axylo/features/animate'),
+  ...['boxplot', 'violin', 'ridgeline', 'horizon'].map(name => bareImport(`axylo/charts/${name}`)),
   { key: 'script-tag', entry: 'script tag (axylo.iife.min.js + axylo.css)', jsFile: 'axylo.iife.min.js', cssFile: 'axylo.css' },
   { key: 'axylo/axylo.css', entry: 'combined stylesheet (axylo/axylo.css)', cssFile: 'axylo.css' },
   { key: 'axylo/base.css', entry: 'base stylesheet (axylo/base.css)', cssFile: 'base.css' },

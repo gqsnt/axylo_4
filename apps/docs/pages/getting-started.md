@@ -4,7 +4,7 @@ A chart needs an HTML element, its data and a label. In this workspace, run `npm
 
 ## The first chart
 
-Add `<div id="chart"></div>` to the page. Give it a width and a height in your application stylesheet, for example `#chart { width: 100%; height: 280px; }`. Copy the package's `dist/style.css` to your public assets and link it in the document head.
+Add `<div id="chart"></div>` to the page. Give it a width and a height in your application stylesheet, for example `#chart { width: 100%; height: 280px; }`. Copy the package's `dist/style.css` to your public assets and link it in the document head. `dist/axylo.css` is the same complete stylesheet. When you link no feature styles yourself, the smaller `dist/base.css` (`axylo/base.css`) holds only the chart's base styles; features then add their own CSS when they mount.
 
 [example: line-defaults](../examples/line-defaults.ts)
 

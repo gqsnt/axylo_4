@@ -1,4 +1,4 @@
-// The root chart functions mount interactive features by default.
+// The default chart wrappers mount interactive features by default.
 import * as defaults from './defaults/index.js';
 import { line as defaultLine } from './defaults/line.js';
 export { mount } from './shell/index.js';
@@ -92,3 +92,7 @@ export const dendrogram: typeof import('./charts/tree.js').dendrogram = defaults
 export const icicle: typeof import('./charts/tree.js').icicle = defaults.icicle;
 export const graph: typeof import('./charts/graph.js').graph = defaults.graph;
 export const parallel: typeof import('./charts/parallel.js').parallel = defaults.parallel;
+export * from './charts/boxplot.js';
+export * from './charts/violin.js';
+export * from './charts/ridgeline.js';
+export * from './charts/horizon.js';

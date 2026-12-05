@@ -63,6 +63,7 @@ const E1B = ["charts/radar", "charts/polar-bar", "charts/gauge", "charts/bullet"
 const E2A = ["charts/sankey", "charts/chord"] as const;
 const E2B = ["charts/tree", "charts/graph"] as const;
 const E2C = ["charts/parallel"] as const;
+const C15 = ["charts/boxplot", "charts/violin", "charts/ridgeline", "charts/horizon"] as const;
 const S1 = ["charts/compact", "features/regular-x", "features/crosshair", "features/brush", "features/chrome"];
 // UX polish: the tooltip + crosshair preset.
 const UX = ["features/interactive", "features/animate", "features/external-css"];
@@ -81,7 +82,7 @@ const BARRELS = [
   "network",
   "parallel",
 ];
-const VNEXT = [...BARRELS, "shell", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A, ...E1B, ...E2A, ...E2B, ...E2C, ...S1, ...UX];
+const VNEXT = [...BARRELS, "shell", "features/styles", ...M1B1, ...M1B2, ...M2A, ...M2B1, ...M2B2, ...E1A, ...E1B, ...E2A, ...E2B, ...E2C, ...C15, ...S1, ...UX];
 
 /** Relative .js modules reachable under `tree` (`dist/prod` or `dist/dev`) from the listed vNext entries. */
 function jsClosure(
@@ -320,6 +321,7 @@ describe.each(NAMES)("%s tarball", (name) => {
         ...E2A.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         ...E2B.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         ...E2C.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
+        ...C15.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         ...S1.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         ...UX.flatMap((n) => [`dist/prod/${n}.js`, `dist/dev/${n}.js`, `dist/${n}.d.ts`]),
         "dist/charts/polar-core.d.ts",

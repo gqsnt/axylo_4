@@ -245,6 +245,26 @@
       "development": "./dist/dev/charts/parallel.js",
       "default": "./dist/prod/charts/parallel.js"
     },
+    "./charts/boxplot": {
+      "types": "./dist/charts/boxplot.d.ts",
+      "development": "./dist/dev/charts/boxplot.js",
+      "default": "./dist/prod/charts/boxplot.js"
+    },
+    "./charts/violin": {
+      "types": "./dist/charts/violin.d.ts",
+      "development": "./dist/dev/charts/violin.js",
+      "default": "./dist/prod/charts/violin.js"
+    },
+    "./charts/ridgeline": {
+      "types": "./dist/charts/ridgeline.d.ts",
+      "development": "./dist/dev/charts/ridgeline.js",
+      "default": "./dist/prod/charts/ridgeline.js"
+    },
+    "./charts/horizon": {
+      "types": "./dist/charts/horizon.d.ts",
+      "development": "./dist/dev/charts/horizon.js",
+      "default": "./dist/prod/charts/horizon.js"
+    },
     "./charts/compact": {
       "types": "./dist/charts/compact.d.ts",
       "development": "./dist/dev/charts/compact.js",
