@@ -49,28 +49,51 @@ export interface CsvOptions {
   readonly formulas?: 'escape' | 'keep';
 }
 
-const quote = (v: string): string => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+const QUOTED_CELL = /[",\r\n]/;
+const FORMULA_START = /^[=+\-@\t\r]/;
+const quote = (v: string): string => (QUOTED_CELL.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 // Labels are the page's data, often its users' data, and the file is opened by someone else's spreadsheet.
 // Anything Number() reads as finite is a plain number literal, which no spreadsheet runs.
-const inert = (v: string): string => quote(/^[=+\-@\t\r]/.test(v) && !Number.isFinite(Number(v)) ? "'" + v : v);
-const REQUEST = 500;
+const inert = (v: string): string => quote(FORMULA_START.test(v) && !Number.isFinite(Number(v)) ? "'" + v : v);
+const BATCH_SIZE = 500;
 
 /** Every row as CSV (RFC 4180, CRLF line ends), header first; numbers are exact, never display text. */
 export function toCsv(target: ExportTarget, options: CsvOptions = {}): string {
   const cell = options.formulas === 'keep' ? quote : inert;
   const inner = resolve(target);
-  const first = inner.table(0, REQUEST, rawNumber);
+  const first = inner.table(0, BATCH_SIZE, rawNumber);
   // The driver may cap the page size; trust the size it reports and require it to stay stable.
   const { total, pageSize, columns } = first;
-  const lines = [columns.map(cell).join(',')];
+  // Reuse the escaped fields and keep row scratch bounded independently of the driver's page size.
+  const fields: string[] = [];
+  const line = (row: readonly string[]): string => {
+    const width = row.length;
+    for (let i = 0; i < width; i++) fields[i] = cell(row[i] ?? '');
+    fields.length = width;
+    return fields.join(',');
+  };
+  const lines = [line(columns)];
+  let used = 1;
+  let csv = '';
+  const flush = (): void => {
+    csv += lines.join('\r\n') + '\r\n';
+    used = 0;
+  };
   let seen = 0;
   for (let page = 0, view = first; seen < total; view = inner.table(++page, pageSize, rawNumber)) {
     if (view.page !== page || view.total !== total || view.pageSize !== pageSize || !view.rows.length) throw new Error('axylo/export: unstable table pages');
-    for (const row of view.rows) lines.push(row.map(cell).join(','));
+    for (const row of view.rows) {
+      lines[used++] = line(row);
+      if (used === BATCH_SIZE) flush();
+    }
     seen += view.rows.length;
   }
   if (seen !== total) throw new Error('axylo/export: table row count mismatch');
-  return lines.join('\r\n') + '\r\n';
+  if (used) {
+    lines.length = used;
+    flush();
+  }
+  return csv;
 }
 
 /** Standalone SVG markup with resolved paint. */

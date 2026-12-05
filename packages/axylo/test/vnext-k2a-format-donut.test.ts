@@ -412,12 +412,31 @@ describe("donut draws each slice once", () => {
     expect(note.getAttribute("y")).toBe("160");
   });
 
+  it("reports a duplicate label even when its first row has no arc", () => {
+    const diagnostics = sink();
+    const data = [
+      { label: "A", value: null },
+      { label: "B", value: 0 },
+      { label: "A", value: 1 },
+    ];
+    expect(donutDriver.prepare({ data }, diagnostics).ok).toBe(false);
+    expect(diagnostics.list).toMatchObject([{ code: "AX108", field: "label", index: 2 }]);
+  });
+
   it("narrow layout: centred, labels inside", () => {
     const { svg } = render({ data }, 400, 300);
     const first = svg.children[0]!.getAttribute("d")!;
     // 400×300: centre (200, 150), radius 150 − 12 = 138.
     expect(first.startsWith(`M${200 + Math.sin(0) * 138},${150 - Math.cos(0) * 138}`)).toBe(true);
     expect(byClass(svg, "axylo-slice-label").map((n) => n.text)).toEqual(["A", "B", "C"]);
+  });
+
+  it("fits a long inside label at a Unicode code point boundary", () => {
+    // The full-circle label has room for 21 code points at 640 × 320, including its ellipsis.
+    const prefix = "A".repeat(19) + "😀";
+    const label = prefix + "\t \u00a0".repeat(500) + "Z";
+    const { svg } = render({ data: [{ label, value: 1 }], labels: "inside" });
+    expect(byClass(svg, "axylo-slice-label").map((n) => n.text)).toEqual([prefix + "…"]);
   });
 
   it.each(["donut", "pie"] as const)(
@@ -483,6 +502,72 @@ describe("donut draws each slice once", () => {
     } finally {
       chart.destroy();
     }
+  });
+
+  it("property: only positive slices count toward grouping, with ties kept in input order", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.option(fc.integer({ min: 0, max: 10 }), { nil: null }), { maxLength: 80 }),
+        (values) => {
+          const data = values.map((value, i) => ({ label: `Slice ${i}`, value }));
+          const positive = data.map((_, i) => i).filter((i) => values[i]! > 0);
+          const keep =
+            positive.length > 8
+              ? positive
+                  .slice()
+                  .sort((a, b) => values[b]! - values[a]! || a - b)
+                  .slice(0, 7)
+                  .sort((a, b) => a - b)
+              : positive;
+          const state = prep(donutDriver, { data });
+          const grouped = positive.filter((i) => !keep.includes(i));
+          expect([...state.shown]).toEqual(grouped.length ? [...keep, data.length] : keep);
+          expect(donutDriver.table(state, 0, 1).total).toBe(data.length);
+          if (grouped.length) {
+            const value = grouped.reduce((sum, i) => sum + values[i]!, 0);
+            const total = positive.reduce((sum, i) => sum + values[i]!, 0);
+            expect(state.other?.label).toBe(`Other (${grouped.length})`);
+            expect(state.other?.value).toBeCloseTo(value, 10);
+            expect(state.other?.share).toBeCloseTo(value / total, 14);
+          } else expect(state.other).toBeUndefined();
+        },
+      ),
+      { numRuns: 1_000 },
+    );
+  });
+
+  it("draws eight arcs for 100,000 rows, even when the largest value arrives last", () => {
+    const n = 100_000;
+    const data = Array.from({ length: n }, (_, i) => ({
+      label: `Slice ${i}`,
+      value: i === n - 1 ? 4 : i % 10_000 === 0 ? 2 : 1,
+    }));
+    const diagnostics = sink();
+    const result = donutDriver.prepare({ data, labels: "none" }, diagnostics);
+    if (!result.ok) throw new Error("Donut rejected the scale fixture");
+    const { state } = result;
+    const { svg } = root();
+    donutDriver.measureAndRender(state, env("en"), asSvg(svg), 31);
+    expect(byClass(svg, "axylo-slice").map((arc) => Number(arc.getAttribute("data-index")))).toEqual(
+      [0, 10_000, 20_000, 30_000, 40_000, 50_000, n - 1, n],
+    );
+    expect(diagnostics.list).toMatchObject([{ code: "AX121", count: n }]);
+    expect(state.other).toMatchObject({ label: `Other (${n - 7})`, value: n - 3 });
+    expect(state.other?.share).toBe((n - 3) / (n + 13));
+    expect(donutDriver.table(state, 0, 1).total).toBe(n);
+  });
+
+  it("keeps the grouped share finite when the total exceeds the largest double", () => {
+    const largest = Number.MAX_VALUE;
+    const data = Array.from({ length: 10 }, (_, i) => ({
+      label: `Slice ${i}`,
+      value: i < 7 ? largest : largest / 16,
+    }));
+    const state = prep(donutDriver, { data });
+    expect(donutDriver.readPoint(state, 0)?.point.share).toBeCloseTo(16 / 115, 15);
+    expect(state.other?.value).toBe((largest / 16) * 3);
+    expect(state.other?.share).toBeCloseTo(3 / 115, 15);
+    expect(state.ends[7]).toBe(T);
   });
 
   it('labels: "none" centres the circle and draws no slice text', () => {

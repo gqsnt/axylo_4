@@ -1,13 +1,13 @@
 {
- "commit": "6c7667354c1f2fd85ea87f8e938dd8c0b88b6361",
+ "commit": "e45f1ad41642f04bb0af4fc67699af9e6c086597",
  "dirty": true,
- "measuredAt": "2026-12-05T21:59:09.358Z",
- "date": "2026-12-05T21:59:09.358Z",
+ "measuredAt": "2026-12-05T22:05:17.889Z",
+ "date": "2026-12-05T22:05:17.889Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-05T21:59:07.171Z",
-  "axylo": "sha512-Ll69xxGndtDw82hM6Dq34T2FAFvgp1uDNsk7C8qd4omQ32IvBbw4NZsZVuPMmCYbLefOE/C1Y9H7GZhCJSBVxw==",
-  "commit": "6c7667354c1f2fd85ea87f8e938dd8c0b88b6361",
+  "at": "2026-12-05T22:05:15.729Z",
+  "axylo": "sha512-ZKJS1/xRHgeXfEXLJT+z90Y90shBHgSTR9k7eW1Bud+ZNVKCFLQMElFOYe8UrYtlTPDeByQkiGPV/RfesOznEA==",
+  "commit": "e45f1ad41642f04bb0af4fc67699af9e6c086597",
   "dirty": true
  },
  "cssFileBytes": 10396,
@@ -48,11 +48,11 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 301681,
-   "jsGzipBytes": 119557,
+   "minBytes": 301687,
+   "jsGzipBytes": 119581,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 119557,
-   "totalKiB": 116.75,
+   "totalGzipBytes": 119581,
+   "totalKiB": 116.78,
    "targetKiB": 116.8125,
    "targetBytes": 119616,
    "over": false
@@ -125,10 +125,10 @@
   },
   {
    "entry": "donut (export * from 'axylo/charts/donut')",
-   "minBytes": 25658,
-   "jsGzipBytes": 11764,
+   "minBytes": 25657,
+   "jsGzipBytes": 11766,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 11764,
+   "totalGzipBytes": 11766,
    "totalKiB": 11.49,
    "targetKiB": 11.5,
    "targetBytes": 11776,
@@ -136,10 +136,10 @@
   },
   {
    "entry": "pie (export * from 'axylo/charts/pie')",
-   "minBytes": 25364,
-   "jsGzipBytes": 11668,
+   "minBytes": 25363,
+   "jsGzipBytes": 11666,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 11668,
+   "totalGzipBytes": 11666,
    "totalKiB": 11.39,
    "targetKiB": 11.4375,
    "targetBytes": 11712,
@@ -345,11 +345,11 @@
   },
   {
    "entry": "tree (export * from 'axylo/charts/tree')",
-   "minBytes": 31246,
-   "jsGzipBytes": 14000,
+   "minBytes": 31435,
+   "jsGzipBytes": 14081,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 14000,
-   "totalKiB": 13.67,
+   "totalGzipBytes": 14081,
+   "totalKiB": 13.75,
    "targetKiB": 18,
    "targetBytes": 18432,
    "over": false
@@ -422,11 +422,11 @@
   },
   {
    "entry": "compact (export * from 'axylo/charts/compact')",
-   "minBytes": 4234,
-   "jsGzipBytes": 2233,
+   "minBytes": 4255,
+   "jsGzipBytes": 2250,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 2233,
-   "totalKiB": 2.18,
+   "totalGzipBytes": 2250,
+   "totalKiB": 2.2,
    "targetKiB": 3,
    "targetBytes": 3072,
    "over": false
@@ -554,11 +554,11 @@
   },
   {
    "entry": "network (export * from 'axylo/network')",
-   "minBytes": 44805,
-   "jsGzipBytes": 19648,
+   "minBytes": 44993,
+   "jsGzipBytes": 19738,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 19648,
-   "totalKiB": 19.19,
+   "totalGzipBytes": 19738,
+   "totalKiB": 19.28,
    "targetKiB": 19.375,
    "targetBytes": 19840,
    "over": false
@@ -609,11 +609,11 @@
   },
   {
    "entry": "export (export * from 'axylo/export')",
-   "minBytes": 4183,
-   "jsGzipBytes": 2009,
+   "minBytes": 4313,
+   "jsGzipBytes": 2102,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 2009,
-   "totalKiB": 1.96,
+   "totalGzipBytes": 2102,
+   "totalKiB": 2.05,
    "targetKiB": 3.5,
    "targetBytes": 3584,
    "over": false
@@ -763,11 +763,11 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 302299,
-   "jsGzipBytes": 120266,
+   "minBytes": 302305,
+   "jsGzipBytes": 120255,
    "cssFileGzipBytes": 2764,
-   "totalGzipBytes": 123030,
-   "totalKiB": 120.15,
+   "totalGzipBytes": 123019,
+   "totalKiB": 120.14,
    "targetKiB": 120.1875,
    "targetBytes": 123072,
    "over": false
@@ -807,14 +807,14 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 301735,
-  "splitRebuiltMinBytes": 301681,
+  "rebuiltMinBytes": 301741,
+  "splitRebuiltMinBytes": 301687,
   "driftBytes": 0,
-  "packedMinBytes": 301681,
+  "packedMinBytes": 301687,
   "directories": [
    {
     "directory": "charts",
-    "min B": 215291,
+    "min B": 215297,
     "share": "71.7%"
    },
    {
@@ -886,7 +886,7 @@
    },
    {
     "file": "charts/donut.ts",
-    "bytes": 7654
+    "bytes": 7653
    },
    {
     "file": "shell/runtime.ts",
@@ -930,7 +930,7 @@
    },
    {
     "file": "charts/tree.ts",
-    "bytes": 5923
+    "bytes": 5911
    },
    {
     "file": "charts/calendar.ts",
@@ -986,7 +986,7 @@
    },
    {
     "file": "charts/compact.ts",
-    "bytes": 4113
+    "bytes": 4132
    },
    {
     "file": "charts/histogram.ts",

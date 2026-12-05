@@ -116,7 +116,7 @@ function row(
 }
 const sliceText = (s: PolarState<PolarOptions>, p: DonutSlice): string => {
   const [label, value, share] = row(s, p);
-  return p.value === null ? `${label}: ${value}` : `${label}: ${value} (${share})`;
+  return `${label}: ${value}${p.value === null ? "" : ` (${share})`}`;
 };
 
 export function preparePolar<O extends PolarOptions>(
@@ -139,8 +139,7 @@ export function preparePolar<O extends PolarOptions>(
     ratio = 0.58;
   }
   const slices = options.data,
-    seen = new Set<string>(),
-    positive: number[] = [];
+    seen = new Set<string>();
   // Columns or a keyed object where slice rows belong have no length: the loop below accepts them untouched
   // and the first summary then fails on them with "slices.map is not a function". Development builds refuse
   // them by name; the check is left out of production, where the `axylo` bundle has no bytes to spare for it.
@@ -153,12 +152,16 @@ export function preparePolar<O extends PolarOptions>(
       ),
       null
     );
-  let max = 0,
+  // The shares buffer holds raw positives until the total is known.
+  const shares = new Float64Array(slices.length),
+    candidates: number[] = [];
+  let positive = 0,
     bad = 0,
     first = -1;
   for (let i = 0; i < slices.length; i++) {
     const { label, value } = slices[i]!;
-    if (seen.has(label))
+    // At row i, a repeated label leaves the set at its previous size.
+    if (seen.add(label).size === i)
       return (
         report(
           sink,
@@ -167,7 +170,6 @@ export function preparePolar<O extends PolarOptions>(
         ),
         null
       );
-    seen.add(label);
     if (value === null) continue;
     if (!finite(value)) {
       if (!bad++) first = i;
@@ -182,7 +184,18 @@ export function preparePolar<O extends PolarOptions>(
         ),
         null
       );
-    if (value > 0) ((max = Math.max(max, value)), positive.push(i));
+    if (value > 0) {
+      shares[i] = value;
+      // Only eight candidates can matter. A later tie stays behind the earlier slice.
+      let slot = Math.min(7, positive++);
+      if (value > (shares[candidates[slot]!] ?? 0)) {
+        while (slot && value > shares[candidates[slot - 1]!]!) {
+          candidates[slot] = candidates[slot - 1]!;
+          slot--;
+        }
+        candidates[slot] = i;
+      }
+    }
   }
   if (bad)
     report(
@@ -190,64 +203,62 @@ export function preparePolar<O extends PolarOptions>(
       { code: "AX103", severity: "warning", field: "value", index: first, count: bad },
       __DEV__ ? "Non-finite slices are listed as No data." : "",
     );
-  const grouped = positive.length > 8;
+  const grouped = positive > 8;
   if (grouped)
     report(
       sink,
-      { code: "AX121", severity: "warning", count: positive.length },
+      { code: "AX121", severity: "warning", count: positive },
       __DEV__
         ? "Seven largest slices are retained. The remaining positive slices are grouped as Other."
         : "",
     );
   if (
     options.strict &&
-    (bad || grouped || (slices.length > 0 && !max && slices.some((s) => s.value === 0)))
+    (bad || grouped || (slices.length && !positive && slices.some((s) => s.value === 0)))
   )
     return null;
-  const shares = new Float64Array(slices.length);
+  const max = shares[candidates[0]!] ?? 0;
+  if (grouped) candidates[7] = slices.length;
+  const shown = Uint32Array.from(candidates).sort();
   let total = 0,
     correction = 0;
-  for (const i of positive) {
-    const part = slices[i]!.value! / max - correction,
+  // Keep the compensated sum in input order, including for slices that fall into Other.
+  for (let i = 0; i < shares.length; i++) {
+    const value = shares[i]!;
+    if (!value) continue;
+    const part = value / max - correction,
       sum = total + part;
     correction = sum - total - part;
     total = sum;
   }
   const rawTotal = total * max,
     overflow = !finite(rawTotal);
-  const shown = grouped
-    ? positive
-        .slice()
-        .sort((a, b) => slices[b]!.value! - slices[a]!.value!)
-        .slice(0, 7)
-        .sort((a, b) => a - b)
-    : positive;
+  const ends = new Float64Array(shown.length);
   let share = 0,
-    scaled = 0;
-  for (const i of positive) {
-    const value = slices[i]!.value!;
-    const part = (shares[i] = overflow ? value / max / total : value / rawTotal);
-    if (grouped && !shown.includes(i)) {
-      scaled += value / max;
+    scaled = 0,
+    angle = 0,
+    next = 0;
+  for (let i = 0; i < shares.length; i++) {
+    const value = shares[i]!;
+    if (!value) continue;
+    const weight = value / max,
+      part = (shares[i] = overflow ? weight / total : value / rawTotal);
+    if (shown[next] === i) ends[next++] = angle = Math.min(TURN, angle + part * TURN);
+    else {
+      scaled += weight;
       share += part;
     }
   }
-  let other: DonutSlice | undefined;
-  if (grouped) {
-    const value = scaled * max;
-    other = {
-      index: slices.length,
-      label: `Other (${positive.length - 7})`,
-      value,
-      share: overflow ? share : value / rawTotal,
-    };
-    shown.push(other.index);
-  }
-  let angle = 0;
-  const ends = Float64Array.from(
-    shown,
-    (i) => (angle = Math.min(TURN, angle + (shares[i] ?? other!.share) * TURN)),
-  );
+  const value = scaled * max;
+  const other = grouped
+    ? {
+        index: slices.length,
+        label: `Other (${positive - 7})`,
+        value,
+        share: overflow ? share : value / rawTotal,
+      }
+    : undefined;
+  // The last arc closes the ring exactly even when it represents Other.
   if (ends.length) ends[ends.length - 1] = TURN;
   return {
     options,
@@ -257,7 +268,7 @@ export function preparePolar<O extends PolarOptions>(
     slices,
     shares,
     other,
-    shown: Uint32Array.from(shown),
+    shown,
     ends,
     geometry: null,
     values: numberFormat(options.locale),
@@ -340,7 +351,6 @@ export function polarRender(
   const paint = marks.child;
   setAttr(svg, "viewBox", `0 0 ${width} ${height}`);
   const n = sliceCount(s),
-    x = width / 2,
     y = height / 2;
   const mode = s.options.labels ?? "auto";
   // The shell mounts the legend beside the stage before the first render.
@@ -360,12 +370,10 @@ export function polarRender(
   const callout = wide && mode === "callout" && Math.max(leftCount, rightCount) * 15 <= height - 16;
   const list = Math.min(width * 0.4, 200);
   // Circle and side list are centred together as one group, with a 16 px gutter between them.
-  const radius = callout
-    ? Math.min(width * 0.28, height * 0.42)
-    : Math.max(12, Math.min(side ? (width - list - 16) / 2 : x, y) - 12);
-  const cx = side ? (width - list - 16) / 2 : x;
+  const cx = (side ? width - list - 16 : width) / 2;
+  const radius = callout ? Math.min(width * 0.28, height * 0.42) : Math.max(12, Math.min(cx, y) - 12);
   const g = { x: cx, y, outer: radius, inner: radius * s.ratio };
-  const visible = radius > 0 && s.shown.length;
+  const visible = s.shown.length;
   if (visible) {
     s.geometry = g;
     // An interior boundary means at least two slices occupy visible angles.
@@ -386,7 +394,13 @@ export function polarRender(
         "stroke-linejoin": seam ? "round" : null,
       });
     });
-  } else paint(-5, "text", { x, y, "text-anchor": "middle" }, n ? "No positive values" : "No data");
+  } else
+    paint(
+      -5,
+      "text",
+      { x: width / 2, y, "text-anchor": "middle" },
+      n ? "No positive values" : "No data",
+    );
   if (side) {
     const left = cx + radius + 16;
     for (let i = 0, ry = y + 9 - n * 9; i < n; i++, ry += 18) {
@@ -419,7 +433,9 @@ export function polarRender(
     sectors(s, (i, from, to) => {
       const [lx, ly] = polarPoint(g, at, (from + to) / 2);
       const chord = 2 * at * Math.sin(Math.min(to - from, Math.PI) / 2);
-      const label = s.slices[i]?.label ?? s.other!.label;
+      // Seven estimated pixels per code point and at most two code units per point make
+      // the chord a conservative prefix limit, even if it cuts a surrogate pair.
+      const label = (s.slices[i]?.label ?? s.other!.label).slice(0, chord);
       const text = fitSlice(label, (w) => w <= chord && inRing(g, from, to, lx, ly, w));
       if (!text) return;
       const color = paintOf(s, i),
@@ -580,12 +596,11 @@ function inRing(g: Geometry, from: number, to: number, x: number, y: number, w: 
 function fitSlice(label: string, fits: (width: number) => boolean): string | null {
   const chars = Array.from(label);
   if (fits(chars.length * 7 + 8)) return label;
-  while (chars.length > 1) {
+  // Once trailing whitespace is popped, test that prefix only once and join only the winner.
+  while (chars.length > 2) {
     chars.pop();
-    const cut = chars.join("").trimEnd() + "\u2026",
-      w = Array.from(cut).length * 7 + 8;
-    if (w < 28) break;
-    if (fits(w)) return cut;
+    if (chars[chars.length - 1]!.trimEnd() && fits(chars.length * 7 + 15))
+      return chars.join("") + "\u2026";
   }
   return null;
 }

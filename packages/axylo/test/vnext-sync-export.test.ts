@@ -154,6 +154,34 @@ describe('axylo/export toCsv', () => {
     expect(doc.documentElement.count()).toBe(0);
     chart.destroy();
   });
+
+  it('keeps exact record boundaries when CSV batches split table pages', () => {
+    const sparse = new Array<string>(3);
+    sparse[1] = 'middle';
+    const records = [
+      { cells: ['a, "b"', 'line\r\nbreak'], csv: '"a, ""b""","line\r\nbreak"' },
+      { cells: ['-12.5'], csv: '-12.5' },
+      { cells: ['東京', '', '📈'], csv: '東京,,📈' },
+      { cells: [], csv: '' },
+      { cells: sparse, csv: ',middle,' },
+      { cells: ['=1+1', ''], csv: "'=1+1," },
+    ];
+    // The driver uses 40-row pages. Exercise empty output, the last slot of a CSV
+    // batch, and a final partial batch with both widening and narrowing rows.
+    for (const count of [0, 498, 499, 500, 999, 1000, 1001]) {
+      const rows = Array.from({ length: count }, (_, i) => records[i % records.length]!);
+      const chart = mount(el(new FakeDocument()), tableDriver, {
+        options: { cells: rows.map(row => row.cells) },
+      });
+      try {
+        const expected = ['name,note', ...rows.map(row => row.csv), ''].join('\r\n');
+        expect(toCsv(chart)).toBe(expected);
+        expect(toCsv(chart, { formulas: 'keep' })).toBe(expected.replaceAll("'=1+1,", '=1+1,'));
+      } finally {
+        chart.destroy();
+      }
+    }
+  });
 });
 
 describe('axylo/sync', () => {

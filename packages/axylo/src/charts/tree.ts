@@ -7,7 +7,7 @@ import { mountCssChart as mount } from "./basic-core.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { childAt, childCount, ratio } from "../hierarchy/tree.js";
 import {
-  COMPOUND_THRESHOLD, ROOT_FILL, SEPARATOR, clipPrefixFor, colorSlots, fillForSlot, hierarchyGeometry, hierarchyKeyOf, hierarchyPoint,
+  COMPOUND_THRESHOLD, ROOT_FILL, SEPARATOR, clipPrefixFor, colorSlots, fillForSlot, fitLabel, hierarchyGeometry, hierarchyKeyOf, hierarchyPoint,
   hierarchyResolveKey, hierarchySummary, isEmptyView,
   prepareHierarchy, prepareSvg, renderEmpty, type HierarchyOptions, type HierarchyPoint, type HierarchyState,
 } from "./hierarchy-core.js";
@@ -113,10 +113,11 @@ function drawTree(state: TreeState, env: { readonly width: number; readonly heig
     // Live tokens resolve the ink in CSS, so a palette change also changes it. The JS contrast fallback (inkOn)
     // does not fit the network bundle budget, so older browsers keep the halo.
     const live = globalThis.CSS?.supports("color", `contrast-color(${ROOT_FILL})`);
-    const fits = (i: number, len: number) => (vertical ? len : depthSpan) > m.labels[i]!.length * 7 + 8
-      && (vertical ? depthSpan : len) >= 16;
+    // A name too long for its tile is cut with an ellipsis rather than dropped, so a narrow tile still says
+    // which node it is; the clip stays as a guard for glyphs wider than the 7 px estimate.
+    const fit = (i: number, len: number) => (vertical ? depthSpan : len) < 16 ? "" : fitLabel(m.labels[i]!, (vertical ? len : depthSpan) - 8, 7);
     // Clip definitions precede painted tiles; dense views never need them.
-    const defs = !paths && size.some((v, i) => v > 0 && fits(i, v * breadthSpan))
+    const defs = !paths && size.some((v, i) => v > 0 && fit(i, v * breadthSpan))
       ? beginCursor(out.write("defs", {})) : null;
     for (let i = 0; i < n; i++) {
       if (!(size[i]! > 0)) continue;
@@ -132,9 +133,9 @@ function drawTree(state: TreeState, env: { readonly width: number; readonly heig
         x, y, width: bw, height: bh, fill, stroke: SEPARATOR, "stroke-width": 1,
         "data-index": i, class: "axylo-tile axylo-bar",
       });
-      const label = m.labels[i]!;
+      const label = fit(i, len);
       // Tiles never overlap and each label is clipped to its tile, so fitted labels never collide.
-      if (fits(i, len)) {
+      if (label) {
         const cid = `${clipPrefixFor(state)}-${i}`;
         const clip = beginCursor(defs!.write("clipPath", { id: cid }));
         clip.write("rect", { x, y, width: bw, height: bh });

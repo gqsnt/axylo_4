@@ -189,15 +189,19 @@ function encodeCompactPath(
   const xScale = plotW / (n - 1);
   let d = "",
     inRun = false,
+    lone = false,
     lastXStr = "";
 
+  // A one-vertex line run is a bare moveto, which paints nothing; the zero-length
+  // lineto lets the round cap draw the sample as a dot, as the full line chart does.
   const closeRun = (): void => {
-    if (inRun && isArea) d += `L${lastXStr},${baseYStr}Z`;
+    if (inRun) d += isArea ? `L${lastXStr},${baseYStr}Z` : lone ? "h0" : "";
     inRun = false;
   };
   const visit = (rank: number, value: number): void => {
     const x = fmt(padX + rank * xScale);
     if (!inRun && isArea) d += `M${x},${baseYStr}`;
+    lone = !inRun;
     d += (inRun || isArea ? "L" : "M") + x + "," + fmt(yOff - value * ky);
     inRun = true;
     lastXStr = x;
