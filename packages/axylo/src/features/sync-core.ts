@@ -1,5 +1,6 @@
 import type { KeyboardReading, ShellChartBase, SyncKey } from '../shell/contracts.js';
 import { hoverDetail, internalsOf, type MountInternals } from '../shell/runtime.js';
+import { committedLineData } from './committed.js';
 import { onZoomDomain, type ZoomCapability } from './zoom.js';
 
 export type { SyncKey };
@@ -73,6 +74,8 @@ export function createSyncGroup(
   let activeSelection: Set<SyncKey> | null = null;
   let busy = false;
   let gone = false;
+  // Followers this group moved with viewFast, so a reset only re-prepares a chart whose view it changed.
+  const viewed = new WeakSet<object>();
 
   const each = (from: object, run: (peer: object) => void): void => {
     if (busy) return;
@@ -154,8 +157,17 @@ export function createSyncGroup(
   const propagateDomain = (chart: object, domain: readonly [number, number] | null): void => {
     each(chart, (peer) => {
       const z = zoomOf(peer);
-      if (z) domain ? z.setDomain(domain) : z.reset();
-      else if (domain) internalsOf(peer)?.host.viewFast?.(domain);
+      if (z) return domain ? z.setDomain(domain) : z.reset();
+      const host = internalsOf(peer)?.host;
+      if (domain) {
+        if (host?.viewFast?.(domain)) viewed.add(peer);
+      } else if (viewed.delete(peer) && host) {
+        // A follower without zoom() has no reset of its own: its options still hold the view it was mounted
+        // with, so preparing them again restores it. Streamed columns live in the state, not in the options.
+        const data = committedLineData(peer);
+        (peer as ShellChartBase<unknown, unknown>).update({ ...(host.options() as object), ...(data && { data }) });
+        host.emit?.('view', null);
+      }
     });
   };
 

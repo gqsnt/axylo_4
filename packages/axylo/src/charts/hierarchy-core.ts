@@ -449,8 +449,11 @@ export function renderHierarchy(
   state.pick = () => -1;
   const { width, height } = env;
   // Publish the current viewport even when the box is too small to draw.
-  const out = prepareSvg(svg, width, height);
-  if (isEmptyView(m, root)) renderEmpty(out, width, height);
+  // SVG rejects a NaN, infinite or negative length, and nothing below draws for one, so it is published as 0.
+  const sized = width >= 0 && height >= 0 && width + height < Infinity;
+  const out = prepareSvg(svg, sized ? width : 0, sized ? height : 0);
+  // A box without a size has no centre to put the empty-state message at.
+  if (isEmptyView(m, root)) sized && renderEmpty(out, width, height);
   else if (width > 0 && height > 0 && Number.isFinite(width + height)) {
     let cache = state.drawCache;
     if (cache?.root !== root) {

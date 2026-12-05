@@ -114,9 +114,38 @@ function renderSlope(
   const [group, plot, , , vp] = frame,
     layers = beginMarks(group),
     px = (i: number): number => round(project(i, columnDomain, plot.left, plot.width)),
-    labelled: number[] = [],
     right = px(m - 1),
-    availRight = env.width - right - 12;
+    availRight = env.width - right - 12,
+    // Sparse by series index: a series has a name label only if it has an entry here.
+    labelY: number[] = [],
+    want: number[] = [],
+    order: number[] = [];
+  // The names at the right end are the only key to which line is which, so crowded endpoints spread their
+  // names apart (keeping their order, centred on the crowd) instead of dropping all but the first.
+  if (availRight >= 28) {
+    series.forEach((one, k) => {
+      const v = one.values[m - 1]!;
+      if (Number.isFinite(v)) (order.push(k), (want[k] = vp(v)));
+    });
+    order.sort((a, b) => want[a]! - want[b]!);
+    // Too many names for the height: name every step-th line by value, so the kept names span the whole range.
+    const step = Math.ceil(order.length / ((plot.height / 14 + 1) | 0)),
+      kept = order.filter((_, r) => !(r % step)),
+      bottom = plot.top + plot.height - (kept.length - 1) * 14,
+      // Per rank, the shared y - 14 * rank of the run of touching names it belongs to.
+      base: number[] = [];
+    // Pool-adjacent-violators on y - 14 * rank: the least-squares placement with every gap at least 14 px.
+    // A run only ever absorbs whole earlier runs, since each absorbed member raises the mean but stays above it.
+    kept.forEach((k, r) => {
+      let i = r,
+        sum = (base[r] = want[k]! - 14 * r);
+      while (i && base[i - 1]! > sum / (r - i + 1)) sum += base[--i]!;
+      base.fill(sum / (r - i + 1), i);
+    });
+    kept.forEach(
+      (k, r) => (labelY[k] = round(Math.min(Math.max(base[r]!, plot.top), bottom) + 14 * r)),
+    );
+  }
   let guides = "";
   for (let i = 0; i < m; i++) guides += `M${px(i)},${plot.top}v${plot.height}`;
   layers.write("path", {
@@ -158,19 +187,13 @@ function renderSlope(
       pen = true;
     }
     if (!batches) marks.finishLine();
-    const endY = s.cy[k * m + m - 1]!;
-    if (
-      Number.isFinite(endY) &&
-      availRight >= 28 &&
-      labelled.every((y) => Math.abs(y - endY) >= 14)
-    ) {
-      labelled.push(endY);
+    if (k in labelY) {
       (batches ? layers : marks.writer).write(
         "text",
         {
           class: "axylo-label axylo-text-halo",
           x: right + 8,
-          y: endY,
+          y: labelY[k]!,
           "dominant-baseline": "central",
           "data-series": batches ? k : null,
         },
@@ -199,7 +222,11 @@ export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
     const data = "data" in options ? options.data : options,
       m = data.columns.length;
     if (m < 2) {
-      report(sink, { code: "AX100", severity: "error", field: "columns" }, __DEV__ ? "A slope chart needs at least two columns." : "");
+      report(
+        sink,
+        { code: "AX100", severity: "error", field: "columns" },
+        __DEV__ ? "A slope chart needs at least two columns." : "",
+      );
       return { ok: false };
     }
     const ext: [number, number] = [Infinity, -Infinity],
@@ -257,7 +284,11 @@ export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
   readPoint(s, index) {
     if (!inRange(index, s.cx.length)) return null;
     const point = pointOf(s, index);
-    return { index, point, text: `${point.series}, ${point.column}: ${numberText(point.value ?? NaN)}` };
+    return {
+      index,
+      point,
+      text: `${point.series}, ${point.column}: ${numberText(point.value ?? NaN)}`,
+    };
   },
   navigate(s, index, key) {
     const m = s.data.columns.length;
@@ -277,7 +308,8 @@ export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
       return cells;
     }),
   createLookup: (s) => nearestLookup(s),
-  geometry: (s) => categoryGeometry(s.plot, slotDomain(s.data.columns.length), s.valueDomain, false),
+  geometry: (s) =>
+    categoryGeometry(s.plot, slotDomain(s.data.columns.length), s.valueDomain, false),
   focusCoords: extensionFocusCoords,
   keyOf: (s, i) => (inRange(i, s.cx.length) ? s.data.columns[i % s.data.columns.length]! : null),
   resolveKey(s, key, si = 0) {
@@ -305,7 +337,10 @@ export function slope<const Features extends readonly SlopeFeature[]>(
 export function slope<const Features extends readonly SlopeFeature[] | undefined = undefined>(
   element: HTMLElement,
   options: SlopeOptions,
-  extra?: Omit<MountOptions<SlopeOptions, Features & FeatureIdCheck<NonNullable<Features>>>, "options">,
+  extra?: Omit<
+    MountOptions<SlopeOptions, Features & FeatureIdCheck<NonNullable<Features>>>,
+    "options"
+  >,
 ): ShellChart<SlopeOptions, SlopePoint>;
 export function slope(
   element: HTMLElement,

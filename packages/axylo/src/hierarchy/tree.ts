@@ -5,9 +5,8 @@
  * Node 0 is the root. Nodes are numbered in pre-order (a parent before its children, children in the order the
  * caller gave), so the table, the keyboard and both layouts walk the same order.
  *
- * Input is read straight into growable columns (typed arrays, plus one string per node for its label and id):
- * no record per node is made, and a nested walk keeps its stack and its set of active ancestors in columns
- * too, so a deep tree is read in linear time.
+ * Flat rows size their columns from the reachable forest. Nested input grows columns as it is discovered.
+ * Both walks are iterative, and child lists are shared by rollup, generated ids, navigation and layout.
  */
 import type { DiagnosticEffect, DiagnosticInput, DiagnosticSink } from './types';
 
@@ -146,18 +145,29 @@ function leafState(raw: unknown): number {
   return LEAF_VALUE;
 }
 
-/** Nodes as columns while one input is read. Grows by doubling; trimmed copies go into the model. */
+/** Nested input grows as it is discovered; flat input already knows its reachable node count. */
 class Columns {
   count = 0;
-  parent = new Int32Array(16);
-  depth = new Uint32Array(16);
-  row = new Int32Array(16);
-  /** Leaf state of the caller's value, and the value when it is one. */
-  raw = new Uint8Array(16);
-  given = new Float64Array(16);
-  idKind = new Uint8Array(16);
-  readonly labels: string[] = [];
-  readonly ids: string[] = [];
+  parent: Int32Array;
+  depth: Uint32Array;
+  row: Int32Array;
+  state: Uint8Array;
+  value: Float64Array;
+  idKind: Uint8Array;
+  readonly labels: string[];
+  readonly ids: string[];
+
+  constructor(count?: number) {
+    this.labels = new Array<string>(count ?? 0);
+    this.ids = new Array<string>(count ?? 0);
+    const size = count ?? 16;
+    this.parent = new Int32Array(size);
+    this.depth = new Uint32Array(size);
+    this.row = new Int32Array(size);
+    this.state = new Uint8Array(size);
+    this.value = new Float64Array(size);
+    this.idKind = new Uint8Array(size);
+  }
 
   add(parent: number, label: string, id: string, row: number, value: unknown): number {
     const i = this.count;
@@ -168,17 +178,17 @@ class Columns {
         return b;
       };
       this.parent = grow(this.parent); this.depth = grow(this.depth); this.row = grow(this.row);
-      this.raw = grow(this.raw); this.given = grow(this.given);
+      this.state = grow(this.state); this.value = grow(this.value);
       this.idKind = grow(this.idKind);
     }
     this.parent[i] = parent;
     this.depth[i] = parent < 0 ? 0 : this.depth[parent]! + 1;
     this.row[i] = row;
     const s = leafState(value);
-    this.raw[i] = s;
-    this.given[i] = s === LEAF_VALUE ? value as number : NaN;
-    this.labels.push(label);
-    this.ids.push(id);
+    this.state[i] = s;
+    this.value[i] = s === LEAF_VALUE ? value as number : NaN;
+    this.labels[i] = label;
+    this.ids[i] = id;
     this.count++;
     return i;
   }
@@ -190,16 +200,14 @@ class Columns {
  * when nothing positive is left to draw.
  */
 export function buildHierarchy(data: unknown, rootLabel: string, sink: DiagnosticSink): HierarchyModel {
-  const cols = new Columns();
-  const synthetic = isFlat(data) ? readFlat(data, rootLabel, cols, sink) : readNested(data, rootLabel, cols, sink);
-  return finish(cols, synthetic, sink);
+  return isFlat(data) ? readFlat(data, rootLabel, sink) : readNested(data, rootLabel, sink);
 }
 
 /** One path component, or an explicit id: `\`, `/` and `#` are escaped, so `/` only joins and `#` only numbers. */
 const escapeId = (s: string): string => s.replace(/[\\/#]/g, c => '\\' + c);
 
 /**
- * Nested ids (two passes, both linear and stack-free):
+ * Nested ids in caller order:
  * - A node whose explicit `id` is non-empty and occurs once in the whole tree is named by that id alone,
  *   escaped (an id without `\`, `/` or `#` reads as written). It does not depend on its ancestors, its
  *   siblings or their order, and every generated id below it starts with it, so its subtree keeps its ids
@@ -211,218 +219,198 @@ const escapeId = (s: string): string => s.replace(/[\\/#]/g, c => '\\' + c);
  *   generated one. Among siblings the repeated explicit ids claim their paths first, in the caller's order.
  * - A made-up root is ''.
  */
-function readNested(data: unknown, rootLabel: string, cols: Columns, sink: DiagnosticSink): boolean {
+function readNested(data: unknown, rootLabel: string, sink: DiagnosticSink): HierarchyModel {
+  const cols = new Columns();
   const cyclic: number[] = [];
   const synthetic = Array.isArray(data) || !isObject(data);
   const tops: readonly unknown[] = Array.isArray(data) ? data : [];
-  // Pass 1: the explicit id of each node (null: none), and how often each occurs in the tree.
-  const owns: (string | null)[] = [];
-  const seen = new Map<string, number>();
-  // Explicit stack, never recursion: a deep tree must not overflow the call stack.
-  const stackNode: unknown[] = [];
-  let stackParent = new Int32Array(16);
-  const push = (node: unknown, parent: number): void => {
-    if (stackNode.length === stackParent.length) {
-      const b = new Int32Array(stackParent.length * 2);
-      b.set(stackParent);
-      stackParent = b;
-    }
-    stackParent[stackNode.length] = parent;
-    stackNode.push(node);
-  };
-  // The objects on the path from the root (null for a node that is not an object); `active` holds the same
-  // objects for a constant-time test: a node found among its own ancestors closes a cycle.
-  const path: (object | null)[] = [];
+  // A reserved id stores its next suffix (starting at 2). A repeated or empty explicit id
+  // has no global claim: it will be named under its parent once all explicit ids are known.
+  const used = new Map<string, number>();
+  // A leave marker restores the parent after its last child; siblings do not each need a parent slot.
+  const leave = Symbol();
+  const pending: unknown[] = [];
   const active = new Set<object>();
+  let parent = -1;
   if (synthetic) {
-    cols.add(-1, rootLabel, '', -1, undefined);
-    owns.push(null);
-    path.push(null);
-    for (let k = tops.length - 1; k >= 0; k--) push(tops[k], 0);
-  } else {
-    push(data, -1);
-  }
-  let source = 0;
-  while (stackNode.length) {
-    const parent = stackParent[stackNode.length - 1]!;
-    const node = stackNode.pop();
+    parent = cols.add(-1, rootLabel, '', -1, undefined);
+    cols.idKind[parent] = ID_SYNTHETIC;
+    for (let k = tops.length - 1; k >= 0; k--) pending.push(tops[k]);
+  } else pending.push(data);
+  let source = 0, cycles = 0;
+  while (pending.length) {
+    const node = pending.pop();
+    if (node === leave) {
+      active.delete(pending.pop() as object);
+      parent = cols.parent[parent]!;
+      continue;
+    }
     const row = source++;
-    const depth = parent < 0 ? 0 : cols.depth[parent]! + 1;
-    // Trim the path to this node's ancestors.
-    while (path.length > depth) { const o = path.pop(); if (o) active.delete(o); }
-    if (isObject(node) && active.has(node)) { cyclic.push(row); continue; }
+    if (isObject(node) && active.has(node)) {
+      cycles++;
+      if (cyclic.length < 10) cyclic.push(row);
+      continue;
+    }
     const n = isObject(node) ? node : {};
     const kids = Array.isArray(n.children) ? n.children as readonly unknown[] : null;
     const own = idText(n.id);
     const label = typeof n.label === 'string' ? n.label : own ?? '';
-    const index = cols.add(parent, label, '', row, kids && kids.length ? undefined : n.value);
-    owns.push(own);
-    if (own !== null) seen.set(own, (seen.get(own) ?? 0) + 1);
-    // Only a node with children can be met again on the active ancestry path.
-    const self = kids?.length ? n : null;
-    path.push(self);
-    if (self) active.add(self);
-    if (kids) for (let k = kids.length - 1; k >= 0; k--) push(kids[k], index);
-  }
-  if (cyclic.length) sink.add(createHierarchyDiagnostic('AX191', 'omitted', { rows: cyclic, count: cyclic.length, field: 'children' }));
-
-  const count = cols.count;
-  const first = synthetic ? 1 : 0;
-  // With a unique explicit id on every real node, there are no generated paths to reserve
-  // or sibling collisions to order. Escaping is injective, including for slashes and '#'.
-  if (seen.size === count - first && !seen.has('')) {
-    if (synthetic) cols.idKind[0] = ID_SYNTHETIC;
-    for (let i = first; i < count; i++) {
-      cols.ids[i] = escapeId(owns[i]!);
-      cols.idKind[i] = ID_EXPLICIT;
+    const id = own === null ? '' : escapeId(own);
+    const index = cols.add(parent, label, id, row, kids?.length ? undefined : n.value);
+    cols.idKind[index] = own === null ? ID_GENERATED : ID_EXPLICIT;
+    if (own !== null) used.set(id, id && !used.has(id) ? 2 : 0);
+    if (kids?.length) {
+      // The final descent has no pending sibling to return to.
+      if (pending.length) pending.push(n, leave);
+      active.add(n);
+      parent = index;
+      for (let k = kids.length - 1; k >= 0; k--) pending.push(kids[k]);
     }
-    return synthetic;
   }
-  // Pass 2: ids in pre-order, a parent's before its children's. Children grouped by parent in typed arrays.
+  if (cycles) sink.add(createHierarchyDiagnostic('AX191', 'omitted', { rows: cyclic, count: cycles, field: 'children' }));
+
   const ids = cols.ids;
-  const start = new Int32Array(count + 1);
-  for (let i = 1; i < count; i++) start[cols.parent[i]! + 1]!++;
-  for (let i = 0; i < count; i++) start[i + 1]! += start[i]!;
-  const list = new Int32Array(Math.max(0, count - 1));
-  const at = start.slice(0, count);
-  for (let i = 1; i < count; i++) list[at[cols.parent[i]!]!++] = i;
-  const alone = (i: number): boolean => { const o = owns[i] ?? null; return o !== null && o !== '' && seen.get(o) === 1; };
-  const repeated = (i: number): boolean => owns[i] !== null && !alone(i);
-  // Paths already given, and the next number to try for a repeated one.
-  const used = new Map<string, number>();
+  const model = finish(cols, synthetic, sink);
+  const { count, idKind: kind, childStart, childList, labels, row } = model;
+  const first = synthetic ? 1 : 0;
+  // Escaping is injective. Nothing needs a path when all real ids are unique and nonempty.
+  if (used.size === count - first && !used.has('')) return model;
+  for (let i = first; i < count; i++) {
+    if (kind[i] === ID_EXPLICIT && !used.get(ids[i]!)) kind[i] = ID_REPEATED;
+  }
   const unique = (base: string): string => {
     let k = used.get(base);
-    if (k === undefined) { used.set(base, 2); return base; }
+    if (!k) { used.set(base, 2); return base; }
     let id = `${base}#${k}`;
-    while (used.has(id)) id = `${base}#${++k}`;
+    while (used.get(id)) id = `${base}#${++k}`;
     used.set(base, k + 1);
     used.set(id, 2);
     return id;
   };
-  // Explicit ids used once are reserved before any path is made: they never move to make room.
-  for (let i = 0; i < count; i++) if (alone(i)) used.set(escapeId(owns[i]!), 2);
-  const name = (i: number, prefix: string | null): string => {
-    if (alone(i)) return escapeId(owns[i]!);
-    const part = escapeId(owns[i] ?? (cols.labels[i] || String(cols.row[i]!)));
-    return unique(prefix === null ? part : `${prefix}/${part}`);
+  const name = (i: number, prefix: string | null, checkSiblings: boolean): void => {
+    const part = kind[i] === ID_REPEATED ? ids[i]! : escapeId(labels[i] || String(row[i]!));
+    const key = checkSiblings ? unique(part) : part;
+    ids[i] = prefix === null ? key : `${prefix}/${key}`;
   };
-  const kind = cols.idKind;
-  for (let i = 0; i < count; i++) kind[i] = alone(i) ? ID_EXPLICIT : repeated(i) ? ID_REPEATED : ID_GENERATED;
-  if (count) {
-    if (synthetic) { used.set(ids[0] = '', 2); kind[0] = ID_SYNTHETIC; }
-    else ids[0] = name(0, null);
-  }
+  if (synthetic) used.set('', 2);
+  else if (kind[0] !== ID_EXPLICIT) name(0, null, true);
   for (let i = 0; i < count; i++) {
-    const prefix = i === 0 && synthetic ? null : ids[i]!;
-    const from = start[i]!, to = start[i + 1]!;
-    for (let k = from; k < to; k++) { const c = list[k]!; if (repeated(c)) ids[c] = name(c, prefix); }
-    for (let k = from; k < to; k++) { const c = list[k]!; if (!repeated(c)) ids[c] = name(c, prefix); }
+    const from = childStart[i]!, to = childStart[i + 1]!;
+    if (from === to) continue;
+    const top = synthetic && i === 0;
+    const prefix = top ? null : ids[i]!;
+    const checkSiblings = top || to - from > 1;
+    // Below a named parent, the unescaped separator makes paths distinct from literal ids
+    // and from other families. Only siblings can collide. An only child needs no reservation.
+    if (!top && checkSiblings) used.clear();
+    for (let k = from; k < to; k++) {
+      const c = childList[k]!;
+      if (kind[c] === ID_REPEATED) name(c, prefix, checkSiblings);
+    }
+    for (let k = from; k < to; k++) {
+      const c = childList[k]!;
+      if (kind[c] === ID_GENERATED) name(c, prefix, checkSiblings);
+    }
   }
-  return synthetic;
+  return model;
 }
 
-function readFlat(rows: readonly unknown[], rootLabel: string, cols: Columns, sink: DiagnosticSink): boolean {
-  const badId: number[] = [];
-  const badParent: number[] = [];
+function readFlat(rows: readonly unknown[], rootLabel: string, sink: DiagnosticSink): HierarchyModel {
   const byId = new Map<string, number>();
-  const parentOf = new Int32Array(rows.length).fill(-2);
+  const sample: number[] = [];
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r];
     const id = isObject(row) ? idText(row.id) : null;
-    if (id === null || byId.has(id)) { badId.push(r); continue; }
-    byId.set(id, r);
+    if (id !== null && !byId.has(id)) byId.set(id, r);
+    else if (sample.length < 10) sample.push(r);
   }
-  // -1: top level. -3: a parent that does not exist or is the row itself. Otherwise the parent's row.
-  for (const [, r] of byId) {
-    const p = (rows[r] as Record<string, unknown>).parent;
-    if (p === null || p === undefined || p === '') { parentOf[r] = -1; continue; }
-    const at = byId.get(idText(p) ?? '\u0000');
-    parentOf[r] = at === undefined || at === r ? -3 : at;
+
+  // Each row has at most one parent. Only the forest reachable from the top-level rows can be placed:
+  // cycles, orphans and their descendants cannot be reached from a root.
+  const top = rows.length;
+  const lastChild = new Int32Array(top + 1).fill(-1);
+  const link = new Int32Array(top);
+  let roots = 0;
+  for (const r of byId.values()) {
+    const key = (rows[r] as Record<string, unknown>).parent;
+    const p = key === null || key === undefined || key === '' ? top : byId.get(idText(key) ?? '\u0000');
+    if (p === undefined || p === r) continue;
+    if (p === top) roots++;
+    link[r] = lastChild[p]!;
+    lastChild[p] = r;
   }
-  // A row is placed when following parents reaches a top-level row; orphans and cycles never do.
-  const placed = new Uint8Array(rows.length); // 0 unknown, 1 placed, 2 not placed, 3 on the current walk
-  const walk = new Int32Array(rows.length);
-  for (const [, start] of byId) {
-    let r = start;
-    let len = 0;
-    while (placed[r] === 0) {
-      placed[r] = 3;
-      walk[len++] = r;
-      const p = parentOf[r]!;
-      if (p === -1) { placed[r] = 1; break; }
-      if (p < 0) { placed[r] = 2; break; }
-      r = p;
+
+  const synthetic = roots !== 1;
+  // The model parent of each source row: -1 for a real root, -2 when it was never placed.
+  const modelParent = new Int32Array(top).fill(-2);
+  let pending = -1;
+  // Siblings were linked last first. Pushing them onto the pending list restores source order.
+  const pushChildren = (p: number, modelIndex: number): void => {
+    for (let r = lastChild[p]!; r >= 0;) {
+      const previous = link[r]!;
+      modelParent[r] = modelIndex;
+      link[r] = pending;
+      pending = r;
+      r = previous;
     }
-    const verdict = placed[r] === 3 ? 2 : placed[r]!;
-    for (let k = 0; k < len; k++) placed[walk[k]!] = verdict;
+  };
+  pushChildren(top, synthetic ? 0 : -1);
+  const first = pending;
+  let count = synthetic ? 1 : 0;
+  while (pending >= 0) {
+    const r = pending;
+    pending = link[r]!;
+    pushChildren(r, count++);
+    // The popped stack link can now record its permanent preorder successor.
+    link[r] = pending;
   }
-  for (const [, r] of byId) if (placed[r] !== 1) badParent.push(r);
-  if (badId.length) sink.add(createHierarchyDiagnostic('AX191', 'omitted', { rows: badId, count: badId.length, field: 'id' }));
-  if (badParent.length) {
-    badParent.sort((a, b) => a - b);
-    sink.add(createHierarchyDiagnostic('AX191', 'omitted', { rows: badParent, count: badParent.length, field: 'parent' }));
+  if (sample.length) sink.add(createHierarchyDiagnostic('AX191', 'omitted', { rows: sample, count: rows.length - byId.size, field: 'id' }));
+  const omitted = byId.size + Number(synthetic) - count;
+  if (omitted) {
+    sample.length = 0;
+    for (const r of byId.values()) {
+      if (modelParent[r] === -2) sample.push(r);
+      if (sample.length === 10) break;
+    }
+    sink.add(createHierarchyDiagnostic('AX191', 'omitted', { rows: sample, count: omitted, field: 'parent' }));
   }
-  // Children in row order; then a pre-order walk with an explicit stack.
-  const kidStart = new Int32Array(rows.length + 2);
-  let tops = 0;
-  for (const [, r] of byId) {
-    if (placed[r] !== 1) continue;
-    if (parentOf[r] === -1) tops++;
-    else kidStart[parentOf[r]! + 1]!++;
-  }
-  for (let r = 0; r < rows.length; r++) kidStart[r + 1]! += kidStart[r]!;
-  const kids = new Int32Array(Math.max(0, kidStart[rows.length]!));
-  const fillAt = kidStart.slice(0, rows.length);
-  const topList = new Int32Array(tops);
-  let t = 0;
-  for (let r = 0; r < rows.length; r++) {
-    // Only placed rows (unique ids that reach a top-level row) have a slot; duplicates were never placed.
-    if (placed[r] !== 1) continue;
-    if (parentOf[r] === -1) topList[t++] = r;
-    else kids[fillAt[parentOf[r]!]!++] = r;
-  }
-  const synthetic = tops !== 1;
-  // Each placed row is pushed once: the stack never holds more than the rows.
-  const stackRow = new Int32Array(rows.length + 1);
-  const stackParent = new Int32Array(rows.length + 1);
-  let sp = 0;
+  const cols = new Columns(count);
   if (synthetic) { cols.add(-1, rootLabel, '', -1, undefined); cols.idKind[0] = ID_SYNTHETIC; }
-  for (let k = tops - 1; k >= 0; k--) { stackRow[sp] = topList[k]!; stackParent[sp++] = synthetic ? 0 : -1; }
-  while (sp > 0) {
-    const r = stackRow[--sp]!, parent = stackParent[sp]!;
+  for (let r = first; r >= 0; r = link[r]!) {
     const row = rows[r] as Record<string, unknown>;
     const id = idText(row.id)!;
-    const from = kidStart[r]!, to = kidStart[r + 1]!;
-    const index = cols.add(parent, typeof row.label === 'string' ? row.label : id, id, r, to === from ? row.value : undefined);
-    for (let k = to - 1; k >= from; k--) { stackRow[sp] = kids[k]!; stackParent[sp++] = index; }
+    cols.add(modelParent[r]!, typeof row.label === 'string' ? row.label : id, id, r, lastChild[r]! < 0 ? row.value : undefined);
   }
-  return synthetic;
+  return finish(cols, synthetic, sink);
+}
+
+/** Keep exact-size columns, and release unused capacity from a nested walk. */
+function trim<T extends Int32Array | Uint32Array | Uint8Array | Float64Array>(column: T, count: number): T {
+  return column.length === count ? column : column.slice(0, count) as T;
 }
 
 function finish(cols: Columns, syntheticRoot: boolean, sink: DiagnosticSink): HierarchyModel {
   const count = cols.count;
-  const parent = cols.parent.slice(0, count);
-  const depth = cols.depth.slice(0, count);
-  const row = cols.row.slice(0, count);
+  const parent = trim(cols.parent, count);
+  const depth = trim(cols.depth, count);
+  const row = trim(cols.row, count);
   const childStart = new Int32Array(count + 1);
   const sibling = new Int32Array(count);
-  const value = new Float64Array(count);
+  const value = trim(cols.value, count);
   const mant = new Float64Array(count);
   const expo = new Int32Array(count);
-  const state = new Uint8Array(count);
+  const state = trim(cols.state, count);
   let maxDepth = 0;
   for (let i = 0; i < count; i++) {
     if (depth[i]! > maxDepth) maxDepth = depth[i]!;
-    if (parent[i]! >= 0) childStart[parent[i]! + 1]!++;
+    if (parent[i]! >= 0) sibling[i] = childStart[parent[i]!]!++;
   }
-  for (let i = 0; i < count; i++) childStart[i + 1]! += childStart[i]!;
+  // Start with exclusive ends. Filling backwards turns the same offsets into starts.
+  for (let i = 1; i <= count; i++) childStart[i]! += childStart[i - 1]!;
   const childList = new Int32Array(Math.max(0, count - 1));
-  const at = childStart.slice(0, count);
-  for (let i = 1; i < count; i++) {
+  for (let i = count - 1; i > 0; i--) {
     const p = parent[i]!;
-    if (p < 0) continue;
-    sibling[i] = at[p]! - childStart[p]!;
-    childList[at[p]!++] = i;
+    if (p >= 0) childList[--childStart[p]!] = i;
   }
   const bad: number[] = [];
   let badCount = 0;
@@ -433,6 +421,7 @@ function finish(cols: Columns, syntheticRoot: boolean, sink: DiagnosticSink): Hi
     // A made-up root is a branch even with nothing under it: it has no value of its own to be invalid.
     if (to > from || (i === 0 && syntheticRoot)) {
       state[i] = BRANCH;
+      value[i] = 0;
       // Sum the children at the scale of the largest: every term is below 2, the largest at least 1.
       let top = -Infinity, sum = 0;
       for (let k = from; k < to; k++) { const c = childList[k]!; if (mant[c]! > 0 && expo[c]! > top) top = expo[c]!; }
@@ -445,14 +434,10 @@ function finish(cols: Columns, syntheticRoot: boolean, sink: DiagnosticSink): Hi
       if (value[i] === Infinity) overflow++;
       continue;
     }
-    const s = cols.raw[i]!;
-    state[i] = s;
-    if (s === LEAF_VALUE) {
-      const v = cols.given[i]!;
-      value[i] = v;
+    if (state[i] === LEAF_VALUE) {
+      const v = value[i]!;
       if (v > 0) setScaled(mant, expo, i, v);
     } else {
-      value[i] = NaN;
       badCount++;
       if (row[i]! >= 0) {
         bad.push(row[i]!);
@@ -475,7 +460,7 @@ function finish(cols: Columns, syntheticRoot: boolean, sink: DiagnosticSink): Hi
   if (count === 0 || !(mant[0]! > 0)) sink.add(createHierarchyDiagnostic('AX192', 'none'));
   return {
     count, parent, depth, childStart, childList, sibling, value, mant, expo, state, row,
-    labels: cols.labels, ids: cols.ids, idKind: cols.idKind.slice(0, count), maxDepth, syntheticRoot,
+    labels: cols.labels, ids: cols.ids, idKind: trim(cols.idKind, count), maxDepth, syntheticRoot,
   };
 }
 
