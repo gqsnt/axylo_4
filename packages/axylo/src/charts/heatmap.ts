@@ -146,6 +146,8 @@ const valueText = (v: number | null): string =>
   v === null ? "No data" : Number.isFinite(v) ? numberText(v) : "Invalid value";
 
 const GRID = "axylo-heatmap";
+const longest = (names: readonly string[]): number =>
+  names.reduce((chars, label) => Math.max(chars, ("" + label).length), 0);
 
 export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCell> = {
   cssTheme: true,
@@ -159,7 +161,10 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
       rows =
         options.yLabels?.length ?? options.rows ?? (cols ? Math.ceil(values.length / cols) : 0);
     if (
-      !(Number.isInteger(cols) && Number.isInteger(rows) && cols > 0 && rows > 0) ||
+      // A remainder is NaN for an infinite count, so `% 1` rejects it along with fractions.
+      !(cols > 0 && rows > 0) ||
+      cols % 1 ||
+      rows % 1 ||
       cols * rows !== values.length
     ) {
       report(
@@ -277,11 +282,7 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
     const plot = (s.plot = plotFor(svg, env, s.sink));
     if (!plot) return;
     const rowLabels = s.options.yLabels;
-    if (rowLabels) {
-      let chars = 0;
-      for (const label of rowLabels) chars = Math.max(chars, ("" + label).length);
-      fitLeft(plot, env.width, chars);
-    }
+    if (rowLabels) fitLeft(plot, env.width, longest(rowLabels));
     const group = gridLayer(svg, GRID),
       out = beginCursor(group),
       { cols, rows, bins, paths } = s,
@@ -350,25 +351,29 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
         out.write("path", { class: "axylo-cell-invalid", d, stroke: "currentColor", fill: "none" });
       else out.write("path", { class: "axylo-cell", d, fill: s.palette[id - 1]! });
     }
-    if (rowLabels) {
-      const labels = beginCursor(
-        out.write("g", {
-          class: "axylo-axis",
-          "text-anchor": "end",
-          "dominant-baseline": "central",
-        }),
-      );
-      for (let r = 0, step = Math.max(1, Math.ceil(16 / h)); r < rowLabels.length; r += step)
+    // Row names sit left of the grid; column names centre under it in the bottom margin, thinned to every
+    // step-th column so that up to 8 glyphs (7 px each) fit, and clipped to the room the kept ones span.
+    [rowLabels, s.options.xLabels].forEach((names, column) => {
+      if (!names) return;
+      // Ceil of a positive room over a finite cell size is at least 1, so the loop always advances.
+      const step = Math.ceil(column ? (Math.min(longest(names), 8) * 7 + 6) / w : 16 / h),
+        labels = beginCursor(
+          out.write("g", {
+            class: "axylo-axis",
+            "text-anchor": column ? "middle" : "end",
+            "dominant-baseline": "central",
+          }),
+        );
+      for (let r = 0; r < names.length; r += step) {
+        const at = column ? edge(r + 0.5) : round(plot.top + (r + 0.5) * h);
         labels.write(
           "text",
-          {
-            x: plot.left - 6,
-            y: round(plot.top + (r + 0.5) * h),
-          },
-          fitTick(rowLabels[r]!, plot.left - 12),
+          { x: column ? at : plot.left - 6, y: column ? plot.top + plot.height + 12 : at },
+          fitTick(names[r]!, column ? step * w - 6 : plot.left - 12),
         );
+      }
       labels.finish();
-    }
+    });
     if (s.options.showValues && w >= 28 && h >= 14) {
       const inks = s.palette.map(valueInk);
       for (let i = 0; i < values.length; i++) {
@@ -385,7 +390,7 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
             class: "axylo-cell-value",
             fill: inks[bins[i]! - 1]!,
             "font-size": 12,
-            x: round(plot.left + (col + 0.5) * w),
+            x: edge(col + 0.5),
             y: round(plot.top + (row + 0.5) * h),
             "text-anchor": "middle",
             "dominant-baseline": "central",

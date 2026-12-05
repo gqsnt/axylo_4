@@ -1,13 +1,13 @@
 {
- "commit": "bde7a8a13718dab26182eb5874d09156a7a1cc95",
+ "commit": "f839fdaf159dff8b3494348c31f1bcc36ed6ee53",
  "dirty": true,
- "measuredAt": "2026-12-05T22:59:16.986Z",
- "date": "2026-12-05T22:59:16.986Z",
+ "measuredAt": "2026-12-05T23:02:20.249Z",
+ "date": "2026-12-05T23:02:20.249Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-05T22:59:14.830Z",
-  "axylo": "sha512-UM4/Gdj/0Psu8OHFSQpEPi+bpTjBYHPtUHJAY3iQo0FrVqfhh8J4+1uBBBMlgdhGT0rfiomGZ7F1BqRqDO1Wew==",
-  "commit": "bde7a8a13718dab26182eb5874d09156a7a1cc95",
+  "at": "2026-12-05T23:02:17.582Z",
+  "axylo": "sha512-a2nyhKkOeBWieAl1qWfqa3jWy8Nm+3ou0OHvZoZUHda5nQsGDO/Z9oagrJJCuTx0msjpIepiHJ34Cc4ZeJd14Q==",
+  "commit": "f839fdaf159dff8b3494348c31f1bcc36ed6ee53",
   "dirty": true
  },
  "cssFileBytes": 10396,
@@ -48,11 +48,11 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 299623,
-   "jsGzipBytes": 119342,
+   "minBytes": 299706,
+   "jsGzipBytes": 119435,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 119342,
-   "totalKiB": 116.54,
+   "totalGzipBytes": 119435,
+   "totalKiB": 116.64,
    "targetKiB": 116.8125,
    "targetBytes": 119616,
    "over": false
@@ -191,11 +191,11 @@
   },
   {
    "entry": "heatmap (export * from 'axylo/charts/heatmap')",
-   "minBytes": 24258,
-   "jsGzipBytes": 11268,
+   "minBytes": 24341,
+   "jsGzipBytes": 11326,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 11268,
-   "totalKiB": 11,
+   "totalGzipBytes": 11326,
+   "totalKiB": 11.06,
    "targetKiB": 11.0625,
    "targetBytes": 11328,
    "over": false
@@ -763,11 +763,11 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 300255,
-   "jsGzipBytes": 119848,
+   "minBytes": 300338,
+   "jsGzipBytes": 119896,
    "cssFileGzipBytes": 2764,
-   "totalGzipBytes": 122612,
-   "totalKiB": 119.74,
+   "totalGzipBytes": 122660,
+   "totalKiB": 119.79,
    "targetKiB": 120.1875,
    "targetBytes": 123072,
    "over": false
@@ -807,14 +807,14 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 299691,
-  "splitRebuiltMinBytes": 299623,
+  "rebuiltMinBytes": 299774,
+  "splitRebuiltMinBytes": 299706,
   "driftBytes": 0,
-  "packedMinBytes": 299623,
+  "packedMinBytes": 299706,
   "directories": [
    {
     "directory": "charts",
-    "min B": 213285,
+    "min B": 213368,
     "share": "71.5%"
    },
    {
@@ -918,7 +918,7 @@
    },
    {
     "file": "charts/heatmap.ts",
-    "bytes": 6333
+    "bytes": 6416
    },
    {
     "file": "charts/tree.ts",
