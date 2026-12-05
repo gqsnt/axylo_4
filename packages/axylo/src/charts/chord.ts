@@ -98,7 +98,7 @@ const RIBBON_CAP = 2000;
 type PairVisitor = (i: number, j: number, forward: number, reverse: number) => void;
 
 export function prepareChord(options: ChordOptions, sink: DiagnosticSink): ChordState | null {
-  let ids: string[], labels: string[], colors: (string | undefined)[];
+  let ids: string[], labels: string[], colors: readonly (string | undefined)[];
   const { matrix, links } = options;
   let visit: (write: PairVisitor) => void;
   const badValue = (v: number, field: string, i: number): null =>
@@ -127,9 +127,9 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
         -1,
         __DEV__ ? "The chord matrix needs one label per row." : "",
       );
-    labels = Array.from({ length: n }, (_, i) => options.labels?.[i] ?? `Group ${i + 1}`);
-    ids = labels;
-    colors = Array.from({ length: n }, (_, i) => options.colors?.[i]);
+    ids = labels = Array.from({ length: n }, (_, i) => options.labels?.[i] ?? `Group ${i + 1}`);
+    // Read by group index only, so a short or long colour list needs no copy.
+    colors = options.colors ?? [];
     for (let i = 0; i < n; i++) {
       const row = matrix[i]!;
       if (row?.length !== n)
@@ -151,7 +151,8 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
       }
     };
   } else {
-    const list = links ?? [],
+    // Exactly one of matrix and links was checked above to be present.
+    const list = links!,
       idx = indexNodes(options.nodes, list);
     ({ ids, labels, colors } = idx);
     const n = labels.length,
@@ -228,7 +229,7 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
   if (!finite(total)) return bad(sink, "AX103", "matrix", -1, __DEV__ ? "The total chord flow overflows." : "");
   if (!(total > 0)) return bad(sink, "AX120", "matrix", -1, __DEV__ ? "A chord diagram needs a positive total flow." : "");
   for (let i = 0; i < n; i++) arcTotal += size[i]!;
-  const padInput = options.padAngle ?? 0.04;
+  const padInput = options.padAngle;
   const pad = Math.min(finite(padInput) && padInput >= 0 ? padInput : 0.04, TURN / (2 * n)),
     span = TURN - n * pad;
   const groupAngle = new Float64Array(n * 2),
@@ -305,10 +306,11 @@ function chordDraw(s: ChordState, { width, height }: RenderEnv, svg: SVGSVGEleme
   // Side labels need horizontal room from the longest label, capped so the ring keeps most of the space.
   let longest = 0;
   for (const label of s.labels) longest = Math.max(longest, label.length);
-  const outer = Math.min(Math.min(width, height) / 2 - 40, width / 2 - Math.min(Math.max(40, longest * 6.5 + 16), width * 0.2));
+  const outer = Math.min(width / 2 - 40, height / 2 - 40, width / 2 - Math.min(Math.max(40, longest * 6.5 + 16), width * 0.2));
   if (!(outer > 0)) return;
-  const ratio = s.options.innerRadiusRatio,
-    inner = outer * (finite(ratio) && ratio > 0 && ratio < 1 ? ratio : 0.9);
+  // NaN and ±Infinity fail the open-interval test on their own.
+  const ratio = s.options.innerRadiusRatio ?? 0.9,
+    inner = outer * (ratio > 0 && ratio < 1 ? ratio : 0.9);
   const c = (s.geometry = { x: width / 2, y: height / 2, inner, outer });
   const g = s.groupAngle, a = s.chordAngle;
   for (let rank = 0, count = s.visible?.length ?? s.pairs.length / 2; rank < count; rank++) {
@@ -319,9 +321,9 @@ function chordDraw(s: ChordState, { width, height }: RenderEnv, svg: SVGSVGEleme
       class: "axylo-ribbon axylo-area", "data-index": s.n + k, "data-source": i, "data-target": s.pairs[k * 2 + 1]!, fill: paint, "fill-opacity": 0.55, stroke: paint, "stroke-width": 0.5,
     });
   }
-  // Midpoints move monotonically in y on each side of the ring.
-  let leftY = Infinity, rightY = -Infinity, hidden = 0;
-  const labelGap = Math.max(12, 2 * (outer + 8) / 99);
+  // Midpoints move monotonically in y on each side of the ring, so side × (y − centre) only grows on either side.
+  let hidden = 0;
+  const last = [-Infinity, -Infinity], r = outer + 8, labelGap = Math.max(12, 2 * r / 99);
   for (let i = 0; i < s.n; i++) {
     const from = g[i * 2]!, to = g[i * 2 + 1]!;
     if (to > from)
@@ -329,15 +331,16 @@ function chordDraw(s: ChordState, { width, height }: RenderEnv, svg: SVGSVGEleme
         d: sectorPath(c, inner, outer, from, to), class: "axylo-arc axylo-slice", "fill-rule": "evenodd",
         "data-index": i, fill: s.colors[i] ?? color(i), stroke: BG_INK,
       });
-    const mid = (from + to) / 2, [x, y] = polarPoint(c, outer + 8, mid);
-    const right = mid < Math.PI;
-    if (s.n > Math.min(200, height / 6) && Math.abs(y - (right ? rightY : leftY)) < labelGap) {
+    const mid = (from + to) / 2, right = mid < Math.PI, side = right ? 1 : -1;
+    let t = -side * Math.cos(mid) * r;
+    if (s.n > Math.min(200, height / 6) && t < last[+right]! + labelGap) {
       hidden++;
       continue;
     }
-    if (right) rightY = y;
-    else leftY = y;
-    put("text", { x, y: Math.min(height - 8, Math.max(8, y)), "dominant-baseline": "middle", "text-anchor": right ? "start" : "end", class: "axylo-slice-label axylo-text-halo" }, fitTick(s.labels[i]!, right ? width - x - 4 : x - 4));
+    // Names of thin neighbouring groups slide along the ring rather than overprint each other.
+    t = last[+right] = Math.max(t, last[+right]! + labelGap);
+    const x = c.x + side * ((r * r - t * t) ** 0.5 || 0), y = c.y + side * t;
+    put("text", { x, y: Math.min(height - 8, Math.max(8, y)), "dominant-baseline": "middle", "text-anchor": right ? "start" : "end", class: "axylo-slice-label axylo-text-halo" }, fitTick(s.labels[i]!, (right ? width - x : x) - 4));
   }
   if (hidden) report(s.sink, { code: "AX143", severity: "hint", count: hidden }, __DEV__ ? "Some chord group labels were hidden to fit the ring." : "");
 }
@@ -351,9 +354,8 @@ function pointOf(s: ChordState, index: number): ChordPoint {
 const text = (s: ChordState, p: ChordPoint): string =>
   p.kind === "group"
     ? `${p.label}: outgoing ${s.values.format(p.value)}, incoming ${s.values.format(p.reverse)}`
-    : p.source === p.target
-      ? `${p.source} → ${p.target}: ${s.values.format(p.value)}`
-      : `${p.source} → ${p.target}: ${s.values.format(p.value)}, ${p.target} → ${p.source}: ${s.values.format(p.reverse)}`;
+    : `${p.source} → ${p.target}: ${s.values.format(p.value)}` +
+      (p.source === p.target ? "" : `, ${p.target} → ${p.source}: ${s.values.format(p.reverse)}`);
 
 export function chordSummary(s: ChordState): string {
   return `${s.options.label ?? "Chord diagram"}: ${s.n} groups, ${s.pairs.length >> 1} chords, total flow ${s.values.format(s.total)}.`;
@@ -363,7 +365,8 @@ export const chordRead = (s: ChordState, index: number): KeyboardReading<ChordPo
 export const chordNavigate = (s: ChordState, index: number, key: NavigationKey): number =>
   navigateIndex(s.n + (s.pairs.length >> 1), index, key);
 export function chordTable(s: ChordState, page: number, size: number, format?: NumberText): TablePage {
-  const f = format ?? ((v: number) => s.values.format(v));
+  // The fast formatters return arrow functions, so `format` needs no receiver.
+  const f = format ?? s.values.format;
   return pageOf(["Source", "Target", "Value", "Reverse"], s.pairs.length >> 1, page, size, (k) => {
     const i = 2 * k;
     return [s.labels[s.pairs[i]!]!, s.labels[s.pairs[i + 1]!]!, f(s.flow[i]!), f(s.flow[i + 1]!)];
@@ -372,14 +375,13 @@ export function chordTable(s: ChordState, page: number, size: number, format?: N
 export function chordLookup(s: ChordState): LookupIndex {
   const f = s.geometry;
   if (!f) return { hit: noHit };
-  const { inner, outer } = f;
   return {
     hit(x, y) {
       const [r, angle] = toPolar(f, x, y, 0);
-      if (r > outer) return null;
+      if (r > f.outer) return null;
       const lo = lowerBound(s.n, angle, (i) => s.groupAngle[2 * i + 1]!, true);
       const group = lo < s.n && s.groupAngle[lo * 2]! <= angle ? lo : -1;
-      if (r >= inner) {
+      if (r >= f.inner) {
         // sectorPath paints a near-full turn as a closed ring. Preserve the first matching group.
         const full = s.fullRingGroup;
         const index = full >= 0 && (group < 0 || full < group) ? full : group;
@@ -395,7 +397,7 @@ export function chordLookup(s: ChordState): LookupIndex {
       // The exact seam can round below the preceding endpoint. Check it after the monotone prefix.
       const p = lowerBound(last, angle, endAngle, true, s.offsets[lo]);
       return angle < endAngle(p)
-        ? { index: s.n + (s.endpoints[p]! >> 1), distance: inner - r }
+        ? { index: s.n + (s.endpoints[p]! >> 1), distance: f.inner - r }
         : null;
     },
   };

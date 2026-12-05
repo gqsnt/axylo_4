@@ -4,6 +4,7 @@ import type {
   Diagnostic,
   DiagnosticSink,
   FeatureIdCheck,
+  LookupIndex,
   MountOptions,
   ShellChart,
   ShellHost,
@@ -57,22 +58,23 @@ interface CandlestickState {
   readonly sink: DiagnosticSink;
   /** Source rows in x order (null when already sorted). */
   readonly order: Uint32Array | null;
-  /** Only invalid price rows need a mask; invalid volume does not hide a candle. */
+  /** One bit per source row. Invalid volume does not hide a candle. */
   readonly omitted: Uint8Array | null;
   readonly finiteX: number;
   readonly shown: number;
   readonly xDomain: Domain;
   readonly yDomain: Domain;
   readonly maxVolume: number;
-  plot: Plot | null;
+  /** Only a new layout stales the lookup; both panes use this full plot. */
+  plot: (Plot & { lookup?: LookupIndex }) | null;
   pricePlot: Plot | null;
   first: number;
   end: number;
-  /** Ranks of drawn candles in x order, built on the first hit test. */
-  hits: Uint32Array | null;
 }
 
 const rowOf = (s: CandlestickState, rank: number): number => s.order?.[rank] ?? rank;
+const omittedAt = (mask: Uint8Array | null, i: number): number =>
+  (mask?.[i >>> 3] ?? 0) & (1 << (i & 7));
 
 function paintBodies(
   marks: ReturnType<typeof beginMarks>,
@@ -146,8 +148,6 @@ export const candlestickDriver: TableDriver<
       ymin = Infinity,
       ymax = -Infinity,
       maxVolume = 0,
-      sorted = true,
-      previousX = -Infinity,
       finiteX = 0,
       bad = 0,
       firstBad = -1,
@@ -165,13 +165,12 @@ export const candlestickDriver: TableDriver<
         c = close[i]!;
       const hasX = fin(t);
       if (hasX) finiteX++;
-      const key = hasX ? t : Infinity;
-      if (key < previousX) sorted = false;
-      previousX = key;
       // Checked one by one: a sum of finite values can overflow, and Infinity - Infinity hides which column failed.
       const finite = hasX && fin(o) && fin(h) && fin(l) && fin(c);
       if (!finite || l > Math.min(o, c) || h < Math.max(o, c)) {
-        (omitted ??= new Uint8Array(n))[i] = 1;
+        const byte = i >>> 3;
+        omitted ??= new Uint8Array(Math.ceil(n / 8));
+        omitted[byte] = omitted[byte]! | (1 << (i & 7));
         if (finite) {
           if (!ohlc++) firstOhlc = i;
         } else if (!bad++) firstBad = i;
@@ -228,7 +227,7 @@ export const candlestickDriver: TableDriver<
       options,
       formatX: xReadout(options, sink),
       sink,
-      order: sorted ? null : sortFiniteX(x),
+      order: sortFiniteX(x),
       omitted,
       finiteX,
       shown: n - bad - ohlc,
@@ -237,26 +236,24 @@ export const candlestickDriver: TableDriver<
       pricePlot: null,
       first: 0,
       end: 0,
-      hits: null,
       xDomain: options.xDomain ?? domainOf(xmin, xmax),
       yDomain: options.yDomain ?? domainOf(ymin, ymax),
     });
   },
   measureAndRender(s, env, svg, dirty) {
     if (!(dirty & 3) && s.plot) return;
-    const full = (s.plot = plotFor(svg, env, s.sink));
+    const full = plotFor(svg, env, s.sink);
     if (!full) {
-      s.pricePlot = null;
+      s.plot = s.pricePlot = null;
       return;
     }
-    const o = s.options,
+    const { options: o, omitted } = s,
+      { x, open, close, high, low, volume: vol } = o,
       fin = Number.isFinite,
       // The volume pane takes the bottom fifth of the plot, below the price pane.
-      pane = o.volume ? Math.max(0, Math.round(full.height * 0.2)) : 0,
+      pane = vol ? Math.round(full.height * 0.2) : 0,
       price: Plot = (s.pricePlot = {
-        left: full.left,
-        top: full.top,
-        width: full.width,
+        ...full,
         height: full.height - pane - (pane ? 4 : 0),
       }),
       group = axes(
@@ -274,23 +271,21 @@ export const candlestickDriver: TableDriver<
         true,
       ),
       xg = svg.children[2];
-    full.left = price.left;
-    full.width = price.width;
+    const plotLeft = (full.left = price.left),
+      plotWidth = (full.width = price.width);
     if (xg) setAttr(xg, "transform", pane ? `translate(0,${full.height - price.height})` : null);
-    s.hits = null;
-    const at = (rank: number): number => o.x[rowOf(s, rank)]!,
+    const at = (rank: number): number => x[rowOf(s, rank)]!,
       [x0, x1] = s.xDomain,
       // Candles in view, not in the data, so a zoomed window of a long series keeps its bodies.
       n = Math.max(1, lowerBound(s.finiteX, x1, at, true) - lowerBound(s.finiteX, x0, at)),
-      dense = n > full.width,
-      body = Math.max(1, (full.width / n) * 0.7),
-      right = full.left + full.width,
+      dense = n > plotWidth,
+      body = Math.max(1, (plotWidth / n) * 0.7),
+      right = plotLeft + plotWidth,
       base = full.top + full.height,
-      px = (rank: number): number => project(at(rank), s.xDomain, full.left, full.width),
+      px = (rank: number): number => project(at(rank), s.xDomain, plotLeft, plotWidth),
       py = (v: number): number => project(v, s.yDomain, price.top + price.height, -price.height),
-      { open, close, high, low, volume: vol } = o,
       volumeAt = (i: number): number => {
-        const v = vol?.[i] ?? -1;
+        const v = vol![i]!;
         return fin(v) && v >= 0 ? v : -1;
       };
     // Sparse glyphs can cross an edge even with their centre outside. Dense bars are already
@@ -298,7 +293,7 @@ export const candlestickDriver: TableDriver<
     const position = dense ? at : px;
     const first = (s.first = lowerBound(
       s.finiteX,
-      dense ? x0 : full.left - body / 2,
+      dense ? x0 : plotLeft - body / 2,
       position,
       !dense,
     ));
@@ -309,6 +304,7 @@ export const candlestickDriver: TableDriver<
       dense,
       first,
     ));
+    s.plot = full;
     // Rising and falling differ in fill as well as hue (the hollow-candle convention), so the
     // direction survives colour-vision deficiency, greyscale print and forced colours: the two
     // default inks are only 1.26:1 apart in luminance. Bodies keep their full outline; a
@@ -318,9 +314,9 @@ export const candlestickDriver: TableDriver<
     let wicks = "",
       saturated = 0,
       maxVol = 0;
-    const volumeHeight = (value: number) => (value / maxVol) * pane;
-    const drawVolume = (direction: number, left: number, width: number, height: number): void => {
+    const drawVolume = (direction: number, left: number, width: number, value: number): void => {
       const w = round(width);
+      const height = value === Infinity ? pane : maxVol ? (value / maxVol) * pane : 0;
       bars[direction] += `M${round(left)},${round(base - height)}h${w}V${base}h${-w}Z`;
     };
     const draw = (
@@ -346,37 +342,36 @@ export const candlestickDriver: TableDriver<
       if (pane)
         for (let rank = first; rank < end; rank++) {
           const i = rowOf(s, rank);
-          if (!s.omitted?.[i]) maxVol = Math.max(maxVol, volumeAt(i));
+          if (!omittedAt(omitted, i)) maxVol = Math.max(maxVol, volumeAt(i));
         }
       for (let rank = first; rank < end; rank++) {
         const i = rowOf(s, rank);
-        if (s.omitted?.[i]) continue;
+        if (omittedAt(omitted, i)) continue;
         const cx = px(rank),
           left = cx - body / 2,
           direction = draw(cx, left, body, open[i]!, close[i]!, high[i]!, low[i]!);
-        if (maxVol > 0) {
+        if (maxVol) {
           const v = volumeAt(i);
           if (v < 0) continue;
           // The volume layer sits outside the price clip.
-          const entering = cx < full.left || cx > right;
-          const vl = entering ? Math.max(full.left, left) : left;
+          const entering = cx < plotLeft || cx > right;
+          const vl = entering ? Math.max(plotLeft, left) : left;
           drawVolume(
             direction,
             vl,
             entering ? Math.min(right, left + body) - vl : body,
-            volumeHeight(v),
+            v,
           );
         }
       }
     } else if (first < end) {
       // The sorted run is a finished price candle as soon as its column changes. Only
       // volume needs to wait until the largest visible column sum is known.
-      const w = Math.ceil(full.width);
+      const w = Math.ceil(plotWidth);
       const volume = pane ? new Float64Array(2 * Math.min(w, end - first)) : null;
       const columnAt = (rank: number): number =>
-        Math.min(w - 1, Math.max(0, Math.floor(project(at(rank), s.xDomain, 0, full.width))));
+        Math.min(w - 1, Math.max(0, Math.floor(project(at(rank), s.xDomain, 0, plotWidth))));
       let used = 0;
-      const { omitted } = s;
       let nextColumn = columnAt(first);
       for (let rank = first; rank < end;) {
         const column = nextColumn;
@@ -391,7 +386,7 @@ export const candlestickDriver: TableDriver<
           sum = -1;
         for (; rank < stop; rank++) {
           const i = rowOf(s, rank);
-          if (omitted?.[i]) continue;
+          if (omittedAt(omitted, i)) continue;
           if (firstRow < 0) firstRow = i;
           lastRow = i;
           peak = Math.max(peak, high[i]!);
@@ -402,10 +397,10 @@ export const candlestickDriver: TableDriver<
           }
         }
         if (firstRow < 0) continue;
-        const left = full.left + column;
+        const left = plotLeft + column;
         const direction = draw(left + 0.5, left, 1, open[firstRow]!, close[lastRow]!, peak, trough);
         if (volume && sum >= 0) {
-          if (fin(sum)) maxVol = Math.max(maxVol, sum);
+          if (sum !== Infinity) maxVol = Math.max(maxVol, sum);
           else saturated++;
           // A signed one-based column keeps the direction even at column zero.
           volume[used++] = direction ? -(column + 1) : column + 1;
@@ -413,13 +408,12 @@ export const candlestickDriver: TableDriver<
         }
       }
       for (let j = 0; j < used; j += 2) {
-        const key = volume![j]!,
-          v = volume![j + 1]!;
+        const key = volume![j]!;
         drawVolume(
           key < 0 ? 2 : 0,
-          full.left + (Math.abs(key) - 1),
+          plotLeft + (Math.abs(key) - 1),
           1,
-          fin(v) ? (maxVol > 0 ? volumeHeight(v) : 0) : pane,
+          volume![j + 1]!,
         );
       }
     }
@@ -487,38 +481,44 @@ export const candlestickDriver: TableDriver<
   createLookup(s) {
     const plot = s.plot;
     if (!plot) return { hit: noHit };
+    if (plot.lookup) return plot.lookup;
     const x = s.options.x,
       [x0, x1] = s.xDomain;
     const { first, end, omitted } = s;
-    if (omitted && !s.hits) {
-      const ranks = new Uint32Array(end - first);
-      let k = 0;
-      for (let rank = first; rank < end; rank++) if (!omitted[rowOf(s, rank)]) ranks[k++] = rank;
-      s.hits = ranks.subarray(0, k);
+    const gaps = omitted && new Uint32Array(Math.min(s.finiteX - s.shown, end - first));
+    let gapCount = 0;
+    // A gap stores the rank minus the number of earlier gaps. An upper bound then
+    // restores all omissions before a drawable rank, including consecutive ones.
+    if (gaps?.length) {
+      for (let rank = first; rank < end; rank++) {
+        if (omittedAt(omitted, rowOf(s, rank))) {
+          gaps[gapCount] = rank - gapCount;
+          gapCount++;
+        }
+      }
     }
-    const ranks = s.hits;
-    const count = ranks?.length ?? end - first;
-    if (!count) return { hit: noHit };
-    const rankAt = (k: number) => ranks?.[k] ?? first + k;
+    const stop = end - gapCount;
+    const gapAt = (j: number) => gaps![j]!;
+    const rankAt = (k: number) => k + lowerBound(gapCount, k, gapAt, true);
     const at = (k: number) => x[rowOf(s, rankAt(k))]!;
-    return {
+    return (plot.lookup = {
       hit(px, py) {
-        if (!inPlot(plot, px, py)) return null;
+        if (stop === first || !inPlot(plot, px, py)) return null;
         const target = x0 + ((px - plot.left) / plot.width) * (x1 - x0);
-        let lo = lowerBound(count - 1, target, at);
-        if (lo > 0 && Math.abs(at(lo - 1) - target) <= Math.abs(at(lo) - target)) lo--;
+        let lo = lowerBound(stop - 1, target, at, false, first);
+        if (lo > first && Math.abs(at(lo - 1) - target) <= Math.abs(at(lo) - target)) lo--;
         return {
           index: rankAt(lo),
           distance: Math.abs(project(at(lo), s.xDomain, plot.left, plot.width) - px),
         };
       },
-    };
+    });
   },
   geometry: (s) => plotGeometry(s.pricePlot, s.xDomain, s.yDomain),
   focusCoords(s, index) {
     if (!inRange(index, s.options.x.length)) return null;
     const i = rowOf(s, index);
-    return !s.omitted?.[i]
+    return !omittedAt(s.omitted, i)
       ? pointFocusCoords(s.pricePlot, s.options.x[i]!, s.options.close[i]!, s.xDomain, s.yDomain)
       : null;
   },

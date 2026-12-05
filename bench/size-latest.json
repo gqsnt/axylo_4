@@ -1,13 +1,13 @@
 {
- "commit": "20a823405523c7199a1851440be0970ca5727af0",
+ "commit": "f15bdb44565aa95cd273943a8593c61dd3338de3",
  "dirty": true,
- "measuredAt": "2026-12-05T22:50:12.198Z",
- "date": "2026-12-05T22:50:12.198Z",
+ "measuredAt": "2026-12-05T22:54:05.337Z",
+ "date": "2026-12-05T22:54:05.337Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-05T22:50:09.819Z",
-  "axylo": "sha512-1FVIbD+PlHNftfFi6IiY0kDvbxeyeIwgwZpMfwGm+ncqoTO2bHKMKljcQHT4BI8xwLU8T311Q4gRnivfWYVgkQ==",
-  "commit": "20a823405523c7199a1851440be0970ca5727af0",
+  "at": "2026-12-05T22:54:03.153Z",
+  "axylo": "sha512-QCnF4OpW7mUlwatFP1p98oaJLTobvFh2yhGy3Ca1fcN8YkwapQcEurRcBDSIHHg8GOhcSqgP9jNICPiYSj2o6A==",
+  "commit": "f15bdb44565aa95cd273943a8593c61dd3338de3",
   "dirty": true
  },
  "cssFileBytes": 10396,
@@ -48,7 +48,7 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 299779,
+   "minBytes": 299638,
    "jsGzipBytes": 119348,
    "cssFileGzipBytes": 0,
    "totalGzipBytes": 119348,
@@ -180,11 +180,11 @@
   },
   {
    "entry": "candlestick (export * from 'axylo/charts/candlestick')",
-   "minBytes": 29348,
-   "jsGzipBytes": 13440,
+   "minBytes": 29249,
+   "jsGzipBytes": 13433,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 13440,
-   "totalKiB": 13.13,
+   "totalGzipBytes": 13433,
+   "totalKiB": 13.12,
    "targetKiB": 13.125,
    "targetBytes": 13440,
    "over": false
@@ -334,11 +334,11 @@
   },
   {
    "entry": "chord (export * from 'axylo/charts/chord')",
-   "minBytes": 26512,
-   "jsGzipBytes": 12249,
+   "minBytes": 26446,
+   "jsGzipBytes": 12262,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 12249,
-   "totalKiB": 11.96,
+   "totalGzipBytes": 12262,
+   "totalKiB": 11.97,
    "targetKiB": 16,
    "targetBytes": 16384,
    "over": false
@@ -543,10 +543,10 @@
   },
   {
    "entry": "flow (export * from 'axylo/flow')",
-   "minBytes": 34597,
-   "jsGzipBytes": 15322,
+   "minBytes": 34532,
+   "jsGzipBytes": 15319,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 15322,
+   "totalGzipBytes": 15319,
    "totalKiB": 14.96,
    "targetKiB": 16,
    "targetBytes": 16384,
@@ -763,11 +763,11 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 300411,
-   "jsGzipBytes": 119860,
+   "minBytes": 300270,
+   "jsGzipBytes": 119850,
    "cssFileGzipBytes": 2764,
-   "totalGzipBytes": 122624,
-   "totalKiB": 119.75,
+   "totalGzipBytes": 122614,
+   "totalKiB": 119.74,
    "targetKiB": 120.1875,
    "targetBytes": 123072,
    "over": false
@@ -807,14 +807,14 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 299847,
-  "splitRebuiltMinBytes": 299779,
+  "rebuiltMinBytes": 299706,
+  "splitRebuiltMinBytes": 299638,
   "driftBytes": 0,
-  "packedMinBytes": 299779,
+  "packedMinBytes": 299638,
   "directories": [
    {
     "directory": "charts",
-    "min B": 213441,
+    "min B": 213300,
     "share": "71.5%"
    },
    {
@@ -897,12 +897,12 @@
     "bytes": 7085
    },
    {
-    "file": "charts/chord.ts",
-    "bytes": 6827
-   },
-   {
     "file": "theme/feel-css.ts",
     "bytes": 6798
+   },
+   {
+    "file": "charts/chord.ts",
+    "bytes": 6761
    },
    {
     "file": "features/stream.ts",
@@ -926,7 +926,7 @@
    },
    {
     "file": "charts/candlestick.ts",
-    "bytes": 6076
+    "bytes": 6001
    },
    {
     "file": "hierarchy/tree.ts",
