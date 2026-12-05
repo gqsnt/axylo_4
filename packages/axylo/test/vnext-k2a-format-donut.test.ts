@@ -212,6 +212,20 @@ describe("time axis formatters are shared", () => {
     );
     expect(spy.mock.calls.length).toBeGreaterThan(n);
   });
+
+  it("evicts old formatter recipes when the shared pool fills", () => {
+    const spy = vi.spyOn(Intl, "DateTimeFormat");
+    const date = Date.UTC(2026, 0, 29);
+    const axes = Array.from({ length: 65 }, (_, i) =>
+      createTimeAxis({ locale: `en-US-x-pool${i}`, timeZone: "UTC" }),
+    );
+    for (const axis of axes) expect(axis.format(date)).toBe("Jan 29");
+    expect(spy).toHaveBeenCalledTimes(65);
+    for (const axis of axes.slice(1)) axis.format(date);
+    expect(spy).toHaveBeenCalledTimes(65);
+    axes[0]!.format(date);
+    expect(spy).toHaveBeenCalledTimes(66);
+  });
 });
 
 // ---- A fake SVG that counts insertions and removals. ----

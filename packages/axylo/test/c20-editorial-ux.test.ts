@@ -1,5 +1,5 @@
 // C20 editorial defaults: reproduces the leaf's own label fitters (fitYAxis + fitTick) at 240/480/960/1600 px.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import fc from "fast-check";
 import {
   fitTick,
@@ -9,6 +9,7 @@ import {
   niceDomain,
 } from "../src/charts/cartesian-core.js";
 import { calendarAxis, compactNumber, relaxLabels, sizeOf } from "../src/features/editorial.js";
+import { createTimeAxis } from "../src/features/time.js";
 
 const WIDTHS = [240, 480, 960, 1600] as const;
 const D = 864e5;
@@ -95,6 +96,41 @@ describe("C20 calendar-context time axis", () => {
     const readout = axis.format(x);
     expect(readout).toBe("Jan 14, 2026, 05:00");
     expect(axis.format(tickOfDay)).toBe("Jan 14, 2026, 09:00"); // a later reading never gets the short tick label
+  });
+
+  it("shares formatters across 24 time axes with independent calendar labels", async () => {
+    const locale = "en-US-x-dash",
+      timeZone = "UTC";
+    const constructors = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      const axis = Array.from({ length: 24 }, () => calendarAxis(timeZone, locale));
+      const first = axis[0]!,
+        second = axis[1]!,
+        day = Date.UTC(2026, 0, 29),
+        end = Date.UTC(2026, 1, 3);
+      first.ticks(day - D, end, 6);
+      expect(first.format(day)).toBe("29");
+      expect(second.format(day)).toBe("Jan 29, 2026, 00:00");
+      second.ticks(day, end, 5);
+      expect(second.format(day)).toBe("Jan 2026");
+      expect(first.format(day)).toBe("29");
+      const lean = createTimeAxis({ locale, timeZone });
+      expect(lean.format(day)).toBe("Jan 29");
+      lean.ticks(day, Date.UTC(2026, 6, 1), 2);
+      expect(lean.format(day)).toBe("Jan 2026");
+      expect(constructors).toHaveBeenCalledTimes(7);
+
+      const tokyo = calendarAxis("Asia/Tokyo", locale);
+      expect(tokyo.format(day)).toBe("Jan 29, 2026, 09:00");
+      expect(calendarAxis(timeZone, "en-GB").format(day)).toBe("29 Jan 2026, 00:00");
+      expect(() => calendarAxis("invalid", locale)).toThrow(RangeError);
+
+      await Promise.resolve();
+      expect(first.format(day)).toBe("Jan 29, 2026, 00:00");
+      expect(second.format(day)).toBe("Jan 29, 2026, 00:00");
+    } finally {
+      constructors.mockRestore();
+    }
   });
 });
 

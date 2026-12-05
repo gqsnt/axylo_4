@@ -554,6 +554,100 @@ describe("vNext heatmap", () => {
     expect(area).toBeCloseTo(340 * 260, 6);
     expect(new Set(paths.map((p) => p.getAttribute("fill"))).size).toBe(paths.length);
   });
+  it("preserves exact row runs and invalid crosses across path batches and resizes", () => {
+    const row = [0, 0, 1, 1, NaN, 0, Infinity, 1];
+    const rows = 1200;
+    const hasData = (r: number) => r % 11 !== 0;
+    const values = Float64Array.from({ length: row.length * rows }, (_, i) =>
+      hasData(Math.floor(i / row.length)) ? row[i % row.length]! : NaN,
+    );
+    const el = svg(),
+      s = prep(heatmapDriver, {
+        cols: row.length,
+        rows,
+        values,
+        color: { stops: ["#000000", "#ffffff"] },
+      });
+
+    for (const cellWidth of [42.5, 50, 42.5]) {
+      // The unlabelled plot has 48px left, 12px top and 2px-tall cells.
+      heatmapDriver.measureAndRender(
+        s,
+        { ...env, width: 60 + row.length * cellWidth, height: 40 + rows * 2 },
+        fake(el),
+        2,
+      );
+      const x = (col: number) => 48 + cellWidth * col;
+      const path = (ranges: readonly (readonly [number, number])[]) =>
+        Array.from({ length: rows }, (_, r) =>
+          hasData(r)
+            ? ranges
+                .map(([a, b]) => `M${x(a)},${12 + 2 * r}H${x(b)}V${14 + 2 * r}H${x(a)}Z`)
+                .join("")
+            : "",
+        ).join("");
+      expect(
+        cls(el, "axylo-cell").map((p) => [p.getAttribute("fill"), p.getAttribute("d")]),
+      ).toEqual([
+        [
+          "#000000",
+          path([
+            [0, 2],
+            [5, 6],
+          ]),
+        ],
+        [
+          "#ffffff",
+          path([
+            [2, 4],
+            [7, 8],
+          ]),
+        ],
+      ]);
+      const crossed = Array.from({ length: rows }, (_, r) =>
+        hasData(r) ? `M${x(6)},${12 + 2 * r}l${cellWidth},2m0,-2l${-cellWidth},2` : "",
+      ).join("");
+      expect(cls(el, "axylo-cell-invalid").map((p) => p.getAttribute("d"))).toEqual([crossed]);
+      expect(cls(el, "axylo-heatmap")[0]!.getAttribute("data-axylo-dense")).toBe("");
+    }
+  });
+  it("marks a large invalid path as dense even when no cells have a colour", () => {
+    const values = new Float64Array(4000).fill(-Infinity);
+    const el = svg(),
+      sink = collect(),
+      s = prep(heatmapDriver, { cols: 40, rows: 100, values }, sink);
+    heatmapDriver.measureAndRender(s, { ...env, width: 460, height: 240 }, fake(el), 31);
+    expect(cls(el, "axylo-cell")).toHaveLength(0);
+    expect(cls(el, "axylo-cell-invalid")).toHaveLength(1);
+    expect(moves(el, "axylo-cell-invalid")).toBe(values.length);
+    expect(cls(el, "axylo-heatmap")[0]!.getAttribute("data-axylo-dense")).toBe("");
+    expect(sink.list).toEqual([expect.objectContaining({ code: "AX183", count: 4000, index: 0 })]);
+  });
+  it("keeps retained heap close to the size of the dense SVG paths", () => {
+    const gc = globalThis.gc;
+    expect(gc, "Vitest forks must expose GC for retention checks").toBeTypeOf("function");
+    const cols = 250,
+      rows = 400,
+      values = Float64Array.from({ length: cols * rows }, (_, i) =>
+        i % 23 === 0 ? NaN : i % 17 === 0 ? Infinity : i % 2,
+      );
+    const el = svg(),
+      s = prep(heatmapDriver, { cols, rows, values });
+    gc!();
+    gc!();
+    const before = process.memoryUsage().heapUsed;
+    heatmapDriver.measureAndRender(s, env, fake(el), 31);
+    gc!();
+    gc!();
+    const retained = process.memoryUsage().heapUsed - before;
+    // Measure before inspecting the path text since string operations can flatten it.
+    const chars = el.children[0]!.children.reduce(
+      (total, node) => total + (node.getAttribute("d")?.length ?? 0),
+      0,
+    );
+    expect(chars).toBeGreaterThan(10 * values.length);
+    expect(retained).toBeLessThan(4 * chars);
+  });
   it("keeps value text on batched cells that are large enough to hold it", () => {
     // 21 × 25 = 525 cells crosses the 500-cell batching threshold, yet each cell is ≥ 28 × 14 px here.
     const values = Float64Array.from({ length: 525 }, (_, i) => i);

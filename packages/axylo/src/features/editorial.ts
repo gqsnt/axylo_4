@@ -1,6 +1,7 @@
 // axylo/features/editorial: C20 editorial defaults for the batteries root only; lean leaves never import this.
 import type { LineHost } from "../charts/line.js";
 import { timeTicks } from "./time.js";
+import { dateFormatter } from "../format/date.js";
 import { emphasizeSeries, htmlEl, listen } from "./pointer-frame.js";
 import { color, nameOf } from "../charts/basic-core.js";
 import { foregrounds, mountOf, setAttr, svgNode, updateSvg } from "../shell/runtime.js";
@@ -24,6 +25,16 @@ export function compactNumber(v: number, unit = ""): string {
     : sign + text + (unit === "%" ? unit : " " + unit);
 }
 
+const calendarFields = [
+  { year: "numeric" },
+  { month: "short" },
+  { month: "short", year: "numeric" },
+  { day: "numeric" },
+  { month: "short", day: "numeric" },
+  { timeStyle: "short", hourCycle: "h23" },
+  { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" },
+] satisfies Intl.DateTimeFormatOptions[];
+
 export interface CalendarAxis {
   readonly ticks: (min: number, max: number, count: number) => number[];
   readonly format: (v: number) => string;
@@ -34,15 +45,10 @@ export interface CalendarAxis {
  * month/year boundary) and are handed to the very next render; any other call is a reading and gets the full date.
  */
 export function calendarAxis(timeZone = "UTC", locale?: string): CalendarAxis {
-  const f = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, { timeZone, ...o });
-  const year = f({ year: "numeric" }),
-    month = f({ month: "short" }),
-    monthYear = f({ month: "short", year: "numeric" }),
-    day = f({ day: "numeric" }),
-    monthDay = f({ month: "short", day: "numeric" }),
-    hour = f({ timeStyle: "short", hourCycle: "h23" }),
-    full = f({ dateStyle: "medium", timeStyle: "short", hourCycle: "h23" });
-  let pending: Map<number, string> | null = null;
+  const [year, month, monthYear, day, monthDay, hour, full] = calendarFields.map((options) =>
+    dateFormatter(locale, timeZone, options),
+  );
+  let pending: Map<number, string> | null;
   return {
     ticks(min, max, count) {
       // Thin until each label fits its slot: fewer ticks, never a "…" from the leaf's fitter.
@@ -61,8 +67,8 @@ export function calendarAxis(timeZone = "UTC", locale?: string): CalendarAxis {
             : [day, hour, monthDay];
       let prev = "";
       for (const t of ticks) {
-        const c = coarse.format(t);
-        map.set(t, c !== prev ? ctx.format(t) : short.format(t));
+        const c = coarse!(t);
+        map.set(t, (c !== prev ? ctx : short)!(t));
         prev = c;
       }
       pending = map;
@@ -72,9 +78,7 @@ export function calendarAxis(timeZone = "UTC", locale?: string): CalendarAxis {
       });
       return ticks;
     },
-    format(v) {
-      return !Number.isFinite(v) ? "No data" : (pending?.get(v) ?? full.format(v));
-    },
+    format: (v) => (!Number.isFinite(v) ? "No data" : (pending?.get(v) ?? full!(v))),
   };
 }
 

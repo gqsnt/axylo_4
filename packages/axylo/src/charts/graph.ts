@@ -180,14 +180,13 @@ function force(
     const base = mc > LEAF_MAX && depth < 40 && used + 4 <= cap ? used : 0;
     children[c] = base;
     widthArr[c] = width;
-    afx[c] = 0;
-    afy[c] = 0;
+    afx[c] = afy[c] = 0;
     let sumX = 0,
       sumY = 0,
       p = heads[c]!;
     if (base) {
       used += 4;
-      mass[base] = mass[base + 1] = mass[base + 2] = mass[base + 3] = 0;
+      mass.fill(0, base, base + 4);
     }
     for (let i = 0; i < mc; i++) {
       const x = px[p]!,
@@ -364,7 +363,7 @@ function force(
       const dx = fx[i]!,
         dy = fy[i]!,
         f = norm(dx, dy);
-      if (!(f > 0) || !Number.isFinite(f)) continue;
+      if (!(f > 0 && f < Infinity)) continue;
       const step = Math.min(f, limit) / f;
       px[i]! += dx * step;
       py[i]! += dy * step;
@@ -797,24 +796,29 @@ function drawLabels(
   };
 
   const preCull = s.shownNodes > 64;
-  const labelAt = (text: string, x: number, y: number, cls: string): void => {
-    if (!text || (preCull && !tryPlace(x, y, x + Math.max(8, text.length * 6.8), y + 12))) return;
-    // Keep the anchor inside the viewBox; near the right edge the label grows leftwards instead.
+  const labelAt = (text: string, x: number, y: number, cls: string, back = x): void => {
+    const w = text.length * 6.8,
+      // Near the right edge the label ends at `back`, the node's far side, so it never covers its own dot;
+      // the cull box shifts with it so those labels are not dropped as out of bounds. Anchors stay in
+      // [PAD - 7, width - 6] (nodes are mapped inside the padding), so x needs no clamp.
+      shift = x + w > env.width - 6 ? ((x = back), w) : 0;
+    if (!text || (preCull && !tryPlace(x - shift, y, x - shift + Math.max(8, w), y + 12))) return;
     const attrs = {
-      x: clamp(x, 6, env.width - 6), y: clamp(y + 10, 12, env.height - 6),
+      x, y: clamp(y + 10, 12, env.height - 6),
       fill: INK, "font-size": 11, class: cls + " axylo-text-halo",
-      "text-anchor": x + text.length * 6.8 > env.width - 6 ? "end" : "start",
+      "text-anchor": shift ? "end" : "start",
     };
     const node = texts[used] ??= svg.appendChild(svgNode(svg.ownerDocument, "text", {}));
     used++;
     updateSvg(node, attrs, text);
   };
   for (const i of s.labelOrder) {
-    if (!maxLabels || preCull && accepted >= maxLabels) break;
-    labelAt(s.labels[i]!, sx[i]! + RADIUS + 2, sy[i]! - 6, "axylo-label");
+    // Outside the pre-cull nothing is accepted yet, so this only stops a full pre-cull or a zero budget.
+    if (accepted >= maxLabels) break;
+    labelAt(s.labels[i]!, sx[i]! + RADIUS + 2, sy[i]! - 6, "axylo-label", sx[i]! - RADIUS - 2);
   }
   const { visibleEdges, shownEdges } = s;
-  for (let rank = 0; maxLabels > 0 && rank < shownEdges && (!preCull || accepted < maxLabels); rank++) {
+  for (let rank = 0; rank < shownEdges && accepted < maxLabels; rank++) {
     const e = visibleEdges ? visibleEdges[rank]! : rank,
       label = s.edgeLabels[e]!;
     if (!label) continue;
@@ -861,7 +865,9 @@ function drawLabels(
             cache.set(key, (hit = [x, y, x + bb.width, y + bb.height]));
         } catch {}
     }
-    hit ??= [0, -10, node.textContent!.length * 7.2, 2];
+    const w = node.textContent!.length * 7.2,
+      shift = node.getAttribute("text-anchor")! < "s" ? w : 0;
+    hit ??= [-shift, -10, w - shift, 2];
     if (tryPlace(ax + hit[0]!, ay + hit[1]!, ax + hit[2]!, ay + hit[3]!))
       texts[accepted - 1] = node;
     else rejected.push(node);
