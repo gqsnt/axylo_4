@@ -110,7 +110,7 @@ export const paintVisible = (el: Element, item?: Item): void => {
   setAttr(el, "display", item?.visible === false ? "none" : null);
 };
 
-export function legendItemAt(items: Item[], index: number): Item | undefined {
+export function legendItemAt(items: Item[], index: number | undefined): Item | undefined {
   return items.find((item) => item.index === index);
 }
 
@@ -124,7 +124,7 @@ export function setupLegend(
 ) {
   let inner = mountOf(host.chart);
   let raw = host.options();
-  let items = readItems(raw, inner);
+  let items: Item[] = [];
   const { chart } = host;
   const pos = options?.position;
   const side = pos === "left" || pos === "right";
@@ -160,12 +160,12 @@ export function setupLegend(
 
   const buttonAt = (i: number) => container?.children[i] as HTMLButtonElement | undefined;
   const activate = (i: number, focus = false): void => {
-    const btn = buttonAt(i);
-    if (!btn) return;
     const old = buttonAt(active);
+    const btn = buttonAt(i);
     if (old) old.tabIndex = -1;
-    btn.tabIndex = 0;
     active = i;
+    if (!btn) return;
+    btn.tabIndex = 0;
     if (focus) btn.focus();
   };
   const keydown = (e: KeyboardEvent): void => {
@@ -192,7 +192,7 @@ export function setupLegend(
     ) as number;
   const click = (e: Event): void => {
     const index = choice(e);
-    if (index !== items.length) return setVisible(items[index]);
+    if (index !== items.length) return setVisible(items[index]?.index);
     for (const item of items) {
       if (item.visible) continue;
       apply(item, true);
@@ -203,7 +203,7 @@ export function setupLegend(
   };
   const emphasize = (e: Event): void => {
     const index = choice(e);
-    if (e.type === "focusin") activate(index);
+    if (index >= 0 && e.type === "focusin") activate(index);
     if (svg) emphasizeSeries(svg, items[index]?.index ?? null, false, host.stage);
   };
   const clearEmphasis = (): void => {
@@ -211,7 +211,7 @@ export function setupLegend(
   };
 
   const button = (cls: string, text?: string): HTMLButtonElement => {
-    const btn = htmlEl(container!.ownerDocument, "button", cls, text);
+    const btn = htmlEl(container!.ownerDocument, "button", "axylo-legend-" + cls, text);
     btn.setAttribute("type", "button");
     btn.tabIndex = -1;
     return btn;
@@ -222,7 +222,7 @@ export function setupLegend(
       if (!reset)
         container!.append(
           (reset = button(
-            "axylo-legend-reset",
+            "reset",
             options?.showAllLabel ?? "All series hidden. Show all",
           )),
         );
@@ -232,66 +232,63 @@ export function setupLegend(
       reset = null;
     }
   };
-  const populateButtons = (focused = false): void => {
-    if ((container!.hidden = items.length < minItems)) return;
-    const doc = container!.ownerDocument;
-    for (const item of items) {
-      const btn = (item.button = button("axylo-legend-item"));
-      btn.setAttribute("aria-pressed", String(item.visible));
-      const swatch = makeSwatch(doc, item, inner);
-      if (swatch) btn.append(swatch);
-      btn.append(htmlEl(doc, "span", "axylo-legend-label", item.name));
-      container!.append(btn);
-    }
-    syncReset();
-    activate(Math.min(active, container!.children.length - 1), focused);
-  };
-  const refreshItems = (): boolean => {
-    const incoming = host.options();
-    if (incoming === raw) return false;
-    raw = incoming;
-    const next = readItems(raw, inner);
+  const refreshItems = (next: Item[]): boolean => {
+    const previous = items;
     const matches = matchSeries(
-      items.map((item) => item.source),
+      previous.map((item) => item.source),
       next.map((item) => item.source),
     );
-    if (
-      next.length === items.length &&
-      next.every((item, i) => {
-        const old = items[i]!;
-        return (
-          matches[i] === i &&
-          item.name === old.name &&
-          item.index === old.index &&
-          item.color === old.color &&
-          item.kind === old.kind &&
-          item.dash === old.dash
-        );
-      })
-    ) {
-      next.forEach((item, i) => {
-        items[i]!.source = item.source;
-      });
-      return false;
-    }
-    const restore = focused() === buttonAt(active);
-    const wasReset = active === items.length;
-    const previous = items;
+    const show = next.length >= minItems;
+    const restore = (focused() ?? null) === buttonAt(active);
+    let changed = container!.hidden === show || previous.length !== next.length;
+    next.forEach((item, i) => {
+      const old = previous[matches[i]!];
+      if (
+        matches[i] === i &&
+        old &&
+        old.index === item.index &&
+        old.name === item.name &&
+        old.kind === item.kind &&
+        old.color === item.color &&
+        old.dash === item.dash
+      ) {
+        old.source = item.source;
+        // Recreate focused controls to replay focus emphasis, and dot swatches because
+        // their hollow fill is inferred from the current marks after the update.
+        if (show && old.kind !== 2 && !restore) next[i] = old;
+      } else changed = true;
+      if (show && old) item.visible = old.visible;
+    });
+    if (!changed) return false;
+    container!.hidden = !show;
+    items = next;
+    reset?.remove();
     reset = null;
     clearEmphasis();
-    container!.replaceChildren();
-    items = next;
+    previous.forEach((item, i) => {
+      if (item !== next[i]) item.button?.remove();
+    });
     clearSeriesVisibility(chart);
-    if (items.length >= minItems)
-      for (let i = 0; i < next.length; i++)
-        if (previous[matches[i]!]?.visible === false) apply(next[i]!, false);
-    active =
-      wasReset && items.every((item) => !item.visible)
-        ? items.length
-        : Math.max(0, matches.indexOf(active));
+    if (show) {
+      next.forEach((item, i) => {
+        if (!item.visible) setSeriesVisible(chart, item.index, false);
+        if (item.button) return;
+        const doc = container!.ownerDocument;
+        const btn = (item.button = button("item"));
+        btn.setAttribute("aria-pressed", String(item.visible));
+        const swatch = makeSwatch(doc, item, inner);
+        if (swatch) btn.append(swatch);
+        btn.append(htmlEl(doc, "span", "axylo-legend-label", item.name));
+        container!.insertBefore(btn, buttonAt(i) ?? null);
+      });
+      syncReset();
+    }
     refreshFocus();
-    populateButtons(restore);
-    if (restore && container?.hidden) svg?.focus();
+    activate(
+      active === previous.length && reset ? next.length : Math.max(0, matches.indexOf(active)),
+      restore,
+    );
+    if (restore && !show) svg?.focus();
     return true;
   };
 
@@ -300,8 +297,11 @@ export function setupLegend(
     setSeriesVisible(chart, item.index, visible);
     item.button?.setAttribute("aria-pressed", String(visible));
   };
-  const setVisible = (item: Item | undefined, visible = !item?.visible): void => {
-    if (!item || item.visible === visible) return;
+  const setVisible = (index: number | undefined, visible?: boolean): void => {
+    const item = legendItemAt(items, index);
+    if (!item) return;
+    visible ??= !item.visible;
+    if (item.visible === visible) return;
     apply(item, visible);
     if (!visible) clearEmphasis();
     sync();
@@ -322,9 +322,10 @@ export function setupLegend(
     keydown,
     click,
   });
-  populateButtons();
+  refreshItems(readItems(raw, inner));
   const render = (): void => {
-    const changed = refreshItems();
+    const incoming = host.options();
+    const changed = incoming !== raw && refreshItems(readItems((raw = incoming), inner));
     if (svg && (options || changed || hasHiddenSeries(chart))) paintMarks(svg, items, changed);
   };
   const offRender = chart.on?.("render", render);
@@ -347,9 +348,8 @@ export function setupLegend(
   return {
     capability: {
       visible: () => items.map((item) => item.visible),
-      toggle: (index: number) => setVisible(legendItemAt(items, index)),
-      setVisible: (index: number, visible: boolean) =>
-        setVisible(legendItemAt(items, index), visible),
+      toggle: setVisible,
+      setVisible,
     },
     cleanup() {
       if (!host) return;

@@ -361,12 +361,14 @@ export function labelInks(): readonly string[] {
 /** The label cut to `room` pixels at `perChar` px per glyph with an ellipsis; "" when fewer than 2 glyphs fit. */
 export function fitLabel(text: string, room: number, perChar: number): string {
   const n = Math.floor(room / perChar);
-  if (n < 2 || !text) return "";
+  if (n < 2) return "";
   if (text.length <= n) return text;
   let count = 0,
     cut = 0;
   for (const char of text) {
-    if (!(++count <= n)) return text.slice(0, cut).trimEnd() + "…";
+    // A cut keeping under 3 characters ("A…", or a bare "…" after trimming spaces) names nothing; omit it,
+    // matching the funnel side labels' floor.
+    if (!(++count <= n)) return (text = text.slice(0, cut).trimEnd())[2] ? text + "…" : "";
     if (count < n) cut += char.length;
   }
   return text;

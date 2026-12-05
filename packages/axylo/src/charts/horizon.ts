@@ -178,7 +178,9 @@ export const horizonDriver: TableDriver<HorizonOptions, HorizonState, HorizonPoi
             "data-band": band + 1,
             "data-polarity": sign > 0 ? "positive" : "negative",
             fill: sign > 0 ? positive : negative,
-            "fill-opacity": 0.24 + 0.48 * (band / s.bandCount),
+            // Band k only paints where k-1 is full, so opacities compound; this makes the stacked ink 0.8(k+1)/B,
+            // one even step per band, instead of a 0.24 peak at one band and indistinguishable tops at many.
+            "fill-opacity": 0.8 / (s.bandCount - 0.8 * band),
           });
       }
       marks.write("path", {
