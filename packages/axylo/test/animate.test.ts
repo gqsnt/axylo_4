@@ -541,7 +541,7 @@ describe("specialized entrances on rendered marks", () => {
   });
 
   it.each(["vertical", "horizontal"] as const)(
-    "lollipop keeps signed stems on the %s zero baseline before tip pops",
+    "lollipop keeps signed stems on the %s zero baseline while the tip fades in with them",
     async (orientation) => {
       const { doc, chart } = await run((el, f) =>
         lollipop(el, { categories: ["A", "B"], values: [-2, 2], orientation }, { features: [f] }),
@@ -558,8 +558,9 @@ describe("specialized entrances on rendered marks", () => {
       });
       const origin = String(frame.transformOrigin).split(" ");
       expect(parseFloat(origin[horizontal ? 0 : 1]!)).toBeCloseTo(offset, 1);
-      expect(dots[0]!.options.delay).toBeGreaterThan(stem.options.delay!);
-      expect(dots[0]!.keyframes.map((f) => f.transform)).toEqual(["scale(0)", "scale(1)"]);
+      // Motion policy v0: the dot fades in with its stem, never a pop overshoot.
+      expect(dots[0]!.options.delay).toBe(stem.options.delay);
+      expect(dots[0]!.keyframes).toEqual([{ opacity: 0 }, { opacity: 1 }]);
       chart.destroy();
     },
   );
@@ -592,7 +593,7 @@ describe("specialized entrances on rendered marks", () => {
   );
 
   it.each([undefined, "vertical"] as const)(
-    "bullet layers the ranges, measure and target per row (%s)",
+    "bullet grows only the measure; ranges and target are instant (%s)",
     async (orientation) => {
       const items = ["A", "B"].map((label) => ({ label, ranges: [4, 8], value: 5, target: 7 }));
       const { doc, chart } = await run((el, f) =>
@@ -602,18 +603,15 @@ describe("specialized entrances on rendered marks", () => {
         bars = marks(doc, "bar"),
         targets = marks(doc, "target");
       ascending(bars);
-      for (let i = 0; i < 2; i++) {
-        const range = ranges[i * 2]!,
-          bar = bars[i]!,
-          target = targets[i]!;
-        expect(range.keyframes).toEqual([{ opacity: 0 }, { opacity: 1 }]);
-        ascending([range, bar, target]);
+      // Motion policy v0: the value bar grows from zero; target tick and ranges are instant.
+      expect(ranges).toHaveLength(0);
+      expect(targets).toHaveLength(0);
+      expect(bars).toHaveLength(2);
+      for (const bar of bars)
         expect(bar.keyframes[0]).toMatchObject({
           transform: orientation ? "scaleY(0)" : "scaleX(0)",
           transformOrigin: orientation ? "center bottom" : "left center",
         });
-        expect(target.keyframes[0]!.transform).toBe(orientation ? "scaleX(0)" : "scaleY(0)");
-      }
       chart.destroy();
     },
   );
@@ -625,10 +623,11 @@ describe("specialized entrances on rendered marks", () => {
     const stages = marks(doc, "slice");
     ascending(stages);
     expect(stages.every((a) => a.target.localName === "polygon")).toBe(true);
+    // Motion policy v0: stages widen from their centre line.
     expect(stages[0]!.keyframes[0]).toMatchObject({
-      transform: "translateY(-10px) scaleX(0.86)",
+      transform: "scaleX(0)",
       transformBox: "fill-box",
-      opacity: 0,
+      transformOrigin: "center",
     });
     chart.destroy();
   });
@@ -685,54 +684,26 @@ describe("specialized entrances on rendered marks", () => {
     chart.destroy();
   });
 
-  it("treemap blooms from each rectangle's own center", async () => {
-    const { doc, chart } = await run((el, f) => treemap(el, hierarchy, { features: [f] }));
-    const tiles = marks(doc, "tile");
-    ascending(tiles);
-    expect(tiles[0]!.keyframes[0]).toMatchObject({
-      transform: "scale(0.82)",
-      transformBox: "fill-box",
-      transformOrigin: "center",
-      opacity: 0,
-    });
+  // Motion policy v0: hierarchies have no entrance; only drill and keyed update transitions move them.
+  it("treemap paints at once with no entrance", async () => {
+    const { doc, el, chart } = await run((el, f) => treemap(el, hierarchy, { features: [f] }));
+    expect(el.querySelectorAll(".axylo-tile").length).toBeGreaterThan(1);
+    expect(marks(doc, "tile")).toHaveLength(0);
     chart.destroy();
   });
 
   it.each(["sunburst", "tree", "dendrogram", "icicle"] as const)(
-    "%s schedules the later shallow sibling before the first branch's leaf",
+    "%s paints at once with no entrance",
     async (layout) => {
-      const { doc, chart } = await run((el, f) =>
+      const { doc, el, chart } = await run((el, f) =>
         layout === "sunburst"
           ? sunburst(el, hierarchy, { features: [f] })
           : tree(el, { ...hierarchy, layout }, { features: [f] }),
       );
-      const nodes = marks(
-        doc,
-        layout === "sunburst" ? "arc" : layout === "icicle" ? "tile" : "node",
-      );
-      expect(nodes).toHaveLength(4);
-      // Preorder IDs are root, branch, leaf, sibling. The right branch belongs to the inner level.
-      ascending([nodes[0]!, nodes[1]!, nodes[3]!, nodes[2]!]);
-      const start = nodes[0]!.keyframes[0]!;
-      if (layout === "icicle")
-        expect(start).toMatchObject({
-          transform: "scaleY(0)",
-          transformOrigin: "center top",
-          transformBox: "fill-box",
-        });
-      else if (layout === "sunburst")
-        expect(start).toMatchObject({
-          transform: "rotate(-12deg) scale(0.15)",
-          transformBox: "view-box",
-          transformOrigin: "center",
-        });
-      else {
-        expect(nodes[0]!.keyframes[1]!.transform).toBe("scale(1)");
-        expect(marks(doc, "edge")[0]!.keyframes.map((f) => f.strokeDashoffset)).toEqual([
-          "300",
-          "0",
-        ]);
-      }
+      const role = layout === "sunburst" ? "arc" : layout === "icicle" ? "tile" : "node";
+      expect(el.querySelectorAll(".axylo-" + role).length).toBe(4);
+      expect(marks(doc, role)).toHaveLength(0);
+      expect(marks(doc, "edge")).toHaveLength(0);
       chart.destroy();
     },
   );

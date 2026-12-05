@@ -112,11 +112,15 @@ it("an empty feature list opts a root line out of interaction", async () => {
 });
 
 it("a root line uses the supplied tooltip by itself and keeps the lean overloads", async () => {
-  expectTypeOf(line).toEqualTypeOf(leanLine);
+  expectTypeOf(line).toExtend<typeof leanLine>();
   const { target, host } = chartTarget();
-  const chart = line(target, options, {
-    features: [tooltip({ text: (index) => `Observation ${index + 1}` })],
-  });
+  const chart = line(
+    target,
+    { ...options, title: "Observations" },
+    {
+      features: [tooltip({ text: (index) => `Observation ${index + 1}` })],
+    },
+  );
   try {
     await chart.ready;
     hoverMiddle(host);

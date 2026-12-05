@@ -278,8 +278,8 @@ it.each([199, 200, 201])("preserves bubble paint and animation at %i points", as
         expect(points.map((p) => p.tagName)).toEqual(["path", "path", "path"]);
         expect(points.map((p) => p.getAttribute("data-series"))).toEqual(["0", "0", "1"]);
         expect(points.every((p) => !p.hasAttribute("data-index"))).toBe(true);
-        expect(doc.animations.map((a) => a.target)).toEqual(points);
-        expect(doc.animations[0]!.options).toMatchObject({ fill: "backwards", duration: 420 });
+        // Motion policy v0: bubbles have no entrance.
+        expect(doc.animations).toHaveLength(0);
       } else {
         expect(points).toHaveLength(count);
         expect(points.every((p) => p.tagName === "circle")).toBe(true);
@@ -289,9 +289,8 @@ it.each([199, 200, 201])("preserves bubble paint and animation at %i points", as
         expect(points.map((p) => p.getAttribute("data-index"))).toEqual(
           Array.from({ length: count }, (_, rank) => String(rank)),
         );
-        // At or below the cutoff every circle is within animate()'s 200-mark entry budget.
-        expect(doc.animations.map((a) => a.target)).toEqual(points);
-        expect(doc.animations[0]!.options).toMatchObject({ fill: "backwards", duration: 420 });
+        // Motion policy v0: bubbles paint at once; only keyed updates move them.
+        expect(doc.animations).toHaveLength(0);
       }
       for (const p of points) {
         const series = Number(p.getAttribute("data-series"));
@@ -321,8 +320,8 @@ it.each([199, 200, 201])("preserves bubble paint and animation at %i points", as
       });
 
       await renderAfter(chart, () => chart.resize(430, 325));
-      expect(doc.animations).toHaveLength(points.length);
-      expect(doc.animations.every((a) => a.cancelled)).toBe(true);
+      // A resize is not a data update: with no entrance to cancel, nothing animates.
+      expect(doc.animations).toHaveLength(0);
       if (!dense) {
         const resized = marks(host);
         expect(resized).toHaveLength(points.length);
@@ -349,11 +348,8 @@ it("reuses bubbles in paint order, updates their attributes, and clears marks on
     await chart.ready;
     const initial = marks(host);
     expect(initial).toHaveLength(3);
-    expect(doc.animations.map((a) => a.target)).toEqual(initial);
-    expect(doc.animations[0]!.keyframes.map((frame) => frame.transform)).toEqual([
-      "scale(0.96)",
-      "scale(1)",
-    ]);
+    // Motion policy v0: bubbles have no entrance.
+    expect(doc.animations).toHaveLength(0);
 
     const expanded = denseFixture(199, [105, 103, 103, 102]);
     expanded.size.fill(0);
@@ -375,8 +371,12 @@ it("reuses bubbles in paint order, updates their attributes, and clears marks on
       expect(p.getAttribute("stroke-opacity")).toBe("0.7");
       expect(p.hasAttribute("fill-opacity")).toBe(false);
     }
-    expect(doc.animations).toHaveLength(3);
-    expect(doc.animations.every((a) => a.cancelled)).toBe(true);
+    // Keyed (Gapminder) update: bubbles move by row identity, not by element, and only the three rows
+    // already on screen have somewhere to move from; the new row paints at once.
+    expect(doc.animations.length).toBeGreaterThan(0);
+    expect(doc.animations.length).toBeLessThanOrEqual(3);
+    expect(doc.animations.every((a) => rings.includes(a.target))).toBe(true);
+    const moved = doc.animations.length;
 
     const redraw = (count: number) =>
       renderAfter(chart, () => chart.update({ ...domains, series: [denseFixture(count, [100])] }));
@@ -389,6 +389,9 @@ it("reuses bubbles in paint order, updates their attributes, and clears marks on
     expect(filled[0]!.getAttribute("fill-opacity")).toBe("1");
     expect(filled[0]!.hasAttribute("stroke-opacity")).toBe(false);
     expect(rings.slice(1).every((p) => p.parentNode === null)).toBe(true);
+    // Row 0 stays on screen (ring -> filled), so at most that one entity moves.
+    const filledMoves = doc.animations.length;
+    expect(filledMoves).toBeLessThanOrEqual(moved + 1);
 
     await redraw(201);
     const batched = marks(host);
@@ -397,7 +400,8 @@ it("reuses bubbles in paint order, updates their attributes, and clears marks on
     await redraw(200);
     expect(marks(host).map((p) => p.tagName)).toEqual(["circle"]);
     expect(batched[0]!.parentNode).toBeNull();
-    expect(doc.animations).toHaveLength(3);
+    // The batched path has no per-bubble identity, so neither regime change (circle -> path -> circle) moves anything.
+    expect(doc.animations).toHaveLength(filledMoves);
   } finally {
     chart.destroy();
   }

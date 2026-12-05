@@ -215,7 +215,8 @@ export function hoverReading(
   px?: number,
   py?: number,
 ): HoverPayload | null {
-  const { x: fx, y: fy } = c ?? {};
+  const fx = c?.x,
+    fy = c?.y;
   return (
     reading && {
       ...reading,
@@ -251,7 +252,7 @@ const internals = new WeakMap<object, MountRecord | MountRecord[]>();
 /** The live mount behind a chart handle or host element. */
 export function mountOf(target: object): MountRecord | null {
   const entry = internals.get(target);
-  return (Array.isArray(entry) ? entry.at(-1) : entry) ?? null;
+  return Array.isArray(entry) ? entry.at(-1)! : entry ?? null;
 }
 /** Build the CSV and synchronization adapters only for consumers that request them. */
 export function internalsOf(target: object): MountInternals | null {
@@ -280,8 +281,6 @@ let hinted = false;
 let emptyTheme: ThemeTokens | undefined;
 
 export type NativeTheme = (element: Element, view: Window | null, forcedColors: boolean) => ThemeTokens;
-
-type ReadPage = (page: number, size: number, format?: NumberText) => TablePage;
 
 export function mountChart<Options, State, Point, Delta>(
   element: HTMLElement,
@@ -594,14 +593,13 @@ export function mountRuntime<Options, State, Point, Delta>(
   };
   // Format only the requested page. Drivers built on pageOf clamp it themselves; one that returns the page
   // unclamped is fetched once more at the clamped page.
-  const readPage: ReadPage = (page, size, format) => driver.table(state, page, size, format);
   const showTable = (page = 0): void => {
-    const rows = readPage(page, TABLE_PAGE_SIZE);
+    const rows = driver.table(state, page, TABLE_PAGE_SIZE);
     const at = clampPage(page, rows.total, TABLE_PAGE_SIZE);
     table = openTable(
       stage,
       `${driver.kind} data`,
-      at === rows.page ? rows : readPage(at, TABLE_PAGE_SIZE),
+      at === rows.page ? rows : driver.table(state, at, TABLE_PAGE_SIZE),
       showTable,
       chart.closeTable,
       table,

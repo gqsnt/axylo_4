@@ -8,7 +8,7 @@ import type {
 } from "../shell/contracts.js";
 import { mount } from "../shell/index.js";
 import type { TableDriver } from "../shell/runtime.js";
-import { svgChild, report, noHit } from "./basic-core.js";
+import { svgChild, noHit } from "./basic-core.js";
 import {
   axes,
   plotFor,
@@ -33,7 +33,7 @@ import {
   type AlignedState,
 } from "./aligned-core.js";
 import { encodeBandPath } from "./band-path.js";
-import { alignedColumn, createAlignedLookup, project } from "./cartesian-core.js";
+import { alignedColumn, createAlignedLookup, groupedGrids, project } from "./cartesian-core.js";
 
 export interface AreaOptions extends CartesianOptions {
   readonly data: { readonly x: ArrayLike<number>; readonly series: readonly AlignedSeries[] };
@@ -74,15 +74,8 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
   },
   measureAndRender(state, env, svg, dirty) {
     if (!(dirty & 3) && state.plot) return;
-    const plot = (state.plot = plotFor(svg, env));
-    if (!plot) {
-      report(
-        state.sink,
-        { code: "AX142", severity: "hint" },
-        __DEV__ ? "The plot is too small to draw." : "",
-      );
-      return;
-    }
+    const plot = (state.plot = plotFor(svg, env, state.sink));
+    if (!plot) return;
     const { x, order, xDomain, yDomain, bands, options, colors } = state;
     const plotGroup = axes(
       svg,
@@ -114,6 +107,7 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
       n <= 2 * plot.width * ratio &&
       x[order?.[0] ?? 0]! >= xDomain[0] &&
       x[order?.[n - 1] ?? n - 1]! <= xDomain[1];
+    if (groupedGrids.get(svg)?.(plotGroup, flat ? plot : null, state, dirty === 2)) return;
     const defs = retainSvg(svg.children[0]!, 1);
     const marks = retainSvg(plotGroup);
     bands.forEach(({ start, end }, i) => {
@@ -259,7 +253,7 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
       },
     };
   },
-  geometry: (s) => alignedGeometry(s),
+  geometry: alignedGeometry,
   focusCoords: (s, index) => alignedFocusCoords(s, index),
   hoverColor: (s, i) => s.colors[i % s.colors.length],
   hoverColumn(s, index, series) {

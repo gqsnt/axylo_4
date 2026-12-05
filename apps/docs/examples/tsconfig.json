@@ -6,6 +6,8 @@
     "paths": {
       "axylo": ["../../../packages/axylo/src/index.ts"],
       "axylo/charts/line": ["../../../packages/axylo/src/charts/line.ts"],
+      "axylo/charts/line-base": ["../../../packages/axylo/src/charts/line-base.ts"],
+      "axylo/charts/bar": ["../../../packages/axylo/src/charts/bar.ts"],
       "axylo/features/rows": ["../../../packages/axylo/src/features/rows.ts"],
       "axylo/features/time": ["../../../packages/axylo/src/features/time.ts"],
       "axylo/features/animate": ["../../../packages/axylo/src/features/animate.ts"],

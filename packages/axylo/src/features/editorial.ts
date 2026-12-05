@@ -1,9 +1,10 @@
 // axylo/features/editorial: C20 editorial defaults for the batteries root only; lean leaves never import this.
 import type { LineHost } from "../charts/line.js";
 import { timeTicks } from "./time.js";
-import { emphasizeSeries } from "./pointer-frame.js";
+import { emphasizeSeries, htmlEl } from "./pointer-frame.js";
 import { color, nameOf } from "../charts/basic-core.js";
 import { mountOf, setAttr, svgNode, updateSvg } from "../shell/runtime.js";
+import { resizeCurves } from "../defaults/curves.js";
 
 /**
  * Compact number text that stays exact: the unit absorbs magnitude, the mantissa keeps every significant digit
@@ -133,12 +134,12 @@ export function editorial(text: EditorialText) {
       const el = host.element,
         svg = host.svg,
         doc = el.ownerDocument;
+      if (!svg) return;
+      const stop = resizeCurves(svg, true);
       const frame: Element[] = [];
       const add = (cls: string, s: string | undefined, before: boolean) => {
         if (!s || !host.figure) return;
-        const p = doc.createElement("p");
-        p.className = cls;
-        p.textContent = s;
+        const p = htmlEl(doc, "p", cls, s);
         if (before) host.figure.insertBefore(p, host.figure.firstChild);
         else host.figure.append(p);
         frame.push(p);
@@ -156,7 +157,7 @@ export function editorial(text: EditorialText) {
       // Reuses the legend's emphasis marker so CSS dims every other series; labels carry data-ed, not data-series.
       const focus = (e: Event) => {
         const s = (e.target as Element).getAttribute?.("data-ed");
-        if (svg) emphasizeSeries(svg, e.type === "pointerover" && s != null ? +s : null);
+        emphasizeSeries(svg, e.type === "pointerover" && s != null ? +s : null);
       };
       const removeGroup = () => {
         g?.removeEventListener("pointerover", focus);
@@ -167,7 +168,7 @@ export function editorial(text: EditorialText) {
       const draw = () => {
         setAttr(el, "data-axylo-size", size);
         const geo = host.geometry?.();
-        if (!svg || !geo?.yDomain || size === "xs") {
+        if (!geo?.yDomain || size === "xs") {
           removeGroup();
           return;
         }
@@ -228,6 +229,7 @@ export function editorial(text: EditorialText) {
       const offRender = host.chart.on("render", draw);
       return () => {
         inner.measure = undefined;
+        stop();
         offRender();
         removeGroup();
         for (const p of frame) p.remove();

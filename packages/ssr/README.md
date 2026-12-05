@@ -23,14 +23,13 @@ const { html, svg, summary, diagnostics } = renderToString(
   lineDriver,
   {
     label: 'Quarterly Revenue',
-    x: [1, 2, 3, 4],
-    series: [{ name: 'Revenue', values: [120, 145, 162, 198] }],
+    data: { x: [1, 2, 3, 4], series: [{ name: 'Revenue', values: [120, 145, 162, 198] }] },
   },
   { width: 640, height: 360, idPrefix: 'rev', includeTable: true },
 );
 
 const sparklineSvg = renderCompactToString({ values: [10, 14, 12, 19, 23], kind: 'area', width: 120, height: 32 });
-const dataTableHtml = renderTableHtml(lineDriver, { x: [1, 2, 3], series: [{ name: 'A', values: [4, 5, 6] }] });
+const dataTableHtml = renderTableHtml(lineDriver, { data: { x: [1, 2, 3], series: [{ name: 'A', values: [4, 5, 6] }] } });
 ```
 
 ### Client
@@ -43,8 +42,7 @@ const container = document.getElementById('rev-chart')!;
 const chart = hydrate(container, lineDriver, {
   options: {
     label: 'Quarterly Revenue',
-    x: [1, 2, 3, 4],
-    series: [{ name: 'Revenue', values: [120, 145, 162, 198] }],
+    data: { x: [1, 2, 3, 4], series: [{ name: 'Revenue', values: [120, 145, 162, 198] }] },
   },
 });
 await chart.ready;

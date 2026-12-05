@@ -2,6 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { bar } from "../src/charts/bar";
 import { heatmap } from "../src/charts/heatmap";
+import { area, line } from "../src/index";
 import { internalsOf } from "../src/shell/runtime";
 import { FakeDocument, FakeElement } from "./hierarchy/fake-dom";
 
@@ -112,6 +113,45 @@ async function expectRetainedResize(
 }
 
 describe("C13 resize and update node reuse", () => {
+  it.each(["line", "area"] as const)(
+    "root %s reuses sparse marks across equal-height shrinks and repaints on data change",
+    async (kind) => {
+      const { doc, target, size } = setup();
+      const options = {
+        data: { x: [0, 1, 2], series: [{ name: "A", values: [1, 3, 2] }] },
+        yDomain: [0, 5] as const,
+      };
+      const chart = kind === "line" ? line(target, options, { size }) : area(target, options, { size });
+      try {
+        await chart.ready;
+        const svg = svgOf(chart);
+        const mark = svg.children[4]!.children[0]!;
+        const stroke = kind === "line" ? mark : mark.children[1]!;
+        const initial = stroke.getAttribute("d");
+        expect(initial).toBeTruthy();
+
+        chart.resize(520, size.height);
+        doc.frame();
+        const scale = (520 - 60) / (size.width - 60);
+        expect(mark.getAttribute("transform")).toBe(`matrix(${scale} 0 0 1 ${48 - scale * 48} 0)`);
+        expect(stroke.getAttribute("vector-effect")).toBe("non-scaling-stroke");
+        expect(stroke.getAttribute("d")).toBe(initial);
+
+        chart.update({
+          ...options,
+          data: { ...options.data, series: [{ name: "A", values: [2, 4, 1] }] },
+        });
+        doc.frame();
+        expect(svg.children[4]!.children[0]).toBe(mark);
+        expect(mark.getAttribute("transform")).toBeNull();
+        expect(stroke.getAttribute("vector-effect")).toBeNull();
+        expect(stroke.getAttribute("d")).not.toBe(initial);
+      } finally {
+        chart.destroy();
+      }
+    },
+  );
+
   it("bar keeps every SVG node across size-only resizes", async () => {
     const { doc, target, size } = setup();
     const chart = bar(

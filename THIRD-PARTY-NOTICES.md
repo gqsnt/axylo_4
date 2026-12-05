@@ -43,6 +43,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/charts/histogram.d.ts` | emitted from `packages/axylo/src/charts/histogram.ts` | MIT |
 | `axylo` | `dist/charts/horizon.d.ts` | emitted from `packages/axylo/src/charts/horizon.ts` | MIT |
 | `axylo` | `dist/charts/line-base.d.ts` | emitted from `packages/axylo/src/charts/line-base.ts` | MIT |
+| `axylo` | `dist/charts/line-bridge.d.ts` | emitted from `packages/axylo/src/charts/line-bridge.ts` | MIT |
 | `axylo` | `dist/charts/line.d.ts` | emitted from `packages/axylo/src/charts/line.ts` | MIT |
 | `axylo` | `dist/charts/lollipop.d.ts` | emitted from `packages/axylo/src/charts/lollipop.ts` | MIT |
 | `axylo` | `dist/charts/parallel.d.ts` | emitted from `packages/axylo/src/charts/parallel.ts` | MIT |

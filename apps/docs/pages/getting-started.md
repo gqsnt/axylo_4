@@ -24,6 +24,38 @@ The external CSS factories use the linked stylesheet. For a chart in a shadow ro
 
 [example: first-chart-script](../../../examples/first-chart/script.html)
 
+## Render on the server, adopt in the browser
+
+`@axylo/ssr` renders a chart to HTML in Node without a DOM. Pass the chart's driver, its options and the size the page will give the host.
+
+```ts
+import { lineDriver } from "axylo/charts/line";
+import { renderToString } from "@axylo/ssr";
+
+const options = {
+  label: "Quarterly revenue",
+  data: { x: [1, 2, 3, 4], series: [{ name: "Revenue", values: [120, 145, 162, 198] }] },
+};
+const { html } = renderToString(lineDriver, options, { width: 640, height: 360, idPrefix: "rev" });
+// Send `html` inside <div id="rev-chart"></div>, sized 640 by 360 in your stylesheet.
+```
+
+In the browser, `hydrate` from `@axylo/ssr/client` takes the same driver and options. When the server figure matches, the chart adopts the existing nodes in place. The match covers the driver, locale, device pixel ratio, accessible name, summary and size. If the figure differs, the chart replaces it in one step at first paint and transfers keyboard focus.
+
+```ts
+import { lineDriver } from "axylo/charts/line";
+import { hydrate } from "@axylo/ssr/client";
+
+const options = {
+  label: "Quarterly revenue",
+  data: { x: [1, 2, 3, 4], series: [{ name: "Revenue", values: [120, 145, 162, 198] }] },
+};
+const chart = hydrate(document.getElementById("rev-chart")!, lineDriver, { options });
+await chart.ready;
+```
+
+The adoption code lives in `axylo/shell/adopt`. `@axylo/ssr/client` imports it for you, and a page that never hydrates does not load it.
+
 ## Using Axylo in a framework
 
 Mount when the host exists, update it with the complete next options, and destroy the chart when the component unmounts.

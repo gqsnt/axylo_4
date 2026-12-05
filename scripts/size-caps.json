@@ -45,7 +45,7 @@
     "axylo/charts/compact": 3072,
     "axylo/features/tooltip": 5824,
     "axylo/features/crosshair": 2048,
-    "axylo/features/animate": 5504,
+    "axylo/features/animate": 5696,
     "axylo/features/interactive": 6592,
     "axylo/features/zoom": 2560,
     "axylo/features/brush": 3072,

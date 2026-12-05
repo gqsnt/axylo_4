@@ -1,10 +1,9 @@
-// axylo/features/animate: opt-in entrance motion through the Web Animations API only. Effects live outside
+// axylo/features/animate: opt-in entry and update motion through the Web Animations API. Effects live outside
 // the DOM (no style attribute, no <style>, no markup), so strict CSP, Trusted Types and export stay clean, and
 // a cancelled or finished animation always leaves the mark exactly as the driver painted it.
 import type { AnyFeature, ShellEvent } from "../shell/contracts.js";
 import type { PolarState, PolarOptions } from "../charts/donut.js";
 import type { GaugeState } from "../charts/gauge.js";
-import type { HierarchyState } from "../charts/hierarchy-core.js";
 import { mountOf } from "../shell/runtime.js";
 
 export interface AnimateOptions {
@@ -45,6 +44,12 @@ const stroke = (length: number) =>
     strokeDashoffset: String(offset),
   }));
 
+const select = (names: string) => ".axylo-" + names.split(" ").join(",.axylo-");
+// Paints a path template ("#" per number) with one row of numbers.
+const fillPath = (template: string, row: Box) => {
+  let j = 0;
+  return `path("${template.replace(/#/g, () => String(row[j++]))}")`;
+};
 // One compound path contains all the dumbbell connectors. Interpolate each L from its own M,
 // including descending spans. A bounded set of frames keeps the path data linear in row count.
 function connectors(path: string, stagger: boolean): Keyframe[] {
@@ -194,6 +199,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
       const delay = Math.max(0, options.delay ?? 0);
       const stagger = options.stagger ?? 16;
       const step = Math.max(0, stagger === true ? 16 : +stagger);
+      const timing = { duration, easing, delay, fill: "backwards" } as const;
       let played = false;
       let shown: unknown;
       const running: Animation[] = [];
@@ -218,6 +224,13 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           (o as { data?: { x?: ArrayLike<unknown> } } | null)?.data?.x?.[0];
         const slid = first(next) !== first(shown);
         shown = next;
+        // Translated stream chunks cannot seed a canonical path tween.
+        if (kind === "line" && svg?.children[4]?.children[0]?.localName === "g") {
+          stop();
+          snapshots.clear();
+          played = true;
+          return;
+        }
         const quiet =
           !svg ||
           duration <= 0 ||
@@ -225,7 +238,6 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           media(svg, "(prefers-reduced-motion: reduce)") ||
           media(svg, "(forced-colors: active)");
         const horizontal0 = (next as { orientation?: string } | null)?.orientation === "horizontal";
-        // Bullet, waterfall and cartesian bars keep their own origins until their labs land.
         const bespoke = kind === "bar" || kind === "histogram";
         const zeroPath = bespoke && svg?.querySelectorAll(".axylo-zero")[0]?.getAttribute("d");
         const zero = zeroPath ? +zeroPath.slice(1).split(/[,hv]/)[horizontal0 ? 0 : 1]! : NaN;
@@ -281,7 +293,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
               { d: pathOf(snap.from.concat(gone), horizontal0) },
               { d: pathOf(list.concat(gone.map((b) => flat(b, zero))), horizontal0) },
             ] as Keyframe[],
-            { duration, easing, delay, fill: "backwards" },
+            timing,
           );
           running.push(snap.motion);
         }
@@ -308,13 +320,9 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             continue;
           const at = old.to[0]!;
           snap.from = [at];
-          let i = 0;
           snap.motion = m.animate(
-            [
-              { d: `path("${d.replace(NUM, () => String(at[i++]))}")` },
-              { d: `path("${d}")` },
-            ] as Keyframe[],
-            { duration, easing, delay, fill: "backwards" },
+            [{ d: fillPath(keys[0]!, at) }, { d: `path("${d}")` }] as Keyframe[],
+            timing,
           );
           running.push(snap.motion);
         }
@@ -351,7 +359,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
                   offset: p,
                 };
               });
-              motion = m.animate(frames, { duration, easing, delay, fill: "backwards" });
+              motion = m.animate(frames, timing);
               running.push(motion);
             });
             snap.motion = motion;
@@ -391,6 +399,44 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           );
           running.push(motion);
           return motion;
+        };
+        // A mark's geometry under a template: path numbers, or the box of a circle, polygon or rect.
+        const shape = (m: Element): [string, Box, string | null] => {
+          const d = m.getAttribute("d");
+          const at = (k: string) => +m.getAttribute(k)!;
+          const points = (m.getAttribute("points")?.match(NUM) ?? []).map(Number);
+          return [
+            d ? d.replace(NUM, "#") : m.localName,
+            d
+              ? (d.match(NUM) ?? []).map(Number)
+              : m.localName === "circle"
+                ? [-1, -1, 1, 1].map((k, j) => at(j % 2 ? "cy" : "cx") + k * at("r"))
+                : points.length
+                  ? [0, 1, 0, 1].map((j, k) =>
+                      Math[k < 2 ? "min" : "max"](...points.filter((_, i) => i % 2 === j)),
+                    )
+                  : [at("x"), at("y"), at("x") + at("width"), at("y") + at("height")],
+            d,
+          ];
+        };
+        // Keys one mark's geometry and, on an update, moves it from where its key is on screen now.
+        const keyed = (m: SVGGeometryElement, key: string, on: boolean): Snapshot => {
+          const [template, box, d] = shape(m);
+          const snap: Snapshot = { keys: [template], from: [box], to: [box] };
+          snapshots.set(key, snap);
+          const was = now.get(key);
+          const from = update && on && was?.keys[0] === template && was.to[0];
+          if (from && typeof m.animate === "function") {
+            snap.from = [from];
+            if (d) {
+              snap.motion = m.animate(
+                [{ d: fillPath(template, from) }, { d: `path("${d}")` }],
+                timing,
+              );
+              running.push(snap.motion);
+            } else snap.motion = morph(m, from, box, 0);
+          }
+          return snap;
         };
         if (wf) {
           const rects = svg.querySelectorAll<SVGGeometryElement>("rect.axylo-bar");
@@ -441,10 +487,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           const old = now.get("wf-link");
           snapshots.set("wf-link", snap);
           if (link && live && segments <= 200 && typeof link.animate === "function") {
-            const path = (row: number[]) => {
-              let j = 0;
-              return { d: `path("${template.replace(/#/g, () => String(row[j++]))}")` };
-            };
+            const path = (row: number[]) => ({ d: fillPath(template, row) });
             if (!update) {
               // Connector k extends from when step k finishes to when step k + 1 finishes.
               const count = gap ? segments : 1;
@@ -482,7 +525,6 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           const a0 = old ? old.to[0]![0]! : 0;
           if (live && a0 !== angle) {
             snap.from = [[a0]];
-            const timing = { duration, easing, delay, fill: "backwards" } as const;
             const ring = { ...c, inner: 0, outer: 0 };
             const r = c.radius - c.thickness / 2;
             // Two half-span arcs keep the command list fixed and the large-arc flag off at every frame.
@@ -544,31 +586,8 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             // Parallel links between the same pair keep their own identity by occurrence.
             while (seen.has(key)) key += "#";
             seen.add(key);
-            const d = m.getAttribute("d") ?? "";
-            const box = link
-              ? (d.match(NUM) ?? []).map(Number)
-              : ["x", "y", "width", "height"].map((k) => +m.getAttribute(k)!);
-            if (!link) ((box[2]! += box[0]!), (box[3]! += box[1]!));
-            const template = d.replace(NUM, "#");
-            const snap: Snapshot = { keys: [template], from: [box], to: [box] };
-            const old = now.get(key);
-            snapshots.set(key, snap);
-            if (!on || typeof m.animate !== "function") continue;
-            const was = update && old && old.keys[0] === template && old.to[0];
-            if (was) {
-              snap.from = [was];
-              if (link) {
-                let j = 0;
-                snap.motion = m.animate(
-                  [
-                    { d: `path("${template.replace(/#/g, () => String(was[j++]))}")` },
-                    { d: `path("${d}")` },
-                  ] as Keyframe[],
-                  { duration, easing, delay, fill: "backwards" },
-                );
-                running.push(snap.motion);
-              } else snap.motion = morph(m, was, box, 0);
-            } else {
+            const snap = keyed(m, key, on);
+            if (on && !snap.motion && typeof m.animate === "function") {
               // A node only fades: its height is its value, so it never grows through values it does not have.
               snap.motion = m.animate(link ? reveal() : fade(), {
                 duration,
@@ -580,15 +599,54 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             }
           }
         }
+        // Tier 2: every mark keeps one box (circle, rect, polygon) or one row of path numbers under a stable key,
+        // and an update moves it from where it is on screen. Bubbles are keyed by series name and row label, so
+        // each entity travels to its new (x, y, size) like Gapminder; hierarchy marks by node id.
+        const owned = new Map<Element, Snapshot>();
+        if (svg && /^(bubble|lollipop|funnel|bullet|treemap|sunburst|tree)$/.test(kind)) {
+          const st = inner!.state() as {
+            series?: { name?: string; labels?: readonly string[] }[];
+            seriesAt?: ArrayLike<number> | null;
+            rowAt?: ArrayLike<number> | null;
+            order?: ArrayLike<number> | null;
+            model?: { ids: readonly string[] };
+          } | null;
+          const list = svg.querySelectorAll<SVGGeometryElement>(
+            select("point stem slice bar tile arc node edge"),
+          );
+          const seen = new Set<string>();
+          for (const m of list) {
+            const id = m.getAttribute("data-index");
+            const cls = m.getAttribute("class")!;
+            // A batched path cannot keep individual identities.
+            if (id === null && (kind === "bubble" || (st?.model && !cls.includes("axylo-edge"))))
+              continue;
+            let key = cls + m.getAttribute("data-series") + id;
+            if (id && st?.model) key = cls + st.model.ids[+id];
+            else if (id && kind === "bubble") {
+              const rank = st!.order?.[+id] ?? +id;
+              const one = st!.series![st!.seriesAt?.[rank] ?? 0]!;
+              const row = st!.rowAt?.[rank] ?? rank;
+              key = JSON.stringify([one.name, one.labels?.[row] ?? row]);
+            }
+            while (seen.has(key)) key += "#";
+            seen.add(key);
+            const snap = keyed(m, key, live && list.length <= 200);
+            const [x0, y0, x1, y1] = snap.to[0]!;
+            // A funnel stage enters from its centre line.
+            if (!update && kind === "funnel")
+              snap.from = [[(x0! + x1!) / 2, y0!, (x0! + x1!) / 2, y1!]];
+            owned.set(m, snap);
+          }
+        }
         if (played || quiet) return;
         played = true;
         // Waterfall, gauge and sankey own their whole entrance above; the track, zones and ticks appear at once.
-        if (wf || sk || kind === "gauge") return;
+        // Bubbles and hierarchies have no entrance (motion policy): they paint at once and only move on update.
+        if (wf || sk || /^(gauge|bubble|treemap|sunburst|tree)$/.test(kind)) return;
 
         const names = bars + others + (slices ? " slice-label" : "");
-        const marks = Array.from(
-          svg.querySelectorAll<SVGGeometryElement>(".axylo-" + names.split(" ").join(",.axylo-")),
-        );
+        const marks = Array.from(svg.querySelectorAll<SVGGeometryElement>(select(names)));
         if (marks.length > 200) return;
         const state = inner?.state();
         const orientation = (host.options() as { orientation?: string } | null)?.orientation;
@@ -602,10 +660,8 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
         const sweep = (degrees: number, size: number) =>
           radial(`rotate(${degrees}deg) ${scale(size)}`, "rotate(0deg) scale(1)");
         const lines = marks.filter((m) => /\baxylo-(area-)?line\b/.test(m.getAttribute("class")!));
-        // A tree packs N-1 edges into one path alongside N nodes.
         const draw =
-          (kind === "tree" ? marks.length <= 50 : lines.length <= 12) &&
-          lines.every((m) => typeof m.getTotalLength === "function");
+          lines.length <= 12 && lines.every((m) => typeof m.getTotalLength === "function");
         const chord = kind === "chord";
 
         const counts: Record<string, number> = {};
@@ -645,41 +701,27 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
               order += (chord ? (state as { n: number }).n : (counts.slice ?? 0)) + 5;
             } else frames = sweep(-36, 0.88);
             if (step) frames.splice(1, 0, { ...frames[second ? 0 : 1], offset: 0.55 });
-          } else if (kind === "sunburst" || kind === "tree") {
-            // Batched hierarchy paths represent hundreds of nodes without individual origins.
-            if (role !== "edge" && id === null) continue;
-            const model = (state as HierarchyState).model;
-            order = model.depth[index]! + count / marks.length;
-            if (role === "arc") frames = sweep(-12, 0.15);
-            else if (role === "node") frames = pop();
-            else if (role === "edge" && orientation === "radial") frames = radial(scale(0));
-            else {
-              const across = role === "edge" ? orientation !== "vertical" : horizontal;
-              frames = axisGrow(across, across ? "left center" : "center top");
-            }
           } else if (kind === "polarBar") frames = radial(scale(0.9));
           else if (kind === "radar") {
             frames = radial(scale(0.9));
             order = counts.area! - 1;
           } else if (kind === "funnel") {
-            frames = grow("translateY(-10px) scaleX(0.86)");
-          } else if (kind === "treemap") {
+            // A stage widens from the centre line in reading order, never past its value.
             if (id === null) continue;
-            frames = grow(scale(0.82));
+            frames = grow(scale(0, "X"));
+            order = index;
           } else if (kind === "bullet") {
-            order =
-              (counts.bar ?? 0) +
-              ({ range: 0, bar: 2, target: 5 } as Record<string, number>)[role]!;
-            frames =
-              role === "range"
-                ? fade()
-                : role === "target"
-                  ? axisGrow(!horizontal, "center")
-                  : axisGrow(horizontal);
+            // Ranges and the target are the reference frame: they are simply there, and only the measure grows.
+            if (role !== "bar") continue;
+            frames = axisGrow(horizontal);
           } else if (kind === "dumbbell" || kind === "lollipop") {
-            if (role === "point") {
+            if (role === "point" && kind === "lollipop") {
+              // The head fades in with its stem: no overshoot, so it never reads past its value.
+              frames = fade();
+              order = 0;
+            } else if (role === "point") {
               frames = pop();
-              order = kind === "lollipop" ? count + 5 : index + (m.getAttribute("stroke") ? 6 : 0);
+              order = index + (m.getAttribute("stroke") ? 6 : 0);
             } else if (kind === "dumbbell") {
               frames = connectors(m.getAttribute("d")!, step > 0);
             } else {
@@ -695,6 +737,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
                 horizontal,
                 horizontal ? `${offset}px center` : `center ${offset}px`,
               );
+              order = 0;
             }
           } else {
             spacing = step;
@@ -730,8 +773,9 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             fill: "backwards",
           });
           running.push(motion);
-          // An update during the entrance continues from the bar's grown fraction.
-          const snap = snapshots.get("axylo-" + role + (m.getAttribute("data-series") ?? ""));
+          // An update during the entrance continues from the bar's grown fraction, or the stage's widened span.
+          const snap =
+            snapshots.get("axylo-" + role + (m.getAttribute("data-series") ?? "")) ?? owned.get(m);
           if (snap) snap.motion = motion;
           // An update during the sweep continues from where the clock hand has reached.
           const ring = g && role === "slice" && snapshots.get("slices");

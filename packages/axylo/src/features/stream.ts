@@ -1,4 +1,4 @@
-// axylo/features/stream: a circular-buffer sliding window submitted via dual preallocated delta banks.
+// axylo/features/stream: contiguous views of a mirrored circular buffer.
 import type { FeaturePlugin, ShellHost } from "../shell/contracts.js";
 import { mountOf } from "../shell/runtime.js";
 import { report } from "../charts/basic-core.js";
@@ -16,11 +16,6 @@ export interface StreamCapability {
   length(): number;
 }
 
-interface Bank {
-  readonly x: Float64Array;
-  readonly ys: Float64Array[];
-}
-
 class Extrema {
   private readonly slots: Int32Array;
   private head = 0;
@@ -33,11 +28,10 @@ class Extrema {
     this.slots = new Int32Array(keep);
   }
 
-  push(slot: number, y: Float64Array, value: number, finite: boolean): void {
+  push(slot: number, expired: number, y: Float64Array, value: number, finite: boolean): void {
     const { slots } = this;
     const keep = slots.length;
-    // A slot is reused only when it is the oldest sample, which can only be at the deque head.
-    if (this.size && slots[this.head] === slot) {
+    if (this.size && slots[this.head] === expired) {
       if (++this.head === keep) this.head = 0;
       this.size--;
     }
@@ -62,20 +56,7 @@ class Extrema {
   }
 }
 
-function copyRing(
-  src: Float64Array,
-  dst: Float64Array,
-  head: number,
-  count: number,
-  keep: number,
-): void {
-  const tail = Math.min(count, keep - head);
-  dst.set(src.subarray(head, head + tail));
-  if (tail < count) dst.set(src.subarray(0, count - tail), tail);
-}
-
 const CHUNK = 32;
-const SVG = "http://www.w3.org/2000/svg";
 
 interface Tail {
   readonly group: Element;
@@ -99,9 +80,8 @@ let chunkGroups: WeakMap<Element, Chunks> | undefined;
 
 function paintChunks(
   state: LineState,
-  parent: Element,
+  frame: NonNullable<LineState["spec"]>,
   delta: LineStreamDelta,
-  [x0, x1]: LineState["xDomain"],
   appended: number,
 ): boolean {
   const {
@@ -109,6 +89,11 @@ function paintChunks(
     colors,
     yDomain: [y0, y1],
   } = state;
+  const {
+    series: parent,
+    xGroup,
+    xDomain: [x0, x1],
+  } = frame;
   const n = delta.count;
   // Bucketed windows need the canonical envelope and its Retina stroke width.
   // Translated chunks are always sparse, even at the encoder's minimum DPR of one.
@@ -133,6 +118,8 @@ function paintChunks(
     (chunks && x0 < chunks.lastMin)
   )
     return false;
+  const node = (tag: "g" | "path") =>
+    parent.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
   let start = n - appended;
   let shift = chunks ? (chunks.origin - x0) * chunks.kx : 0;
   if (!chunks || Math.abs(shift) > 1e5) {
@@ -140,7 +127,7 @@ function paintChunks(
     const paths = chunks ? [] : Array.from(parent.children);
     while (parent.lastElementChild) parent.lastElementChild.remove();
     const tails = colors.map((_, s): Tail => {
-      const group = parent.ownerDocument.createElementNS(SVG, "g");
+      const group = node("g");
       group.setAttribute("data-series", String(s));
       parent.insertBefore(group, null);
       return { group, path: paths[s], d: "", point: "" };
@@ -191,29 +178,26 @@ function paintChunks(
         } else point = "";
       }
       if (fresh) {
-        const spare = tail.spare;
-        if (spare) {
-          tail.spare = undefined;
-          tail.path = spare;
-          spare.setAttribute("d", d);
-          tail.group.insertBefore(spare, null);
-        } else {
+        let path = tail.spare;
+        if (path) tail.spare = undefined;
+        else {
           const old = tail.path;
-          const p =
-            old?.localName === "path" && !old.parentNode
-              ? old
-              : tail.group.ownerDocument.createElementNS(SVG, "path");
-          if (p === old) p.removeAttribute("data-series");
-          p.setAttribute("class", "axylo-line");
-          p.setAttribute("fill", "none");
-          p.setAttribute("stroke", colors[s]!);
-          p.setAttribute("stroke-width", "2");
-          p.setAttribute("stroke-linejoin", "round");
-          p.setAttribute("stroke-linecap", "round");
-          tail.path = p;
-          p.setAttribute("d", d);
-          tail.group.insertBefore(p, null);
+          if (old?.localName === "path" && !old.parentNode) {
+            path = old;
+            path.removeAttribute("data-series");
+          } else {
+            path = node("path");
+            path.setAttribute("class", "axylo-line");
+            path.setAttribute("fill", "none");
+            path.setAttribute("stroke", colors[s]!);
+          }
+          path.setAttribute("stroke-width", "2");
+          path.setAttribute("stroke-linejoin", "round");
+          path.setAttribute("stroke-linecap", "round");
         }
+        tail.path = path;
+        path.setAttribute("d", d);
+        tail.group.insertBefore(path, null);
       } else if (d !== tail.d) tail.path!.setAttribute("d", d);
       tail.d = d;
       tail.point = point;
@@ -221,6 +205,22 @@ function paintChunks(
     chunks.used += end - i;
     if (chunks.used === CHUNK) ends.push(xArr[end - 1]!);
     i = end;
+  }
+  // On the default tick lattice a one-tick rollover can reuse the outgoing label.
+  // The axis writer still projects, clamps and culls every label for this frame.
+  const before = state.spec!.x.ticks;
+  const after = frame.x.ticks;
+  if (
+    !state.options.xAxis?.ticks &&
+    !frame.x.label &&
+    before.length > 1 &&
+    before.length === after.length &&
+    before[1] === after[0] &&
+    before.length === xGroup.children.length
+  ) {
+    const expired = xGroup.children[0]!;
+    expired.remove();
+    xGroup.insertBefore(expired, null);
   }
   chunks.lastMin = x0;
   return true;
@@ -233,12 +233,13 @@ export function stream(
     id: "stream",
     setup(host) {
       let mount = mountOf(host.chart);
-      const trustedSubmit =
-        mount && mount.host === (host as unknown)
-          ? (mount.host.submit as typeof host.submit)
-          : undefined;
-      let svg = trustedSubmit && mount?.svg;
-      const submitDelta = trustedSubmit ?? host.submit.bind(host);
+      if (mount?.host !== (host as unknown)) mount = null;
+      let svg = mount?.svg;
+      // A replacement patchFast may keep or mutate the delta. Only the native
+      // receiver recorded by line.prepare can borrow the stream's backing store.
+      const receiver = (mount?.state() as LineState | undefined)?.streamPatch;
+      const borrow = !!receiver && receiver === mount?.driver.patchFast;
+      const submitDelta = host.submit.bind(host);
       let keep = 600;
       if (opts.keep !== undefined) {
         if (!Number.isInteger(opts.keep) || opts.keep < 2) {
@@ -268,49 +269,52 @@ export function stream(
         }
       }
 
-      // Canonical circular buffer: mutated only after preflight validation succeeds.
-      let ringX = new Float64Array(keep);
-      const ringYs = Array.from({ length: width }, () => new Float64Array(keep));
-      // Bounded scratch buffer for duplicate-X checks when incoming or retained X is not strictly ordered.
-      let scratchX = new Float64Array(keep);
+      // A full batch fits beyond the current window. Mirroring the first keep slots
+      // makes every wrapped window contiguous within the same three-window allocation.
+      const size = 2 * keep;
+      const column = () => new Float64Array(size + keep);
+      let ringX = column();
+      const ringYs = Array.from({ length: width }, column);
+      let scratchX: Float64Array | undefined;
       const lows = ringYs.map(() => new Extrema(keep, true));
       const highs = ringYs.map(() => new Extrema(keep, false));
       let head = 0;
       let count = 0;
       let gaps = 0;
       let inversions = 0;
+      let pinned = false;
 
       const pushX = (value: number): number => {
-        const full = count === keep;
-        let slot = full ? head : head + count;
-        if (slot >= keep) slot -= keep;
-        if (full) {
-          if (++head === keep) head = 0;
-          if (ringX[slot]! >= ringX[head]!) inversions--;
-        }
-        if (count && ringX[slot ? slot - 1 : keep - 1]! >= value) inversions++;
-        if (!full) count++;
+        let slot = head + count;
+        if (count && ringX[slot - 1]! >= value) inversions++;
+        if (slot >= size) slot -= size;
+        if (count === keep) {
+          const expired = head;
+          if (++head === size) head = 0;
+          if (ringX[expired]! >= ringX[head]!) inversions--;
+        } else count++;
         ringX[slot] = value;
+        if (slot < keep) ringX[slot + size] = value;
         return slot;
       };
-      const pushY = (s: number, slot: number, value: number, expired: boolean): void => {
+      const pushY = (s: number, slot: number, value: number, expired: number): void => {
         const y = ringYs[s]!;
-        if (expired && y[slot]! - y[slot]! !== 0) gaps--;
+        if (expired >= 0 && !Number.isFinite(y[expired])) gaps--;
         const finite = value - value === 0;
         if (!finite) gaps++;
-        lows[s]!.push(slot, y, value, finite);
-        highs[s]!.push(slot, y, value, finite);
+        lows[s]!.push(slot, expired, y, value, finite);
+        highs[s]!.push(slot, expired, y, value, finite);
         y[slot] = value;
+        if (slot < keep) y[slot + size] = value;
       };
 
-      const makeBank = (): Bank => ({
-        x: new Float64Array(keep),
-        ys: Array.from({ length: width }, () => new Float64Array(keep)),
-      });
-      // Two preallocated contiguous delta banks: steady-state fast patches alternate without allocating,
-      // and the bank currently borrowed by the chart is never overwritten.
-      const banks = [makeBank(), makeBank()];
-      let borrowed: Bank | null = null;
+      const reserve = (): void => {
+        if (!pinned) return;
+        // A queued or reentrant submit can outlive the next chart commit.
+        ringX = ringX.slice();
+        for (let s = 0; s < width; s++) ringYs[s] = ringYs[s]!.slice();
+        pinned = false;
+      };
       let gone = false;
       let active = false;
       let pending: (() => void)[] | undefined;
@@ -330,7 +334,7 @@ export function stream(
         if (bad && drop) {
           for (const ring of ringYs) {
             for (let i = 0; i < drop; i++) {
-              if (!Number.isFinite(ring[(head + i) % keep]!)) bad--;
+              if (!Number.isFinite(ring[head + i]!)) bad--;
             }
           }
         }
@@ -353,7 +357,8 @@ export function stream(
         incomingLen: number,
         single?: number,
       ): number | null => {
-        for (let i = 0; i < retain; i++) scratchX[i] = ringX[(head + drop + i) % keep]!;
+        scratchX ??= new Float64Array(keep);
+        scratchX.set(ringX.subarray(head + drop, head + drop + retain));
         for (let i = 0; i < incomingLen; i++)
           scratchX[retain + i] = single ?? incomingX[incomingStart + i]!;
         const total = retain + incomingLen;
@@ -366,17 +371,20 @@ export function stream(
 
       const submit = (appended: number): void => {
         const deferred = active || inLineCallback(host.sink);
-        const slot = banks[0] === borrowed ? 1 : 0;
-        const bank = deferred || pending?.length ? makeBank() : banks[slot]!;
-        copyRing(ringX, bank.x, head, count, keep);
+        const stop = head + count;
+        // A host outside the owning shell can hold or mutate its delta.
+        const span = (src: Float64Array) =>
+          borrow ? src.subarray(head, stop) : src.slice(head, stop);
+        const x = span(ringX);
+        pinned = borrow;
 
-        let xMin = bank.x[0]!;
-        let xMax = bank.x[count - 1]!;
+        let xMin = x[0]!;
+        let xMax = x[count - 1]!;
         if (inversions) {
           xMin = Infinity;
           xMax = -Infinity;
           for (let i = 0; i < count; i++) {
-            const xv = bank.x[i]!;
+            const xv = x[i]!;
             if (xv < xMin) xMin = xv;
             if (xv > xMax) xMax = xv;
           }
@@ -384,16 +392,15 @@ export function stream(
 
         let ymin = Infinity;
         let ymax = -Infinity;
-        for (let s = 0; s < width; s++) {
-          const src = ringYs[s]!;
-          copyRing(src, bank.ys[s]!, head, count, keep);
+        const series = ringYs.map((src, s) => {
           ymin = Math.min(ymin, lows[s]!.value(src));
           ymax = Math.max(ymax, highs[s]!.value(src));
-        }
+          return span(src);
+        });
 
         const delta: LineStreamDelta = {
-          x: bank.x,
-          series: bank.ys,
+          x,
+          series,
           count,
           xMin,
           xMax,
@@ -404,7 +411,7 @@ export function stream(
         if (deferred || pending?.length) {
           const queue = (pending ??= []);
           const bad = gaps;
-          queue.push(() => send(delta, bank, slot, ordered, bad));
+          queue.push(() => send(delta, ordered, bad));
           if (!active) {
             if (!deferred) flush();
             // Shell-driven callbacks have no outer stream submit to resume this queue.
@@ -414,7 +421,7 @@ export function stream(
         }
         active = true;
         try {
-          send(delta, bank, slot, ordered, gaps);
+          send(delta, ordered, gaps);
         } finally {
           active = false;
           if (pending?.length) flush();
@@ -431,13 +438,7 @@ export function stream(
         }
       };
 
-      const send = (
-        delta: LineStreamDelta,
-        bank: Bank,
-        slot: 0 | 1,
-        appended: number,
-        bad: number,
-      ): void => {
+      const send = (delta: LineStreamDelta, appended: number, bad: number): void => {
         const predecessor = last;
         const previousOptions = replacement;
         last = delta;
@@ -448,12 +449,12 @@ export function stream(
           brandStreamDelta(delta, {
             svg,
             gaps: bad,
-            paint: (state, series, domain) =>
+            paint: (state, frame) =>
               synchronous &&
               !!predecessor &&
               (state.delta === predecessor ||
                 (state.delta === undefined && state.options === previousOptions)) &&
-              paintChunks(state, series, delta, domain, appended),
+              paintChunks(state, frame, delta, appended),
           });
         }
         try {
@@ -477,12 +478,11 @@ export function stream(
           });
         } finally {
           synchronous = false;
-          if ((mount?.state() as LineState | undefined)?.x === bank.x) borrowed = bank;
-          else if (!rebuilt && banks[slot] === bank) {
-            // Queued snapshots can become live on replay; retire their bank before the next append.
-            banks[slot] = makeBank();
+          if (svg && delta.x.buffer === ringX.buffer) {
+            const live = (mount?.state() as LineState | undefined)?.x;
+            if (live === delta.x || (rebuilt && (live as Float64Array)?.buffer !== ringX.buffer))
+              pinned = false;
           }
-          // A fallback may be rejected, so the previously borrowed bank stays protected.
         }
       };
 
@@ -514,9 +514,7 @@ export function stream(
             }
 
             if (retain > 0) {
-              let lastIdx = head + count - 1;
-              if (lastIdx >= keep) lastIdx -= keep;
-              const lastOld = ringX[lastIdx]!;
+              const lastOld = ringX[head + count - 1]!;
               if (inversions || xv <= lastOld) {
                 // Shuffled or non-increasing X: bounded check over final keep-window.
                 const duplicate = checkShuffledDuplicates(retain, drop, ringX, 0, 1, xv);
@@ -527,7 +525,8 @@ export function stream(
               }
             }
 
-            const expired = count === keep;
+            reserve();
+            const expired = count === keep ? head : -1;
             const idx = pushX(xv);
             for (let s = 0; s < width; s++) pushY(s, idx, values[s] ?? NaN, expired);
             submit(1);
@@ -597,7 +596,7 @@ export function stream(
             // Allocation-free ordered fast check over the final keep-window.
             let ordered = retain === 0 || !inversions;
             if (ordered && retain > 0) {
-              const lastOld = ringX[(head + count - 1) % keep]!;
+              const lastOld = ringX[head + count - 1]!;
               if (!(batchX[0]! > lastOld)) ordered = false;
             }
             if (ordered) {
@@ -616,8 +615,9 @@ export function stream(
               }
             }
 
+            reserve();
             for (let i = 0; i < incomingLen; i++) {
-              const expired = count === keep;
+              const expired = count === keep ? head : -1;
               const idx = pushX(batchX[i]!);
               for (let s = 0; s < width; s++) pushY(s, idx, batchYs[s]![i]!, expired);
             }
@@ -628,9 +628,10 @@ export function stream(
         cleanup() {
           gone = true;
           count = 0;
-          ringX = scratchX = new Float64Array(0);
-          ringYs.length = lows.length = highs.length = banks.length = 0;
-          borrowed = mount = null;
+          ringX = new Float64Array(0);
+          scratchX = undefined;
+          ringYs.length = lows.length = highs.length = 0;
+          mount = null;
           pending = last = replacement = svg = undefined;
         },
       };

@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+### C24–C25
+
+- **C24 performance (`b73397a`).** Batch dashboard layout reads and writes across charts, paint the default line hover overlay without layout reads, and speed up the dense SVG path for a million-point line.
+- **C25 resize and streaming.** Stock line and area charts reuse sparse SVG paths on equal-height shrinks. The stream feature passes a contiguous view of its rolling columns to the native line driver. Line motion skips translated stream chunks.
+- **C25 motion.** `animate()` adds keyed bubble and hierarchy updates, lollipop baseline entrances with fading dots, funnel stage motion, and bullet measure motion.
+- **C25 documentation.** The root `line()` type accepts editorial options directly. Four runnable examples cover editorial line, line-base, dense scatter, and motion.
+
+### C17–C23 (through `29d1851`)
+
+The package versions stay at `0.0.0`. Performance ratios come from the campaign records named in each commit title.
+
+- **Smallest line (C17–C18).** The experimental `axylo/charts/line-base` draws a line with axes, a summary, keyboard readings and a table. The C24 receipt measures this entry at 7,100 B at gzip -9 and 8,244 B (8.2 KB) with `axylo/base.css`. `axylo/base.css` shrank 24% to 1,147 B. Small charts batch their DOM writes (3.3–18.7× in the C18 record). The line releases its per-chart state on `dispose()`, and a mount with an explicit `size` skips resize observation.
+- **Editorial defaults (C20).** The root `line` now ships compact ticks (`1.25M`, exact to twelve digits), calendar time whose axis and readings share one time zone, direct end-of-line labels, size buckets on the host and a `title` / `subtitle` / `source` frame. The code lives in `packages/axylo/src/features/editorial.ts` and adds 0 B to the lean entries.
+- **Statistical and grid speed (C21).** Ridgeline and horizon 8×, calendar 21×, violin and box plot 2.7× in the C21 record, with bullet in the same harvest. Slot ink uses `light-dark()` pairs that meet WCAG 4.5:1 in both schemes (16 of 16 slots). A leak of about 18,000 retained strings is fixed.
+- **Dense scatter and hydration (C22).** `pixelCull: true` on scatter merges the covered interiors of dense radius-3 clouds in SVG. A one-million-point scatter drew 4.7× faster in the C22 record. `@axylo/ssr/client` adopts the existing nodes in a matching server figure through `axylo/shell/adopt` (30 of 30 drivers). Zoom reads layout 23% less. Three bugs are fixed.
+- **Motion (C23).** `animate()` gives bar, line and area, donut and pie, waterfall, gauge and Sankey bespoke entry and update motion. Updates are keyed, and an update during motion continues from where each mark is on screen. Heatmap, calendar, horizon, parallel coordinates, candlestick, scatter, box plot, violin and ridgeline paint at once (Tier 3).
+- **Updates (C23).** A default `chart.update()` reads no layout.
+- **Docs.** The site covers `line-base`, `pixelCull`, server adoption, editorial defaults and the motion policy across 45 pages and 82 examples.
+
 ### C11–C15 (through `a13b949`)
 
 - **Size caps.** `scripts/size-caps.json` is the single source for size caps; 63/63 rows capped.
@@ -18,7 +37,7 @@ Axylo’s first release is a framework-neutral, MIT-licensed TypeScript library 
 
 ### What’s included
 
-- **Charts.** Line, area, bar, scatter and donut. Areas can be stacked. Bars can be grouped or stacked, horizontal or vertical. Line, area and bar also have a compact variant for sparklines and tiles, with just the marks, an accessible name and a text summary. [Public API](packages/axylo/src/public.ts)
+- **Charts.** Line, area, bar, scatter and donut. Areas can be stacked. Bars can be grouped or stacked, horizontal or vertical. Line, area and bar also have a compact variant for sparklines and tiles, with just the marks, an accessible name and a text summary. [Public API](packages/axylo/src/index.ts)
 - **Data and time.** Pass long rows (one row per x and series), wide rows (one field per series), or typed columns. Calendar dates stay the same in every time zone. Instants display in the chosen zone, defaulting to the viewer’s. Wall-clock times without an offset display as written. [Data guide](apps/docs/pages/data.md)
 - **Updates and streaming.** `update()` changes data or options. `append()` adds rows and can limit how many distinct x values are kept. On a full chart, Pause freezes the view while rows continue to arrive. Streaming compact tiles need a page-level pause control. Full line, area, bar and scatter charts support zoom and pan along date, time and numeric x axes. [Updating, streaming and zoom](apps/docs/pages/updating.md)
 - **Reading values.** Full charts provide an accessible name, a generated summary, arrow-key navigation and a paginated HTML table. Pointing shows a tooltip beside the mark. Smaller plots use a two-line readout below the plot. When even that strip cannot fit, pointing highlights the datum and its value remains available by keyboard and in the table. [Accessibility guide](apps/docs/pages/accessibility.md)

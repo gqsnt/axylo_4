@@ -20,63 +20,61 @@ export function openTable(
   close: () => void,
   previous: OpenTable | null,
 ): OpenTable {
-  const doc = stage.ownerDocument;
-  const el = <K extends keyof HTMLElementTagNameMap>(
-    tag: K,
-    text?: string,
-  ): HTMLElementTagNameMap[K] => {
-    const node = doc.createElement(tag);
-    if (text !== undefined) node.textContent = text;
-    return node;
-  };
   if (previous) {
     previous.refresh(page);
     return previous;
   }
 
+  const doc = stage.ownerDocument;
+  const el = <K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    parent?: Element,
+    text?: string,
+  ): HTMLElementTagNameMap[K] => {
+    const node = doc.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    parent?.append(node);
+    return node;
+  };
   const root = el("div");
   root.className = "axylo-table";
-  const scroll = el("div");
+  const scroll = el("div", root);
   scroll.className = "axylo-table-scroll";
   // A bounded scroll region needs its own keyboard stop.
   scroll.tabIndex = 0;
   scroll.setAttribute("role", "region");
   scroll.setAttribute("aria-label", label);
-  const pager = el("div");
+  const pager = el("div", root);
   pager.className = "axylo-pager";
   let current = page.page;
   const button = (text: string, click: () => void) => {
-    const node = el("button", text);
+    const node = el("button", pager, text);
     node.type = "button";
     node.addEventListener("click", click);
     return node;
   };
   const back = button("Previous", () => go(current - 1));
+  const status = el("span", pager);
   const next = button("Next", () => go(current + 1));
-  const status = el("span");
-  const announcer = el("span");
+  button("Close", close);
+  const announcer = el("span", pager);
   announcer.className = "axylo-sr axylo-visually-hidden";
   announcer.setAttribute("aria-live", "polite");
-  pager.append(back, status, next, button("Close", close), announcer);
-  root.append(scroll, pager);
 
+  const row = (parent: Element, values: readonly string[], header?: true) => {
+    const tr = el("tr", parent);
+    values.forEach((value, i) => {
+      const heading = header || !i;
+      const cell = el(heading ? "th" : "td", tr, value);
+      if (heading) cell.setAttribute("scope", header ? "col" : "row");
+    });
+  };
   const refresh = ({ page, columns, rows, total, pageSize }: TablePage): void => {
     const table = el("table");
-    const head = el("thead");
-    const body = el("tbody");
-    const row = (parent: Element, values: readonly string[], header?: true) => {
-      const tr = el("tr");
-      values.forEach((value, i) => {
-        const heading = header || !i;
-        const cell = el(heading ? "th" : "td", value);
-        if (heading) cell.setAttribute("scope", header ? "col" : "row");
-        tr.append(cell);
-      });
-      parent.append(tr);
-    };
-    row(head, columns, true);
+    el("caption", table, label);
+    row(el("thead", table), columns, true);
+    const body = el("tbody", table);
     for (const values of rows) row(body, values);
-    table.append(el("caption", label), head, body);
     // Keep the focus stop and its scroll position across updates.
     scroll.replaceChildren(table);
     const pages = Math.max(1, Math.ceil(total / pageSize));

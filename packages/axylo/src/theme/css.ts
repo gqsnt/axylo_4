@@ -92,7 +92,7 @@ ${forced}
    * The stage's content is a spacer that is 16:9 of its width, clamped to 160–480 px (spec L3): that is its
    * height when the container has none of its own, and only its starting size when it does.
    */
-  .axylo-stage { position: relative; display: flex; flex-direction: column; flex: auto; min-height: 0; min-width: 0; }
+  .axylo-stage { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: auto; }
   .axylo-stage::before { content: ""; display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 160px; max-height: 480px; }
 
   .axylo {

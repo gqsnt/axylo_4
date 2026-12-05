@@ -141,12 +141,11 @@ function pathFor(
   model: Model,
   values: ArrayLike<number>,
   plot: Plot,
-  dpr: number,
+  bucketScale: number,
   start: number,
   end: number,
 ) {
   const { index, xValue, xDomain, yDomain } = model;
-  const dense = end - start > 2 * plot.width * dpr;
   const coordX = (rank: number) => project(xValue(rank), xDomain, plot.left, plot.width);
   const y = (rank: number) => values[index(rank)]!;
   let min = Infinity,
@@ -162,7 +161,7 @@ function pathFor(
     const value = coordX(rank);
     let px = Math.round(value * 10) / 10;
     // Rounding near a device-column boundary must not move its extrema into the next bin.
-    if (dense && Math.floor(px * dpr) !== column) px = value;
+    if (bucketScale && Math.floor(px * bucketScale) !== column) px = value;
     const py =
       Math.round(project(y(rank), yDomain, plot.top + plot.height, -plot.height) * 10) / 10;
     path += (move ? "M" : "L") + px + "," + py;
@@ -187,9 +186,9 @@ function pathFor(
       move = true;
       continue;
     }
-    const col = dense ? Math.floor(coordX(k) * dpr) : k;
+    const col = bucketScale ? Math.floor(coordX(k) * bucketScale) : k;
     // Keep boundary segments exact even when the off-screen neighbor shares a device pixel.
-    if (col !== column || (dense && (k === start + 1 || k === end - 1))) flush(false);
+    if (col !== column || (bucketScale && (k === start + 1 || k === end - 1))) flush(false);
     if (first < 0) {
       first = low = high = k;
       min = max = v;
@@ -345,7 +344,8 @@ function draw(
     hi = lowerBound(n, xDomain[1], xValue, true, lo);
   const start = lo > 0 && lo < n ? lo - 1 : lo,
     end = hi > 0 && hi < n ? hi + 1 : hi;
-  const dense = hi - lo >= 2000 && end - start > 2 * plot.width * dpr;
+  const bucketScale = end - start > 2 * plot.width * dpr ? dpr : 0;
+  const dense = bucketScale > 0 && hi - lo >= 2000;
   setAttr(marks, "stroke-linecap", "round");
   options.data.series.forEach((s, i) => {
     let path = marks.children[i];
@@ -358,7 +358,7 @@ function draw(
       marks.appendChild(path);
     }
     updateSvg(path, {
-      d: pathFor(model, s.values, plot, dpr, start, end),
+      d: pathFor(model, s.values, plot, bucketScale, start, end),
       stroke: s.color ?? color(i),
       "stroke-width": dense && !s.dash ? (dpr < 2 ? Math.floor(100 / dpr) / 100 : 1) : 2,
       "stroke-dasharray": s.dash || null,

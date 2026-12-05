@@ -120,6 +120,8 @@ export const checks: Record<string, Check> = {
     expect(await t.page.evaluate(() => document.querySelectorAll('#chart figure').length)).toBe(1);
     await valueText(t, 0, ['Home'], 'Mar 9, 2026', `sessions ${n(3400)}`, 'Point 1 of 7');
   } },
+  // Spec F2: the figure's accessible name is the chart's label. The lean base entry keeps the shell's figure.
+  'line-base': { charts: 1, run: async t => expect(await t.name(0)).toBe('Queue depth by hour') },
   'line-dense': { charts: 1, run: async t => {
     await valueText(t, 0, ['End'], 'Point 100,000 of 100,000');
     has(await t.desc(0), 'maximum 97 %');
@@ -127,6 +129,12 @@ export const checks: Record<string, Check> = {
   'line-dirty': { charts: 1, run: async t => {
     expect(await t.note(0)).toBe('Values not shown: 3. See table.');
     await valueText(t, 0, ['Home'], 'Mon', 'value 10');
+  } },
+  // The editorial frame is the example's own title and source text, placed around the plot.
+  'line-editorial': { charts: 1, run: async t => {
+    expect(await t.name(0)).toBe('Daily revenue by plan');
+    expect(await t.text('.axylo-ed-title')).toBe('Revenue grew on both plans');
+    expect(await t.text('.axylo-ed-source')).toBe('Source: billing export');
   } },
   'line-many-series': { charts: 1, run: async t => {
     expect((await t.legend(0)).length + (await t.toolbar(0)).filter(b => /^(North|South|East|West|Central|Coast|Hills|Plains|Lakes|Islands|Valley|Delta)$/.test(b)).length).toBeGreaterThanOrEqual(12);
@@ -162,6 +170,12 @@ export const checks: Record<string, Check> = {
       'Mar 2, 2026 | 1,250', 'Mar 3, 2026 | 1,340.5', 'Mar 4, 2026 | 980', 'Mar 5, 2026 | No data',
     ]);
   } },
+  // The update replaces the label with the other quarter's; motion never changes what the chart reports.
+  'motion-update': { charts: 1, run: async t => {
+    expect(await t.name(0)).toBe('Support tickets by team, Q1 2026');
+    await t.click('#next');
+    await t.until(`document.querySelector('figure.axylo-figure')?.getAttribute('aria-label') === 'Support tickets by team, Q2 2026'`);
+  } },
   'numeric-strings': { charts: 1, run: async t => {
     await valueText(t, 0, ['Home'], 'Orders 182');
     has(await t.desc(0), 'maximum 231');
@@ -174,6 +188,8 @@ export const checks: Record<string, Check> = {
     const rows = (await t.table(0)).join(' / ');
     has(rows, '48 KB', 'No data');
   } },
+  // Spec F2: the accessible name is the label. pixelCull changes the paint, never the name or the data.
+  'scatter-pixel-cull': { charts: 1, run: async t => expect(await t.name(0)).toBe('Sensor readings') },
   'scatter-ties': { charts: 1, run: t => valueText(t, 0, ['End'], 'Point 16 of 16') },
   'script-tag': { charts: 1, run: t => valueText(t, 0, ['Home'], n(3120), 'Point 1 of 5') },
   states: { charts: 4, run: async t => {

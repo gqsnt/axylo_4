@@ -214,14 +214,14 @@ export function xOrder(
     }
     last = v;
   }
-  if (sorted || !sink) return null;
+  if (sorted) return null;
   const order = new Uint32Array(n);
   for (let i = 0; i < n; i++) order[i] = i;
   order.sort((a, b) => x[a]! - x[b]!);
   for (let i = 1; i < n; i++)
     if (x[order[i]!] === x[order[i - 1]!]) {
       report(
-        sink,
+        sink!,
         { code: "AX108", severity: "error", field: "x", index: order[i]! },
         __DEV__ ? `x holds the value ${x[order[i]!]} twice; a line cannot pass through both.` : "",
       );
@@ -233,10 +233,17 @@ export function xOrder(
 /** Step of roughly `count` intervals over [min, max], from the 1-2-2.5-5 family. */
 export function tickStep(min: number, max: number, count: number): number {
   const raw = (max - min) / Math.max(1, count);
-  if (!(raw > 0) || !Number.isFinite(raw)) return 0;
+  if (!(raw > 0 && raw < Infinity)) return 0;
   const mag = 10 ** Math.floor(Math.log10(raw));
-  for (const s of [1, 2, 2.5, 5]) if (s * mag >= raw) return s * mag;
-  return 10 * mag;
+  return raw <= mag
+    ? mag
+    : raw <= 2 * mag
+      ? 2 * mag
+      : raw <= 2.5 * mag
+        ? 2.5 * mag
+        : raw <= 5 * mag
+          ? 5 * mag
+          : 10 * mag;
 }
 
 /** Widens [min, max] outward to whole steps; a zero-width domain grows by one unit around its value. */
@@ -256,16 +263,15 @@ export function niceDomain(min: number, max: number, count: number): [number, nu
 
 export function linearTicks(min: number, max: number, count: number): number[] {
   const step = tickStep(min, max, count);
-  const out: number[] = [];
-  if (!step) return out;
+  if (!step) return [];
+  // Include endpoints rounded just outside the lattice.
+  const first = Math.ceil(min / step - 1e-9),
+    last = max / step + 1e-9;
+  const values: number[] = [];
   // Multiplying an integer index avoids the drift of repeated addition (0.1 + 0.2 ...).
-  for (
-    let i = Math.ceil(min / step - 1e-9), end = Math.floor(max / step + 1e-9);
-    i <= end && out.length < 1000;
-    i++
-  )
-    out.push(+(i * step).toPrecision(12));
-  return out;
+  for (let i = first; i <= last && values.length < 1000; i++)
+    values.push(+(i * step).toPrecision(12));
+  return values;
 }
 
 /** Short number text for ticks and point summaries. */
@@ -419,7 +425,7 @@ function encodePath(
   noGaps: boolean,
   snap: boolean,
   { lo, hi, projectedX, start, end, bucketScale }: ReturnType<typeof lineWindow>,
-  paintDots = false,
+  paintDots?: boolean,
 ): string {
   const bottom = plot.top + plot.height;
   const ky = plot.height / (y1 - y0);
@@ -753,7 +759,13 @@ function writeAxis(
   }
 }
 
-export function renderLinePaths(state: LineState, group: Element, plot: Plot): void {
+export function renderLinePaths(
+  state: LineState,
+  group: Element,
+  plot: Plot,
+  sizeOnly?: boolean,
+): void {
+  if (groupedGrids.get(group.parentNode as Element)?.(group, plot, state, sizeOnly)) return;
   const { x, ys, order, n, xDomain, yDomain, gaps, options, colors, dpr } = state;
   const view = lineWindow(x, order, n, ...xDomain, plot, dpr);
   const visible = view.hi - view.lo;
@@ -762,7 +774,7 @@ export function renderLinePaths(state: LineState, group: Element, plot: Plot): v
   const scale = view.bucketScale;
   const denseLine = scale > 0 && visible >= 2000;
   const cache = state.indices !== null && (state.spec || state.indices) ? state : undefined;
-  setAttr(group, "stroke-linecap", dense && noGaps && n > 1 ? "butt" : "round");
+  setAttr(group, "stroke-linecap", dense && noGaps ? "butt" : "round");
   // child inserts canonical paths ahead of any chunk groups; trim then removes those groups.
   for (let i = 0; i < ys.length; i++) {
     const y = ys[i]!;
@@ -795,11 +807,18 @@ function nextClipId() {
   return `axylo-clip-${++clipCounter}`;
 }
 
-const groupedGrids = new WeakSet<Element>();
+type ResizeMarks = (
+  group: Element,
+  plot: Plot | null,
+  revision: object,
+  sizeOnly?: boolean,
+) => boolean;
+
+export const groupedGrids = new WeakMap<Element, ResizeMarks | undefined>();
 
 // The stock feature stack owns its whole SVG. Custom features can still address individual rules.
-export function groupGridRules(svg: Element): void {
-  groupedGrids.add(svg);
+export function groupGridRules(svg: Element, resizeMarks?: ResizeMarks): void {
+  groupedGrids.set(svg, resizeMarks);
 }
 
 export function renderCartesianFrame(

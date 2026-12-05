@@ -59,6 +59,15 @@ interface BarState extends AlignedState {
   hit?: LookupIndex["hit"];
 }
 
+// Most bar endpoints are nonnegative screen coordinates; cache their fractional text across widths.
+const hundredths: string[] = [];
+function barCoordinate(pixel: number): string {
+  const scaled = Math.round(pixel * 100);
+  if (!(scaled >= 0 && scaled < 1e6)) return String(round(pixel));
+  const fraction = scaled % 100;
+  return ((scaled / 100) | 0) + (hundredths[fraction] ??= String(fraction / 100).slice(1));
+}
+
 export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
   cssTheme: true,
   adoptSvg: adoptSeriesMarks,
@@ -169,15 +178,15 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         return horizontal
           ? boxPath(Math.min(a, b), lo, Math.abs(b - a), hi - lo)
           : boxPath(lo, Math.min(a, b), hi - lo, Math.abs(b - a));
-      const A = round(a),
-        B = round(b),
-        L = round(lo),
-        H = round(hi),
-        I = round(b + (b < a ? r : -r)),
+      const A = barCoordinate(a),
+        B = barCoordinate(b),
+        L = barCoordinate(lo),
+        H = barCoordinate(hi),
+        I = barCoordinate(b + (b < a ? r : -r)),
         R = round(r);
       return horizontal
-        ? `M${A},${L}H${I}Q${B},${L} ${B},${round(lo + R)}V${round(hi - R)}Q${B},${H} ${I},${H}H${A}Z`
-        : `M${L},${A}V${I}Q${L},${B} ${round(lo + R)},${B}H${round(hi - R)}Q${H},${B} ${H},${I}V${A}Z`;
+        ? `M${A},${L}H${I}Q${B},${L} ${B},${barCoordinate(lo + R)}V${barCoordinate(hi - R)}Q${B},${H} ${I},${H}H${A}Z`
+        : `M${L},${A}V${I}Q${L},${B} ${barCoordinate(lo + R)},${B}H${barCoordinate(hi - R)}Q${H},${B} ${H},${I}V${A}Z`;
     };
     // A stacked segment is outward only when it ends its sign's stack; interior stack edges stay square.
     const outward = (series: number, i: number): boolean => {

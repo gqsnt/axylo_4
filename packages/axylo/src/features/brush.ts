@@ -124,8 +124,8 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
       const plotOf = (box?: Rect): PlotRect => {
         const g = host.geometry?.();
         if (g?.plot) return g.plot;
-        const b = box ?? (svg ? getBox() : { left: 0, top: 0, width: 1, height: 1 });
-        return { left: 0, top: 0, width: b.width || 1, height: b.height || 1 };
+        const b = box ?? (svg ? getBox() : null);
+        return { left: 0, top: 0, width: b?.width || 1, height: b?.height || 1 };
       };
 
       const ensureRect = (): SVGRectElement | null => {

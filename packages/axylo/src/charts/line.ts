@@ -94,6 +94,7 @@ interface LineFrame extends FrameSpec {
 
 export interface LineState {
   readonly options: LineOptions;
+  readonly streamPatch?: typeof lineDriver.patchFast;
   readonly sink: DiagnosticSink;
   x: ArrayLike<number> | RegularX;
   ys: ArrayLike<number>[];
@@ -243,6 +244,7 @@ function prepare(
     dirty: DIRTY_DATA,
     state: {
       options,
+      streamPatch: lineDriver.patchFast,
       sink,
       x,
       ys,
@@ -344,7 +346,7 @@ const text = (v: number, locale?: string): string =>
 
 function pointOf(state: LineState, index: number): LinePoint | null {
   const { n } = state;
-  if (!n || index < 0 || index >= n * state.ys.length) return null;
+  if (!(index >= 0 && index < n * state.ys.length)) return null;
   const s = Math.floor(index / n),
     k = index % n,
     i = at(state, k);
@@ -371,9 +373,9 @@ const accepted = new WeakMap<Element, LineState>();
 export function acceptedData(svg: Element | null): LineOptions["data"] | null {
   const st = svg && accepted.get(svg);
   if (!st) return null;
-  const n = st.n,
-    cut = (c: ArrayLike<number>): ArrayLike<number> =>
-      c.length === n ? c : c instanceof Float64Array ? c.subarray(0, n) : [].slice.call(c, 0, n);
+  // Only a typed stream delta can declare fewer points than its supplied column length.
+  const cut = (c: ArrayLike<number>): ArrayLike<number> =>
+    c instanceof Float64Array && c.length !== st.n ? c.subarray(0, st.n) : c;
   return {
     x: cut(st.x),
     series: st.ys.map((values, i) => ({
@@ -393,8 +395,7 @@ function paintView(state: LineState, frame: LineFrame) {
 
 function mountedFrame(state: LineState, svg: Element) {
   const frame = state.spec;
-  return state.plot &&
-    frame &&
+  return frame &&
     frame.series === svg.children[4] &&
     frame.xGroup === svg.children[2] &&
     frame.series.children.length === state.ys.length
@@ -444,14 +445,14 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     }
     const plot = (state.plot = { left: 48, top: 12, width, height });
     const y = fitYAxis(plot, w, {
-      ticks: linearTicks(...yDomain, Math.max(2, Math.floor(plot.height / 40))),
+      ticks: linearTicks(...yDomain, Math.max(2, Math.floor(height / 40))),
       format: formatY,
       label: options.yAxis?.label,
     });
     const spec = viewSpec(state, { plot, yDomain, y });
     setAttr(svg, "viewBox", `0 0 ${w} ${h}`);
     const series = renderLineFrame(svg, spec);
-    renderLinePaths(state, series, plot);
+    renderLinePaths(state, series, plot, dirty === 2);
     state.spec = { ...spec, series, xGroup: svg.children[2]! };
   },
   dispose(svg) {
@@ -506,7 +507,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       hit: lookup.hit,
       describe(index: number): ColumnReading | null {
         const { n } = state;
-        if (!n || index < 0 || index >= n * state.ys.length) return null;
+        if (!(index >= 0 && index < n * state.ys.length)) return null;
         const k = index % n,
           i = at(state, k),
           [x, y] = formats(state);
@@ -552,7 +553,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
   focusCoords(state, index) {
     const { plot } = state,
       p = plot && pointOf(state, index);
-    return p && Number.isFinite(p.x) && Number.isFinite(p.y)
+    return p && Number.isFinite(p.y)
       ? {
           x: project(p.x, state.xDomain, plot.left, plot.width),
           y: project(p.y, state.yDomain, plot.top + plot.height, -plot.height),
@@ -570,7 +571,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     const spec = mountedFrame(state, svg);
     const [ylo, yhi] = state.yDomain;
     const { x: dx, series: ys, count: n, xMin, xMax, yMin, yMax } = delta;
-    const fixedY = !!state.options.yDomain;
+    const fixedY = state.options.yDomain;
     const inY = yMin >= ylo && yMax <= yhi;
     if (
       !spec ||
@@ -579,7 +580,6 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
       n <= 0 ||
       (!fixedY && !inY) ||
       !(xMax >= xMin) ||
-      dx.length < n ||
       dx[0] !== xMin ||
       dx[n - 1] !== xMax
     )
@@ -601,7 +601,7 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     const { series, xGroup, plot } = spec;
     const xDomain = state.options.xDomain ?? xRange(xMin, xMax, n);
     const nextSpec = sameDomain(xDomain, spec.xDomain) ? spec : viewSpec(state, spec, xDomain);
-    const chunked = inY && trusted?.paint(state, series, xDomain);
+    const chunked = inY && trusted?.paint(state, nextSpec);
     state.x = dx;
     state.indices = state.order = null;
     state.ys = ys as Float64Array[];
@@ -612,7 +612,6 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     state.gaps = gaps;
     state.delta = trusted ? delta : null;
     if (!chunked) renderLinePaths(state, series, plot);
-    accepted.set(svg, state);
     if (nextSpec !== spec) {
       state.spec = nextSpec;
       renderXTicks(xGroup, nextSpec);

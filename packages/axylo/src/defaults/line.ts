@@ -1,4 +1,5 @@
 import { line as leanLine, type LineOptions } from "../charts/line.js";
+import type { EditorialLine, EditorialLineOptions } from "../charts/line-bridge.js";
 import { color, nameOf } from "../charts/basic-core.js";
 import { mountOf } from "../shell/runtime.js";
 import { elementRoot } from "../theme/root.js";
@@ -87,33 +88,25 @@ const lineLegend = {
 
 const defaults = [lineReadout, snappedLineGuide, lineLegend] as const;
 
-/** Root-only editorial options; stripped before the lean leaf sees them. */
-export interface EditorialLineOptions extends LineOptions {
-  readonly title?: string;
-  readonly subtitle?: string;
-  readonly source?: string;
-  /** Explicit time semantics: the x column is epoch ms, shown in this zone on the axis and in every reading. */
-  readonly time?: boolean | { readonly timeZone?: string; readonly locale?: string };
-  /** Shorthand for y text: "$" prefixes, "%" suffixes, anything else follows after a space. */
-  readonly unit?: string;
-}
-
 function editorialOptions(o: EditorialLineOptions): LineOptions {
   const { title, subtitle, source, time, unit, ...rest } = o;
-  let out: LineOptions = rest;
   if (!rest.yFormat && !rest.yAxis?.format)
-    out = { ...out, yAxis: { ...rest.yAxis, format: (v) => compactNumber(v, unit) } };
+    rest.yAxis = { ...rest.yAxis, format: (v) => compactNumber(v, unit) };
   if (time && !rest.xFormat && !rest.xAxis?.format && !rest.xAxis?.ticks) {
     const axis = calendarAxis(
       time === true ? undefined : time.timeZone,
       time === true ? undefined : time.locale,
     );
-    out = { ...out, xAxis: { ...rest.xAxis, ...axis } };
+    rest.xAxis = { ...rest.xAxis, ...axis };
   }
-  return out;
+  return rest;
 }
 
-export const line = ((element, options: EditorialLineOptions, extras) =>
+export const line = ((
+  element: HTMLElement,
+  options: EditorialLineOptions,
+  extras?: Parameters<typeof leanLine>[2],
+) =>
   leanLine(
     element,
     editorialOptions(options),
@@ -123,8 +116,4 @@ export const line = ((element, options: EditorialLineOptions, extras) =>
           ...extras,
           features: [...defaults, editorial(options)],
         },
-  )) as (
-  element: Parameters<typeof leanLine>[0],
-  options: EditorialLineOptions,
-  extras?: Parameters<typeof leanLine>[2],
-) => ReturnType<typeof leanLine>;
+  )) as EditorialLine;
