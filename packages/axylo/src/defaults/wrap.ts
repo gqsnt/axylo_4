@@ -30,6 +30,7 @@ import {
 } from "../charts/tree.js";
 import { graph as leanGraph } from "../charts/graph.js";
 import { parallel as leanParallel } from "../charts/parallel.js";
+import { groupGridRules } from "../charts/cartesian-core.js";
 import { legend } from "../features/chrome.js";
 import { interactive } from "../features/interactive.js";
 
@@ -52,18 +53,29 @@ function withLegendDefaults<Extras extends { readonly features?: unknown }>(
     : { ...extras, features: [...interactive(), legend()] };
 }
 
+const grid = {
+  id: "grid",
+  setup(host: { svg?: SVGSVGElement }) {
+    if (host.svg) groupGridRules(host.svg);
+  },
+} as const;
+
 function withMultiLegendDefaults<Extras extends { readonly features?: unknown }>(
   extras: Extras | undefined,
+  compactGrid = false,
 ) {
   return extras?.features !== undefined
     ? extras
-    : { ...extras, features: [...interactive(), legend({ minItems: 2 })] };
+    : {
+        ...extras,
+        features: [...interactive(), legend({ minItems: 2 }), ...(compactGrid ? [grid] : [])],
+      };
 }
 
 // Keep the original overloads, including feature IDs and capabilities for fixed tuples.
 // Creating arrows here instead of calling a factory keeps unused exports removable even without annotations.
 export const area = ((element, options, extras) =>
-  leanArea(element, options, withMultiLegendDefaults(extras))) satisfies ChartCall<
+  leanArea(element, options, withMultiLegendDefaults(extras, true))) satisfies ChartCall<
   typeof leanArea
 > as typeof leanArea;
 export const themeRiver = ((element, options, extras) =>
@@ -71,7 +83,7 @@ export const themeRiver = ((element, options, extras) =>
   typeof leanThemeRiver
 > as typeof leanThemeRiver;
 export const bar = ((element, options, extras) =>
-  leanBar(element, options, withMultiLegendDefaults(extras))) satisfies ChartCall<
+  leanBar(element, options, withMultiLegendDefaults(extras, true))) satisfies ChartCall<
   typeof leanBar
 > as typeof leanBar;
 export const histogram = ((element, options, extras) =>

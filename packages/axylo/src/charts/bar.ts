@@ -160,7 +160,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
       (s.positive ? 0 : series * width);
     // `cap` rounds the two corners at the value end (a sparse bar's outer end); the baseline stays square.
     const rect = (lo: number, hi: number, start: number, end: number, cap = false): string => {
-      const a = valuePixel(start),
+      const a = start ? valuePixel(start) : baseline,
         b = valuePixel(end);
       const r = cap ? Math.min(3.5, (hi - lo) / 2, Math.abs(b - a) / 2) : 0;
       if (!(r > 0))

@@ -134,12 +134,14 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
         hi = -Infinity;
       if (fade) {
         let run = "",
-          bottom = "";
+          firstX = 0,
+          lastX = 0;
         const close = (): void => {
           if (!run) return;
           top += run;
-          if (flat) d += run + bottom + "Z";
-          run = bottom = "";
+          // Only the two endpoints affect a straight return along the zero baseline.
+          if (flat) d += `${run}L${lastX},${base}${firstX === lastX ? "" : `L${firstX},${base}`}Z`;
+          run = "";
         };
         for (let rank = 0; rank < n; rank++) {
           const k = sourceIndex(state, rank),
@@ -151,8 +153,9 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
           if (v < lo) lo = v;
           if (v > hi) hi = v;
           const p = project(x[k]!, xDomain, plot.left, plot.width);
+          if (!run) firstX = p;
+          lastX = p;
           run += `${run ? "L" : "M"}${p},${valueY(v)}`;
-          if (flat) bottom = `L${p},${base}` + bottom;
         }
         close();
         if (!d) return;

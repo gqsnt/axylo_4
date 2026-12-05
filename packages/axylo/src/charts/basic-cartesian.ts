@@ -104,21 +104,20 @@ export function xReadout(options: CartesianOptions, sink: DiagnosticSink, fallba
 }
 
 export function sortFiniteX(x: ArrayLike<number>): Uint32Array | null {
-  const n = x.length;
-  let sorted = true;
-  for (let i = 1; sorted && i < n; i++) {
-    const a = x[i - 1]!,
-      b = x[i]!;
-    sorted = Number.isFinite(a) ? !Number.isFinite(b) || a <= b : !Number.isFinite(b);
+  // Every non-finite value sorts after the finite column, with ties in source order.
+  const key = (i: number) => {
+    const value = x[i]!;
+    return Number.isFinite(value) ? value : Infinity;
+  };
+  let previous = -Infinity;
+  for (let i = 0; i < x.length; i++) {
+    const value = key(i);
+    if (value < previous) {
+      return Uint32Array.from({ length: x.length }, (_, j) => j).sort((a, b) => key(a) - key(b));
+    }
+    previous = value;
   }
-  if (sorted) return null;
-  const order = Uint32Array.from({ length: n }, (_, i) => i);
-  order.sort((a, b) => {
-    const av = x[a]!,
-      bv = x[b]!;
-    return Number.isFinite(av) ? (Number.isFinite(bv) ? av - bv : -1) : Number.isFinite(bv) ? 1 : 0;
-  });
-  return order;
+  return null;
 }
 
 export function categoryTicks(length: number, count: number): number[] {
@@ -218,49 +217,38 @@ type SvgAttrs = Record<string, string | number | null>;
 
 export { updateSvg } from "../shell/runtime.js";
 
-class RetainedSvg {
-  private nodes = new Map<number, SVGElement>();
-  private next = new Map<number, SVGElement>();
-
-  constructor(
-    private readonly parent: Element,
-    private readonly offset: number,
-  ) {}
-
-  begin(): void {
-    this.next.clear();
-  }
-
-  child(key: number, tag: string, attrs: SvgAttrs, text?: string): Element {
-    const node =
-      this.nodes.get(key) ??
-      this.parent.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
-    this.next.set(key, node);
-    updateSvg(node, attrs, text);
-    return node;
-  }
-
-  finish(): void {
-    // Drop obsolete nodes first so removing a series does not move every surviving sibling.
-    for (const [key, node] of this.nodes) if (!this.next.has(key)) node.remove();
-    let i = this.offset;
-    for (const node of this.next.values()) {
-      const before = this.parent.children[i++];
-      if (node !== before) this.parent.insertBefore(node, before ?? null);
-    }
-    const previous = this.nodes;
-    this.nodes = this.next;
-    this.next = previous;
-    this.next.clear();
-  }
+function retainedGroup(parent: Element, offset: number) {
+  let nodes = new Map<number, SVGElement>();
+  let next = new Map<number, SVGElement>();
+  return {
+    begin() {
+      next.clear();
+    },
+    child(key: number, tag: string, attrs: SvgAttrs, text?: string): Element {
+      const node =
+        nodes.get(key) ?? parent.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
+      next.set(key, node);
+      return updateSvg(node, attrs, text);
+    },
+    finish() {
+      // Remove obsolete siblings before comparing order so the surviving nodes can stay put.
+      for (const [key, node] of nodes) if (!next.has(key)) node.remove();
+      let i = offset;
+      for (const node of next.values()) {
+        const before = parent.children[i++];
+        if (node !== before) parent.insertBefore(node, before ?? null);
+      }
+      nodes.clear();
+      [nodes, next] = [next, nodes];
+    },
+  };
 }
 
-let retained: WeakMap<Element, RetainedSvg> | undefined;
+const retained = new WeakMap<Element, ReturnType<typeof retainedGroup>>();
 
-export function retainSvg(parent: Element, offset = 0): RetainedSvg {
-  const cache = (retained ??= new WeakMap());
-  let paint = cache.get(parent);
-  if (!paint) cache.set(parent, (paint = new RetainedSvg(parent, offset)));
+export function retainSvg(parent: Element, offset = 0) {
+  let paint = retained.get(parent);
+  if (!paint) retained.set(parent, (paint = retainedGroup(parent, offset)));
   paint.begin();
   return paint;
 }

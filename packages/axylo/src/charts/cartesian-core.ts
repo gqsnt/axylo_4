@@ -3,7 +3,7 @@
 import { report } from "./basic-core.js";
 import type { AlignedState } from "./aligned-core.js";
 import type { LineState } from "./line.js";
-import { setAttr, updateSvg } from "../shell/runtime.js";
+import { setAttr, svgNode, updateSvg } from "../shell/runtime.js";
 import type { ColumnReading } from "../shell/runtime.js";
 import { formatSig6 } from "../format/fast.js";
 import { isRegularX, type RegularX } from "../features/regular-x.js";
@@ -14,8 +14,6 @@ import type {
   LookupMode,
   SyncKey,
 } from "../shell/contracts.js";
-
-const SVG = "http://www.w3.org/2000/svg";
 
 export interface Extent {
   min: number;
@@ -425,7 +423,7 @@ function encodePath(
   const bottom = plot.top + plot.height;
   const ky = plot.height / (y1 - y0);
   let d = "";
-  const readY = (k: number) => y[order ? order[k]! : k]!;
+  const readY = order ? (k: number) => y[order[k]!]! : (k: number) => y[k]!;
   noGaps = noGaps && !order;
   let move = true;
   function put(rank: number, v: number, prefix?: string) {
@@ -504,9 +502,9 @@ function encodePath(
         }
       }
       const limit = cache ? Math.min(stop, k - (k & 31) + 32) : stop;
-      if (noGaps) {
-        for (; k < limit; k++) {
-          const v = y[k]!;
+      for (; k < limit; k++) {
+        const v = readY(k);
+        if (noGaps || Number.isFinite(v)) {
           if (v < min) {
             min = v;
             low = k;
@@ -515,26 +513,12 @@ function encodePath(
             max = v;
             high = k;
           }
-        }
-      } else {
-        for (; k < limit; k++) {
-          const v = readY(k);
-          if (Number.isFinite(v)) {
-            if (v < min) {
-              min = v;
-              low = k;
-            }
-            if (v > max) {
-              max = v;
-              high = k;
-            }
-          } else {
-            flush(k - 1);
-            first = k + 1;
-            min = Infinity;
-            max = -Infinity;
-            move = true;
-          }
+        } else {
+          flush(k - 1);
+          first = k + 1;
+          min = Infinity;
+          max = -Infinity;
+          move = true;
         }
       }
     }
@@ -572,24 +556,33 @@ export interface FrameSpec {
 }
 
 let clipCounter = 0;
-function frameChild(parent: Element, tag: string, index: number, cls?: string): Element {
+function frameChild(
+  parent: Element,
+  tag: keyof SVGElementTagNameMap,
+  index: number,
+  cls?: string,
+): Element {
   const el = parent.children[index];
   if (
-    !el ||
-    (el.localName ?? el.tagName) !== tag ||
-    (tag === "g" && el.getAttribute("class") === "axylo-overlay") ||
-    (tag === "text" && !cls && el.getAttribute("class") === "axylo-axis-title")
-  ) {
-    const node = parent.ownerDocument.createElementNS(SVG, tag);
-    if (cls) node.setAttribute("class", cls);
-    parent.insertBefore(node, el ?? null);
-    return node;
-  }
-  return el;
+    el &&
+    (el.localName ?? el.tagName) === tag &&
+    (tag !== "g" || el.getAttribute("class") !== "axylo-overlay") &&
+    (tag !== "text" || cls || el.getAttribute("class") !== "axylo-axis-title")
+  )
+    return el;
+  const node = svgNode(parent.ownerDocument, tag, cls ? { class: cls } : {});
+  parent.insertBefore(node, el ?? null);
+  return node;
 }
-function trimFrame(parent: Element, keep: number, preserveClass?: string, preserveAlso?: string): void {
-  while (parent.children.length > keep) {
-    const el = parent.children[keep]!;
+
+function trimFrame(
+  parent: Element,
+  keep: number,
+  preserveClass?: string,
+  preserveAlso?: string,
+): void {
+  let el: Element | undefined;
+  while ((el = parent.children[keep])) {
     const cls = preserveClass && el.getAttribute("class");
     if (cls && (cls === preserveClass || cls === preserveAlso)) keep++;
     else el.remove();
@@ -603,15 +596,14 @@ function gridPath(group: Element, plot: Plot, positions: string[]) {
   updateSvg(frameChild(group, "path", 0), { d, ...gridInk });
 }
 
-type GridLine = (grid: Element, index: number, plot: Plot, pos: string) => void;
-
-function drawGridLine(grid: Element, index: number, plot: Plot, pos: string) {
-  updateSvg(frameChild(grid, "line", index), {
-    x1: plot.left,
-    x2: plot.left + plot.width,
-    y1: pos,
-    y2: pos,
-  });
+function drawGridLines(grid: Element, plot: Plot, positions: string[]) {
+  const x1 = plot.left,
+    x2 = x1 + plot.width;
+  positions.forEach((y, index) =>
+    updateSvg(frameChild(grid, "line", index), { x1, x2, y1: y, y2: y }),
+  );
+  updateSvg(grid, gridInk);
+  trimFrame(grid, positions.length);
 }
 
 type TickMap = Map<number | "-0", string>;
@@ -795,30 +787,24 @@ function nextClipId() {
   return `axylo-clip-${++clipCounter}`;
 }
 
+const groupedGrids = new WeakSet<Element>();
+
+// The stock feature stack owns its whole SVG. Custom features can still address individual rules.
+export function groupGridRules(svg: Element): void {
+  groupedGrids.add(svg);
+}
+
 export function renderCartesianFrame(
   svg: SVGSVGElement,
   spec: FrameSpec,
   separateLines = false,
 ): Element {
-  return renderFrame(svg, spec, separateLines ? drawGridLine : undefined);
-}
-
-export function renderFrame(svg: SVGSVGElement, spec: FrameSpec, gridLine?: GridLine): Element {
-  if (!gridLine) return renderLineFrame(svg, spec);
-  return renderLineFrame(
-    svg,
-    spec,
-    (grid, plot, positions) => {
-      positions.forEach((pos, i) => gridLine(grid, i, plot, pos));
-      updateSvg(grid, gridInk);
-      trimFrame(grid, positions.length);
-    },
-    (clip) => {
-      const id = clip.getAttribute("id") || nextClipId();
-      setAttr(clip, "id", id);
-      return id;
-    },
-  );
+  if (!separateLines || groupedGrids.has(svg)) return renderLineFrame(svg, spec);
+  return renderLineFrame(svg, spec, drawGridLines, (clip) => {
+    let id = clip.getAttribute("id");
+    if (!id) clip.setAttribute("id", (id = nextClipId()));
+    return id;
+  });
 }
 
 /** The clip, grid, axes and marks keep fixed slots across redraws; the overlay stays above them. */
@@ -829,8 +815,9 @@ export function renderLineFrame(
   clipId = (clip: Element) => (clip.id ||= nextClipId()),
 ): Element {
   const { plot } = spec;
-  const defs = frameChild(svg, "defs", 0);
-  const clip = frameChild(defs, "clipPath", 0);
+  // Build chrome off the live tree; its completed slots can enter in one operation.
+  const frame = !svg.isConnected || svg.children.length ? svg : svgNode(svg.ownerDocument, "g", {});
+  const clip = frameChild(frameChild(frame, "defs", 0), "clipPath", 0);
   const id = clipId(clip);
   updateSvg(frameChild(clip, "rect", 0), {
     x: plot.left,
@@ -838,16 +825,17 @@ export function renderLineFrame(
     width: plot.width,
     height: plot.height,
   });
-  const grid = frameChild(svg, "g", 1, "axylo-grid");
-  const xg = frameChild(svg, "g", 2, "axylo-axis axylo-x");
-  const yg = frameChild(svg, "g", 3, "axylo-axis axylo-y");
-  const sg = frameChild(svg, "g", 4, "axylo-series");
+  const grid = frameChild(frame, "g", 1, "axylo-grid");
+  const xg = frameChild(frame, "g", 2, "axylo-axis axylo-x");
+  const yg = frameChild(frame, "g", 3, "axylo-axis axylo-y");
+  const sg = frameChild(frame, "g", 4, "axylo-series");
   setAttr(sg, "clip-path", `url(#${id})`);
   const positions: string[] = [];
   writeAxis(yg, spec.y, spec.yDomain, plot, undefined, positions, spec.yDescending);
   drawGrid(grid, plot, positions);
   renderXTicks(xg, spec);
-  trimFrame(svg, 5, "axylo-overlay", "axylo-volume");
+  if (frame === svg) trimFrame(svg, 5, "axylo-overlay", "axylo-volume");
+  else svg.append(...frame.children);
   return sg;
 }
 

@@ -110,6 +110,11 @@
       "development": "./dist/dev/charts/line.js",
       "default": "./dist/prod/charts/line.js"
     },
+    "./charts/line-base": {
+      "types": "./dist/charts/line-base.d.ts",
+      "development": "./dist/dev/charts/line-base.js",
+      "default": "./dist/prod/charts/line-base.js"
+    },
     "./charts/area": {
       "types": "./dist/charts/area.d.ts",
       "development": "./dist/dev/charts/area.js",

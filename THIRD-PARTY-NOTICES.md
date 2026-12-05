@@ -42,6 +42,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/charts/hierarchy-core.d.ts` | emitted from `packages/axylo/src/charts/hierarchy-core.ts` | MIT |
 | `axylo` | `dist/charts/histogram.d.ts` | emitted from `packages/axylo/src/charts/histogram.ts` | MIT |
 | `axylo` | `dist/charts/horizon.d.ts` | emitted from `packages/axylo/src/charts/horizon.ts` | MIT |
+| `axylo` | `dist/charts/line-base.d.ts` | emitted from `packages/axylo/src/charts/line-base.ts` | MIT |
 | `axylo` | `dist/charts/line.d.ts` | emitted from `packages/axylo/src/charts/line.ts` | MIT |
 | `axylo` | `dist/charts/lollipop.d.ts` | emitted from `packages/axylo/src/charts/lollipop.ts` | MIT |
 | `axylo` | `dist/charts/parallel.d.ts` | emitted from `packages/axylo/src/charts/parallel.ts` | MIT |
@@ -77,6 +78,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/dev/charts/heatmap.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/histogram.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/horizon.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/dev/charts/line-base.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/line.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/lollipop.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/dev/charts/parallel.js` | built from `packages/axylo/src` | MIT |
@@ -165,6 +167,7 @@ license in the package's `LICENSE` file.
 | `axylo` | `dist/prod/charts/heatmap.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/histogram.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/horizon.js` | built from `packages/axylo/src` | MIT |
+| `axylo` | `dist/prod/charts/line-base.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/line.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/lollipop.js` | built from `packages/axylo/src` | MIT |
 | `axylo` | `dist/prod/charts/parallel.js` | built from `packages/axylo/src` | MIT |
