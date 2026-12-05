@@ -158,9 +158,14 @@ export interface HoverPayload extends KeyboardReading<unknown> {
   readonly label: string;
   readonly reading: KeyboardReading<unknown>;
 }
-/** New nodes need no attribute comparison. */
-export function svgAttr(el: Element, name: string, value: string | number): void {
-  el.setAttribute(name, "" + value);
+
+/** Presentation attributes are shared by the shell ring and the pointer features. */
+export function setAttrs<T extends Element>(
+  node: T,
+  attrs: Record<string, string | number | null>,
+): T {
+  for (const key in attrs) setAttr(node, key, attrs[key]!);
+  return node;
 }
 
 /** Shared by retained cartesian and polar marks so unchanged attributes are not rewritten. */
@@ -170,12 +175,14 @@ export function updateSvg<T extends Element>(
   text?: string,
 ): T {
   for (const key in attrs) setAttr(node, key, attrs[key]!);
-  if (text !== undefined && node.textContent !== text) node.textContent = text;
+  if (text !== undefined && node.textContent !== text) {
+    // Keep leaf text in place so retained ticks and summaries avoid child-list churn.
+    const child = node.firstChild as Text | null;
+    if (child?.nodeType === 3 && !child.nextSibling) child.data = text;
+    else node.textContent = text;
+  }
   return node;
 }
-
-/** Presentation attributes are shared by the shell ring and the pointer features. */
-export const setAttrs = updateSvg;
 
 export function svgNode<K extends keyof SVGElementTagNameMap>(
   doc: Document,
@@ -183,7 +190,8 @@ export function svgNode<K extends keyof SVGElementTagNameMap>(
   attrs: Record<string, string | number>,
 ): SVGElementTagNameMap[K] {
   const el = doc.createElementNS(SVG_NS, tag);
-  for (const name in attrs) svgAttr(el, name, attrs[name]!);
+  // A new node has no attributes to compare.
+  for (const name in attrs) el.setAttribute(name, "" + attrs[name]);
   return el;
 }
 
@@ -599,14 +607,8 @@ export function mountRuntime<Options, State, Point, Delta>(
     dirty |= mask;
     services.schedule(job, !painted);
   };
-  // Rewriting the one Text node in place keeps aria-describedby live without a childList mutation per update.
-  const setSummary = (): void => {
-    const text = driver.summary(state);
-    const node = summary.firstChild as Text | null;
-    if (node?.nodeType === 3) {
-      if (node.data !== text) node.data = text;
-    } else if (summary.textContent !== text) summary.textContent = text;
-  };
+  // The summary is plain text, so the retained-text path applies with no attributes.
+  const setSummary = () => updateSvg(summary, {}, driver.summary(state));
   // Streams update the summary at most once a second, with a trailing update so the last frame is described.
   const throttleSummary = (): void => {
     if (summaryTimer) return;
