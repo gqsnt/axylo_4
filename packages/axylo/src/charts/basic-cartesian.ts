@@ -35,6 +35,15 @@ import {
   resolveNumericX,
 } from "./cartesian-core.js";
 
+// A coordinate already rounded to hundredths reuses one of 100 fractional suffixes.
+const hundredths: string[] = [];
+export function pixelText(pixel: number): string {
+  const scaled = Math.round(pixel * 100);
+  if (!(scaled >= 0 && scaled < 1e6)) return String(pixel);
+  const fraction = scaled % 100;
+  return ((scaled / 100) | 0) + (hundredths[fraction] ??= String(fraction / 100).slice(1));
+}
+
 export interface AxisOptions {
   readonly label?: string;
   readonly format?: (value: number) => string;

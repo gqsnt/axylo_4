@@ -4,7 +4,6 @@
  * manifest names, and the declaration imports written into each fixture, not from running the checker.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,10 +15,9 @@ const closureModule = untyped as {
   checkDistClosure: (pkgDir: string, options?: { scriptTagFiles?: string[] }) => ClosureResult;
   declarationSpecifiers: (text: string) => string[];
   hasSourceMapDirective: (text: string) => boolean;
+  runCli: (args: string[], io?: { log?: (line: string) => void; error?: (line: string) => void }) => number;
 };
-const { checkDistClosure, declarationSpecifiers, hasSourceMapDirective } = closureModule;
-
-const script = path.resolve(import.meta.dirname, '../../../../scripts/check-dist-closure.mjs');
+const { checkDistClosure, declarationSpecifiers, hasSourceMapDirective, runCli } = closureModule;
 
 const made: string[] = [];
 afterEach(() => {
@@ -523,20 +521,33 @@ describe('hasSourceMapDirective', () => {
   });
 });
 
-describe('scripts/check-dist-closure.mjs run directly', () => {
-  const run = (dir: string) => spawnSync(process.execPath, [script, dir], { encoding: 'utf8' });
+// The command line runs in this process: a worker sandbox refuses to start `node` (EPERM), and the file's own
+// entry point, one line that hands `process.argv` to runCli, is run for real by `./tools/loupe verify`.
+describe('the scripts/check-dist-closure.mjs command line', () => {
+  const run = (...args: string[]) => {
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const status = runCli(args, { log: line => stdout.push(line), error: line => stderr.push(line) });
+    return { status, stdout, stderr };
+  };
 
   it('exits 0 with one summary line on a clean package', () => {
     const r = run(fixture(MANIFEST, FILES));
     expect(r.status).toBe(0);
-    expect(r.stderr).toBe('');
-    expect(r.stdout.trim().split('\n')).toHaveLength(1);
-    expect(r.stdout).toMatch(/^dist closure ok: /);
+    expect(r.stderr).toEqual([]);
+    expect(r.stdout).toHaveLength(1);
+    // 9 manifest files, 3 declarations and 6 scripts, as counted in the first case of this file
+    expect(r.stdout[0]).toMatch(/^dist closure ok: .*: 9 manifest files, 3 declarations, 6 scripts \(\d+\.\d ms\)$/);
   });
 
   it('exits 1 and names the importing file and specifier on a broken one', () => {
     const r = run(fixture(MANIFEST, { ...FILES, 'dist/sync.d.ts': "export * from './sync/group';\n" }));
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain("dist/sync.d.ts: './sync/group' resolves to dist/sync/group.d.ts");
+    expect(r.stdout).toEqual([]);
+    expect(r.stderr).toHaveLength(2);
+    expect(r.stderr[0]).toMatch(/^dist closure failed: .*: 1 problem$/);
+    expect(r.stderr[1]).toBe(
+      "  dist/sync.d.ts: './sync/group' resolves to dist/sync/group.d.ts, which is in dist/ but not in package.json \"files\", so npm pack leaves it out",
+    );
   });
 });

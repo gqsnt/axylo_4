@@ -578,7 +578,7 @@ export interface FrameSpec {
 
 let clipCounter = 0;
 function frameChild(
-  parent: Element,
+  parent: Element | DocumentFragment,
   tag: keyof SVGElementTagNameMap,
   index: number,
   cls?: string,
@@ -852,7 +852,9 @@ export function renderLineFrame(
 ): Element {
   const { plot } = spec;
   // Build chrome off the live tree; its completed slots can enter in one operation.
-  const frame = !svg.isConnected || svg.children.length ? svg : svgNode(svg.ownerDocument, "g", {});
+  const frame =
+    (svg.isConnected && !svg.children.length && svg.ownerDocument.createDocumentFragment?.()) ||
+    svg;
   const clip = frameChild(frameChild(frame, "defs", 0), "clipPath", 0);
   const id = clipId(clip);
   updateSvg(frameChild(clip, "rect", 0), {
@@ -870,7 +872,7 @@ export function renderLineFrame(
   writeAxis(yg, spec.y, spec.yDomain, plot, undefined, positions, spec.yDescending);
   drawGrid(grid, plot, positions);
   renderXTicks(xg, spec);
-  if (frame !== svg) svg.append(...frame.children);
+  if (frame !== svg) svg.append(frame);
   else if (!ownsTail) trimFrame(svg, 5, "axylo-overlay", "axylo-volume", foregrounds.get(svg));
   return sg;
 }

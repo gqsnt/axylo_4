@@ -4,6 +4,13 @@
 //   node scripts/size.mjs --check       the same, and exit 1 when a row exceeds its byte cap in size-caps.json
 //   node scripts/size.mjs --check-fresh check the existing receipt against HEAD without packing or measuring
 //   node scripts/size.mjs --no-pack     measure the fixtures already in tests/dist/fixtures
+//   node scripts/size.mjs --fixtures <dir>  measure fixtures installed somewhere else (never packs; combine with --check)
+//
+// The two last forms run no npm, so they work where npm cannot (offline workers): --no-pack after anything that
+// packed (`node scripts/pack.mjs`, `npm run test:dist`), --fixtures on a tree laid out like tests/dist/fixtures
+// (`<dir>/npm/node_modules/<package>` unpacked from the tarballs, and `<dir>/../.packed/manifest.json` when the
+// pack report came along). Both stop with the missing path when the install is not there. The tracked receipt
+// attests to this tree's own pack, so it is written only for tests/dist/fixtures with its pack manifest.
 //
 // Each JavaScript import is built the way a consumer's bundler would build it: esbuild, from inside a fixture that installed
 // the tarball, minified, with the `production` export condition, so only the packed files and their `exports`
@@ -20,11 +27,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { PRODUCTION, VNEXT_ENTRIES, stylesheetPlugin, stylesheets, vnextTreeProdPlugin } from './build.mjs';
-import { fixtureGuard, pack } from './pack.mjs';
+import { PACKAGES, fixtureGuard, pack } from './pack.mjs';
 import sizeCaps from './size-caps.json' with { type: 'json' };
 
 const root = path.resolve(import.meta.dirname, '..');
-const fixtures = path.join(root, 'tests/dist/fixtures');
+const ownFixtures = path.join(root, 'tests/dist/fixtures');
 const receiptPath = path.join(root, 'bench/size-latest.json');
 const LEVEL = 9;
 const gzip = bytes => gzipSync(bytes, { level: LEVEL }).length;
@@ -74,6 +81,44 @@ const cases = [
 // Acceptance evidence uses the same receipt labels and renders caps in KiB.
 export const SIZE_TARGETS = Object.freeze(Object.fromEntries(cases.map(c => [c.entry, targetFor(c.key) / 1024])));
 
+/**
+ * Where the measured packages are installed, read from the command line: `--fixtures <dir>` (or `--fixtures=<dir>`)
+ * names a tree other than tests/dist/fixtures, which this repository's pack does not fill, so it implies --no-pack.
+ *
+ * @param {string[]} args
+ * @returns {{ fixtures: string, pack: boolean, own: boolean }}
+ */
+export function fixtureOptions(args) {
+  let dir;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--fixtures') dir = args[++i] ?? '';
+    else if (args[i].startsWith('--fixtures=')) dir = args[i].slice('--fixtures='.length);
+  }
+  if (dir === undefined) return { fixtures: ownFixtures, pack: !args.includes('--no-pack'), own: true };
+  if (dir === '' || dir.startsWith('--')) throw new Error('--fixtures needs a directory');
+  const fixtures = path.resolve(dir);
+  return { fixtures, pack: false, own: fixtures === ownFixtures };
+}
+
+/**
+ * What stops an unpacked run from measuring `fixtures`, one line per problem: each published package must be
+ * installed in the npm fixture as real files. A link would measure the workspace rather than a tarball.
+ *
+ * @param {string} fixtures
+ * @returns {string[]}
+ */
+export function fixtureProblems(fixtures) {
+  const problems = [];
+  for (const name of Object.keys(PACKAGES)) {
+    const at = path.join(fixtures, 'npm/node_modules', name);
+    const st = fs.lstatSync(at, { throwIfNoEntry: false });
+    if (st === undefined) problems.push(`${name} is not installed at ${at}`);
+    else if (st.isSymbolicLink()) problems.push(`${at} is a link, not an installed tarball`);
+    else if (!fs.existsSync(path.join(at, 'package.json'))) problems.push(`${at} has no package.json`);
+  }
+  return problems;
+}
+
 async function main() {
   if (process.argv.includes('--check-fresh')) {
     try {
@@ -85,10 +130,30 @@ async function main() {
     return;
   }
 
+  let options;
+  try {
+    options = fixtureOptions(process.argv.slice(2));
+  } catch (error) {
+    console.error(`size: ${error.message}`);
+    process.exitCode = 1;
+    return;
+  }
+  const { fixtures } = options;
+
   // Capture the tree before packing and writing the tracked receipt.
   const { commit, dirty } = treeState();
-  if (!process.argv.includes('--no-pack')) pack({ build: false, log: () => {} });
-  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'tests/dist/.packed/manifest.json'), 'utf8'));
+  if (options.pack) pack({ build: false, log: () => {} });
+  else {
+    const problems = fixtureProblems(fixtures);
+    if (problems.length > 0) {
+      console.error(`size: nothing to measure without packing: ${problems.join('; ')}. Run node scripts/pack.mjs first (it needs npm), or pass --fixtures <dir> with the tarballs installed.`);
+      process.exitCode = 1;
+      return;
+    }
+  }
+  // pack() always writes the manifest; fixtures that were installed elsewhere may come without it.
+  const manifestPath = path.join(fixtures, '..', '.packed', 'manifest.json');
+  const manifest = options.pack || fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')) : null;
 
   async function consumer({ cwd, contents, external = [] }) {
     const r = await build({
@@ -122,7 +187,10 @@ async function main() {
     });
   }
 
-  console.log(`Download size from the packed tarballs (${manifest.packages.axylo.tarball}, packed ${manifest.packedAt}); esbuild minify, gzip level ${LEVEL}`);
+  const source = manifest
+    ? `the packed tarballs (${manifest.packages.axylo.tarball}, packed ${manifest.packedAt})`
+    : `the packages installed in ${path.relative(process.cwd(), npm) || '.'} (axylo ${JSON.parse(axyloFile('../package.json')).version}, no pack manifest)`;
+  console.log(`Download size from ${source}; esbuild minify, gzip level ${LEVEL}`);
   console.table(rows.map(r => ({
     entry: r.entry, 'min B': r.minBytes, 'js gzip B': r.jsGzipBytes, 'css file gzip B': r.cssFileGzipBytes || '—',
     'total KiB': r.totalKiB, 'target KiB': r.targetKiB, status: r.over ? 'OVER' : 'ok',
@@ -165,17 +233,23 @@ async function main() {
   console.table(dirs);
   console.table(modules.slice(0, 25).map(m => ({ module: m.file, 'min B': m.bytes, share: `${((100 * m.bytes) / sum).toFixed(1)}%` })));
 
-  const measuredAt = new Date().toISOString();
-  fs.mkdirSync(path.dirname(receiptPath), { recursive: true });
-  fs.writeFileSync(receiptPath, JSON.stringify({
-    commit, dirty, measuredAt,
-    date: measuredAt,
-    method: 'esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9',
-    // Keep the tarball integrity for consumers that compare this receipt with the current pack.
-    packed: { at: manifest.packedAt, axylo: manifest.packages.axylo.integrity, commit, dirty },
-    cssFileBytes: css.length, cssFileGzipBytes: cssSizes['axylo.css'], rows,
-    breakdown: { rebuiltMinBytes: rebuilt.outputFiles[0].contents.length, splitRebuiltMinBytes: splitProd, driftBytes: splitProd - packedProd, packedMinBytes: packedProd, directories: dirs, modules },
-  }, null, 1));
+  // A receipt says "this commit's pack measured this"; fixtures from elsewhere, or without their pack report,
+  // cannot say that, and a receipt stamped with HEAD would pass --check-fresh on their word.
+  if (!options.own || manifest === null) {
+    console.log(`bench/size-latest.json not written: ${options.own ? 'the fixtures have no pack manifest' : 'the fixtures are not this tree\'s tests/dist/fixtures'}.`);
+  } else {
+    const measuredAt = new Date().toISOString();
+    fs.mkdirSync(path.dirname(receiptPath), { recursive: true });
+    fs.writeFileSync(receiptPath, JSON.stringify({
+      commit, dirty, measuredAt,
+      date: measuredAt,
+      method: 'esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9',
+      // Keep the tarball integrity for consumers that compare this receipt with the current pack.
+      packed: { at: manifest.packedAt, axylo: manifest.packages.axylo.integrity, commit, dirty },
+      cssFileBytes: css.length, cssFileGzipBytes: cssSizes['axylo.css'], rows,
+      breakdown: { rebuiltMinBytes: rebuilt.outputFiles[0].contents.length, splitRebuiltMinBytes: splitProd, driftBytes: splitProd - packedProd, packedMinBytes: packedProd, directories: dirs, modules },
+    }, null, 1));
+  }
 
   if (process.argv.includes('--check') && rows.some(r => r.over)) {
     console.error(`size target exceeded: ${rows.filter(r => r.over).map(r => `${r.entry} ${r.totalGzipBytes} B > ${r.targetBytes} B (${r.targetKiB} KiB)`).join('; ')}`);

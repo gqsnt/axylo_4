@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { installed, manifest, packedJson, repo } from './paths';
 // @ts-expect-error scripts/build.mjs is plain JavaScript without declarations
-import { linkedBaseCss, tightenCss } from '../../scripts/build.mjs';
+import { joinLayers, joinSiblings, linkedBaseCss, tightenCss } from '../../scripts/build.mjs';
 
 type Name = 'axylo';
 const NAMES: Name[] = ['axylo'];
@@ -143,6 +143,12 @@ describe('THIRD-PARTY-NOTICES.md', () => {
           .map(v => v + suffix)
           .map(v => through.length ? through[0]!(v) : v)
           .map(v => row.file === 'dist/base.css' ? linkedBaseCss(tightenCss(v)) as string : tightenCss(v));
+        // The combined sheet joins its adjacent layer and sibling blocks and appends the editorial rules that
+        // line() otherwise adopts itself (scripts/build.mjs stylesheets()).
+        if (extra) {
+          const editorial = (await load(extra)).AXYLO_EDITORIAL_CSS;
+          if (typeof editorial === 'string') strings.push(...strings.map(v => (joinSiblings(joinLayers(v)) as string) + editorial));
+        }
         const shipped = fs.readFileSync(installed(name, row.file), 'utf8');
         expect(strings, where).toContain(shipped);
       } else if (emitted) {

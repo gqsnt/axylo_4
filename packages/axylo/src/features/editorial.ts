@@ -1,10 +1,11 @@
 // axylo/features/editorial: C20 editorial defaults for the batteries root only; lean leaves never import this.
 import type { LineHost } from "../charts/line.js";
 import { timeTicks } from "./time.js";
-import { emphasizeSeries, htmlEl } from "./pointer-frame.js";
+import { emphasizeSeries, htmlEl, listen } from "./pointer-frame.js";
 import { color, nameOf } from "../charts/basic-core.js";
 import { foregrounds, mountOf, setAttr, svgNode, updateSvg } from "../shell/runtime.js";
 import { resizeCurves } from "../defaults/curves.js";
+import { AXYLO_EDITORIAL_CHART_CSS } from "../theme/feel-css.js";
 
 /**
  * Compact number text that stays exact: the unit absorbs magnitude, the mantissa keeps every significant digit
@@ -15,11 +16,12 @@ export function compactNumber(v: number, unit = ""): string {
   let e = 0,
     a = Math.abs(v);
   while (a >= 1e3 && e < 4) ((a /= 1e3), e++);
-  const sign = v < 0 ? "-" : "",
-    text = +a.toPrecision(12) + (e ? "KMBT"[e - 1]! : "");
+  const sign = v < 0 ? "-" : "";
+  const text = +a.toPrecision(12) + "KMBT".charAt(e - 1);
+  if (!unit) return sign + text;
   return /^[$€£¥]$/.test(unit)
     ? sign + unit + text
-    : sign + text + (unit === "%" ? unit : unit && " " + unit);
+    : sign + text + (unit === "%" ? unit : " " + unit);
 }
 
 export interface CalendarAxis {
@@ -44,10 +46,9 @@ export function calendarAxis(timeZone = "UTC", locale?: string): CalendarAxis {
   return {
     ticks(min, max, count) {
       // Thin until each label fits its slot: fewer ticks, never a "…" from the leaf's fitter.
-      // keep is 1 whenever the ticks already fit, so the filter is then a plain copy.
       let ticks = timeTicks(min, max, count);
       const keep = Math.ceil(ticks.length / (count + 1));
-      ticks = ticks.filter((_, i) => i % keep === 0);
+      if (keep > 1) ticks = ticks.filter((_, i) => i % keep === 0);
       const map = new Map<number, string>();
       const step = ticks.length > 1 ? ticks[1]! - ticks[0]! : 864e5;
       // Context appears where the coarser calendar unit changes from the previous tick, and on the first tick.
@@ -115,17 +116,10 @@ function positionLabels(ys: number[] | Float64Array, gap: number, top: number, b
   return true;
 }
 
-export const EDITORIAL_CSS =
-  ".axylo-grid line{vector-effect:non-scaling-stroke;shape-rendering:crispEdges}" +
-  // Long words, including source URLs, need to wrap within narrow figures.
-  ".axylo-ed-title{font-weight:700;margin:0;overflow-wrap:anywhere}.axylo-ed-sub,.axylo-ed-source{opacity:.75;margin:0 0 .4em;overflow-wrap:anywhere}" +
-  // At the minimum figure size, .8em alone leaves the source below the text size floor.
-  ".axylo-ed-source{font-size:max(11px,.8em);padding-top:.3em;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent)}" +
-  // Tabular digits already come from .axylo-tooltip; only the weight is new here.
-  ".axylo-tooltip b,.axylo-ed-label{font-weight:700}" +
-  // Canvas follows the page scheme when base.css is absent. Round joins keep halos clear of sharp glyph corners.
-  ".axylo-ed-label{paint-order:stroke;stroke:var(--axylo-background,var(--axylo-backdrop,var(--axylo-default-background,Canvas)));stroke-width:3px;stroke-linejoin:round;font-size:11px}" +
-  "[data-axylo-size=l] .axylo-ed-label{font-size:13px}";
+// The frame and label rules live in the feel sheet so dist/axylo.css carries them for pages that link the
+// stylesheet. The grid rule stays out of it: line() draws its grid as one <path>, so `.axylo-grid line` never
+// matches the editorial chart, and its bytes would push the linked sheet past its cap.
+export const EDITORIAL_CSS: string = AXYLO_EDITORIAL_CHART_CSS;
 
 interface EditorialText {
   readonly title?: string;
@@ -143,17 +137,18 @@ export function editorial(text: EditorialText) {
         doc = el.ownerDocument;
       if (!svg) return;
       const stop = resizeCurves(svg, true);
-      const frame: Element[] = [];
-      const add = (cls: string, s: string | undefined, before: boolean) => {
-        if (!s || !host.figure) return;
-        const p = htmlEl(doc, "p", cls, s);
-        if (before) host.figure.insertBefore(p, host.figure.firstChild);
-        else host.figure.append(p);
-        frame.push(p);
-      };
-      add("axylo-ed-sub", text.subtitle, true);
-      add("axylo-ed-title", text.title, true);
-      add("axylo-ed-source", text.source, false);
+      let frame: Element[] | undefined;
+      const figure = host.figure;
+      if (figure && (text.title || text.subtitle || text.source)) {
+        frame = [];
+        for (const key of ["subtitle", "title", "source"] as const) {
+          const value = text[key];
+          if (!value) continue;
+          const p = htmlEl(doc, "p", "axylo-ed-" + (key === "subtitle" ? "sub" : key), value);
+          figure.insertBefore(p, key === "source" ? null : figure.firstChild);
+          frame.push(p);
+        }
+      }
       const inner = mountOf(host.chart)!;
       let size: ReturnType<typeof sizeOf>;
       let paintedSize: typeof size | undefined;
@@ -163,22 +158,19 @@ export function editorial(text: EditorialText) {
         size = sizeOf(el.clientWidth);
       };
       // Reuses the legend's emphasis marker so CSS dims every other series; labels carry data-ed, not data-series.
-      const focus = (e: Event) => {
-        const s = (e.target as Element).getAttribute?.("data-ed");
-        emphasizeSeries(svg, e.type === "pointerover" && s != null ? +s : null);
-      };
+      let off: (() => void) | undefined;
       const removeGroup = () => {
         if (!g) return;
         foregrounds.delete(svg);
-        g.removeEventListener("pointerover", focus);
-        g.removeEventListener("pointerout", focus);
+        off?.();
+        off = undefined;
         g.remove();
         g = undefined;
       };
       const draw = () => {
         if (size !== paintedSize) setAttr(el, "data-axylo-size", (paintedSize = size));
-        const geo = host.geometry?.();
-        if (!geo?.yDomain || size === "xs") {
+        const geo = size === "xs" ? undefined : host.geometry?.();
+        if (!geo?.yDomain) {
           removeGroup();
           return;
         }
@@ -208,8 +200,11 @@ export function editorial(text: EditorialText) {
         if (!g) {
           g = svgNode(doc, "g", { "aria-hidden": "true" });
           foregrounds.set(svg, g);
-          g.addEventListener("pointerover", focus);
-          g.addEventListener("pointerout", focus);
+          const focus = (e: Event) => {
+            const s = (e.target as Element).getAttribute?.("data-ed");
+            emphasizeSeries(svg, e.type === "pointerover" && s != null ? +s : null);
+          };
+          off = listen(g, { pointerover: focus, pointerout: focus });
         }
         for (let j = 0; j < shown.length; j++) {
           const i = shown[j]!;
@@ -240,7 +235,7 @@ export function editorial(text: EditorialText) {
         stop();
         offRender();
         removeGroup();
-        for (const p of frame) p.remove();
+        frame?.forEach((p) => p.remove());
         el.removeAttribute("data-axylo-size");
       };
     },

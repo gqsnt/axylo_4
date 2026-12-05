@@ -11,6 +11,7 @@ import { mountCssChart as mount } from "./basic-core.js";
 import type { TableDriver } from "../shell/runtime.js";
 import { report, noHit, round, wrapPrepared } from "./basic-core.js";
 import {
+  pixelText,
   categoryAxes,
   boxPath,
   inPlot,
@@ -47,6 +48,8 @@ interface BarSettings extends CartesianOptions {
   readonly mode?: "grouped" | "stacked";
 }
 export type BarOptions = BarSettings & (BarData | { readonly data: BarData });
+const barCoordinate = (value: number) => pixelText(round(value));
+
 export interface BarPoint extends AlignedPoint {
   readonly category?: string;
 }
@@ -58,15 +61,6 @@ interface BarState extends AlignedState {
   dense: boolean;
   outline?: (index: number) => string | null;
   hit?: LookupIndex["hit"];
-}
-
-// Most bar endpoints are nonnegative screen coordinates; cache their fractional text across widths.
-const hundredths: string[] = [];
-function barCoordinate(pixel: number): string {
-  const scaled = Math.round(pixel * 100);
-  if (!(scaled >= 0 && scaled < 1e6)) return String(round(pixel));
-  const fraction = scaled % 100;
-  return ((scaled / 100) | 0) + (hundredths[fraction] ??= String(fraction / 100).slice(1));
 }
 
 export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {

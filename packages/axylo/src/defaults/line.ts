@@ -91,13 +91,10 @@ const defaults = [lineReadout, snappedLineGuide, lineLegend] as const;
 function editorialOptions(o: EditorialLineOptions): LineOptions {
   const { title, subtitle, source, time, unit, ...rest } = o;
   if (!rest.yFormat && !rest.yAxis?.format)
-    rest.yAxis = { ...rest.yAxis, format: (v) => compactNumber(v, unit) };
+    rest.yAxis = { ...rest.yAxis, format: unit ? (v) => compactNumber(v, unit) : compactNumber };
   if (time && !rest.xFormat && !rest.xAxis?.format && !rest.xAxis?.ticks) {
-    const axis = calendarAxis(
-      time === true ? undefined : time.timeZone,
-      time === true ? undefined : time.locale,
-    );
-    rest.xAxis = { ...rest.xAxis, ...axis };
+    const config = time === true ? undefined : time;
+    rest.xAxis = { ...rest.xAxis, ...calendarAxis(config?.timeZone, config?.locale) };
   }
   return rest;
 }

@@ -3,6 +3,8 @@ export const AXYLO_TABLE_CSS = `@layer axylo {
   /* Toggled by shell/table.ts while the data table is open, so a tall table scrolls inside the figure. */
   .axylo-figure.axylo-table-open { overflow: auto; }
   .axylo {
+    /* Keep a committed data window readable without wrapping its description inside a 1px box. */
+    p.axylo-sr { white-space: nowrap !important; }
     .axylo-cartesian-table-button { position: absolute; right: 0; bottom: 0; z-index: 1; }
     :is(.axylo-table-scroll, .axylo-pager button):focus-visible {
       outline: 2px solid var(--axylo-focus, var(--axylo-default-focus)); outline-offset: -2px;

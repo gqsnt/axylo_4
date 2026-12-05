@@ -24,13 +24,14 @@ async function evaluate(entry) {
  */
 export async function stylesheets() {
   const { AXYLO_BASE_CSS: base, AXYLO_CSS: readable } = await evaluate(path.join(pkg, 'src/theme/css.ts'));
-  const { feelCss } = await evaluate(path.join(pkg, 'src/theme/feel-css.ts'));
+  const { feelCss, AXYLO_EDITORIAL_CSS: editorial } = await evaluate(path.join(pkg, 'src/theme/feel-css.ts'));
   const { minifyCss } = await evaluate(path.join(pkg, 'src/theme/minify.ts'));
   return {
     readable,
     minified: tightenCss(minifyCss(readable)),
     minifiedBase: tightenCss(minifyCss(base)),
-    minifiedCombined: tightenCss(minifyCss(base + feelCss())),
+    // The root line() adopts the editorial rules itself unless a page links this sheet, so the sheet carries them.
+    minifiedCombined: joinSiblings(joinLayers(tightenCss(minifyCss(base + feelCss())))) + editorial,
   };
 }
 
@@ -42,7 +43,73 @@ export async function stylesheets() {
  */
 export function tightenCss(css) {
   return css.split(/("[^"]*"|'[^']*')/).map((part, i) => i % 2 ? part
-    : part.replace(/([:,]) /g, '$1').replace(/ ?> ?/g, '>').replace(/ !important/g, '!important')).join('');
+    : part.replace(/([:,]) /g, '$1').replace(/ ?> ?/g, '>').replace(/ !important/g, '!important')
+      .replace(/@media \(/g, '@media(').replace(/ \/ /g, '/')
+      // Whole tens of milliseconds below a second are shorter in seconds: 140ms is .14s.
+      .replace(/(?<![\w.#-])(\d{2,3})ms\b/g, (ms, n) => +n % 10 ? ms : String(n / 1000).slice(1) + 's')).join('')
+    // An identifier needs no quotes as an attribute value; an empty or digit-led value keeps them.
+    .replace(/="([A-Za-z][\w-]*)"\]/g, '=$1]');
+}
+
+/**
+ * The combined sheet is a run of top-level `@layer axylo{…}` blocks (base, then each feel part). Adjacent blocks
+ * of one layer are one block, so the run becomes one: same cascade, fewer bytes. Only a brace that closes a
+ * depth-0 layer block directly followed by another is joined; strings are skipped.
+ */
+export function joinLayers(css) {
+  const open = '@layer axylo{';
+  let out = '', depth = 0, quote = '';
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (quote) { if (c === quote) quote = ''; }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0 && css.startsWith(open, i + 1) && out.startsWith(open)) {
+      i += open.length;
+      depth = 1;
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
+/**
+ * Inside the joined layer, feel parts still open their own `.axylo{…}` one after another. Two adjacent sibling
+ * blocks with the same prelude are one block with both bodies in order, so the cascade is unchanged. Only
+ * directly adjacent siblings are joined (never across another rule), and strings are skipped.
+ */
+export function joinSiblings(css) {
+  let i = 0;
+  const parse = () => {
+    const items = [];
+    while (i < css.length && css[i] !== '}') {
+      const start = i;
+      let quote = '';
+      for (; i < css.length; i++) {
+        const c = css[i];
+        if (quote) { if (c === quote) quote = ''; }
+        else if (c === '"' || c === "'") quote = c;
+        else if (c === '{' || c === ';' || c === '}') break;
+      }
+      const text = css.slice(start, i);
+      if (css[i] === '{') {
+        i++;
+        const body = parse();
+        i++;
+        const last = items.at(-1);
+        if (last?.body && last.prelude === text) last.body.push(...body);
+        else items.push({ prelude: text, body });
+      } else {
+        if (css[i] === ';') i++;
+        items.push({ text });
+      }
+    }
+    return items;
+  };
+  const print = items => items.map((item, k) => item.body ? `${item.prelude}{${print(item.body)}}`
+    : item.text + (k < items.length - 1 ? ';' : '')).join('');
+  return print(parse());
 }
 
 export function linkedBaseCss(css) {

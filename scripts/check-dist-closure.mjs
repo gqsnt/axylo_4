@@ -4,9 +4,10 @@
 // or build state. It is the fast, offline counterpart of tests/dist/package-contents.test.ts (which reads the
 // unpacked tarball): a declaration re-export to a file the tarball leaves out is caught right after the build.
 //
-// Importing this file checks nothing: it exports `checkDistClosure(pkgDir)`. Run directly
-// (`node scripts/check-dist-closure.mjs [packageDir]`, default packages/axylo), it exits 0 with one summary line,
-// or 1 with one line per problem.
+// Importing this file checks nothing: it exports `checkDistClosure(pkgDir)` and `runCli(args)`, the command line
+// as a function, so tests exercise both without starting a process (worker sandboxes refuse to spawn one). Run
+// directly (`node scripts/check-dist-closure.mjs [packageDir]`, default packages/axylo), it exits 0 with one
+// summary line, or 1 with one line per problem.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -571,19 +572,29 @@ export function checkDistClosure(pkgDir, options = {}) {
   return result();
 }
 
-async function main() {
-  const pkgDir = path.resolve(process.argv[2] ?? path.join(root, 'packages/axylo'));
+/**
+ * The command line as a function: checks `args[0]` (default packages/axylo, resolved against the working
+ * directory) and returns the exit code. The summary goes to `io.log`, the problems to `io.error`.
+ *
+ * @param {string[]} args the arguments after the script name
+ * @param {{ log?: (line: string) => void, error?: (line: string) => void }} [io]
+ * @returns {0 | 1}
+ */
+export function runCli(args, io = {}) {
+  const log = io.log ?? console.log;
+  const error = io.error ?? console.error;
+  const pkgDir = path.resolve(args[0] ?? path.join(root, 'packages/axylo'));
   const start = performance.now();
   const r = checkDistClosure(pkgDir);
   const ms = (performance.now() - start).toFixed(1);
   const where = path.relative(process.cwd(), pkgDir) || '.';
   if (r.ok) {
-    console.log(`dist closure ok: ${where}: ${r.targets} manifest files, ${r.declarations} declarations, ${r.scripts} scripts (${ms} ms)`);
-    return;
+    log(`dist closure ok: ${where}: ${r.targets} manifest files, ${r.declarations} declarations, ${r.scripts} scripts (${ms} ms)`);
+    return 0;
   }
-  console.error(`dist closure failed: ${where}: ${r.errors.length} problem${r.errors.length === 1 ? '' : 's'}`);
-  for (const e of r.errors) console.error(`  ${e}`);
-  process.exitCode = 1;
+  error(`dist closure failed: ${where}: ${r.errors.length} problem${r.errors.length === 1 ? '' : 's'}`);
+  for (const e of r.errors) error(`  ${e}`);
+  return 1;
 }
 
-if (path.resolve(process.argv[1] ?? '') === import.meta.filename) await main();
+if (path.resolve(process.argv[1] ?? '') === import.meta.filename) process.exitCode = runCli(process.argv.slice(2));

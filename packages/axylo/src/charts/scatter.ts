@@ -24,6 +24,7 @@ import {
   inPlot,
   inRange,
   numberText,
+  pixelText,
   plotFor,
   pointFocusCoords,
   prepareCloud,
@@ -329,7 +330,6 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
         else s.bits!.fill(0, 0, bytes);
       }
       const bits = pixels ? s.bits! : null,
-        wholePixels = opaque && ratio === 1 && Number.isInteger(radius),
         size = diameter + 0.02,
         layerFor = hollow
           ? null
@@ -343,8 +343,7 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
         let x = projectX(ax),
           y = projectY(ay);
         if (!inPlot(plot, x, y, r)) continue;
-        let layer = 0,
-          left: number;
+        let layer = 0;
         if (opaque) {
           const px = Math.round(x * ratio),
             py = Math.round(y * ratio);
@@ -358,24 +357,21 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
             layer = layerFor!(px, py, x, y);
             if (layer < 0) continue;
           }
-          if (wholePixels || fin(px + py)) {
+          if (fin(px + py)) {
             x = px / ratio;
             y = py / ratio;
           }
-          left = wholePixels ? x - radius : round(round(x) - radius);
-          if (!wholePixels) y = round(y);
-        } else {
-          x = round(x);
-          y = round(y);
+        }
+        x = round(x);
+        y = round(y);
+        if (!opaque) {
           layer = layerFor?.(Math.floor(x / size), Math.floor(y / size), x, y) ?? markerLayer;
           if (layer === skipPoint) continue;
-          if (layer === markerLayer) {
-            overflow += `${overflow ? "L" : "M"}${x},${y}`;
-            continue;
-          }
-          left = round(x - radius);
         }
-        paths[layer] = (paths[layer] ?? "") + `M${left},${y}${tail}`;
+        const position =
+          pixelText(layer === markerLayer ? x : round(x - radius)) + "," + pixelText(y);
+        if (layer === markerLayer) overflow += (overflow ? "L" : "M") + position;
+        else paths[layer] = (paths[layer] ?? "") + "M" + position + tail;
       }
       for (const d of paths) writePath(d);
       if (overflow) {
