@@ -299,23 +299,22 @@ export function ensurePointOrder(s: PointCloudState): Uint32Array | null {
   return order;
 }
 
-function coincidentAt(s: PointCloudState, x: number, y: number, rank: number): boolean {
-  const [, series, row] = cloudPoint(s, rank);
-  return series.x[row] === x && series.y[row] === y;
-}
-
 export function coincidentSuffix(s: PointCloudState, x: number, y: number, index: number): string {
-  const first =
-    index && coincidentAt(s, x, y, index - 1)
-      ? lowerBound(index, 1, (i) => Number(coincidentAt(s, x, y, i)))
-      : index;
+  const match = (rank: number) => {
+    const [, item, row] = cloudPoint(s, rank);
+    return item.x[row] === x && item.y[row] === y ? item : undefined;
+  };
+  const first = index && match(index - 1) ? lowerBound(index, 1, (rank) => +!!match(rank)) : index;
   let suffix = "",
     count = 0;
-  for (let i = first; i < s.count && count < 8 && coincidentAt(s, x, y, i); i++)
-    if (i !== index) {
-      suffix += (count++ ? ", " : ". Also at this position: ") + cloudPoint(s, i)[1].name;
-    }
-  return count ? suffix + "." : "";
+  for (let rank = first; rank < s.count; rank++) {
+    const item = match(rank);
+    if (!item) break;
+    if (rank === index) continue;
+    suffix += (count++ ? ", " : ". Also at this position: ") + item.name;
+    if (count === 8) break;
+  }
+  return suffix && suffix + ".";
 }
 
 export function pointGridLookup(
@@ -528,9 +527,7 @@ export function prepareCloud<
 ) {
   if (!validDomains(options, sink)) return null;
   const fin = Number.isFinite;
-  const isBubble = !!bubbleDiagnostics,
-    findX = !options.xDomain,
-    findY = !options.yDomain;
+  const isBubble = !!bubbleDiagnostics;
   let xmin = Infinity,
     xmax = -Infinity,
     ymin = Infinity,
@@ -564,8 +561,9 @@ export function prepareCloud<
       );
       return null;
     }
-    const opOk = fin(opacity) && opacity >= 0 && opacity <= 1;
-    if (isBubble ? !opOk : !(radius > 0 && fin(radius) && opOk)) {
+    const radiusOk = fin(radius) && radius > 0,
+      boundedOpacity = fin(opacity) ? Math.min(1, Math.max(0, opacity)) : 1;
+    if (opacity !== boundedOpacity || (!isBubble && !radiusOk)) {
       invalidStyle = true;
       report(
         sink,
@@ -581,36 +579,30 @@ export function prepareCloud<
       style(
         entry,
         s,
-        fin(opacity) ? Math.max(0, Math.min(1, opacity)) : 1,
-        fin(radius) && radius > 0 ? radius : 3,
+        boundedOpacity,
+        radiusOk ? radius : 3,
       ),
     );
     for (let i = 0; i < x.length; i++) {
       const a = x[i]!,
-        b = y[i]!;
-      if (isBubble) {
-        const z = sz![i]!;
-        if (!(fin(z) && z >= 0)) {
-          if (!neg++) ((firstNeg = `${sf}.size`), (firstNegIdx = i));
-          continue;
-        }
-        if (fin(a) && fin(b) && z > maxSize) maxSize = z;
+        b = y[i]!,
+        z = isBubble ? sz![i]! : 0;
+      if (!(fin(z) && z >= 0)) {
+        if (!neg++) ((firstNeg = `${sf}.size`), (firstNegIdx = i));
+        continue;
       }
       if (!(fin(a) && fin(b))) {
         if (!bad++) ((first = i), (field = `${sf}.${fin(a) ? "y" : "x"}`));
         continue;
       }
-      if (a < lastX || (a === lastX && b < lastY)) sorted = false;
+      if (z > maxSize) maxSize = z;
+      sorted &&= a > lastX || (a === lastX && b >= lastY);
       lastX = a;
       lastY = b;
-      if (findX) {
-        if (a < xmin) xmin = a;
-        if (a > xmax) xmax = a;
-      }
-      if (findY) {
-        if (b < ymin) ymin = b;
-        if (b > ymax) ymax = b;
-      }
+      if (a < xmin) xmin = a;
+      if (a > xmax) xmax = a;
+      if (b < ymin) ymin = b;
+      if (b > ymax) ymax = b;
       total++;
     }
   }
@@ -667,30 +659,34 @@ export function prepareCloud<
 
 export function resolvePointKey(s: PointCloudState, key: SyncKey, si?: number): number {
   const n = s.count,
-    str = typeof key === "string";
-  if (!n || (!str && typeof key !== "number")) return -1;
+    numeric = typeof key === "number";
+  if (!n || (!numeric && typeof key !== "string")) return -1;
   const t = si == null ? -1 : clampIndex(s.series.length, si);
-  let best = -1,
-    bestD = Infinity,
-    lo = Infinity,
-    hi = -Infinity;
-  for (let r = 0; r < n; r++) {
-    const [k, item, row] = cloudPoint(s, r);
-    if (str) {
-      if (item.labels?.[row] === key) {
-        if (t < 0 || k === t) return r;
-        if (best < 0) best = r;
-      }
-    } else {
-      const xv = item.x[row]!,
-        d = Math.abs(xv - key);
-      if (xv < lo) lo = xv;
-      if (xv > hi) hi = xv;
-      if (d < bestD || (d === bestD && k === t)) {
-        bestD = d;
-        best = r;
-      }
+  let lo = 0,
+    hi = n;
+  if (numeric) {
+    const delta = (r: number): number => {
+      const [, item, row] = cloudPoint(s, r);
+      return item.x[row]! - key;
+    };
+    // Signed differences are monotone in reading order. Comparing them directly also
+    // keeps ties where subtracting the key rounds distinct x values to the same distance.
+    const split = lowerBound(n, 0, delta);
+    if (split === n || !(delta(0) <= 0)) return -1;
+    const distance = split ? Math.min(-delta(split - 1), delta(split)) : 0;
+    lo = lowerBound(split, -distance, delta);
+    if (t < 0) return lo;
+    hi = lowerBound(n, distance, delta, true, split);
+  }
+  let best = -1;
+  for (; lo < hi; lo++) {
+    const [k, item, row] = cloudPoint(s, lo);
+    if (!numeric && item.labels?.[row] !== key) continue;
+    if (best < 0 || k === t) {
+      // Numeric ties keep the last preferred rank. Labels keep the first preferred match.
+      best = lo;
+      if (!numeric && (t < 0 || k === t)) break;
     }
   }
-  return str || (key >= lo && key <= hi) ? best : -1;
+  return best;
 }
