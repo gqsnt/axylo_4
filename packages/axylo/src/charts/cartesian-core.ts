@@ -1,6 +1,6 @@
 // Lean cartesian engine for vNext charts: pure column scans, linear ticks, envelope decimation and an
 // in-place SVG frame. Node-safe; the DOM is only touched through the svg root passed to the frame renderer.
-import { report } from "./basic-core.js";
+import { report, type Domain } from "./basic-core.js";
 import type { AlignedState } from "./aligned-core.js";
 import type { LineState } from "./line.js";
 import { foregrounds, setAttr, svgNode, updateSvg } from "../shell/runtime.js";
@@ -954,10 +954,7 @@ export function createAlignedLookup(
   };
 }
 
-export type Domain = readonly [number, number];
-
-export const validDomain = (d: Domain | undefined): d is Domain =>
-  !!d && Number.isFinite(d[0]) && Number.isFinite(d[1]) && d[1] > d[0];
+export { validDomain, type Domain } from "./basic-core.js";
 
 /** Normalizing before subtraction keeps spans crossing both ends of the double range usable. */
 export function unit(value: number, domain: Domain): number {

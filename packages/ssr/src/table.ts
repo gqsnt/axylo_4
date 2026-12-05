@@ -63,14 +63,24 @@ export function prepareDriver<O, S, P, D = never>(
       outerSink?.report(d);
     },
   };
-  const prepared = driver.prepare(options, sink);
+  // Spec 3.5 AX199: a request body is untrusted, so options the driver cannot even read (a null column, rows
+  // where an object was expected) must end as the same named rejection as any other, not a bare TypeError.
+  let prepared: ReturnType<typeof driver.prepare>;
+  let thrown: unknown;
+  try {
+    prepared = driver.prepare(options, sink);
+  } catch (error) {
+    thrown = error;
+    sink.report({ code: 'AX199', severity: 'error', field: 'options', message: String(error) });
+    prepared = { ok: false };
+  }
   if (!prepared.ok) {
     // A server log is often the only place this surfaces, so name the field and (in development) the reason.
     const codes = diagnostics
       .filter((d) => d.severity === 'error')
       .map((d) => d.code + (d.field ? ` ${d.field}${d.index === undefined ? '' : `[${d.index}]`}` : '') + (d.message ? `: ${d.message}` : ''))
       .join(', ');
-    throw new Error(`@axylo/ssr: driver "${driver.kind}" rejected options${codes ? ` (${codes})` : ''}`);
+    throw new Error(`@axylo/ssr: driver "${driver.kind}" rejected options${codes ? ` (${codes})` : ''}`, { cause: thrown });
   }
   return { state: prepared.state, diagnostics };
 }

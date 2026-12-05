@@ -1,4 +1,5 @@
 import { adoptRootCursor } from "./cursor.js";
+import { ringLabel, ringRadius } from "./ring-label.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -16,7 +17,6 @@ import type {
 } from "../shell/contracts.js";
 import { mountCssChart as mount } from "./basic-core.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { fitTick } from "./cartesian-core.js";
 import { color, inRange, nameOf, navigateIndex, noHit, pageOf, report, resolveLabel, type BasicOptions } from "./basic-core.js";
 import { GRID_INK, TURN, angleWithin, circleGeom, clampSeries, finite, numberFormat, polarFocus, polarPoint, readOf, sectorPath, toPolar, wrapPrepared, type Centre, cursorPass, open, put } from "./polar-core.js";
 
@@ -130,12 +130,15 @@ function polarBarDraw(s: PolarBarState, { width, height }: RenderEnv, svg: SVGSV
   if (!(dirty & 3) && s.geometry) return;
   s.geometry = null;
   if (!open(svg, width, height)) return;
-  const c = { x: width / 2, y: height / 2 }, R = Math.min(c.x, c.y) - 24;
+  const n = s.options.categories.length, m = s.series.length, radial = s.mode === "radial";
+  // Ring labels grow outward from R + 12 (see below), so the longest needs its width beside the dial, as on
+  // radar: on a square chart the old 24px margin cut "East" to "E…". Radial-mode labels sit inside the dial.
+  const c = { x: width / 2, y: height / 2 },
+    R = ringRadius(c, radial ? [] : s.options.categories, 24);
   if (!(R > 0)) return;
   s.geometry = { ...c, radius: R };
   for (let ring = 1; ring <= 4; ring++)
     put("circle", { cx: c.x, cy: c.y, r: (R * ring) / 4, class: "axylo-grid", fill: "none", stroke: GRID_INK });
-  const m = s.series.length, radial = s.mode === "radial";
   polarBarMarks(s, R, (i, inner, outer, from, to) => {
     if (outer > inner && to > from) {
       const k = i % m;
@@ -145,15 +148,16 @@ function polarBarDraw(s: PolarBarState, { width, height }: RenderEnv, svg: SVGSV
       });
     }
   });
-  const n = s.options.categories.length;
   if (!n || (radial && !m)) return;
   for (let cat = 0; cat < n; cat++) {
+    // Ring labels grow away from the dial, as radar's do: start-anchored on the right, end-anchored on the left,
+    // centred only on the vertical axis. A centred label at 3 o'clock spilled half its width back over the bars;
+    // a 14px box anchored at R + 12 clears the rim at any angle. Radial-mode labels end at the centre. The dial
+    // keeps every label at least 12px inside the canvas, so no clamp is needed.
     const [x, y] = radial
       ? [c.x - 4, c.y - (R * 0.25 + ((cat * m + m / 2) * (R * 0.75)) / (n * m))]
       : polarPoint(c, R + 12, s.start + ((cat + 0.5) * TURN) / n);
-    // Middle-anchored labels get twice the room to the nearest edge; radial labels end at the centre.
-    const room = radial ? x - 4 : 2 * Math.min(x, width - x) - 8;
-    put("text", { x, y: Math.min(height - 8, Math.max(8, y)), "text-anchor": radial ? "end" : "middle", "dominant-baseline": "middle", class: "axylo-axis-label axylo-text-halo" }, fitTick(s.options.categories[cat]!, room));
+    ringLabel(c, x, y, s.options.categories[cat]!, width);
   }
 }
 

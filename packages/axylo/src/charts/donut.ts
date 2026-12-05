@@ -141,6 +141,18 @@ export function preparePolar<O extends PolarOptions>(
   const slices = options.data,
     seen = new Set<string>(),
     positive: number[] = [];
+  // Columns or a keyed object where slice rows belong have no length: the loop below accepts them untouched
+  // and the first summary then fails on them with "slices.map is not a function". Development builds refuse
+  // them by name; the check is left out of production, where the `axylo` bundle has no bytes to spare for it.
+  if (__DEV__ && !Array.isArray(slices))
+    return (
+      report(
+        sink,
+        { code: "AX199", severity: "error", field: "data" },
+        "Polar data is an array of { label, value } slices.",
+      ),
+      null
+    );
   let max = 0,
     bad = 0,
     first = -1;

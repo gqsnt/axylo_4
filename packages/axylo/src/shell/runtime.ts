@@ -23,6 +23,7 @@ import {
   SVG_NS,
   createSkeleton,
   isSsrChild,
+  prepareNamed,
   rejectionDetail,
   setAttr,
   setText,
@@ -44,6 +45,7 @@ const FOCUS_PAINT = "var(--axylo-focus, var(--axylo-default-focus, #1f5fcc))";
 const SKELETON_CHILDREN = 3;
 const SUMMARY_INTERVAL = 1000;
 const MAX_DIAGNOSTICS = 128;
+const FOCUS_INPUT = ["keydown", "pointerdown"] as const;
 const BASE_KEYS = [
   "ready", "update", "resize", "destroy", "focus", "openTable", "closeTable", "readout", "diagnostics", "on",
 ];
@@ -358,13 +360,16 @@ export function mountRuntime<Options, State, Point, Delta>(
     seen.add(f.id);
   }
 
-  const first = driver.prepare(mountOptions.options, sink);
+  // The development build names options a driver cannot read (see prepareNamed); production is unchanged.
+  const first = __DEV__
+    ? prepareNamed(driver, mountOptions.options, sink)
+    : driver.prepare(mountOptions.options, sink);
   if (!first.ok) throw new Error("axylo/shell: options rejected" + (__DEV__ ? rejectionDetail(log) : ""));
 
   const ssrChildren = () => [...(element.children ?? [])].filter(isSsrChild);
   let doc = element.ownerDocument;
   const connectedAtMount = element.isConnected;
-  const services = servicesFor(doc);
+  let services = servicesFor(doc);
   const suppliedTheme = mountOptions.theme;
   const preservesOverlay = driver.preservesOverlay || driver.measureAndRender.preservesOverlay;
   const cssOnly = driver.cssTheme && !suppliedTheme;
@@ -652,7 +657,7 @@ export function mountRuntime<Options, State, Point, Delta>(
     return true;
   };
   const adopt = (next: Options): boolean => {
-    const prepared = driver.prepare(next, sink, state);
+    const prepared = __DEV__ ? prepareNamed(driver, next, sink, state) : driver.prepare(next, sink, state);
     if (!prepared.ok || destroyed) return false;
     state = prepared.state;
     options = next;
@@ -745,22 +750,26 @@ export function mountRuntime<Options, State, Point, Delta>(
           failure ??= error;
         }
       };
-      cleanups.reverse().forEach(finish);
-      cleanups.length = 0;
+      while (cleanups.length) finish(cleanups.pop()!);
       if (settle) settle(false);
       else figure.remove();
       settle = undefined;
       const ended = listeners.get(undefined);
       listeners.clear();
       internals.delete(chart);
-      owners.splice(owners.indexOf(inner), 1);
-      if (!owners.length) internals.delete(element);
+      if (owners.length > 1) owners.splice(owners.indexOf(inner), 1);
+      else internals.delete(element);
       inner.guides = inner.paintHover = inner.filterFocus = undefined;
       if (ended) [...ended].forEach(finish);
       host.element = host.svg = host.figure = upstream = undefined as never;
+      // The service hub owns the document and its other mounts.
       state =
         options =
         element =
+        services =
+        owners =
+        theme =
+        lookup =
         inner =
         figure =
         summary =
@@ -770,7 +779,6 @@ export function mountRuntime<Options, State, Point, Delta>(
         doc =
         tokens =
           undefined as never;
-      theme = lookup = null;
       if (!painted) {
         painted = true;
         rejectReady(new Error("axylo/shell: destroyed before ready"));
@@ -859,20 +867,19 @@ export function mountRuntime<Options, State, Point, Delta>(
     onDestroy: (listener) => on(undefined, listener),
   };
   internals.set(chart, inner);
-  const owners = (internals.get(element) as MountRecord[] | undefined) ?? [];
+  let owners = (internals.get(element) as MountRecord[] | undefined) ?? [];
   owners.push(inner);
   internals.set(element, owners);
 
   try {
     // Registration is inside the rollback so a throwing observer strands nothing registered before it.
-    const input = ["keydown", "pointerdown"];
     cleanups.push(() => {
       driver.dispose?.(svg, state);
       stopSize?.();
       stopSize = undefined;
-      if (focusable) for (const type of input) svg.removeEventListener(type, handleEvent);
+      if (focusable) for (const type of FOCUS_INPUT) svg.removeEventListener(type, handleEvent);
     });
-    if (focusable) for (const type of input) svg.addEventListener(type, handleEvent);
+    if (focusable) for (const type of FOCUS_INPUT) svg.addEventListener(type, handleEvent);
     observeSize();
     if (theme) cleanups.push(theme.subscribe(() => invalidate(DIRTY_THEME)));
     cleanups.push(services.watchDetach(element, figure, chart.destroy));

@@ -10,6 +10,7 @@ const { gzip9Bytes } = sizeCaps;
 
 class FakeEl {
   localName: string;
+  isConnected = true;
   attrs = new Map<string, string>();
   children: FakeEl[] = [];
   parentNode: FakeEl | null = null;
@@ -55,23 +56,29 @@ class FakeEl {
 }
 
 class FakeDoc {
-  resizeObservers = 0;
+  private readonly resizeCallbacks = new Set<() => void>();
   defaultView: Record<string, unknown>;
   constructor(dpr = 2) {
     const doc = this;
     this.defaultView = {
       devicePixelRatio: dpr,
       ResizeObserver: class {
-        constructor() {
-          doc.resizeObservers++;
+        constructor(private readonly deliver: () => void) {
+          doc.resizeCallbacks.add(deliver);
         }
         observe() {}
         unobserve() {}
         disconnect() {
-          doc.resizeObservers--;
+          doc.resizeCallbacks.delete(this.deliver);
         }
       },
     };
+  }
+  get resizeObservers(): number {
+    return this.resizeCallbacks.size;
+  }
+  notifyResize(): void {
+    for (const deliver of [...this.resizeCallbacks]) deliver();
   }
   createElement(tag: string, w = 120, h = 32): FakeEl {
     return new FakeEl(this, tag, w, h);
@@ -124,11 +131,20 @@ describe("P1-C: compact() / sparkline() hot-path performance & DOM reuse", () =>
     expect(host.count()).toBe(2);
     expect(svg.getAttribute("viewBox")).toBe("0 0 180 40");
 
-    // Explicit resize() on auto-sized compact() also mutates in-place without rebuilding nodes.
+    // Both observed and explicit resize() reuse the nodes of an auto-sized compact chart.
     const autoHost = doc.createElement("div", 140, 36);
-    const autoHandle = compact(autoHost as unknown as HTMLElement, { values: valuesA, label: "Auto" });
+    const autoHandle = compact(autoHost as unknown as HTMLElement, {
+      values: valuesA,
+      label: "Auto",
+    });
     const autoSvg = autoHost.children[0]!;
     const autoPath = autoSvg.children[0]!;
+    autoHost.clientWidth = 175;
+    doc.notifyResize();
+    expect(autoSvg.getAttribute("viewBox")).toBe("0 0 175 36");
+    autoPath.setAttrCalls = 0;
+    doc.notifyResize();
+    expect(autoPath.setAttrCalls).toBe(0);
     autoHandle.resize(200, 48);
     expect(autoHost.children[0]).toBe(autoSvg);
     expect(autoSvg.children[0]).toBe(autoPath);
@@ -152,6 +168,31 @@ describe("P1-C: compact() / sparkline() hot-path performance & DOM reuse", () =>
 
     handle.destroy();
     expect(host.count()).toBe(0);
+  });
+
+  it("keeps one responsive observer when detached charts are destroyed after replacement charts mount", () => {
+    const doc = new FakeDoc();
+    const values = Float64Array.of(1, 2, 1);
+    const charts: ReturnType<typeof compact>[] = [];
+    try {
+      for (let i = 0; i < 10; i++) {
+        const oldHost = doc.createElement("div");
+        const stale = compact(oldHost as unknown as HTMLElement, { values });
+        oldHost.isConnected = false;
+        doc.notifyResize();
+
+        const host = doc.createElement("div");
+        charts.push(compact(host as unknown as HTMLElement, { values }));
+        stale.destroy();
+        expect(doc.resizeObservers).toBe(1);
+        host.clientWidth = 146;
+        doc.notifyResize();
+        expect(host.children[0]!.getAttribute("viewBox")).toBe("0 0 146 32");
+      }
+    } finally {
+      for (const chart of charts) chart.destroy();
+    }
+    expect(doc.resizeObservers).toBe(0);
   });
 
   it("emits compact tenth-pixel SVG paths (<= 1 decimal digit, no -0 or NaN) across all kinds", () => {

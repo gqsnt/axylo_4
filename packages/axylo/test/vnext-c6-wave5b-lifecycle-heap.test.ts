@@ -1,5 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
+import { compact } from "../src/charts/compact";
 import { acceptedData, line, lineDriver, type LineOptions, type LineState } from "../src/charts/line";
 import { line as defaultLine } from "../src/defaults/wrap";
 import { brush } from "../src/features/brush";
@@ -321,6 +322,81 @@ describe("Wave 5B chart lifetime", () => {
     await expectCollected(probes);
     expect(feed.length()).toBe(0);
     expectIdle(doc);
+  });
+
+  it("releases the detached line SVG while the chart and its pointer capabilities are held", async () => {
+    const doc = new TestDocument();
+    const probes: Probes = [];
+    async function exercise() {
+      const host = doc.createHost();
+      const chart = line(host.element, options(), { features: [zoom(), brush()] });
+      await chart.ready;
+      chart.zoom.setDomain([3, 52]);
+      chart.brush.setRange({ x: [8, 24] });
+      const svg = svgNode(host);
+      probe(probes, "stage SVG", svg);
+      expect(svg.listenerCount()).toBeGreaterThan(2);
+      chart.destroy();
+      expect(svg.listenerCount()).toBe(0);
+      expect(host.children).toHaveLength(0);
+      expectIdle(doc);
+      return chart;
+    }
+
+    const chart = await exercise();
+    await expectCollected(probes);
+    expect(chart.zoom.domain()).toEqual([3, 52]);
+    expect(chart.brush.range()).toBeNull();
+  });
+
+  it("releases a document and its other mounts when only a destroyed handle is held", async () => {
+    const probes: Probes = [];
+    async function exercise() {
+      const doc = new TestDocument();
+      const host = doc.createHost();
+      const chart = line(host.element, options());
+      const sibling = line(host.element, options());
+      await Promise.all([chart.ready, sibling.ready]);
+      probe(probes, "document", doc);
+      probe(probes, "sibling SVG", internalsOf(sibling)!.svg);
+      chart.destroy();
+      expect(internalsOf(host)).toBe(internalsOf(sibling));
+      expect(host.children).toHaveLength(1);
+      return chart;
+    }
+
+    const chart = await exercise();
+    await expectCollected(probes);
+    expect(chart.readout()).toBeNull();
+  });
+
+  it("releases borrowed compact data and detached nodes with its handle held", async () => {
+    const probes: Probes = [];
+    function exercise() {
+      const doc = new TestDocument();
+      const host = doc.createHost();
+      const chart = compact(host.element, { values: Float64Array.of(1, 2, 3) });
+      const next = Float64Array.of(4, 5, 6);
+      chart.update({ values: next });
+      const svg = host.children[0]!;
+      probe(probes, "compact SVG", svg);
+      probe(probes, "compact path", svg.children[0]!);
+      probe(probes, "compact values", next);
+      probe(probes, "compact host", host);
+      probe(probes, "compact document", doc);
+      expect(doc.resizeObservers.size).toBe(1);
+      chart.destroy();
+      expect(host.children).toHaveLength(0);
+      expectIdle(doc);
+      return chart;
+    }
+
+    const chart = exercise();
+    await expectCollected(probes);
+    chart.destroy();
+    chart.resize(160, 48);
+    chart.update({ values: [7, 8, 9] });
+    await chart.ready;
   });
 
   it("releases borrowed line columns with the destroyed SVG still held", async () => {

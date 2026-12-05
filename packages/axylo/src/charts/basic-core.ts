@@ -40,8 +40,12 @@ export function report(sink: DiagnosticSink, diagnostic: Diagnostic, message: st
 // Paints are CSS bindings, not resolved hexes: the public token wins, then the private default the stylesheet
 // scopes under `.axylo` (light/dark via light-dark(), CanvasText under forced colours), then a hex so a chart
 // mounted without the stylesheet still draws. Written out literally so the theming test can read each binding.
+// Inline the first binding so a one-color sparkline does not retain the entire palette.
+export const enum SeriesPaint {
+  First = "var(--axylo-series-1, var(--axylo-default-series-1, #1f77b4))",
+}
 export const SERIES_PAINT = [
-  "var(--axylo-series-1, var(--axylo-default-series-1, #1f77b4))",
+  SeriesPaint.First,
   "var(--axylo-series-2, var(--axylo-default-series-2, #d62728))",
   "var(--axylo-series-3, var(--axylo-default-series-3, #2ca02c))",
   "var(--axylo-series-4, var(--axylo-default-series-4, #9467bd))",
@@ -180,3 +184,8 @@ export const luminance = (hex: string): number => {
   };
   return 0.2126 * linear(rgb >> 16) + 0.7152 * linear(rgb >> 8) + 0.0722 * linear(rgb);
 };
+
+export type Domain = readonly [number, number];
+
+export const validDomain = (d: Domain | undefined): d is Domain =>
+  !!d && Number.isFinite(d[0]) && Number.isFinite(d[1]) && d[1] > d[0];

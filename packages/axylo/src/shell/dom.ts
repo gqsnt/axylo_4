@@ -1,4 +1,4 @@
-import type { Diagnostic } from "./contracts.js";
+import type { Diagnostic, DiagnosticSink, Prepared } from "./contracts.js";
 
 // The frame-1 skeleton: exactly five shell elements, so screen readers get the summary and live region before any paint.
 export const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -110,6 +110,50 @@ export function rejectionDetail(diagnostics: readonly Diagnostic[] | undefined):
           )
           .join("; ")
     : "";
+}
+
+/** What was received, by type only: keys, lengths and kinds, never a value (data may be private). */
+function shapeOf(value: unknown, depth: number): string {
+  try {
+    if (value === null || typeof value !== "object") return value === null ? "null" : typeof value;
+    const length = (value as { length?: unknown }).length;
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return `${value.constructor.name}(${length})`;
+    if (!depth) return "{…}";
+    const keys = Object.keys(value);
+    const shown = keys.slice(0, 8).map((k) => `${k}: ${shapeOf((value as Record<string, unknown>)[k], depth - 1)}`);
+    return `{ ${shown.join(", ")}${keys.length > 8 ? ", …" : ""} }`;
+  } catch {
+    // A getter that throws must not replace the error being explained.
+    return "?";
+  }
+}
+
+/**
+ * Development builds only (callers gate on `__DEV__`, so production carries none of this). Spec 3.5 AX199: a
+ * driver that throws on options it cannot even read (a null column, rows where columns were expected) used to
+ * surface as a bare TypeError naming a property deep inside the driver, with the sink told nothing. Here the
+ * sink hears AX199 with the shape that was received, and the caller gets the same named rejection as for any
+ * refused options. It still throws, on mount and on update alike, so control flow matches production, where
+ * the driver's own error propagates; the original error rides along as `cause` with its stack.
+ */
+export function prepareNamed<Options, State>(
+  driver: { readonly prepare: (options: Options, sink: DiagnosticSink, previous?: State) => Prepared<State> },
+  options: Options,
+  sink: DiagnosticSink,
+  previous?: State,
+): Prepared<State> {
+  try {
+    return driver.prepare(options, sink, previous);
+  } catch (error) {
+    const diagnostic: Diagnostic = {
+      code: "AX199",
+      severity: "error",
+      field: "options",
+      message: `${String(error)}; received ${shapeOf(options, 2)}`,
+    };
+    sink.report(diagnostic);
+    throw new Error("axylo/shell: options rejected" + rejectionDetail([diagnostic]), { cause: error });
+  }
 }
 
 export function createSkeleton(doc: Document, label: string, summaryText: string, focusable = true): Skeleton {

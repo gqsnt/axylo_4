@@ -20,6 +20,12 @@ export interface SsrOptions {
   readonly themeValues?: Readonly<Record<string, string>>;
   readonly includeTable?: boolean;
   readonly maxTableRows?: number;
+  /**
+   * Scopes the summary id (`<prefix>-summary`) and every SVG fragment id (`<prefix>-id-<n>`), which makes the
+   * output byte-for-byte deterministic. Without it the ids are drawn from a per-process counter under `axylo-ssr-`.
+   * Characters that cannot appear in an id or in `url(#…)` (whitespace, quotes, parentheses, backslash, control
+   * characters) are written as `-`.
+   */
   readonly idPrefix?: string;
   readonly sink?: DiagnosticSink;
 }
@@ -31,7 +37,14 @@ export interface SsrResult {
   readonly diagnostics: readonly Diagnostic[];
 }
 
-/** Rewrites driver-generated SVG IDs (e.g. clipPath) to deterministic prefix-scoped IDs. */
+/**
+ * Rewrites driver-generated SVG IDs (clipPath, gradient, marker) to prefix-scoped IDs.
+ *
+ * Drivers name fragments from module counters (`axylo-clip-1`, `axylo-area-fade-1`). The browser's copy of the
+ * library starts those counters at zero again, so a server id left as drawn is reissued to the first chart
+ * mounted on the client; `url(#id)` resolves to the first match in the document, and one of the two charts is
+ * then clipped or filled by the other's fragment. Server ids therefore always leave the drivers' namespace.
+ */
 function normalizeSvgIds(root: VirtualElement, prefix: string): void {
   const idMap = new Map<string, string>();
   const nodes: VirtualElement[] = [];
@@ -89,12 +102,18 @@ export function renderToString<O, S, P, D = never>(
   // becomes `width="NaN"` and NaN geometry in every mark, so a size that is not a number is the default.
   const width = Number.isFinite(ssrOpts?.width) ? ssrOpts!.width! : 640;
   const height = Number.isFinite(ssrOpts?.height) ? ssrOpts!.height! : 360;
-  const dpr = ssrOpts?.dpr ?? 1;
+  // A ratio read from a client hint (`Number(headers['sec-ch-dpr'])`) is NaN when the header is absent and can be
+  // any number a client chooses to send: a negative ratio sizes a typed array below zero and fails the render,
+  // and NaN is written into the hydration marker, which then never matches.
+  const dpr = Number.isFinite(ssrOpts?.dpr) && ssrOpts!.dpr! > 0 ? ssrOpts!.dpr! : 1;
   const given = ssrOpts?.locale ?? 'en';
   const locale = safeLocale(given);
   const forcedColors = ssrOpts?.forcedColors ?? false;
   const themeValues = ssrOpts?.themeValues ?? {};
-  const idPrefix = ssrOpts?.idPrefix;
+  // An id holds no whitespace (`aria-describedby` is a space-separated list) and an unquoted `url(#…)` holds no
+  // whitespace, quote, parenthesis, backslash or control character. A prefix built from a title or a route would
+  // otherwise detach the summary from the figure and drop every clip and gradient without an error.
+  const idPrefix = ssrOpts?.idPrefix?.replace(/[\s\x00-\x1f\x7f"'()\\]/g, '-');
   const summaryId = idPrefix !== undefined ? `${idPrefix}-summary` : `axylo-ssr-${++ssrIdCounter}`;
 
   const doc = new VirtualDocument({ locale, dpr });
@@ -130,7 +149,7 @@ export function renderToString<O, S, P, D = never>(
   if (!svg.hasAttribute('height')) svg.setAttribute('height', String(height));
   if (!svg.hasAttribute('viewBox')) svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
 
-  if (idPrefix !== undefined) normalizeSvgIds(svg, idPrefix);
+  normalizeSvgIds(svg, idPrefix ?? summaryId);
 
   // The standalone SVG and the figure share these exact bytes, including normalized fragment IDs.
   const stageHtml = stage.toHTML();

@@ -1,4 +1,5 @@
 import { adoptRootCursor } from "./cursor.js";
+import { ringLabel, ringRadius } from "./ring-label.js";
 import type {
   AnyFeature,
   CapabilitiesOf,
@@ -27,7 +28,6 @@ import {
   resolveLabel,
   type BasicOptions,
 } from "./basic-core.js";
-import { fitTick } from "./cartesian-core.js";
 import {
   DASHES,
   GRID_INK,
@@ -202,10 +202,8 @@ function radarDraw(
   // Reserve room for the longest axis label at 3 and 9 o'clock, capped so the web stays readable.
   // Priced like fitTick (7px a character) plus the 14px gap, 4px edge and 1px rounding slack:
   // a 6.5px estimate cut the very label it was sized for ("Power" became "Po…r").
-  let longest = 0;
-  for (const name of s.names) longest = Math.max(longest, name.length);
   const c = { x: width / 2, y: height / 2 },
-    radius = Math.min(c.y - 28, c.x - Math.min(Math.max(28, longest * 7 + 19), c.x * 0.4));
+    radius = ringRadius(c, s.names, 28);
   if (!(radius > 0)) return;
   s.geometry = { ...c, radius };
   const n = s.names.length,
@@ -234,26 +232,9 @@ function radarDraw(
       class: "axylo-axis",
       stroke: GRID_INK,
     });
-    const mid = Math.abs(lx - c.x) < 1,
-      room = mid ? width - 4 : lx > c.x ? width - lx - 4 : lx - 4,
-      name = s.names[a]!,
-      // A name too long for its room goes on two lines at its last word gap before fitTick cuts letters
-      // ("Customer satisfaction" kept "Cus…ion"). Centred on the label point, 14px apart, both lines
-      // stay clear of the spoke tip; no clamp, as radius <= height / 2 - 28 keeps that point 14px in.
-      lines = name.length * 7 > room ? name.split(/ (?=\S+$)/) : [name];
-    let ty = ly - 7 * (lines.length + 1);
-    for (const line of lines)
-      put(
-        "text",
-        {
-          x: lx,
-          y: (ty += 14),
-          "text-anchor": mid ? "middle" : lx > c.x ? "start" : "end",
-          "dominant-baseline": "middle",
-          class: "axylo-axis-label axylo-text-halo",
-        },
-        fitTick(line, room),
-      );
+    // A name too long for its room goes on two lines ("Customer satisfaction" kept "Cus…ion"); both stay
+    // clear of the spoke tip, and no clamp is needed, as radius <= height / 2 - 28 keeps that point 14px in.
+    ringLabel(c, lx, ly, s.names[a]!, width, true);
   }
   s.options.series.forEach((series, k) => {
     const paint = series.color ?? color(k),

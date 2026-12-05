@@ -28,14 +28,17 @@ export const readouts = new WeakMap<object, PointerReadout>();
 export { htmlEl } from "../shell/dom.js";
 
 type Handlers = { [K in keyof HTMLElementEventMap]?: (event: HTMLElementEventMap[K]) => void };
-/** Listeners sit on the chart's own nodes, so teardown releases them with the figure. */
+/** A retained capability can keep its unsubscribe function after teardown. */
 export function listen(target: EventTarget, handlers: Handlers, capture?: boolean): () => void {
   const toggle = (method: "addEventListener" | "removeEventListener") => {
     for (const type in handlers)
       target[method]?.(type, handlers[type as "click"] as EventListener, capture);
   };
   toggle("addEventListener");
-  return () => toggle("removeEventListener");
+  return () => {
+    toggle("removeEventListener");
+    target = handlers = undefined as never;
+  };
 }
 
 /** Respond immediately, then keep only the latest pointer position until the next frame. */
