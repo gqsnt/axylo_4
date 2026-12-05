@@ -1,13 +1,13 @@
 {
- "commit": "ec6524370916aa98b8dea94a94628caca5f61e05",
+ "commit": "897e251c19200bb6434ee699b39ea13739f88a0d",
  "dirty": true,
- "measuredAt": "2026-12-05T10:25:19.452Z",
- "date": "2026-12-05T10:25:19.452Z",
+ "measuredAt": "2026-12-05T11:01:46.089Z",
+ "date": "2026-12-05T11:01:46.089Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-05T10:25:17.128Z",
-  "axylo": "sha512-9hs3YErletaZJduaW1z7DoEWDfPKaNJYcHqUU0+1TsKhL9AL2rDXlHTagQmchYIBp1LZGSQ34mV6vkNx1EXeig==",
-  "commit": "ec6524370916aa98b8dea94a94628caca5f61e05",
+  "at": "2026-12-05T11:01:43.849Z",
+  "axylo": "sha512-+KeEuKt/1GPThiE68+1lPBZr1BvI+45Rh1kXs3E+mJ/cJaiCVpYqK0eWe+DWWcoy+1bJgqt7ivgI0UXs9MZ0yA==",
+  "commit": "897e251c19200bb6434ee699b39ea13739f88a0d",
   "dirty": true
  },
  "cssFileBytes": 9494,
@@ -15,13 +15,13 @@
  "rows": [
   {
    "entry": "line only (export { line } from 'axylo')",
-   "minBytes": 49436,
-   "jsGzipBytes": 21349,
+   "minBytes": 53977,
+   "jsGzipBytes": 23190,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 21349,
-   "totalKiB": 20.85,
-   "targetKiB": 21,
-   "targetBytes": 21504,
+   "totalGzipBytes": 23190,
+   "totalKiB": 22.65,
+   "targetKiB": 22.875,
+   "targetBytes": 23424,
    "over": false
   },
   {
@@ -48,13 +48,13 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 290484,
-   "jsGzipBytes": 112727,
+   "minBytes": 294413,
+   "jsGzipBytes": 114355,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 112727,
-   "totalKiB": 110.08,
-   "targetKiB": 110.125,
-   "targetBytes": 112768,
+   "totalGzipBytes": 114355,
+   "totalKiB": 111.67,
+   "targetKiB": 112.8125,
+   "targetBytes": 115520,
    "over": false
   },
   {
@@ -763,13 +763,13 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 291075,
-   "jsGzipBytes": 113480,
+   "minBytes": 295008,
+   "jsGzipBytes": 115023,
    "cssFileGzipBytes": 2592,
-   "totalGzipBytes": 116072,
-   "totalKiB": 113.35,
-   "targetKiB": 113.5,
-   "targetBytes": 116224,
+   "totalGzipBytes": 117615,
+   "totalKiB": 114.86,
+   "targetKiB": 116.0625,
+   "targetBytes": 118848,
    "over": false
   },
   {
@@ -807,25 +807,25 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 290511,
-  "splitRebuiltMinBytes": 290484,
+  "rebuiltMinBytes": 294444,
+  "splitRebuiltMinBytes": 294413,
   "driftBytes": 0,
-  "packedMinBytes": 290484,
+  "packedMinBytes": 294413,
   "directories": [
    {
     "directory": "charts",
-    "min B": 212650,
-    "share": "73.5%"
+    "min B": 212654,
+    "share": "72.5%"
    },
    {
     "directory": "features",
-    "min B": 30430,
-    "share": "10.5%"
+    "min B": 34033,
+    "share": "11.6%"
    },
    {
     "directory": "shell",
     "min B": 14146,
-    "share": "4.9%"
+    "share": "4.8%"
    },
    {
     "directory": "hierarchy",
@@ -854,8 +854,8 @@
    },
    {
     "directory": "defaults",
-    "min B": 1782,
-    "share": "0.6%"
+    "min B": 2108,
+    "share": "0.7%"
    },
    {
     "directory": "inspection",
@@ -882,7 +882,7 @@
    },
    {
     "file": "charts/sankey.ts",
-    "bytes": 8022
+    "bytes": 8024
    },
    {
     "file": "charts/donut.ts",
@@ -914,7 +914,7 @@
    },
    {
     "file": "charts/line.ts",
-    "bytes": 6747
+    "bytes": 6749
    },
    {
     "file": "charts/tree.ts",
@@ -1011,6 +1011,10 @@
    {
     "file": "shell/services.ts",
     "bytes": 3635
+   },
+   {
+    "file": "features/editorial.ts",
+    "bytes": 3603
    },
    {
     "file": "charts/waterfall.ts",
@@ -1121,12 +1125,12 @@
     "bytes": 1019
    },
    {
-    "file": "charts/cloud-retain.ts",
-    "bytes": 898
+    "file": "defaults/line.ts",
+    "bytes": 908
    },
    {
-    "file": "defaults/line.ts",
-    "bytes": 582
+    "file": "charts/cloud-retain.ts",
+    "bytes": 898
    },
    {
     "file": "features/styles.ts",
