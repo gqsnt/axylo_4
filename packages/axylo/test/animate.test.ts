@@ -265,15 +265,20 @@ const ascending = (animations: FakeAnimation[]) => {
 };
 describe("animate() entrance", () => {
   it("bar: every series grows from the baseline with a stagger", async () => {
-    const { doc, chart } = await run(mountBar);
+    const { doc, el, chart } = await run(mountBar);
     const bars = doc.animations.filter((a) => /\baxylo-bar\b/.test(classOf(a)));
     expect(bars.length).toBe(3);
+    // Motion Policy v0: grow from the painted zero line, not the bottom of each bar's box.
+    const zero = all(el)
+      .find((c) => c.getAttribute("class") === "axylo-zero")!
+      .getAttribute("d")!;
+    const zeroY = zero.slice(1).split(/[,h]/)[1];
     for (const a of bars) {
       expect(a.keyframes[0]).toMatchObject({
         transform: "scaleY(0)",
         opacity: 0,
-        transformBox: "fill-box",
-        transformOrigin: "center bottom",
+        transformBox: "view-box",
+        transformOrigin: `0px ${zeroY}px`,
       });
       expect(a.keyframes[1]).toMatchObject({ transform: "scaleY(1)", opacity: 1 });
       expect(a.options).toMatchObject({
@@ -286,32 +291,39 @@ describe("animate() entrance", () => {
     chart.destroy();
   });
 
-  it("bar: horizontal bars grow along x from the left", async () => {
-    const { doc, chart } = await run((el, f) =>
+  it("bar: horizontal bars grow along x from the zero line", async () => {
+    const { doc, el, chart } = await run((el, f) =>
       bar(el, { ...barOpts, orientation: "horizontal" }, { features: [f] }),
     );
     const bars = doc.animations.filter((a) => /\baxylo-bar\b/.test(classOf(a)));
     expect(bars.length).toBe(3);
+    const zero = all(el)
+      .find((c) => c.getAttribute("class") === "axylo-zero")!
+      .getAttribute("d")!;
     expect(bars[0]!.keyframes[0]).toMatchObject({
       transform: "scaleX(0)",
-      transformOrigin: "left center",
+      transformOrigin: `${zero.slice(1).split(",")[0]}px 0px`,
     });
     chart.destroy();
   });
 
   it("stagger is capped at 180 ms and can be disabled; delay offsets every mark", async () => {
-    const pts = (n: number) => Array.from({ length: n }, (_, i) => i);
+    // Scatter is Tier 3 now; 40 bar series exercise the same per-mark stagger cap.
     const a = await run(
       (el, f) =>
-        scatter(
+        bar(
           el,
-          { label: "P", series: [{ name: "A", x: pts(40), y: pts(40) }] },
+          {
+            label: "P",
+            categories: ["A"],
+            series: Array.from({ length: 40 }, (_, i) => ({ name: "S" + i, values: [i + 1] })),
+          },
           { features: [f] },
         ),
       animate({ delay: 50 }),
     );
     const delays = a.doc.animations
-      .filter((x) => /\baxylo-point\b/.test(classOf(x)))
+      .filter((x) => /\baxylo-bar\b/.test(classOf(x)))
       .map((x) => x.options.delay as number);
     expect(delays.length).toBeGreaterThan(12);
     expect(Math.max(...delays)).toBe(50 + 180);
@@ -349,35 +361,27 @@ describe("animate() entrance", () => {
       );
       const slices = marks(doc, "slice");
       expect(slices.map((a) => a.target.getAttribute("data-index"))).toEqual(["0", "1", "2"]);
+      // Motion Policy v0 lab 3: one clock hand, so no per-slice rotation and one shared start; every
+      // frame's outer edge starts on the 320,150 pivot's ring rather than spinning about it.
       for (const a of slices) {
-        expect(a.keyframes[0]).toMatchObject({
-          transform: "rotate(-36deg) scale(0.88)",
-          opacity: 0,
-          transformOrigin: "320px 150px",
-          transformBox: "view-box",
-        });
-        expect(a.keyframes[1]).toMatchObject({ transform: "rotate(0deg) scale(1)", opacity: 1 });
+        expect(a.options.delay).toBe(slices[0]!.options.delay);
+        for (const k of a.keyframes) expect(k.transform).toBeUndefined();
+        const start = String(a.keyframes[0]!.d).match(/^path\("M(-?[\d.e-]+),(-?[\d.e-]+)/)!;
+        expect(Math.hypot(+start[1]! - 320, +start[2]! - 150)).toBeCloseTo(138, 1);
       }
-      ascending(slices);
       const labels = marks(doc, "slice-label");
       expect(labels).toHaveLength(3);
-      expect(labels[0]!.options.delay).toBeGreaterThan(slices[2]!.options.delay!);
-      expect(labels[0]!.keyframes).toEqual([
-        { opacity: 0 },
-        { opacity: 0, offset: 0.55 },
-        { opacity: 1 },
-      ]);
+      expect(labels[0]!.options.delay).toBeGreaterThanOrEqual(
+        slices[2]!.options.delay! + (slices[2]!.options.duration as number),
+      );
+      expect(labels[0]!.keyframes).toEqual([{ opacity: 0 }, { opacity: 1 }]);
       chart.destroy();
     },
   );
 
-  it("scatter: points fade and settle", async () => {
+  it("scatter: renders instantly (Motion Policy v0, Tier 3)", async () => {
     const { doc, chart } = await run(mountScatter);
-    expect(doc.animations.length).toBeGreaterThan(0);
-    const pts = doc.animations.filter((a) => /\baxylo-point\b/.test(classOf(a)));
-    expect(pts.length).toBeGreaterThan(0);
-    expect(pts[0]!.keyframes[0]).toMatchObject({ transform: "scale(0.96)", opacity: 0 });
-    expect(pts[0]!.keyframes[1]).toMatchObject({ transform: "scale(1)", opacity: 1 });
+    expect(doc.animations.length).toBe(0);
     chart.destroy();
   });
 
@@ -437,7 +441,7 @@ describe("animate() entrance", () => {
   });
 
   it("writes no style attribute and no <style> element", async () => {
-    for (const m of [mountBar, mountLine, mountDonut, mountScatter]) {
+    for (const m of [mountBar, mountLine, mountDonut]) {
       const { doc, el, chart } = await run(m);
       expect(doc.animations.length).toBeGreaterThan(0);
       const nodes = all(el);
@@ -475,7 +479,7 @@ describe("specialized entrances on rendered marks", () => {
     ascending(areas);
     for (const a of [...areas, ...marks(doc, "point")]) {
       expect(a.keyframes[0]).toMatchObject({
-        transform: "scale(0.1)",
+        transform: "scale(0.9)",
         opacity: 0,
         transformBox: "view-box",
         transformOrigin: "center",
@@ -500,7 +504,7 @@ describe("specialized entrances on rendered marks", () => {
     ascending(arcs);
     expect(arcs.map((a) => a.target.getAttribute("data-index"))).toEqual(["0", "1", "2"]);
     expect(arcs[0]!.keyframes[0]).toMatchObject({
-      transform: "scale(0.15)",
+      transform: "scale(0.9)",
       transformBox: "view-box",
       transformOrigin: "center",
     });
@@ -519,16 +523,20 @@ describe("specialized entrances on rendered marks", () => {
         { features: [f] },
       ),
     );
-    const needle = marks(doc, "needle")[0]!;
-    expect(needle.keyframes[0]).toMatchObject({
-      transform: `rotate(${angle}rad)`,
-      transformBox: "view-box",
-      transformOrigin: "center",
-    });
-    expect(needle.keyframes[1]!.transform).toBe("rotate(0rad)");
-    expect(marks(doc, "track")[0]!.keyframes).toEqual([{ opacity: 0 }, { opacity: 1 }]);
-    if (value > 0)
-      expect(marks(doc, "arc")[0]!.keyframes.map((f) => f.strokeDashoffset)).toEqual(["300", "0"]);
+    // Motion Policy v0 (lab 4): the track appears at once; a reading clamped to the minimum has no travel.
+    expect(marks(doc, "track")).toEqual([]);
+    const needle = marks(doc, "needle")[0];
+    if (angle === 0) expect(needle).toBeUndefined();
+    else {
+      expect(needle!.keyframes[0]).toMatchObject({
+        transform: `rotate(${angle}rad)`,
+        transformBox: "view-box",
+      });
+      expect(needle!.keyframes[1]!.transform).toBe("rotate(0rad)");
+      // The arc travels with the needle: same duration, easing and delay.
+      const arc = marks(doc, "arc")[0]!;
+      expect(arc.options).toEqual(needle!.options);
+    }
     chart.destroy();
   });
 
@@ -551,11 +559,7 @@ describe("specialized entrances on rendered marks", () => {
       const origin = String(frame.transformOrigin).split(" ");
       expect(parseFloat(origin[horizontal ? 0 : 1]!)).toBeCloseTo(offset, 1);
       expect(dots[0]!.options.delay).toBeGreaterThan(stem.options.delay!);
-      expect(dots[0]!.keyframes.map((f) => f.transform)).toEqual([
-        "scale(0)",
-        "scale(1.12)",
-        "scale(1)",
-      ]);
+      expect(dots[0]!.keyframes.map((f) => f.transform)).toEqual(["scale(0)", "scale(1)"]);
       chart.destroy();
     },
   );
@@ -580,7 +584,9 @@ describe("specialized entrances on rendered marks", () => {
       ascending(dots.slice(0, 2));
       ascending(dots.slice(2));
       expect(dots[2]!.options.delay).toBeGreaterThan(dots[0]!.options.delay!);
-      expect(dots.every((a) => a.keyframes[1]!.transform === "scale(1.12)")).toBe(true);
+      expect(
+        dots.every((a) => a.keyframes[1]!.transform === "scale(1)" && a.keyframes.length === 2),
+      ).toBe(true);
       chart.destroy();
     },
   );
@@ -644,12 +650,11 @@ describe("specialized entrances on rendered marks", () => {
       (a, b) => Number(a.target.getAttribute("x")) - Number(b.target.getAttribute("x")),
     );
     const [down, up] = marks(doc, "ribbon");
-    ascending([nodes[0]!, up!, nodes[1]!, down!, nodes[2]!]);
-    expect(up!.keyframes[0]).toMatchObject({
-      transform: "scaleX(0)",
-      transformOrigin: "left center",
-      transformBox: "fill-box",
-    });
+    ascending([nodes[0]!, nodes[1]!, nodes[2]!]);
+    // Motion Policy v0: a ribbon is uncovered (never squeezed) as soon as its source column appears.
+    expect(up!.options.delay).toBe(nodes[0]!.options.delay);
+    expect(down!.options.delay).toBe(nodes[1]!.options.delay);
+    expect(up!.keyframes[0]).toEqual({ clipPath: "inset(0 100% 0 0)" });
     chart.destroy();
   });
 
@@ -722,7 +727,7 @@ describe("specialized entrances on rendered marks", () => {
           transformOrigin: "center",
         });
       else {
-        expect(nodes[0]!.keyframes[1]!.transform).toBe("scale(1.12)");
+        expect(nodes[0]!.keyframes[1]!.transform).toBe("scale(1)");
         expect(marks(doc, "edge")[0]!.keyframes.map((f) => f.strokeDashoffset)).toEqual([
           "300",
           "0",

@@ -1,8 +1,9 @@
 // axylo/features/editorial: C20 editorial defaults for the batteries root only; lean leaves never import this.
-import type { ChromeHost } from "./chrome-core.js";
+import type { LineHost } from "../charts/line.js";
 import { timeTicks } from "./time.js";
 import { emphasizeSeries } from "./pointer-frame.js";
 import { color, nameOf } from "../charts/basic-core.js";
+import { setAttr, svgNode, updateSvg } from "../shell/runtime.js";
 
 /**
  * Compact number text that stays exact: the unit absorbs magnitude, the mantissa keeps every significant digit
@@ -91,6 +92,10 @@ export function relaxLabels(
 ): Float64Array | null {
   const n = want.length;
   if (n * gap > bottom - top) return null;
+  if (n === 1) {
+    const y = Math.max(want[0]!, top);
+    return Float64Array.of(y > bottom ? y - (y - bottom) : y);
+  }
   const order = [...want.keys()].sort((a, b) => want[a]! - want[b]!);
   const out = new Float64Array(n);
   let y = -Infinity;
@@ -104,8 +109,6 @@ export function relaxLabels(
   }
   return out;
 }
-
-const NS = "http://www.w3.org/2000/svg";
 
 export const EDITORIAL_CSS =
   ".axylo-grid line{vector-effect:non-scaling-stroke;shape-rendering:crispEdges}" +
@@ -126,7 +129,7 @@ interface EditorialText {
 export function editorial(text: EditorialText) {
   return {
     id: "editorial",
-    setup(host: ChromeHost) {
+    setup(host: LineHost) {
       const el = host.element,
         svg = host.svg,
         doc = el.ownerDocument;
@@ -143,8 +146,7 @@ export function editorial(text: EditorialText) {
       add("axylo-ed-sub", text.subtitle, true);
       add("axylo-ed-title", text.title, true);
       add("axylo-ed-source", text.source, false);
-      const g = doc.createElementNS(NS, "g") as SVGGElement;
-      g.setAttribute("aria-hidden", "true");
+      const g = svgNode(doc, "g", { "aria-hidden": "true" });
       // Reuses the legend's emphasis marker so CSS dims every other series; labels carry data-ed, not data-series.
       const focus = (e: Event) => {
         const s = (e.target as Element).getAttribute?.("data-ed");
@@ -152,55 +154,68 @@ export function editorial(text: EditorialText) {
       };
       g.addEventListener("pointerover", focus);
       g.addEventListener("pointerout", focus);
+      let size: ReturnType<typeof sizeOf> | undefined;
       const draw = () => {
-        el.setAttribute("data-axylo-size", sizeOf(el.clientWidth));
-        g.replaceChildren();
-        const geo = host.geometry?.(),
-          series = (
-            host.options() as {
-              data?: { series?: { name?: string; values: ArrayLike<number>; color?: string }[] };
-            }
-          ).data?.series;
-        if (!svg || !geo?.yDomain || !series || el.clientWidth < 480) return;
+        const geo = host.geometry?.();
+        setAttr(el, "data-axylo-size", (size ??= sizeOf(el.clientWidth)));
+        if (!svg || !geo?.yDomain || size === "xs") {
+          if (g.children.length) g.replaceChildren();
+          return;
+        }
+        const { series } = host.options().data;
         const { plot } = geo,
-          [y0, y1] = geo.yDomain,
-          hidden: boolean[] = [];
-        for (const m of svg.children[4]?.children ?? [])
-          hidden[+m.getAttribute("data-series")!] = m.getAttribute("display") === "none";
-        const want = new Float64Array(series.length),
-          shown: number[] = [];
-        series.forEach((s, i) => {
+          [y0, y1] = geo.yDomain;
+        const marks = svg.children[4]?.children;
+        const want = new Float64Array(series.length);
+        const shown: number[] = [];
+        for (let i = 0; i < series.length; i++) {
+          if (marks?.[i]?.getAttribute("display") === "none") continue;
+          const s = series[i]!;
           let k = s.values.length - 1;
           while (k >= 0 && !Number.isFinite(s.values[k]!)) k--;
-          if (k < 0 || hidden[i]) return;
+          if (k < 0) continue;
           want[shown.length] =
             plot.top + plot.height - ((s.values[k]! - y0) / (y1 - y0 || 1)) * plot.height - 4;
           shown.push(i);
-        });
+        }
         const ys = relaxLabels(
           want.subarray(0, shown.length),
           13,
           plot.top + 10,
           plot.top + plot.height,
         );
-        if (!ys) return;
-        shown.forEach((i, j) => {
-          const t = doc.createElementNS(NS, "text");
-          t.setAttribute("class", "axylo-ed-label");
-          t.setAttribute("data-ed", String(i));
-          t.setAttribute("x", String(plot.left + plot.width - 2));
-          t.setAttribute("y", String(ys[j]));
-          t.setAttribute("text-anchor", "end");
-          t.setAttribute("fill", series[i]!.color ?? color(i));
-          t.textContent = nameOf(series[i]!.name, i);
-          g.append(t);
-        });
-        svg.append(g);
+        if (ys)
+          for (let j = 0; j < shown.length; j++) {
+            const i = shown[j]!;
+            const t =
+              g.children[j] ??
+              svgNode(doc, "text", {
+                class: "axylo-ed-label",
+                "text-anchor": "end",
+              });
+            updateSvg(
+              t,
+              {
+                "data-ed": i,
+                x: plot.left + plot.width - 2,
+                y: ys[j]!,
+                fill: series[i]!.color ?? color(i),
+              },
+              nameOf(series[i]!.name, i),
+            );
+            if (!t.parentNode) g.append(t);
+          }
+        for (let j = g.children.length - 1; j >= (ys?.length ?? 0); j--) g.children[j]!.remove();
+        if (ys && g !== svg.lastElementChild) svg.append(g);
       };
-      const off = [host.chart.on?.("render", draw), host.chart.on?.("resize", draw)];
-      void host.chart.ready.then(draw);
+      const offRender = host.chart.on("render", draw);
+      // The shell already observes responsive charts, and fixed charts can resize explicitly.
+      const offResize = host.chart.on("resize", () => {
+        size = undefined;
+      });
       return () => {
-        for (const f of off) f?.();
+        offRender();
+        offResize();
         g.removeEventListener("pointerover", focus);
         g.removeEventListener("pointerout", focus);
         g.remove();
