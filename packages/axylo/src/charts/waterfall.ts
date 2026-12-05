@@ -40,11 +40,16 @@ export interface WaterfallStep {
 }
 type WaterfallData =
   | { readonly steps: readonly WaterfallStep[] }
-  | { readonly categories: readonly string[]; readonly values: ArrayLike<number>; readonly kinds?: readonly WaterfallKind[] };
+  | {
+      readonly categories: readonly string[];
+      readonly values: ArrayLike<number>;
+      readonly kinds?: readonly WaterfallKind[];
+    };
 interface WaterfallSettings extends CartesianOptions {
   readonly orientation?: "vertical" | "horizontal";
 }
-export type WaterfallOptions = WaterfallSettings & (WaterfallData | { readonly data: WaterfallData });
+export type WaterfallOptions = WaterfallSettings &
+  (WaterfallData | { readonly data: WaterfallData });
 export interface WaterfallPoint {
   readonly index: number;
   readonly label: string;
@@ -57,10 +62,9 @@ export interface WaterfallPoint {
 interface WaterfallState extends ExtensionState {
   readonly options: WaterfallOptions;
   readonly labels: readonly string[];
-  readonly kinds: readonly WaterfallKind[];
+  readonly kinds: readonly (WaterfallKind | undefined)[];
   readonly colors: readonly (string | undefined)[];
   readonly delta: Float64Array;
-  readonly start: Float64Array;
   readonly total: Float64Array;
   readonly valueDomain: Domain;
   readonly bounds: Float64Array;
@@ -78,7 +82,7 @@ const outlinePaint = (outlined: boolean, fill: string) => ({
 const pointOf = (s: WaterfallState, index: number): WaterfallPoint => ({
   index,
   label: s.labels[index]!,
-  kind: s.kinds[index]!,
+  kind: s.kinds[index] ?? "delta",
   delta: Number.isFinite(s.delta[index]) ? s.delta[index]! : null,
   total: s.total[index]!,
 });
@@ -92,17 +96,23 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
     if (!validDomains(options, sink)) return { ok: false };
     const data = "data" in options ? options.data : options,
       isSteps = "steps" in data;
-    if (!isSteps && (data.values.length !== data.categories.length || (data.kinds && data.kinds.length !== data.categories.length))) {
-      report(sink, { code: "AX100", severity: "error", field: "values" }, __DEV__ ? "categories, values and kinds must have the same length." : "");
+    if (
+      !isSteps &&
+      (data.values.length !== data.categories.length ||
+        (data.kinds && data.kinds.length !== data.categories.length))
+    ) {
+      report(
+        sink,
+        { code: "AX100", severity: "error", field: "values" },
+        __DEV__ ? "categories, values and kinds must have the same length." : "",
+      );
       return { ok: false };
     }
     const n = isSteps ? data.steps.length : data.categories.length,
       delta = new Float64Array(n),
-      start = new Float64Array(n),
       total = new Float64Array(n),
-      given = new Float64Array(n),
-      labels: string[] = [],
-      kinds: WaterfallKind[] = [],
+      labels = new Array<string>(n),
+      kinds: (WaterfallKind | undefined)[] = [],
       colors: (string | undefined)[] = [],
       [vlo, vhi] = options.yDomain ?? [-Infinity, Infinity];
     let running = 0,
@@ -114,41 +124,46 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
     for (let i = 0; i < n; i++) {
       const st = isSteps ? data.steps[i]! : null,
         rawKind = isSteps ? st!.kind : data.kinds?.[i],
-        kind: WaterfallKind = rawKind === "subtotal" || rawKind === "total" ? rawKind : "delta",
+        checkpoint = rawKind === "total" || rawKind === "subtotal",
         rawVal = isSteps ? st!.value : data.values[i];
-      labels.push(String(isSteps ? st!.label : data.categories[i]!));
-      kinds.push(kind);
-      colors.push(st?.color);
-      let value = rawVal ?? NaN;
-      // A step that would overflow the running total is a gap, so later totals stay exact.
-      if (kind === "delta" && !Number.isFinite(running + value)) value = NaN;
-      given[i] = kind === "delta" ? value : 0;
-      if (kind === "delta") {
-        start[i] = running;
-        delta[i] = value;
-        if (Number.isFinite(value)) running += value;
-      } else {
-        start[i] = 0;
-        delta[i] = i ? running - total[i - 1]! : running;
+      labels[i] = String(isSteps ? st!.label : data.categories[i]!);
+      if (st?.color !== undefined) colors[i] = st.color;
+      const start = checkpoint ? 0 : running;
+      if (checkpoint) {
+        kinds[i] = rawKind;
         if (rawVal !== undefined && !(Math.abs(rawVal - running) <= 1e-9)) {
           if (!mismatches++) mismatch = i;
         }
+      } else {
+        const value = rawVal ?? NaN,
+          end = running + value;
+        // An overflowing step is a gap and leaves the next step's origin intact.
+        if (Number.isFinite(end)) {
+          running = end;
+          delta[i] = value;
+        } else delta[i] = NaN;
       }
       total[i] = running;
-      low = Math.min(low, start[i]!, running);
-      high = Math.max(high, start[i]!, running);
+      low = Math.min(low, running);
+      high = Math.max(high, running);
       if (
-        Number.isFinite(given[i]) &&
-        Math.max(start[i]!, running) >= vlo &&
-        Math.min(start[i]!, running) <= vhi
+        Number.isFinite(delta[i]) &&
+        Math.max(start, running) >= vlo &&
+        Math.min(start, running) <= vhi
       )
         visible++;
     }
-    reportGaps(sink, "values", given, n);
+    reportGaps(sink, "values", delta);
     if (mismatches)
       report(
         sink,
-        { code: "AX199", severity: options.strict ? "error" : "warning", field: "value", index: mismatch, count: mismatches },
+        {
+          code: "AX199",
+          severity: options.strict ? "error" : "warning",
+          field: "value",
+          index: mismatch,
+          count: mismatches,
+        },
         __DEV__
           ? `Step ${mismatch + 1} states a ${kinds[mismatch]} that differs from the running total ${numberText(total[mismatch]!)}; the running total is drawn.`
           : "",
@@ -164,7 +179,6 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
         kinds,
         colors,
         delta,
-        start,
         total,
         valueDomain: options.yDomain ?? domainOf(low, high),
         plot: null,
@@ -201,8 +215,8 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
     let connectors = "";
     for (let i = 0; i < n; i++) {
       const c = project(i, categoryDomain, catStart, along),
-        v0 = s.start[i]!,
-        v1 = s.kinds[i] === "delta" && Number.isFinite(s.delta[i]) ? v0 + s.delta[i]! : s.total[i]!;
+        v0 = s.kinds[i] ? 0 : (s.total[i - 1] ?? 0),
+        v1 = s.total[i]!;
       if (i < n - 1) {
         const t = vp(s.total[i]!),
           next = project(i + 1, categoryDomain, catStart, along);
@@ -210,11 +224,7 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
           ? `M${round(t)},${round(c + band / 2)}V${round(next - band / 2)}`
           : `M${round(c + band / 2)},${round(t)}H${round(next - band / 2)}`;
       }
-      if (
-        (s.kinds[i] === "delta" && !Number.isFinite(s.delta[i])) ||
-        Math.max(v0, v1) < vlo ||
-        Math.min(v0, v1) > vhi
-      )
+      if (!Number.isFinite(s.delta[i]) || Math.max(v0, v1) < vlo || Math.min(v0, v1) > vhi)
         continue;
       const a = vp(v0),
         b = vp(v1),
@@ -233,9 +243,9 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
       // therefore drawn as an outline over a light tint. Its value edges stay on the values, so the stroke is
       // centred on the connector and the entrance still grows from the previous total; across the band it is
       // inset by half the stroke, so it looks as wide as a solid bar. Bars too thin for an outline stay solid.
-      const down = s.kinds[i] === "delta" && s.delta[i]! < 0,
+      const down = s.delta[i]! < 0,
         inset = down && band > 3 * DOWN_STROKE && size > 2 * DOWN_STROKE ? DOWN_STROKE / 2 : 0,
-        fill = s.colors[i] ?? SERIES_PAINT[s.kinds[i] !== "delta" ? 2 : down ? 1 : 0],
+        fill = s.colors[i] ?? SERIES_PAINT[s.kinds[i] ? 2 : down ? 1 : 0],
         x = round(horizontal ? rx : rx + inset),
         y = round(horizontal ? ry + inset : ry),
         width = round(horizontal ? rw : rw - 2 * inset),
@@ -302,7 +312,12 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
     }),
   createLookup: (s) => boxLookup(s, 8),
   geometry: (s) =>
-    categoryGeometry(s.plot, slotDomain(s.labels.length), s.valueDomain, s.options.orientation === "horizontal"),
+    categoryGeometry(
+      s.plot,
+      slotDomain(s.labels.length),
+      s.valueDomain,
+      s.options.orientation === "horizontal",
+    ),
   focusCoords: extensionFocusCoords,
   keyOf: (s, i) => labelKeyOf(s.labels, i),
   resolveKey: (s, key) => resolveLabel(s.labels, key),
@@ -318,10 +333,15 @@ export function waterfall<const Features extends readonly WaterfallFeature[]>(
     readonly features: Features & FeatureIdCheck<Features>;
   },
 ): ShellChart<WaterfallOptions, WaterfallPoint, CapabilitiesOf<Features>>;
-export function waterfall<const Features extends readonly WaterfallFeature[] | undefined = undefined>(
+export function waterfall<
+  const Features extends readonly WaterfallFeature[] | undefined = undefined,
+>(
   element: HTMLElement,
   options: WaterfallOptions,
-  extra?: Omit<MountOptions<WaterfallOptions, Features & FeatureIdCheck<NonNullable<Features>>>, "options">,
+  extra?: Omit<
+    MountOptions<WaterfallOptions, Features & FeatureIdCheck<NonNullable<Features>>>,
+    "options"
+  >,
 ): ShellChart<WaterfallOptions, WaterfallPoint>;
 export function waterfall(
   element: HTMLElement,

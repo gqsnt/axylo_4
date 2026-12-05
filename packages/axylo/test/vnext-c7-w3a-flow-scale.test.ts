@@ -281,12 +281,24 @@ describe("chord at scale", () => {
       s = prepareChord({ labels, matrix }, sink)!,
       svg = svgOf();
     chordDriver.measureAndRender(s, env, asSvg(svg), 3);
-    expect(ribbons(svg)).toHaveLength(2000);
+    const drawn = ribbons(svg);
+    expect(drawn).toHaveLength(2000);
+    // Off-diagonal pairs weigh twice as much as self-flows, and the earliest ties win.
+    expect(drawn[0]!.getAttribute("data-index")).toBe(String(n + 1));
+    expect(drawn.at(-1)!.getAttribute("data-index")).toBe(String(n + 2002));
     expect(sink.list).toContainEqual(expect.objectContaining({ code: "AX132", count: 498_500 }));
     expect(chordDriver.table(s, 500_499, 1)).toMatchObject({
       total: 500_500,
       rows: [["999", "999", "1", "0"]],
     });
+
+    // The final self-flow is outside the paint cap, but still occupies a full endpoint slot.
+    let ends = 0;
+    const lookup = chordLookup({ ...s, chordAngle: countReads(s.chordAngle, () => ends++) });
+    const pad = TURN / (2 * n);
+    const lastMid = TURN - pad - pad / (2 * n);
+    expect(lookup.hit(...polarPoint({ x: 320, y: 150 }, 50, lastMid))?.index).toBe(n + 500_499);
+    expect(ends).toBeLessThanOrEqual(Math.ceil(Math.log2(n)) + 1);
   });
 });
 

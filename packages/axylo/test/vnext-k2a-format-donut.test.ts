@@ -561,6 +561,80 @@ describe("donut draws each slice once", () => {
     expect(texts.sort()).toEqual(["A · 25%", "B · 50%", "C · 25%"]);
   });
 
+  // Geometry of a callout layout, read back from the painted marks: each leader as points, each text as a box.
+  const calloutGeometry = (svg: Node) => ({
+    leaders: byClass(svg, "axylo-leader").map((l) =>
+      l
+        .getAttribute("d")!
+        .slice(1)
+        .split("L")
+        .map((p) => p.split(",").map(Number) as [number, number]),
+    ),
+    boxes: byClass(svg, "axylo-slice-label").map((t) => {
+      // 12 px text at about 7 px per character, 7 px above and below its middle baseline.
+      const x = Number(t.getAttribute("x")),
+        y = Number(t.getAttribute("y")),
+        w = t.text.length * 7;
+      const left = t.getAttribute("text-anchor") === "start" ? x : x - w;
+      return { left, right: left + w, top: y - 7, bottom: y + 7 };
+    }),
+  });
+  const segmentGap = (cx: number, cy: number, [x0, y0]: number[], [x1, y1]: number[]) => {
+    const dx = x1! - x0!,
+      dy = y1! - y0!;
+    const t = Math.max(
+      0,
+      Math.min(1, ((cx - x0!) * dx + (cy - y0!) * dy) / (dx * dx + dy * dy || 1)),
+    );
+    return Math.hypot(x0! + t * dx - cx, y0! + t * dy - cy);
+  };
+  const boxGap = (
+    cx: number,
+    cy: number,
+    b: { left: number; right: number; top: number; bottom: number },
+  ) => Math.hypot(Math.max(b.left - cx, 0, cx - b.right), Math.max(b.top - cy, 0, cy - b.bottom));
+
+  it("callout rows pushed level with the circle keep their text and leaders off the slices", () => {
+    // Six 1% slices meet at the bottom of the circle, where only 23 px lie below the ring's 14 px reach:
+    // the rows must climb up beside the circle, and before this fix their text was drawn over the slices.
+    const data = [
+      { label: "Big", value: 46 },
+      ..."abcdef".split("").map((c) => ({ label: `Tiny ${c}`, value: 1 })),
+      { label: "Rest", value: 48 },
+    ];
+    const { svg } = render({ data, labels: "callout" }, 640, 320);
+    const R = Math.min(640 * 0.28, 320 * 0.42);
+    const { leaders, boxes } = calloutGeometry(svg);
+    expect(boxes).toHaveLength(8);
+    for (const b of boxes) expect(boxGap(320, 160, b)).toBeGreaterThan(R);
+    for (const pts of leaders) {
+      expect(Math.hypot(pts[0]![0]! - 320, pts[0]![1]! - 160)).toBeCloseTo(R + 3, 6);
+      for (let k = 1; k < pts.length; k++)
+        expect(segmentGap(320, 160, pts[k - 1]!, pts[k]!)).toBeGreaterThan(R);
+    }
+  });
+
+  it("for any slices, callout text never overlaps the circle", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.integer({ min: 1, max: 1000 }), { minLength: 1, maxLength: 9 }),
+        fc.integer({ min: 320, max: 900 }),
+        fc.integer({ min: 120, max: 600 }),
+        (values, width, height) => {
+          const data = values.map((value, i) => ({ label: `Slice ${i}`, value }));
+          const { svg } = render({ data, labels: "callout" }, width, height);
+          const { leaders, boxes } = calloutGeometry(svg);
+          if (!leaders.length) return;
+          const R = Math.min(width * 0.28, height * 0.42),
+            cx = width / 2,
+            cy = height / 2;
+          for (const b of boxes) expect(boxGap(cx, cy, b)).toBeGreaterThan(R);
+        },
+      ),
+      { numRuns: 300 },
+    );
+  });
+
   it("falls back to inside labels when one side has too many callouts for the height", () => {
     // The seven small slices lie on the left. Their 105 px of rows exceed the 98 px available.
     const data = [{ label: "A", value: 70 }, ..."BCDEFGH"].map((item) =>

@@ -323,7 +323,9 @@ function sankeyDraw(s: SankeyState, { width, height }: RenderEnv, svg: SVGSVGEle
       x: a, y: b, width: c - a, height: d - b, class: "axylo-node axylo-bar",
       "data-index": v, fill: s.colors[v] ?? color(v), stroke: BG_INK,
     });
-    const right = s.column[v] === s.columns - 1 && s.columns > 1, mid = (b + d) / 2, col = (placed[s.column[v]!] ??= new Map<number, number>());
+    // A middle label reads leftward over the incoming ribbons, so it may use only the gutter back to the
+    // previous column's nodes; the full span to the edge would print it across them and their labels.
+    const k = s.column[v]!, right = k === s.columns - 1 && s.columns > 1, mid = (b + d) / 2, col = (placed[k] ??= new Map<number, number>());
     // A gap-wide bucket holds at most one winner; keep visiting candidates in source order.
     const bucket = Math.floor(mid / LABEL_GAP);
     let overlaps = false;
@@ -342,7 +344,7 @@ function sankeyDraw(s: SankeyState, { width, height }: RenderEnv, svg: SVGSVGEle
     put("text", {
       x: right ? c + 4 : a - 4, y: mid, "dominant-baseline": "middle", "font-size": 12,
       "text-anchor": right ? "start" : "end", class: "axylo-node-label axylo-text-halo",
-    }, fitTick(s.labels[v]!, Math.floor((right ? width - c - 8 : a - 8) * 0.9)));
+    }, fitTick(s.labels[v]!, Math.floor(((right ? width - c : k ? (a - px0) / k - (c - a) : a) - 8) * 0.9)));
   }
 }
 

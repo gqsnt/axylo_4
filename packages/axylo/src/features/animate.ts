@@ -39,6 +39,7 @@ const axisGrow = (horizontal: boolean, origin = horizontal ? "left center" : "ce
 // Uncovers a line or area left to right: every x stays where the data puts it, unlike a scaleX squeeze.
 const reveal = () => [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0% 0 0)" }];
 const NUM = /-?[\d.]+(?:e[-+]?\d+)?/g;
+const numbers = (path: string | null) => (path?.match(NUM) ?? []).map(Number);
 const stroke = (length: number) =>
   [length, 0].map((offset) => ({
     strokeDasharray: String(length),
@@ -81,7 +82,7 @@ type Box = number[];
 function boxes(d: string, horizontal: boolean, zero: number): Box[] | null {
   const out: Box[] = [];
   for (const part of d.split(/(?=M)/)) {
-    const n = (part.match(/-?[\d.]+(?:e[-+]?\d+)?/g) ?? []).map(Number);
+    const n = numbers(part);
     if (n.length === 5) {
       const [x, y, w, h] = n as [number, number, number, number];
       const lo = horizontal ? y : x,
@@ -204,7 +205,22 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
       let played = false;
       let shown: unknown;
       const running: Animation[] = [];
+      const play = (
+        mark: SVGElement,
+        frames: Keyframe[],
+        options: KeyframeAnimationOptions = timing,
+      ) => {
+        const motion = mark.animate(frames, options);
+        running.push(motion);
+        return motion;
+      };
       const snapshots = new Map<string, Snapshot>();
+
+      const remember = (key: string, keys: string[], to: Box[], from = to): Snapshot => {
+        const snap = { keys, from, to };
+        snapshots.set(key, snap);
+        return snap;
+      };
 
       const stop = (): void => {
         for (const a of running) a.cancel();
@@ -238,12 +254,13 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           still.includes(kind) ||
           media(svg, "(prefers-reduced-motion: reduce)") ||
           media(svg, "(forced-colors: active)");
-        const horizontal0 = (next as { orientation?: string } | null)?.orientation === "horizontal";
+        const orientation = (next as { orientation?: string } | null)?.orientation;
+        const horizontal0 = orientation === "horizontal";
         const bespoke = kind === "bar" || kind === "histogram";
         const zeroPath = bespoke && svg?.querySelectorAll(".axylo-zero")[0]?.getAttribute("d");
         const zero = zeroPath ? +zeroPath.slice(1).split(/[,hv]/)[horizontal0 ? 0 : 1]! : NaN;
-        const barPaths = svg
-          ? Array.from(svg.querySelectorAll<SVGGeometryElement>(".axylo-bar,.axylo-bin"))
+        const barPaths = Number.isFinite(zero)
+          ? svg!.querySelectorAll<SVGGeometryElement>(".axylo-bar,.axylo-bin")
           : [];
         // Line and area paths keep their own snapshot: one row of path numbers, keyed by the command template.
         const traced =
@@ -265,15 +282,19 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           const role = m.getAttribute("class")!.split(" ")[0]!;
           const key = role + (m.getAttribute("data-series") ?? "");
           const list = boxes(m.getAttribute("d") ?? "", horizontal0, zero);
-          if (!list || !Number.isFinite(zero)) continue;
+          if (!list) continue;
           const keys = keysOf(
             role === "axylo-bar" ? inner?.state() : null,
             +(m.getAttribute("data-series") ?? 0),
             list.length,
           );
           if (keys.length !== list.length) continue;
-          const snap: Snapshot = { keys, from: list.map((b) => flat(b, zero)), to: list };
-          snapshots.set(key, snap);
+          const snap = remember(
+            key,
+            keys,
+            list,
+            list.map((b) => flat(b, zero)),
+          );
           const old = now.get(key);
           if (
             !update ||
@@ -289,22 +310,17 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           const gone = old
             ? old.keys.filter((k) => !keys.includes(k)).map((k) => before.get(k)!)
             : [];
-          snap.motion = m.animate(
-            [
-              { d: pathOf(snap.from.concat(gone), horizontal0) },
-              { d: pathOf(list.concat(gone.map((b) => flat(b, zero))), horizontal0) },
-            ] as Keyframe[],
-            timing,
-          );
-          running.push(snap.motion);
+          snap.motion = play(m, [
+            { d: pathOf(snap.from.concat(gone), horizontal0) },
+            { d: pathOf(list.concat(gone.map((b) => flat(b, zero))), horizontal0) },
+          ] as Keyframe[]);
         }
         for (const m of traced) {
           const d = m.getAttribute("d") ?? "";
-          const nums = (d.match(NUM) ?? []).map(Number);
+          const nums = numbers(d);
           const keys = [d.replace(NUM, "#")];
           const key = m.getAttribute("class")! + (m.getAttribute("data-series") ?? "");
-          const snap: Snapshot = { keys, from: [nums], to: [nums] };
-          snapshots.set(key, snap);
+          const snap = remember(key, keys, [nums]);
           const old = now.get(key);
           // Same command template means the same point count. Dense paths repaint instantly.
           if (
@@ -321,11 +337,10 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             continue;
           const at = old.to[0]!;
           snap.from = [at];
-          snap.motion = m.animate(
-            [{ d: fillPath(keys[0]!, at) }, { d: `path("${d}")` }] as Keyframe[],
-            timing,
-          );
-          running.push(snap.motion);
+          snap.motion = play(m, [
+            { d: fillPath(keys[0]!, at) },
+            { d: `path("${d}")` },
+          ] as Keyframe[]);
         }
         // Slices keep their angles keyed by label; geometry is read live, so a resize never replays them.
         const slices = (kind === "donut" || kind === "pie") && svg;
@@ -336,8 +351,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             arcs.set(+m.getAttribute("data-index")!, m);
         if (g) {
           const { keys, list, index } = spans(inner!.state());
-          const snap: Snapshot = { keys, from: list, to: list };
-          snapshots.set("slices", snap);
+          const snap = remember("slices", keys, list);
           const old = now.get("slices");
           if (update && !quiet && changed && old && list.length <= 200) {
             const before = new Map(old.keys.map((k, i) => [k, old.to[i]!]));
@@ -360,8 +374,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
                   offset: p,
                 };
               });
-              motion = m.animate(frames, timing);
-              running.push(motion);
+              motion = play(m, frames);
             });
             snap.motion = motion;
           }
@@ -373,9 +386,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           svg &&
           (inner!.state() as {
             labels: readonly string[];
-            kinds: readonly string[];
-            start: Float64Array;
-            delta: Float64Array;
+            kinds: readonly (string | undefined)[];
             total: Float64Array;
           } | null);
         const live = !quiet && (!update || changed);
@@ -388,7 +399,8 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           const ratio = (a: number, c: number) => (Math.abs(a - c) > 1e-9 && c ? a / c : 1);
           const sx = ratio(f2 - f0, x1 - x),
             sy = ratio(f3 - f1, y1 - y);
-          const motion = m.animate(
+          return play(
+            m,
             [`translate(${f0 - sx * x}px,${f1 - sy * y}px) scale(${sx},${sy})`, "none"].map(
               (transform) => ({
                 transform,
@@ -396,20 +408,18 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
                 transformOrigin: "0px 0px",
               }),
             ),
-            { duration, easing, delay: delay + wait, fill: "backwards" },
+            { ...timing, delay: delay + wait },
           );
-          running.push(motion);
-          return motion;
         };
         // A mark's geometry under a template: path numbers, or the box of a circle, polygon or rect.
         const shape = (m: Element): [string, Box, string | null] => {
           const d = m.getAttribute("d");
           const at = (k: string) => +m.getAttribute(k)!;
-          const points = (m.getAttribute("points")?.match(NUM) ?? []).map(Number);
+          const points = numbers(m.getAttribute("points"));
           return [
             d ? d.replace(NUM, "#") : m.localName,
             d
-              ? (d.match(NUM) ?? []).map(Number)
+              ? numbers(d)
               : m.localName === "circle"
                 ? [-1, -1, 1, 1].map((k, j) => at(j % 2 ? "cy" : "cx") + k * at("r"))
                 : points.length
@@ -423,18 +433,13 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
         // Keys one mark's geometry and, on an update, moves it from where its key is on screen now.
         const keyed = (m: SVGGeometryElement, key: string, on: boolean): Snapshot => {
           const [template, box, d] = shape(m);
-          const snap: Snapshot = { keys: [template], from: [box], to: [box] };
-          snapshots.set(key, snap);
+          const snap = remember(key, [template], [box]);
           const was = now.get(key);
           const from = update && on && was?.keys[0] === template && was.to[0];
           if (from && typeof m.animate === "function") {
             snap.from = [from];
             if (d) {
-              snap.motion = m.animate(
-                [{ d: fillPath(template, from) }, { d: `path("${d}")` }],
-                timing,
-              );
-              running.push(snap.motion);
+              snap.motion = play(m, [{ d: fillPath(template, from) }, { d: `path("${d}")` }]);
             } else snap.motion = morph(m, from, box, 0);
           }
           return snap;
@@ -446,72 +451,58 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           const gap = step ? Math.min(duration / 2, 720 / n) : 0;
           for (const m of rects) {
             const i = +m.getAttribute("data-index")!;
-            const [x, y, w, h] = ["x", "y", "width", "height"].map((k) => +m.getAttribute(k)!) as [
-              number,
-              number,
-              number,
-              number,
-            ];
-            const v0 = wf.start[i]!;
-            const up = (wf.kinds[i] === "delta" ? v0 + wf.delta[i]! : wf.total[i]!) >= v0;
-            const base = horizontal0 ? (up ? x : x + w) : up ? y + h : y;
+            const [, box] = shape(m);
+            const [x, y, right, bottom] = box as [number, number, number, number];
+            const up = wf.total[i]! >= (wf.kinds[i] ? 0 : (wf.total[i - 1] ?? 0));
+            const base = horizontal0 ? (up ? x : right) : up ? bottom : y;
             const label = wf.labels[i]!;
             const key = "wf" + (wf.labels.indexOf(label) < i ? label + "#" + i : label);
-            const box = [x, y, x + w, y + h];
-            const flatBox = horizontal0 ? [base, y, base, y + h] : [x, base, x + w, base];
-            const snap: Snapshot = { keys: [key], from: [flatBox], to: [box] };
+            const flatBox = horizontal0 ? [base, y, base, bottom] : [x, base, right, base];
+            const snap = remember(key, [key], [box], [flatBox]);
             const old = now.get(key);
-            snapshots.set(key, snap);
             if (!live || rects.length > 200 || typeof m.animate !== "function") continue;
             if (update) snap.from = [old ? old.to[0]! : flatBox];
             snap.motion = morph(m, snap.from[0]!, box, update ? 0 : i * gap);
           }
-          const link = svg.querySelectorAll<SVGGeometryElement>(".axylo-connector")[0];
-          const d = link?.getAttribute("d") ?? "";
-          const nums = (d.match(NUM) ?? []).map(Number);
-          const segments = nums.length / 3;
-          // A collapsed segment ends where it starts: its last number takes the start's value-axis coordinate.
-          const at = (p: number) =>
-            nums.map((v, j) => {
-              if (j % 3 < 2) return v;
-              const c = nums[j - (horizontal0 ? 1 : 2)]!;
-              const k = (j - 2) / 3;
-              return c + (v - c) * (gap ? Math.max(0, Math.min(1, p * segments - k)) : p);
-            });
-          const template = d.replace(NUM, "#");
-          const snap: Snapshot = {
-            keys: [template],
-            from: [at(0)],
-            to: [nums],
-            at: (p) => [at(p)],
-          };
-          const old = now.get("wf-link");
-          snapshots.set("wf-link", snap);
-          if (link && live && segments <= 200 && typeof link.animate === "function") {
-            const path = (row: number[]) => ({ d: fillPath(template, row) });
-            if (!update) {
-              // Connector k extends from when step k finishes to when step k + 1 finishes.
-              const count = gap ? segments : 1;
-              snap.motion = link.animate(
-                Array.from({ length: count + 1 }, (_, k) => path(at(k / count))),
-                {
-                  duration: gap ? segments * gap : duration / 2,
-                  easing: "linear",
-                  delay: delay + duration,
-                  fill: "backwards",
-                },
-              );
-            } else if (old && old.keys[0] === template) {
-              snap.from = [old.to[0]!];
-              snap.at = undefined;
-              snap.motion = link.animate([path(old.to[0]!), path(nums)], {
-                duration,
-                easing,
-                delay,
-                fill: "backwards",
+          // One connector per adjacent pair. A longer template can never seed a tween below the cap.
+          const link = n <= 201 && svg.querySelectorAll<SVGGeometryElement>(".axylo-connector")[0];
+          if (link) {
+            const d = link.getAttribute("d") ?? "";
+            const nums = numbers(d);
+            const segments = nums.length / 3;
+            // A collapsed segment ends where it starts: its last number takes the start's value-axis coordinate.
+            const at = (p: number) =>
+              nums.map((v, j) => {
+                if (j % 3 < 2) return v;
+                const c = nums[j - (horizontal0 ? 1 : 2)]!;
+                const k = (j - 2) / 3;
+                return c + (v - c) * (gap ? Math.max(0, Math.min(1, p * segments - k)) : p);
               });
+            const template = d.replace(NUM, "#");
+            const snap = remember("wf-link", [template], [nums], [at(0)]);
+            snap.at = (p) => [at(p)];
+            const old = now.get("wf-link");
+            if (live && segments <= 200 && typeof link.animate === "function") {
+              const path = (row: number[]) => ({ d: fillPath(template, row) });
+              if (!update) {
+                // Connector k extends from when step k finishes to when step k + 1 finishes.
+                const count = gap ? segments : 1;
+                snap.motion = play(
+                  link,
+                  Array.from({ length: count + 1 }, (_, k) => path(at(k / count))),
+                  {
+                    duration: gap ? segments * gap : duration / 2,
+                    easing: "linear",
+                    delay: delay + duration,
+                    fill: "backwards",
+                  },
+                );
+              } else if (old && old.keys[0] === template) {
+                snap.from = [old.to[0]!];
+                snap.at = undefined;
+                snap.motion = play(link, [path(old.to[0]!), path(nums)]);
+              }
             }
-            if (snap.motion) running.push(snap.motion);
           }
         }
         // Gauge: the value arc and the needle share one angle, one duration and one easing, so they never part;
@@ -521,8 +512,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           const c = gs.geometry;
           const angle = ((gs.shown - gs.min) / (gs.max - gs.min)) * (gs.end - gs.start);
           const old = now.get("gauge");
-          const snap: Snapshot = { keys: ["gauge"], from: [[angle]], to: [[angle]] };
-          snapshots.set("gauge", snap);
+          const snap = remember("gauge", ["gauge"], [[angle]]);
           const a0 = old ? old.to[0]![0]! : 0;
           if (live && a0 !== angle) {
             snap.from = [[a0]];
@@ -536,25 +526,22 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             };
             const arc = svg.querySelectorAll<SVGGeometryElement>(".axylo-arc")[0];
             if (arc && typeof arc.animate === "function")
-              running.push(
-                arc.animate(
-                  Array.from({ length: SAMPLES + 1 }, (_, k) => ({
-                    d: arcD(a0 + ((angle - a0) * k) / SAMPLES),
-                  })),
-                  timing,
-                ),
+              play(
+                arc,
+                Array.from({ length: SAMPLES + 1 }, (_, k) => ({
+                  d: arcD(a0 + ((angle - a0) * k) / SAMPLES),
+                })),
               );
             const needle = svg.querySelectorAll<SVGGeometryElement>(".axylo-needle")[0];
             if (needle && typeof needle.animate === "function") {
-              snap.motion = needle.animate(
+              snap.motion = play(
+                needle,
                 [`rotate(${a0 - angle}rad)`, "rotate(0rad)"].map((transform) => ({
                   transform,
                   transformBox: "view-box",
                   transformOrigin: `${c.x}px ${c.y}px`,
                 })),
-                timing,
               );
-              running.push(snap.motion);
             }
           }
         }
@@ -590,13 +577,10 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             const snap = keyed(m, key, on);
             if (on && !snap.motion && typeof m.animate === "function") {
               // A node only fades: its height is its value, so it never grows through values it does not have.
-              snap.motion = m.animate(link ? reveal() : fade(), {
-                duration,
-                easing,
+              snap.motion = play(m, link ? reveal() : fade(), {
+                ...timing,
                 delay: delay + (update ? 0 : sk.column[v]! * gap),
-                fill: "backwards",
               });
-              running.push(snap.motion);
             }
           }
         }
@@ -650,10 +634,8 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
         const marks = Array.from(svg.querySelectorAll<SVGGeometryElement>(select(names)));
         if (marks.length > 200) return;
         const state = inner?.state();
-        const orientation = (host.options() as { orientation?: string } | null)?.orientation;
         const horizontal =
-          orientation === "horizontal" ||
-          (orientation !== "vertical" && (kind === "bullet" || kind === "dumbbell"));
+          horizontal0 || (orientation !== "vertical" && (kind === "bullet" || kind === "dumbbell"));
         // A side legend shifts the donut/pie pivot. Other polar layouts center the plot in the viewBox.
         const pivot = slices && (state as PolarState<PolarOptions>).geometry;
         const radial = (from: string, to?: string) =>
@@ -761,7 +743,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
           // own attributes win the moment the effect ends or is cancelled.
           const restrained = kind === "radar" || kind === "polarBar";
           const label = g && role === "slice-label";
-          const motion = m.animate(frames, {
+          const motion = play(m, frames, {
             // Radar and polar bars only settle: a short radial grow, never a long zoom.
             duration: restrained ? Math.min(duration, 300) : label ? duration / 2 : duration,
             easing,
@@ -773,7 +755,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
               (label ? duration : 0),
             fill: "backwards",
           });
-          running.push(motion);
+
           // An update during the entrance continues from the bar's grown fraction, or the stage's widened span.
           const snap =
             snapshots.get("axylo-" + role + (m.getAttribute("data-series") ?? "")) ?? owned.get(m);

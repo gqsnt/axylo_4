@@ -294,9 +294,9 @@ function paintLabel(
       y,
       "text-anchor": anchor,
       fill,
-      "dominant-baseline": anchor === "middle" ? "middle" : "central",
+      "dominant-baseline": anchor === "middle" ? anchor : "central",
       "font-size": 12,
-      class: halo ? "axylo-slice-label axylo-text-halo" : "axylo-slice-label",
+      class: "axylo-slice-label" + (halo ? " axylo-text-halo" : ""),
       "data-series": index,
     },
     text,
@@ -485,7 +485,11 @@ export function polarRender(
   }
 }
 
-/** Elbow leaders to `name · share` text beside the circle, relaxed per side so rows sit at least 15 px apart. */
+/**
+ * Elbow leaders to `name · share` text beside the circle, relaxed per side so rows sit at least 15 px apart.
+ * A row pushed level with the circle moves its elbow out to the circle's edge at that height, so neither the
+ * text nor its shelf lies over the slices.
+ */
 function calloutLabels(
   s: PolarState<PolarOptions>,
   g: Geometry,
@@ -493,34 +497,38 @@ function calloutLabels(
   height: number,
   paint: Paint,
 ): void {
-  // Each row: slice index, side (1 right, -1 left), leader start x and y, elbow x, relaxed y.
-  const rows: [number, number, number, number, number][] = [];
+  // Each row: slice index, side (1 right, -1 left), mid angle, relaxed y.
+  const rows: [number, number, number, number][] = [];
   sectors(s, (i, from, to) => {
     const a = (from + to) / 2;
-    const [x, y] = polarPoint(g, g.outer + 14, a);
-    rows.push([i, a > Math.PI ? -1 : 1, a, x, y]);
+    rows.push([i, a > Math.PI ? -1 : 1, a, polarPoint(g, g.outer + 14, a)[1]]);
   });
-  rows.sort((p, q) => p[1]! - q[1]! || p[4]! - q[4]!);
+  rows.sort((p, q) => p[1]! - q[1]! || p[3]! - q[3]!);
   // Push each row down past the previous one on its side, then back up from the bottom edge, never above the top.
   for (let k = 0; k < rows.length; k++) {
     const r = rows[k]!,
       prev = rows[k - 1];
-    r[4] = Math.max(r[4]!, prev && prev[1] === r[1] ? prev[4]! + 15 : 8);
+    r[3] = Math.max(r[3]!, prev?.[1] === r[1] ? prev[3]! + 15 : 8);
   }
   for (let k = rows.length; k--;) {
     const r = rows[k]!,
       next = rows[k + 1];
-    r[4] = Math.max(8, Math.min(r[4]!, next && next[1] === r[1] ? next[4]! - 15 : height - 8));
+    r[3] = Math.max(8, Math.min(r[3]!, next?.[1] === r[1] ? next[3]! - 15 : height - 8));
   }
-  for (const [i, side, angle, x1, y] of rows) {
-    const [x0, y0] = polarPoint(g, g.outer + 3, angle);
-    const x2 = x1 + side * 10,
-      tx = x2 + side * 3,
+  for (const [i, side, angle, y] of rows) {
+    const [x0, y0] = polarPoint(g, g.outer + 3, angle),
+      // The farther of the slice's own point and the circle's edge at this height (NaN || 0 above or below it).
+      x1 =
+        g.x +
+        side *
+          (g.outer + 14) *
+          Math.max(side * Math.sin(angle), (1 - ((y - g.y) / (g.outer + 14)) ** 2) ** 0.5 || 0);
+    const tx = x1 + side * 13,
       p = sliceOf(s, i),
       share = ` · ${s.percents.format(p.share)}`;
     const key = sliceKey(s, i);
     paint(key + 3, "path", {
-      d: `M${x0},${y0}L${x1},${y}L${x2},${y}`,
+      d: `M${x0},${y0}L${x1},${y}L${x1 + side * 10},${y}`,
       fill: "none",
       stroke: MUTED_INK,
       class: "axylo-leader",
@@ -545,13 +553,12 @@ const fitRow = (text: string, pixels: number): string => {
 };
 const paintOf = (s: PolarState<PolarOptions>, i: number): string => s.slices[i]?.color ?? color(i);
 // Slice labels are 12 px text: about 7 px per character, 4 px of padding each side, 7 px above and below centre.
-const HALF_HEIGHT = 7;
 
 /** Whether a label box centred on (x, y) stays inside the slice's ring sector, so it never spills onto the page. */
 function inRing(g: Geometry, from: number, to: number, x: number, y: number, w: number): boolean {
   for (let dx = -1; dx <= 1; dx++)
     for (let dy = -1; dy <= 1; dy++) {
-      const [r, a] = toPolar(g, x + (dx * w) / 2, y + dy * HALF_HEIGHT, 0);
+      const [r, a] = toPolar(g, x + (dx * w) / 2, y + dy * 7, 0);
       if (r < g.inner + 1 || r > g.outer - 1 || !angleWithin(a, from, to)) return false;
     }
   return true;

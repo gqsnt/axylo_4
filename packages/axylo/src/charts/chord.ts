@@ -15,7 +15,7 @@ import type {
 } from "../shell/contracts.js";
 import { mountCssChart as mount } from "./basic-core.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
-import { fitTick } from "./cartesian-core.js";
+import { fitTick, lowerBound } from "./cartesian-core.js";
 import { color, inRange, navigateIndex, noHit, pageOf, report, type BasicOptions } from "./basic-core.js";
 import { BG_INK, TURN, circleGeom, dotFocus, edgeKeyOf, edgeResolveKey, finite, indexNodes, isFullTurn, numberFormat, percentFormat, polarFocus, polarPoint, polarXY, readOf, sectorPath, toPolar, wrapPrepared, cursorPass, open, put, type Centre } from "./polar-core.js";
 import { selectRank } from "./select.js";
@@ -95,17 +95,21 @@ const bad = (sink: DiagnosticSink, code: "AX100" | "AX103" | "AX120" | "AX199", 
 
 const RIBBON_CAP = 2000;
 
+type PairVisitor = (i: number, j: number, forward: number, reverse: number) => void;
+
 export function prepareChord(options: ChordOptions, sink: DiagnosticSink): ChordState | null {
   let ids: string[], labels: string[], colors: (string | undefined)[];
-  const pairKeys: number[] = [];
-  let valueAt: (i: number, j: number) => number;
-  const check = (v: number, field: string, i: number): boolean =>
-    finite(v)
-      ? v < 0
-        ? (bad(sink, "AX120", field, i, __DEV__ ? "Chord flows cannot be negative." : ""), false)
-        : true
-      : (bad(sink, "AX103", field, i, __DEV__ ? "Chord flows must be finite numbers." : ""), false);
-  if (!!options.matrix === !!options.links || !Array.isArray(options.matrix || options.links))
+  const { matrix, links } = options;
+  let visit: (write: PairVisitor) => void;
+  const badValue = (v: number, field: string, i: number): null =>
+    bad(
+      sink,
+      finite(v) ? "AX120" : "AX103",
+      field,
+      i,
+      __DEV__ ? (finite(v) ? "Chord flows cannot be negative." : "Chord flows must be finite numbers.") : "",
+    );
+  if (!!matrix === !!links || !Array.isArray(matrix || links))
     return bad(
       sink,
       "AX100",
@@ -113,63 +117,102 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
       -1,
       __DEV__ ? "A chord diagram takes either a matrix or a link list, not both." : "",
     );
-  if (options.matrix) {
-    const rows = options.matrix, n = rows.length;
+  if (matrix) {
+    const n = matrix.length;
     if (options.labels && options.labels.length !== n)
-      return bad(sink, "AX100", "labels", -1, __DEV__ ? "The chord matrix needs one label per row." : "");
+      return bad(
+        sink,
+        "AX100",
+        "labels",
+        -1,
+        __DEV__ ? "The chord matrix needs one label per row." : "",
+      );
     labels = Array.from({ length: n }, (_, i) => options.labels?.[i] ?? `Group ${i + 1}`);
     ids = labels;
     colors = Array.from({ length: n }, (_, i) => options.colors?.[i]);
-    valueAt = (i, j) => rows[i]![j]!;
     for (let i = 0; i < n; i++) {
-      const row = rows[i]!;
-      if (row?.length !== n) return bad(sink, "AX100", "matrix", i, __DEV__ ? "The chord matrix must be square." : "");
-      for (let j = 0; j < n; j++) if (!check(row[j]!, "matrix", i * n + j)) return null;
+      const row = matrix[i]!;
+      if (row?.length !== n)
+        return bad(sink, "AX100", "matrix", i, __DEV__ ? "The chord matrix must be square." : "");
+      for (let j = 0; j < n; j++) {
+        const v = row[j]!;
+        if (!finite(v) || v < 0) return badValue(v, "matrix", i * n + j);
+      }
     }
-    for (let i = 0; i < n; i++)
-      for (let j = i; j < n; j++)
-        if (rows[i]![j]! > 0 || rows[j]![i]! > 0) pairKeys.push(i * n + j);
+    // The upper triangle is already in pair order. Replay it to size the packed arrays without a key list.
+    visit = (write) => {
+      for (let i = 0; i < n; i++) {
+        const row = matrix[i]!;
+        for (let j = i; j < n; j++) {
+          const forward = row[j]!,
+            reverse = i === j ? 0 : matrix[j]![i]!;
+          if (forward > 0 || reverse > 0) write(i, j, forward, reverse);
+        }
+      }
+    };
   } else {
-    const links = options.links ?? [], idx = indexNodes(options.nodes, links);
+    const list = links ?? [],
+      idx = indexNodes(options.nodes, list);
     ({ ids, labels, colors } = idx);
-    const n = labels.length;
-    const directed = new Map<number, number>();
-    valueAt = (i, j) => directed.get(i * n + j) ?? 0;
-    for (let i = 0; i < links.length; i++) {
-      const l = links[i]!;
-      if (!check(l.value, "links", i)) return null;
-      const s = idx.resolve(l.source), t = idx.resolve(l.target);
-      if (s < 0 || t < 0) return bad(sink, "AX199", "links", i, __DEV__ ? "A chord link names a group that does not exist." : "");
-      if (l.value === 0) continue;
-      const key = s * n + t, reverse = t * n + s;
+    const n = labels.length,
+      directed = new Map<number, number>(),
+      keys: number[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const l = list[i]!,
+        v = l.value;
+      if (!finite(v) || v < 0) return badValue(v, "links", i);
+      const s = idx.resolve(l.source),
+        t = idx.resolve(l.target);
+      if (s < 0 || t < 0)
+        return bad(
+          sink,
+          "AX199",
+          "links",
+          i,
+          __DEV__ ? "A chord link names a group that does not exist." : "",
+        );
+      if (v === 0) continue;
+      const key = s * n + t,
+        reverse = t * n + s;
       const previous = directed.get(key);
-      if (previous === undefined && !directed.has(reverse)) pairKeys.push(Math.min(key, reverse));
-      directed.set(key, (previous ?? 0) + l.value);
+      if (previous === undefined && !directed.has(reverse)) keys.push(Math.min(key, reverse));
+      directed.set(key, (previous ?? 0) + v);
     }
-    pairKeys.sort((a, b) => a - b);
+    keys.sort((a, b) => a - b);
+    visit = (write) => {
+      for (const key of keys) {
+        const j = key % n,
+          i = (key - j) / n;
+        write(i, j, directed.get(key) ?? 0, i === j ? 0 : (directed.get(j * n + i) ?? 0));
+      }
+    };
   }
 
-  const n = labels.length, count = pairKeys.length;
-  const pairs = new Int32Array(count * 2), flow = new Float64Array(count * 2);
-  const offsets = new Int32Array(n + 1);
-  let peak = 0;
-  for (let k = 0; k < count; k++) {
-    const key = pairKeys[k]!, i = Math.floor(key / n), j = key % n, slot = 2 * k;
-    pairs[slot] = i;
-    pairs[slot + 1] = j;
-    flow[slot] = valueAt(i, j);
-    flow[slot + 1] = i === j ? 0 : valueAt(j, i);
-    peak = Math.max(peak, flow[slot]!, flow[slot + 1]!);
+  const n = labels.length,
+    offsets = new Int32Array(n + 1);
+  let count = 0,
+    peak = 0;
+  visit((i, j, forward, reverse) => {
+    count++;
+    peak = Math.max(peak, forward, reverse);
     offsets[i + 1]!++;
     if (i !== j) offsets[j + 1]!++;
-  }
+  });
   for (let i = 0; i < n; i++) offsets[i + 1]! += offsets[i]!;
-  const next = offsets.slice(0, n), endpoints = new Int32Array(offsets[n]!);
-  for (let slot = 0; slot < pairs.length; slot += 2) {
-    const i = pairs[slot]!, j = pairs[slot + 1]!;
+  const pairs = new Int32Array(count * 2),
+    flow = new Float64Array(count * 2);
+  const next = offsets.slice(0, n),
+    endpoints = new Int32Array(offsets[n]!);
+  let slot = 0;
+  visit((i, j, forward, reverse) => {
+    pairs[slot] = i;
+    pairs[slot + 1] = j;
+    flow[slot] = forward;
+    flow[slot + 1] = reverse;
     endpoints[next[i]!++] = slot;
     if (i !== j) endpoints[next[j]!++] = slot + 1;
-  }
+    slot += 2;
+  });
   const outTotal = new Float64Array(n), inTotal = new Float64Array(n), size = new Float64Array(n);
   let total = 0, arcTotal = 0;
   // Row-major accumulation keeps even floating-point sums identical across input forms.
@@ -192,13 +235,20 @@ export function prepareChord(options: ChordOptions, sink: DiagnosticSink): Chord
     chordAngle = new Float64Array(count * 4);
   let visible: Int32Array | null = null;
   if (count > RIBBON_CAP) {
-    // All angle slots are written below, so their buffer can hold the pair indices first.
-    const order = new Int32Array(chordAngle.buffer, 0, count);
-    for (let k = 0; k < count; k++) order[k] = k;
-    const weight = (k: number) => flow[k * 2]! + flow[k * 2 + 1]!;
-    selectRank(order, RIBBON_CAP - 1, 0, count - 1, (a, b) => (weight(b) - weight(a) || a - b) < 0);
-    // Selection resolves ties by original index. Sort only the retained indices for painting.
-    visible = order.slice(0, RIBBON_CAP).sort();
+    // Reuse the as-yet unwritten angle buffer to select the cutoff on contiguous weights.
+    const weights = chordAngle.subarray(0, count);
+    const weightOf = (k: number) => flow[2 * k]! + flow[2 * k + 1]!;
+    for (let k = 0; k < count; k++) weights[k] = weightOf(k);
+    const cutoff = selectRank(weights, count - RIBBON_CAP, 0, count - 1);
+    let ties = RIBBON_CAP;
+    // Only the selected tail can exceed the cutoff, so a full scan counts the same entries.
+    for (const weight of weights) if (weight > cutoff) ties--;
+    // Walk the original order once, keeping the earliest ties and writing directly in paint order.
+    visible = new Int32Array(RIBBON_CAP);
+    for (let k = 0, j = 0; j < RIBBON_CAP; k++) {
+      const weight = weightOf(k);
+      if (weight > cutoff || (weight === cutoff && ties-- > 0)) visible[j++] = k;
+    }
   }
   let at = 0,
     lastGroup = n - 1,
@@ -327,12 +377,7 @@ export function chordLookup(s: ChordState): LookupIndex {
     hit(x, y) {
       const [r, angle] = toPolar(f, x, y, 0);
       if (r > outer) return null;
-      let lo = 0, hi = s.n;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (s.groupAngle[mid * 2 + 1]! <= angle) lo = mid + 1;
-        else hi = mid;
-      }
+      const lo = lowerBound(s.n, angle, (i) => s.groupAngle[2 * i + 1]!, true);
       const group = lo < s.n && s.groupAngle[lo * 2]! <= angle ? lo : -1;
       if (r >= inner) {
         // sectorPath paints a near-full turn as a closed ring. Preserve the first matching group.
@@ -341,11 +386,17 @@ export function chordLookup(s: ChordState): LookupIndex {
         return index < 0 ? null : { index, distance: 0 };
       }
       if (group < 0) return null;
-      for (let p = s.offsets[lo]!; p < s.offsets[lo + 1]!; p++) {
-        const slot = s.endpoints[p]!, end = slot * 2 + (s.pairs[slot ^ 1] === lo ? 3 : 1);
-        if (angle < s.chordAngle[end]!) return { index: s.n + (slot >> 1), distance: inner - r };
-      }
-      return null;
+      const last = s.offsets[lo + 1]! - 1;
+      if (s.offsets[lo]! > last) return null;
+      const endAngle = (p: number) => {
+        const slot = s.endpoints[p]!;
+        return s.chordAngle[slot * 2 + (s.pairs[slot ^ 1] === lo ? 3 : 1)]!;
+      };
+      // The exact seam can round below the preceding endpoint. Check it after the monotone prefix.
+      const p = lowerBound(last, angle, endAngle, true, s.offsets[lo]);
+      return angle < endAngle(p)
+        ? { index: s.n + (s.endpoints[p]! >> 1), distance: inner - r }
+        : null;
     },
   };
 }
