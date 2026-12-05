@@ -54,11 +54,20 @@ export function serializeTable<O, S, P, D>(
   return html + '</tbody></table>';
 }
 
-export function prepareDriver<O, S, P, D = never>(
+/**
+ * Prepares the options and hands the state to `draw`, with one outcome for everything that can go wrong.
+ *
+ * Spec 3.5 AX199: a request body is untrusted, so options the driver cannot even read (a null column, rows
+ * where an object was expected) must end as the same named rejection as any other, not a bare TypeError. The
+ * draw runs under the same guard because `prepare` accepts rows whose draw, summary or table then throws (one
+ * `label: null` among valid rows): that left as a TypeError from deep inside a driver, with the sink told nothing.
+ */
+export function prepareDriver<O, S, P, D, R>(
   driver: ChartDriver<O, S, P, D>,
   options: O,
-  outerSink?: DiagnosticSink,
-): { readonly state: S; readonly diagnostics: Diagnostic[] } {
+  outerSink: DiagnosticSink | undefined,
+  draw: (state: S, diagnostics: Diagnostic[]) => R,
+): R {
   const diagnostics: Diagnostic[] = [];
   const sink: DiagnosticSink = {
     report(d) {
@@ -66,26 +75,20 @@ export function prepareDriver<O, S, P, D = never>(
       outerSink?.report(d);
     },
   };
-  // Spec 3.5 AX199: a request body is untrusted, so options the driver cannot even read (a null column, rows
-  // where an object was expected) must end as the same named rejection as any other, not a bare TypeError.
-  let prepared: ReturnType<typeof driver.prepare>;
   let thrown: unknown;
   try {
-    prepared = driver.prepare(options, sink);
+    const prepared = driver.prepare(options, sink);
+    if (prepared.ok) return draw(prepared.state, diagnostics);
   } catch (error) {
     thrown = error;
     sink.report({ code: 'AX199', severity: 'error', field: 'options', message: String(error) });
-    prepared = { ok: false };
   }
-  if (!prepared.ok) {
-    // A server log is often the only place this surfaces, so name the field and (in development) the reason.
-    const codes = diagnostics
-      .filter((d) => d.severity === 'error')
-      .map((d) => d.code + (d.field ? ` ${d.field}${d.index === undefined ? '' : `[${d.index}]`}` : '') + (d.message ? `: ${d.message}` : ''))
-      .join(', ');
-    throw new Error(`@axylo/ssr: driver "${driver.kind}" rejected options${codes ? ` (${codes})` : ''}`, { cause: thrown });
-  }
-  return { state: prepared.state, diagnostics };
+  // A server log is often the only place this surfaces, so name the field and (in development) the reason.
+  const codes = diagnostics
+    .filter((d) => d.severity === 'error')
+    .map((d) => d.code + (d.field ? ` ${d.field}${d.index === undefined ? '' : `[${d.index}]`}` : '') + (d.message ? `: ${d.message}` : ''))
+    .join(', ');
+  throw new Error(`@axylo/ssr: driver "${driver.kind}" rejected options${codes ? ` (${codes})` : ''}`, { cause: thrown });
 }
 
 export function renderTableHtml<O, S, P, D = never>(
@@ -93,13 +96,13 @@ export function renderTableHtml<O, S, P, D = never>(
   options: O,
   ssrOpts?: TableHtmlOptions,
 ): string {
-  const { state } = prepareDriver(driver, options, ssrOpts?.sink);
-  const caption = ssrOpts?.caption ?? `${resolveFigureLabel(options, driver.kind)} data`;
-  return serializeTable(
-    driver,
-    state,
-    caption,
-    ssrOpts?.maxRows ?? DEFAULT_MAX_ROWS,
-    ssrOpts?.className ?? 'axylo-ssr-table',
+  return prepareDriver(driver, options, ssrOpts?.sink, (state) =>
+    serializeTable(
+      driver,
+      state,
+      ssrOpts?.caption ?? `${resolveFigureLabel(options, driver.kind)} data`,
+      ssrOpts?.maxRows ?? DEFAULT_MAX_ROWS,
+      ssrOpts?.className ?? 'axylo-ssr-table',
+    ),
   );
 }

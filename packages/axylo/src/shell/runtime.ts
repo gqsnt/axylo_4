@@ -294,6 +294,9 @@ export const readPointOf = (chart: object, index: number): KeyboardReading<unkno
 
 const noop = () => {};
 let hinted = false;
+// Development builds only: set while a driver draws (drawing is synchronous), so a failed frame can tell a draw
+// that threw from a failed read or a sink that threw. Production never reads or writes it.
+let drawing = false;
 let emptyTheme: ThemeTokens | undefined;
 
 export type NativeTheme = (element: Element, view: Window | null, forcedColors: boolean) => ThemeTokens;
@@ -474,7 +477,7 @@ export function mountRuntime<Options, State, Point, Delta>(
       fill: "none",
     });
     const { x, y, width, height, r = 5 } = fc ?? {};
-    const box = width !== undefined && height !== undefined;
+    const box = width != null && height != null;
     inner.paintHover?.(inner, focusRingEl, hoverIndex, !outline && !box, r);
     const overlay = (inner.guides ?? getOverlay)();
     if (focusRingEl.parentNode !== overlay) overlay.append(focusRingEl);
@@ -544,6 +547,7 @@ export function mountRuntime<Options, State, Point, Delta>(
         if (mask & ~DIRTY_FOCUS) lookup = null;
         if (!(painted && preservesOverlay) && overlayEl?.parentNode === svg) overlayEl.remove();
         reported = undefined;
+        if (__DEV__) drawing = true;
         try {
           driver.measureAndRender(
             state,
@@ -557,6 +561,7 @@ export function mountRuntime<Options, State, Point, Delta>(
             svg,
             mask,
           );
+          if (__DEV__) drawing = false;
         } finally {
           shown = reported;
           reported = null;
@@ -607,6 +612,18 @@ export function mountRuntime<Options, State, Point, Delta>(
     },
     // A first frame that fails settles ready and removes the partial mount; later failures keep the last paint.
     fail(error) {
+      // Spec 3.5 AX199: prepare can accept what the draw cannot read (a null label), and the sink is the channel
+      // an application listens on, so a draw that threw is named there. Development builds only, as for prepare
+      // (shell/dom.ts); what happens to the frame is the same in both builds.
+      if (__DEV__ && drawing) {
+        drawing = false;
+        try {
+          sink.report({ code: "AX199", severity: "error", message: `${error}` });
+        } catch (inner) {
+          // A sink that throws takes over the failure, as it does for the first-frame hint.
+          error = inner;
+        }
+      }
       if (painted) return false;
       painted = true;
       rejectReady(error);
@@ -677,14 +694,17 @@ export function mountRuntime<Options, State, Point, Delta>(
     invalidate(DIRTY_FOCUS);
     return reading;
   };
-  function handleEvent(event: Event): void {
-    const key = (event as KeyboardEvent).key as NavigationKey;
+  // Typed as the keyboard fields an event may carry, so the chord is read off the event with no second binding.
+  function handleEvent(
+    event: Event & Partial<Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey">>,
+  ): void {
+    const key = event.key as NavigationKey;
     // Only keyboard input names a key: a pointerdown has none and a DOM adapter may send an empty one.
     if (!key) return svg.focus();
-    const chord = event as KeyboardEvent;
     // Alt+Left is the browser's Back and Ctrl/Cmd+Home/End scroll the page: a chord is never chart navigation.
-    if (!navigationKey.test(key) || chord.altKey || chord.ctrlKey || chord.metaKey) return;
-    if (chord.shiftKey && (key === "ArrowLeft" || key === "ArrowRight")) return;
+    if (!navigationKey.test(key) || event.altKey || event.ctrlKey || event.metaKey) return;
+    // Past the guard above only ArrowLeft and ArrowRight end in "t".
+    if (event.shiftKey && /t$/.test(key)) return;
     event.preventDefault();
     const result = driver.navigate(state, cursor, key);
     const entry = typeof result === "number" ? undefined : result;

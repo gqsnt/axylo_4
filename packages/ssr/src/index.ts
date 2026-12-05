@@ -98,7 +98,18 @@ export function renderToString<O, S, P, D = never>(
   options: O,
   ssrOpts?: SsrOptions,
 ): SsrResult {
-  const { state, diagnostics } = prepareDriver(driver, options, ssrOpts?.sink);
+  return prepareDriver(driver, options, ssrOpts?.sink, (state, diagnostics) =>
+    drawToString(driver, options, ssrOpts, state, diagnostics),
+  );
+}
+
+function drawToString<O, S, P, D>(
+  driver: ChartDriver<O, S, P, D>,
+  options: O,
+  ssrOpts: SsrOptions | undefined,
+  state: S,
+  diagnostics: Diagnostic[],
+): SsrResult {
 
   // A size parsed from a request (`Number(query.w)`) is NaN when the parameter is absent; written through, it
   // becomes `width="NaN"` and NaN geometry in every mark, so a size that is not a number is the default.
