@@ -36,6 +36,7 @@ const exceedsBytes = (totalBytes, targetBytes) => totalBytes > targetBytes;
 export const exceeds = (totalBytes, targetKiB) => targetKiB !== null && exceedsBytes(totalBytes, targetKiB * 1024);
 
 function targetFor(key) {
+  if (key === 'line:with-base-css') return targetFor('axylo/charts/line') + targetFor('axylo/base.css');
   const targetBytes = sizeCaps.gzip9Bytes[key];
   if (!Number.isSafeInteger(targetBytes) || targetBytes < 0) {
     throw new Error(`Missing or invalid gzip-9 cap for ${key} in scripts/size-caps.json`);
@@ -51,6 +52,7 @@ const bareImport = (specifier, external) => row(`bare:${specifier}`, `bare impor
 const peerExt = ['axylo', 'axylo/*'];
 const cases = [
   row('root:line', "line only (export { line } from 'axylo')", "export { line } from 'axylo';"),
+  { ...row('line:with-base-css', 'lean line and linked base stylesheet', "export { line } from 'axylo/charts/line';"), cssFile: 'base.css' },
   exportAll('everything', 'axylo'),
   ...CHARTS.map(name => exportAll(name, `axylo/charts/${name}`)),
   ...FEATURES.map(name => exportAll(`features/${name}`, `axylo/features/${name}`)),
@@ -64,6 +66,7 @@ const cases = [
   ...['boxplot', 'violin', 'ridgeline', 'horizon'].map(name => bareImport(`axylo/charts/${name}`)),
   { key: 'script-tag', entry: 'script tag (axylo.iife.min.js + axylo.css)', jsFile: 'axylo.iife.min.js', cssFile: 'axylo.css' },
   { key: 'axylo/axylo.css', entry: 'combined stylesheet (axylo/axylo.css)', cssFile: 'axylo.css' },
+  { key: 'axylo/axylo.css', entry: 'combined stylesheet alias (axylo/style.css)', cssFile: 'style.css' },
   { key: 'axylo/base.css', entry: 'base stylesheet (axylo/base.css)', cssFile: 'base.css' },
 ];
 
@@ -99,7 +102,7 @@ async function main() {
   const axyloFile = file => fs.readFileSync(path.join(npm, 'node_modules/axylo/dist', file));
   const css = axyloFile('axylo.css');
   const baseCss = axyloFile('base.css');
-  const cssSizes = { 'axylo.css': gzip(css), 'base.css': gzip(baseCss) };
+  const cssSizes = { 'axylo.css': gzip(css), 'style.css': gzip(axyloFile('style.css')), 'base.css': gzip(baseCss) };
 
   const rows = [];
   for (const c of cases) {

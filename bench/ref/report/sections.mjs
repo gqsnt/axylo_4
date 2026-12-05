@@ -238,12 +238,20 @@ export function matrix(model) {
       return `<table class="matrix" data-metric="${m.id}"><caption>${esc(m.label)} · ${esc(L.label)} · ratio = ${RATIO_DIRECTION} · <span class="tally">${tally.pairs ? `${tally.wins} wins / ${tally.losses} losses over ${tally.pairs} ranked pairs` : "descriptive only, no ranked pairs"}${tally.excluded ? ` · ${tally.excluded} unranked` : ""}</span></caption><thead><tr><th scope="col">Workload</th>${L.arms.map((a) => `<th scope="col">${armTag(a)}${a === "svg-floor" ? ` <small>${ratioDirection(a)}</small>` : ""}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
     }).join(""),
   );
+  const net = perLens(model, (id, L) => {
+    const rows = model.workloads
+      .map((w) => model.row(id, w, "mainThreadCpuMs"))
+      .filter((r) => r.nullCpu != null);
+    if (!rows.length) return "";
+    const number = (value) => `<td>${esc(fmtValue(value, "ms"))}</td>`;
+    return `<details><summary>Net main-thread CPU</summary><p>Each value is the arm median minus the null control median for the same workload and profile.</p><div class="scroll"><table class="plain"><thead><tr><th>Workload</th><th>Null CPU</th>${L.arms.map((arm) => `<th>${armTag(arm)} net CPU</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr><th scope="row">${esc(r.w.id)}</th>${number(r.nullCpu)}${number(r.ax.netCpu)}${r.peers.map((p) => number(p.netCpu)).join("")}</tr>`).join("")}</tbody></table></div></details>`;
+  });
   return section(
     "matrix",
     3,
     "Interactive Comparison Matrix",
     "Absolute medians per arm; the label beside each peer is Axylo relative to that peer.",
-    `<div class="controls">${pills}${metricBar}</div><div class="scroll">${tables}</div>`,
+    `<div class="controls">${pills}${metricBar}</div><div class="scroll">${tables}</div>${net}`,
   ).replace('<section id="matrix"', '<section id="matrix" data-group="all"');
 }
 

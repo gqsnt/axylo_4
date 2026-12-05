@@ -88,6 +88,20 @@ beforeAll(async () => {
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+it("displays main-thread CPU after subtracting the recorded null control", async () => {
+  const run = fixture();
+  const model = buildModel(run);
+  const workload = model.workloads.find((w) => w.id === "line-3x120");
+  const row = model.row("default", workload, "mainThreadCpuMs");
+  expect(row.nullCpu).toBe(0.9375);
+  expect(row.ax.netCpu).toBe(14.0625);
+  expect(row.peers.find((p) => p.peer === "uplot").netCpu).toBe(10.3125);
+  expect(model.row("match-uplot", workload, "mainThreadCpuMs").nullCpu).toBeNull();
+  const { html, md } = await render(run);
+  expect(html).toContain("Net main-thread CPU");
+  expect(md).toContain("| line-3x120 | 0.938 ms | 14.1 ms | 10.3 ms |");
+});
+
 describe("ratio direction (Axylo / Peer)", () => {
   it("labels below 1 as faster and above 1 as slower", () => {
     expect(ratioLabel(0.5)).toBe("2.0× faster");

@@ -74,6 +74,8 @@ export type TableDriver<O, S, P, D = never> = Omit<ChartDriver<O, S, P, D>, "tab
   readonly cssTheme?: true;
   /** Retained frames leave the shell overlay above their marks. */
   readonly preservesOverlay?: true;
+  /** Drops caches keyed by mounted SVG nodes, which may outlive the chart. */
+  dispose?(svg: SVGSVGElement): void;
   readonly measureAndRender: ChartDriver<O, S, P, D>["measureAndRender"] & {
     readonly preservesOverlay?: true;
   };
@@ -359,6 +361,7 @@ export function mountChart<Options, State, Point, Delta>(
     focusable,
   );
   const readSize = (): void => {
+    // Both fixed dimensions bypass DOM sizing. Responsive first paint still samples in this read phase.
     const w = !fixedSize() && figure.parentNode ? stage.clientWidth : 0;
     const h = w && stage.clientHeight;
     width = fixedWidth ?? (h ? w : element.clientWidth);
@@ -685,15 +688,14 @@ export function mountChart<Options, State, Point, Delta>(
       table = null;
       overlayEl = focusRingEl = null;
       let failure: unknown = null;
-      const finish = (callbacks: Iterable<(detail: null) => void>): void => {
-        for (const callback of callbacks)
-          try {
-            callback(null);
-          } catch (error) {
-            failure ??= error;
-          }
+      const finish = (callback: (detail: null) => void): void => {
+        try {
+          callback(null);
+        } catch (error) {
+          failure ??= error;
+        }
       };
-      finish(cleanups.reverse());
+      cleanups.reverse().forEach(finish);
       cleanups.length = 0;
       figure.remove();
       const ended = listeners.get(undefined);
@@ -702,7 +704,7 @@ export function mountChart<Options, State, Point, Delta>(
       owners.splice(owners.indexOf(inner), 1);
       if (!owners.length) internals.delete(element);
       inner.guides = inner.paintHover = inner.filterFocus = undefined;
-      if (ended) finish([...ended]);
+      if (ended) [...ended].forEach(finish);
       host.element = host.svg = host.figure = upstream = undefined as never;
       state =
         options =
@@ -821,6 +823,7 @@ export function mountChart<Options, State, Point, Delta>(
     // Registration is inside the rollback so a throwing observer strands nothing registered before it.
     const input = ["keydown", "pointerdown"];
     cleanups.push(() => {
+      driver.dispose?.(svg);
       stopSize?.();
       stopSize = undefined;
       if (focusable) for (const type of input) svg.removeEventListener(type, handleEvent);

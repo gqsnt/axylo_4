@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
-import { line, lineDriver, type LineOptions, type LineState } from "../src/charts/line";
+import { acceptedData, line, lineDriver, type LineOptions, type LineState } from "../src/charts/line";
 import { line as defaultLine } from "../src/defaults/wrap";
 import { brush } from "../src/features/brush";
 import { crosshair } from "../src/features/crosshair";
@@ -320,6 +320,35 @@ describe("Wave 5B chart lifetime", () => {
     const feed = await exercise();
     await expectCollected(probes);
     expect(feed.length()).toBe(0);
+    expectIdle(doc);
+  });
+
+  it("releases borrowed line columns with the destroyed SVG still held", async () => {
+    const doc = new TestDocument();
+    const host = doc.createHost();
+    const probes: Probes = [];
+    async function exercise() {
+      const x = Float64Array.of(0, 1, 2);
+      const y = Float64Array.of(2, 4, 8);
+      const chart = line(host.element, {
+        data: { x, series: [{ values: y }] },
+        // A caller's formatter can retain a column independently of the line state.
+        xFormat: (value) => String(x[value] ?? value),
+      });
+      await chart.ready;
+      const { svg } = internalsOf(chart)!;
+      expect(svg.children[2]?.getAttribute("class")).toBe("axylo-axis axylo-x");
+      expect(acceptedData(svg)?.x).toBe(x);
+      expect(acceptedData(svg)?.series[0]?.values).toBe(y);
+      probe(probes, "borrowed x", x);
+      probe(probes, "borrowed y", y);
+      chart.destroy();
+      return svg;
+    }
+
+    const svg = await exercise();
+    await expectCollected(probes);
+    expect(acceptedData(svg)).toBeNull();
     expectIdle(doc);
   });
 

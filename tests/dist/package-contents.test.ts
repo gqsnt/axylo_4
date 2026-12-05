@@ -268,7 +268,7 @@ describe.each(NAMES)("%s tarball", (name) => {
         expect(baseText).toContain(rule);
         expect(combined).toContain(rule);
       }
-      for (const selector of [".axylo-tooltip", ".axylo-legend", ".axylo-title", ".axylo-transient-svg"]) {
+      for (const selector of [".axylo-tooltip", ".axylo-legend", ".axylo-title", ".axylo-transient-svg", ".axylo-table", ".axylo-pager"]) {
         expect(baseText).not.toContain(selector);
         expect(combined).toContain(selector);
       }

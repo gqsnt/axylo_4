@@ -23,10 +23,15 @@ async function evaluate(entry) {
  * carries the interaction rules for consumers loading CSS themselves.
  */
 export async function stylesheets() {
-  const { AXYLO_CSS: readable } = await evaluate(path.join(pkg, 'src/theme/css.ts'));
+  const { AXYLO_BASE_CSS: base, AXYLO_CSS: readable } = await evaluate(path.join(pkg, 'src/theme/css.ts'));
   const { feelCss } = await evaluate(path.join(pkg, 'src/theme/feel-css.ts'));
   const { minifyCss } = await evaluate(path.join(pkg, 'src/theme/minify.ts'));
-  return { readable, minified: tightenCss(minifyCss(readable)), minifiedCombined: minifyCss(readable + feelCss()) };
+  return {
+    readable,
+    minified: tightenCss(minifyCss(readable)),
+    minifiedBase: tightenCss(minifyCss(base)),
+    minifiedCombined: tightenCss(minifyCss(base + feelCss())),
+  };
 }
 
 /**
@@ -43,7 +48,7 @@ export function tightenCss(css) {
 export function linkedBaseCss(css) {
   // The marker satisfies the shell's stylesheet check while allowing features to adopt their own CSS.
   return css.replace('--axylo-stylesheet:1', '--axylo-stylesheet:2')
-    .replace(':is(.axylo-svg,.axylo-tooltip,', ':is(.axylo-svg,');
+    .replace(':is(.axylo-svg,.axylo-tooltip)', '.axylo-svg');
 }
 
 /**
@@ -151,15 +156,15 @@ function pruneDeclarations(dist) {
 async function main() {
   const dist = path.join(pkg, 'dist');
   fs.rmSync(dist, { recursive: true, force: true });
-  const { readable, minified: minifiedBase, minifiedCombined } = await stylesheets();
+  const { readable, minified, minifiedBase, minifiedCombined } = await stylesheets();
   const common = { bundle: true, target: 'es2022', legalComments: 'none', logLevel: 'warning', absWorkingDir: root };
   const script = { ...common, entryPoints: [path.join(pkg, 'src/index.ts')], format: 'iife', globalName: 'Axylo' };
   await Promise.all([
     // Script-tag files: the root entry as one global, for pages without a bundler.
     build({ ...script, define: DEVELOPMENT, plugins: [stylesheetPlugin(readable)], outfile: path.join(dist, 'axylo.iife.js') }),
-    build({ ...script, define: PRODUCTION, plugins: [stylesheetPlugin(minifiedBase), vnextTreeProdPlugin()], minify: true, outfile: path.join(dist, 'axylo.iife.min.js') }),
+    build({ ...script, define: PRODUCTION, plugins: [stylesheetPlugin(minified), vnextTreeProdPlugin()], minify: true, outfile: path.join(dist, 'axylo.iife.min.js') }),
     ...[
-      { outdir: path.join(dist, 'prod'), minify: true, define: PRODUCTION, plugins: [stylesheetPlugin(minifiedBase), vnextTreeProdPlugin()] },
+      { outdir: path.join(dist, 'prod'), minify: true, define: PRODUCTION, plugins: [stylesheetPlugin(minified), vnextTreeProdPlugin()] },
       { outdir: path.join(dist, 'dev'), define: DEVELOPMENT, plugins: [stylesheetPlugin(readable)] },
     ].map(flavour => build({
       ...common, entryPoints: VNEXT_ENTRIES, splitting: true, format: 'esm', chunkNames: 'chunks/[name]-[hash]', ...flavour,

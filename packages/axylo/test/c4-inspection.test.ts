@@ -15,7 +15,8 @@ import {
   setSeriesVisible,
 } from "../src/inspection/visibility";
 import { showFatal } from "../src/shell/dom";
-import { AXYLO_CSS } from "../src/theme/css";
+import { AXYLO_BASE_CSS as AXYLO_CSS } from "../src/theme/css";
+import { AXYLO_TABLE_CSS } from "../src/theme/table-css";
 import {
   adoptFeelCss,
   AXYLO_FEEL_CHROME_CSS,
@@ -297,7 +298,8 @@ describe("C4-2 stylesheet split", () => {
     expect(AXYLO_CSS).not.toMatch(/\.axylo-tooltip\s*\{/);
     expect(AXYLO_CSS).not.toContain(".axylo-hover");
     expect(AXYLO_CSS).not.toContain(".axylo-legend");
-    expect(AXYLO_CSS).toMatch(/\.axylo-stage > \.axylo-table \{[^}]*min-height: 180px/);
+    expect(AXYLO_CSS).not.toContain(".axylo-table");
+    expect(feelCss()).toMatch(/\.axylo-stage > \.axylo-table \{[^}]*min-height: 180px/);
   });
 
   it("the feel sheet carries the readout, hover styles, the four tokens and both media guards in @layer axylo", () => {
@@ -324,7 +326,7 @@ describe("C4-2 stylesheet split", () => {
     );
     for (const needle of [".axylo-legend", ".axylo-title", ".axylo-subtitle"])
       expect(AXYLO_FEEL_CHROME_CSS).toContain(needle);
-    expect(feelCss()).toBe(AXYLO_FEEL_READOUT_CSS + AXYLO_FEEL_CHROME_CSS);
+    expect(feelCss()).toBe(AXYLO_FEEL_READOUT_CSS + AXYLO_FEEL_CHROME_CSS + AXYLO_TABLE_CSS);
   });
 
   it("adoptFeelCss adopts each part once per document as a constructable sheet and creates no <style> element", () => {
@@ -362,14 +364,14 @@ describe("C4-2 stylesheet split", () => {
     expect(adoptFeelCss(null, AXYLO_FEEL_READOUT_CSS)).toBe(false);
   });
 
-  it("uses linked feel CSS only in the document and adopts each part inside the shadow root", () => {
+  it.each(["1", "2"])("adopts feel CSS for stylesheet sentinel %s", (sentinel) => {
     class Sheet {
       replaceSync(_text: string): void {}
     }
     const doc = {
       defaultView: {
         CSSStyleSheet: Sheet,
-        getComputedStyle: () => ({ getPropertyValue: () => "1" }),
+        getComputedStyle: () => ({ getPropertyValue: () => sentinel }),
       },
       documentElement: {},
       adoptedStyleSheets: [] as Sheet[],
@@ -377,12 +379,12 @@ describe("C4-2 stylesheet split", () => {
     const root = { nodeType: 11, host: {}, ownerDocument: doc, adoptedStyleSheets: [] as Sheet[] };
     const element = { ownerDocument: doc, getRootNode: () => root } as unknown as HTMLElement;
     expect(feelRoot(element)).toBe(root);
-    expect(adoptFeelCss(doc as unknown as Document, AXYLO_FEEL_READOUT_CSS)).toBe(false);
+    expect(adoptFeelCss(doc as unknown as Document, AXYLO_FEEL_READOUT_CSS)).toBe(sentinel === "2");
     expect(adoptFeelCss(feelRoot(element), AXYLO_FEEL_READOUT_CSS)).toBe(true);
     expect(adoptFeelCss(feelRoot(element), AXYLO_FEEL_READOUT_CSS)).toBe(true);
     expect(adoptFeelCss(feelRoot(element), AXYLO_FEEL_CHROME_CSS)).toBe(true);
     expect(root.adoptedStyleSheets).toHaveLength(2);
-    expect(doc.adoptedStyleSheets).toHaveLength(0);
+    expect(doc.adoptedStyleSheets).toHaveLength(sentinel === "2" ? 1 : 0);
     const detached = { ownerDocument: doc, getRootNode: () => ({ nodeType: 11 }) };
     expect(feelRoot(detached as unknown as HTMLElement)).toBe(doc);
   });
