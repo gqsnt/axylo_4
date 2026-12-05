@@ -66,7 +66,10 @@ export function scanColumn(
   const shift = blockShift(n);
   const small = n >>> shift;
   const index = blocks ? new Int32Array(small + (shift === 8 ? 0 : n >>> 10)) : undefined;
-  const paired = x && ArrayBuffer.isView(values) && Number.isFinite(values[0]);
+  // `>` also orders Dates, bigints and strings (by spelling), which must not be certified as sorted numbers:
+  // they get the same AX103 from xOrder whether or not they happen to arrive in increasing order. A typed
+  // column has one element type, so its last value answers for all; any other column is checked as it is read.
+  const paired = ArrayBuffer.isView(x) && ArrayBuffer.isView(values) && Number.isFinite(values[0]);
   let min = Infinity,
     max = -Infinity,
     gaps = 0;
@@ -141,7 +144,7 @@ export function scanColumn(
     for (; i < end; i++) {
       if (x && i >= checkedX) {
         const xv = x[i]!;
-        sorted &&= xv > lastX;
+        sorted &&= xv > lastX && Number.isFinite(xv);
         lastX = xv;
       }
       const v = values[i]!;
@@ -181,7 +184,7 @@ export function scanColumn(
   out.max = max;
   out.count = gaps;
   out.blocks = index;
-  if (x) out.sorted = sorted && lastX < Infinity;
+  if (x) out.sorted = sorted && (!n || Number.isFinite(lastX));
   return out;
 }
 
@@ -215,9 +218,7 @@ export function xOrder(
     last = v;
   }
   if (sorted) return null;
-  const order = new Uint32Array(n);
-  for (let i = 0; i < n; i++) order[i] = i;
-  order.sort((a, b) => x[a]! - x[b]!);
+  const order = new Uint32Array(n).map((_, i) => i).sort((a, b) => x[a]! - x[b]!);
   for (let i = 1; i < n; i++)
     if (x[order[i]!] === x[order[i - 1]!]) {
       report(
