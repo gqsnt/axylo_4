@@ -30,19 +30,11 @@ import {
   validDomain,
   fitYAxis,
   linearTicks,
+  lowerBound,
   project,
   renderCartesianFrame,
   resolveNumericX,
 } from "./cartesian-core.js";
-
-// A coordinate already rounded to hundredths reuses one of 100 fractional suffixes.
-const hundredths: string[] = [];
-export function pixelText(pixel: number): string {
-  const scaled = Math.round(pixel * 100);
-  if (!(scaled >= 0 && scaled < 1e6)) return String(pixel);
-  const fraction = scaled % 100;
-  return ((scaled / 100) | 0) + (hundredths[fraction] ??= String(fraction / 100).slice(1));
-}
 
 export interface AxisOptions {
   readonly label?: string;
@@ -301,30 +293,6 @@ export interface PointCloudState {
   orderDirty: boolean;
 }
 
-export function packCloud<
-  T extends { readonly x: ArrayLike<number>; readonly y: ArrayLike<number> },
->(
-  series: readonly T[],
-  total: number,
-  hasGaps: boolean,
-  ok: (item: T, i: number) => boolean,
-): readonly [Uint32Array | null, Uint32Array | null] {
-  const seriesAt = series.length > 1 ? new Uint32Array(total) : null;
-  const rowAt = seriesAt || hasGaps ? new Uint32Array(total) : null;
-  if (rowAt) {
-    let n = 0;
-    for (let s = 0; s < series.length; s++) {
-      const item = series[s]!;
-      for (let i = 0; i < item.x.length; i++) {
-        if (!ok(item, i)) continue;
-        if (seriesAt) seriesAt[n] = s;
-        rowAt[n++] = i;
-      }
-    }
-  }
-  return [seriesAt, rowAt];
-}
-
 export function ensurePointOrder(s: PointCloudState): Uint32Array | null {
   if (!s.orderDirty) return s.order;
   const { count, series, seriesAt, rowAt } = s;
@@ -351,70 +319,73 @@ function coincidentAt(s: PointCloudState, x: number, y: number, rank: number): b
 }
 
 export function coincidentSuffix(s: PointCloudState, x: number, y: number, index: number): string {
-  const coincident: string[] = [];
-  let first = index && coincidentAt(s, x, y, index - 1) ? 0 : index,
-    last = index;
-  while (first < last) {
-    const mid = (first + last) >>> 1;
-    if (coincidentAt(s, x, y, mid)) last = mid;
-    else first = mid + 1;
-  }
-  for (let i = first; i < s.count && coincident.length < 8 && coincidentAt(s, x, y, i); i++)
-    if (i !== index) coincident.push(s.series[s.seriesAt?.[s.order?.[i] ?? i] ?? 0]!.name);
-  return coincident.length ? `. Also at this position: ${coincident.join(", ")}.` : "";
+  const first =
+    index && coincidentAt(s, x, y, index - 1)
+      ? lowerBound(index, 1, (i) => Number(coincidentAt(s, x, y, i)))
+      : index;
+  let suffix = "",
+    count = 0;
+  for (let i = first; i < s.count && count < 8 && coincidentAt(s, x, y, i); i++)
+    if (i !== index) {
+      suffix +=
+        (count++ ? ", " : ". Also at this position: ") +
+        s.series[s.seriesAt?.[s.order?.[i] ?? i] ?? 0]!.name;
+    }
+  return count ? suffix + "." : "";
 }
 
 export function pointGridLookup(
   plot: Plot,
   count: number,
   order: Uint32Array | null,
-  populate: (add: (rank: number, px: number, py: number) => void) => void,
+  position: (rank: number, xy: Float64Array, building: boolean) => boolean,
   radius = 24,
-  adaptive = false,
 ): LookupIndex {
   const { left, top, width, height } = plot;
-  // Fine cells make clustered clouds cheaper to query. Padding keeps the scan inside the grid.
-  const size = adaptive ? Math.max(4, width / 512, height / 512) : radius,
-    pad = adaptive ? 7 : 1,
-    cols = Math.floor(width / size) + 1 + 2 * pad,
-    rows = Math.floor(height / size) + 1 + 2 * pad;
-  const heads = new Int32Array(cols * rows).fill(-1),
-    links = new Int32Array(count);
-  const Arr = !adaptive && count > 4096 ? Float32Array : Float64Array;
-  const xs = new Arr(count),
-    ys = new Arr(count);
-  const cellAt = (offset: number) => pad + Math.floor(offset / size);
-  populate((rank, px, py) => {
-    if (!inPlot(plot, px, py)) return;
-    const cell = cellAt(py - top) * cols + cellAt(px - left);
-    xs[rank] = px;
-    ys[rank] = py;
+  // Keep the head grid bounded in both dimensions, and avoid dense grids for sparse data.
+  const size = Math.max(2, Math.max(width, height) / Math.min(512, Math.sqrt(count)));
+  const cellAt = (offset: number) => (offset / size) | 0;
+  const Ranks = count <= 65535 ? Uint16Array : Uint32Array;
+  const cols = cellAt(left + width - left) + 1,
+    rows = cellAt(top + height - top) + 1,
+    heads = new Ranks(cols * rows),
+    links = new Ranks(count),
+    // Two projected coordinates and two source coordinates for duplicate detection during build.
+    xy = new Float64Array(4).fill(NaN);
+  for (let rank = count; rank--;) {
+    if (!position(rank, xy, true) || !inPlot(plot, xy[0]!, xy[1]!)) continue;
+    const cell = cellAt(xy[1]! - top) * cols + cellAt(xy[0]! - left);
     links[rank] = heads[cell]!;
-    heads[cell] = rank;
-  });
+    heads[cell] = rank + 1;
+  }
   return {
     hit(x, y) {
       if (!inPlot(plot, x, y)) return null;
       const cx = cellAt(x - left),
         cy = cellAt(y - top);
+      // The pointer can sit at a cell edge. Include the next cell and allow roundoff on exact ties.
       let best = -1,
-        distance = radius * radius;
-      for (let step = 1; ;) {
-        for (let gy = cy - step; gy <= cy + step; gy++)
-          for (let gx = cx - step; gx <= cx + step; gx++)
-            for (let i = heads[gy * cols + gx]!; i >= 0; i = links[i]!) {
-              const dx = x - xs[i]!,
-                dy = y - ys[i]!,
-                d = dx * dx + dy * dy;
-              if (d < distance || (d === distance && (order?.[i] ?? i) > (order?.[best] ?? best))) {
-                distance = d;
-                best = i;
-              }
+        distance = radius * radius,
+        reach = radius / size + 1.000000000001;
+      // Visit offsets 0, +1, -1, +2, -2, … so a nearby hit can shorten the search.
+      for (let row = 0; row <= reach; row = row > 0 ? -row : 1 - row) {
+        const gy = cy + row;
+        if (gy < 0 || gy >= rows) continue;
+        for (let col = 0; col <= reach; col = col > 0 ? -col : 1 - col) {
+          const gx = cx + col;
+          if (gx < 0 || gx >= cols) continue;
+          for (let i = heads[gy * cols + gx]! - 1; i >= 0; i = links[i]! - 1) {
+            position(i, xy, false);
+            const dx = x - xy[0]!,
+              dy = y - xy[1]!,
+              d = dx * dx + dy * dy;
+            if (d < distance || (d === distance && (order?.[i] ?? i) > (order?.[best] ?? best))) {
+              distance = d;
+              best = i;
+              reach = Math.sqrt(d) / size + 1.000000000001;
             }
-        // A nearby hit bounds the remaining cells. Round outwards to keep ties on cell edges.
-        const next = adaptive ? 1 + ((Math.sqrt(distance) / size + 1e-12) | 0) : 1;
-        if (next <= step) break;
-        step = next;
+          }
+        }
       }
       return best < 0 ? null : { index: best, distance: Math.sqrt(distance) };
     },
@@ -505,32 +476,29 @@ export function cloudLookup<S extends CloudState>(
   const plot = s.plot;
   if (!plot) return { hit: noHit };
   const { left, top, width, height } = plot;
-  const order = ensurePointOrder(s);
-  return pointGridLookup(
-    plot,
-    s.count,
-    order,
-    (add) => {
-      let lastX = NaN,
-        lastY = NaN;
-      // Visiting later ranks first keeps only the last eligible source row at an exact coincidence.
-      for (let rank = s.count; rank--;) {
-        const at = order?.[rank] ?? rank,
-          item = s.series[s.seriesAt?.[at] ?? 0]!,
-          source = s.rowAt?.[at] ?? at,
-          x = item.x[source]!,
-          y = item.y[source]!;
-        if ((x === lastX && y === lastY) || skip?.(item, source)) continue;
-        add(
-          rank,
-          project((lastX = x), s.xDomain, left, width),
-          project((lastY = y), s.yDomain, top + height, -height),
-        );
-      }
-    },
-    24,
-    true,
-  );
+  const order = ensurePointOrder(s),
+    projectX = cloudProjection(s.xDomain, left, width),
+    projectY = cloudProjection(s.yDomain, top + height, -height),
+    { series, seriesAt, rowAt } = s;
+  return pointGridLookup(plot, s.count, order, (rank, xy, building) => {
+    const at = order?.[rank] ?? rank,
+      item = series[seriesAt?.[at] ?? 0]!,
+      row = rowAt?.[at] ?? at,
+      x = item.x[row]!,
+      y = item.y[row]!;
+    if (building) {
+      // Visiting later ranks first keeps the last eligible source row at an exact coincidence.
+      if ((x === xy[2] && y === xy[3]) || skip?.(item, row)) return false;
+      xy[2] = x;
+      xy[3] = y;
+    }
+    // The grid owns membership only. Exact distances come from the borrowed columns.
+    const px = projectX(x),
+      py = projectY(y);
+    xy[0] = px;
+    xy[1] = py;
+    return true;
+  });
 }
 
 export interface CloudInputSeries {
@@ -549,13 +517,16 @@ export function hexPaint(paint: string) {
   return /^#(?:[\da-f]{3,4}|[\da-f]{6}(?:[\da-f]{2})?)$/i.exec(paint.trim())?.[0];
 }
 export function hexAlpha(hex: string) {
-  return hex.length === 5 || hex.length === 9
-    ? parseInt(hex.slice(hex.length === 5 ? 4 : 7), 16) / (hex.length === 5 ? 15 : 255)
-    : 1;
+  const short = hex.length === 5;
+  return short
+    ? parseInt(hex.slice(-1), 16) / 15
+    : hex.length === 9
+      ? parseInt(hex.slice(-2), 16) / 255
+      : 1;
 }
 export function prepareCloud<
   O extends CartesianOptions & { readonly series: readonly CloudInputSeries[] },
-  T,
+  T extends CloudInputSeries,
 >(
   options: O,
   sink: DiagnosticSink,
@@ -679,15 +650,19 @@ export function prepareCloud<
       __DEV__ ? "Drawing more than 50,000 points may be slow." : "",
     );
   if (options.strict && (bad || neg || invalidStyle || series.length > 8)) return null;
-  const [seriesAt, rowAt] = packCloud(
-    series as unknown as readonly CloudInputSeries[],
-    total,
-    bad + neg > 0,
-    (item, i) =>
-      fin(item.x[i]) &&
-      fin(item.y[i]) &&
-      (!isBubble || (fin(item.size![i]) && item.size![i]! >= 0)),
-  );
+  const seriesAt = series.length > 1 ? new Uint32Array(total) : null,
+    rowAt = seriesAt || bad || neg ? new Uint32Array(total) : null;
+  if (rowAt) {
+    let rank = 0;
+    for (let s = 0; s < series.length; s++) {
+      const { x, y, size } = series[s]!;
+      for (let i = 0; i < x.length; i++) {
+        if (!fin(x[i]) || !fin(y[i]) || (isBubble && !(fin(size![i]) && size![i]! >= 0))) continue;
+        if (seriesAt) seriesAt[rank] = s;
+        rowAt[rank++] = i;
+      }
+    }
+  }
   return {
     options,
     sink,

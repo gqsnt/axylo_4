@@ -1,6 +1,8 @@
 // The on-demand semantic table: no node exists until openTable, and closing removes all of it.
 import type { TablePage } from "./contracts.js";
 
+import { hiddenClass, htmlEl, initialAttrs, setText, trimChildren } from "./dom.js";
+
 export const TABLE_PAGE_SIZE = 100;
 
 export interface OpenTable {
@@ -28,80 +30,85 @@ export function openTable(
   const doc = stage.ownerDocument;
   const el = <K extends keyof HTMLElementTagNameMap>(
     tag: K,
-    parent?: Element,
-    text?: string,
+    parent: Element,
   ): HTMLElementTagNameMap[K] => {
     const node = doc.createElement(tag);
-    if (text !== undefined) node.textContent = text;
-    parent?.append(node);
+    parent.append(node);
     return node;
   };
-  const root = el("div");
-  root.className = "axylo-table";
-  const scroll = el("div", root);
-  scroll.className = "axylo-table-scroll";
+  const root = htmlEl(doc, "div", "axylo-table");
+  const scroll = htmlEl(doc, "div", "axylo-table-scroll");
+  const pager = htmlEl(doc, "div", "axylo-pager");
+  root.append(scroll, pager);
   // A bounded scroll region needs its own keyboard stop.
   scroll.tabIndex = 0;
-  scroll.setAttribute("role", "region");
-  scroll.setAttribute("aria-label", label);
-  const pager = el("div", root);
-  pager.className = "axylo-pager";
-  let current = page.page;
+  initialAttrs(scroll, { role: "region", "aria-label": label });
+
   const button = (text: string, click: () => void) => {
-    const node = el("button", pager, text);
+    const node = el("button", pager);
+    node.textContent = text;
     node.type = "button";
     node.addEventListener("click", click);
     return node;
   };
-  const back = button("Previous", () => go(current - 1));
+  const back = button("Previous", () => go(view.page - 1));
   const status = el("span", pager);
-  const next = button("Next", () => go(current + 1));
+  const next = button("Next", () => go(view.page + 1));
   button("Close", close);
   const announcer = el("span", pager);
-  announcer.className = "axylo-sr axylo-visually-hidden";
+  announcer.className = hiddenClass;
   announcer.setAttribute("aria-live", "polite");
 
-  const row = (parent: Element, values: readonly string[], header?: true) => {
-    const tr = el("tr", parent);
+  const table = el("table", scroll);
+  el("caption", table).textContent = label;
+  const head = el("tr", el("thead", table));
+  const body = el("tbody", table);
+  // A row's first cell is always its header, even when a custom driver changes the row width.
+  const row = (tr: Element, values: readonly string[]) => {
     values.forEach((value, i) => {
-      const heading = header || !i;
-      const cell = el(heading ? "th" : "td", tr, value);
-      if (heading) cell.setAttribute("scope", header ? "col" : "row");
+      let cell = tr.children[i];
+      if (!cell) {
+        const scope = tr === head ? "col" : i ? "" : "row";
+        cell = el(scope ? "th" : "td", tr);
+        if (scope) cell.setAttribute("scope", scope);
+      }
+      setText(cell, value);
     });
+    trimChildren(tr, values.length);
   };
   const refresh = ({ page, columns, rows, total, pageSize }: TablePage): void => {
-    const table = el("table");
-    el("caption", table, label);
-    row(el("thead", table), columns, true);
-    const body = el("tbody", table);
-    for (const values of rows) row(body, values);
-    // Keep the focus stop and its scroll position across updates.
-    scroll.replaceChildren(table);
+    row(head, columns);
+    rows.forEach((values, i) => row(body.children[i] ?? el("tr", body), values));
+    trimChildren(body, rows.length);
     const pages = Math.max(1, Math.ceil(total / pageSize));
     const number = page + 1;
-    status.textContent = `${number} / ${pages}`;
-    if (current !== page) announcer.textContent = `Page ${number} of ${pages}`;
-    current = page;
-    const active = doc.activeElement;
-    back.disabled = page <= 0;
-    next.disabled = number >= pages;
-    if ((active === back && back.disabled) || (active === next && next.disabled)) scroll.focus();
+    const text = `${number} / ${pages}`;
+    if (status.textContent === text) return;
+    status.textContent = text;
+    if (view.page !== page) announcer.textContent = `Page ${number} of ${pages}`;
+    view.page = page;
+    const disable = (button: HTMLButtonElement, disabled: boolean) => {
+      if (disabled && doc.activeElement === button) scroll.focus();
+      button.disabled = disabled;
+    };
+    disable(back, page <= 0);
+    disable(next, number >= pages);
   };
-  refresh(page);
-  stage.append(root);
-  stage.parentElement?.classList?.add("axylo-table-open");
-  scroll.focus();
-  return {
-    get page() {
-      return current;
-    },
+  const classes = stage.parentElement?.classList;
+  const view = {
+    page: page.page,
     refresh,
-    close(returnFocus) {
-      root.parentElement?.parentElement?.classList?.remove("axylo-table-open");
+    close(returnFocus?: SVGSVGElement) {
+      classes?.remove("axylo-table-open");
       root.remove();
       returnFocus?.focus();
     },
   };
+  refresh(page);
+  stage.append(root);
+  classes?.add("axylo-table-open");
+  scroll.focus();
+  return view;
 }
 
 // Retain the table module's close operation for callers holding an open table.

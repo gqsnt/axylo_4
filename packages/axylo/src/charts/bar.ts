@@ -11,7 +11,6 @@ import { mountCssChart as mount } from "./basic-core.js";
 import type { TableDriver } from "../shell/runtime.js";
 import { report, noHit, round, wrapPrepared } from "./basic-core.js";
 import {
-  pixelText,
   categoryAxes,
   boxPath,
   inPlot,
@@ -48,7 +47,6 @@ interface BarSettings extends CartesianOptions {
   readonly mode?: "grouped" | "stacked";
 }
 export type BarOptions = BarSettings & (BarData | { readonly data: BarData });
-const barCoordinate = (value: number) => pixelText(round(value));
 
 export interface BarPoint extends AlignedPoint {
   readonly category?: string;
@@ -149,7 +147,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
     s.dense = dense;
     const baseline = valuePixel(0);
     // Both sides of every grouped bar close against the same value-axis coordinate.
-    const baselineText = barCoordinate(baseline);
+    const roundedBaseline = round(baseline);
     const axis = horizontal
       ? `M${baseline},${catStart}v${along}`
       : `M${catStart},${baseline}h${along}`;
@@ -180,14 +178,14 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         return horizontal
           ? boxPath(Math.min(a, b), lo, Math.abs(b - a), hi - lo)
           : boxPath(lo, Math.min(a, b), hi - lo, Math.abs(b - a));
-      const A = start ? barCoordinate(a) : baselineText,
-        B = barCoordinate(b),
-        L = barCoordinate(lo),
-        H = barCoordinate(hi),
-        I = barCoordinate(b + (b < a ? r : -r)),
+      const A = start ? round(a) : roundedBaseline,
+        B = round(b),
+        L = round(lo),
+        H = round(hi),
+        I = round(b + (b < a ? r : -r)),
         R = round(r),
-        innerLo = barCoordinate(lo + R),
-        innerHi = barCoordinate(hi - R);
+        innerLo = round(lo + R),
+        innerHi = round(hi - R);
       return horizontal
         ? `M${A},${L}H${I}Q${B},${L} ${B},${innerLo}V${innerHi}Q${B},${H} ${I},${H}H${A}Z`
         : `M${L},${A}V${I}Q${L},${B} ${innerLo},${B}H${innerHi}Q${H},${B} ${H},${I}V${A}Z`;

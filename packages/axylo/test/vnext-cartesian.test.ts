@@ -85,6 +85,22 @@ const paths = (el: FakeElement, name: string): string[] =>
 const commands = (path: string, command: string): number => path.split(command).length - 1;
 const x = Float64Array.of(2, 0, 1);
 
+it("picks the exact nearest center on a dense Cartesian layer", () => {
+  const xs = new Float64Array(4_100).fill(200),
+    ys = new Float64Array(xs.length).fill(0.5);
+  xs.set([10, 10 + 1e-8]);
+  const state = prepare({
+    xDomain: [0, 100],
+    yDomain: [0, 1],
+    layers: [{ kind: "scatter", x: xs, y: ys }],
+  });
+  render(state);
+  const { left, top, width, height } = state.plot!;
+  const px = left + 0.1 * width;
+  expect(Math.fround(px)).toBe(Math.fround(left + (xs[1]! / 100) * width));
+  expect(d.createLookup!(state).hit(px, top + height / 2)).toEqual({ index: 0, distance: 0 });
+});
+
 it("draws six mixed layers in authored order and uses independent projections", () => {
   const opts: CartesianOptions = {
     xDomain: [0, 2],

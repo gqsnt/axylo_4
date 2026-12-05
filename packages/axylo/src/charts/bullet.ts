@@ -117,8 +117,16 @@ function bulletDraw(s: BulletState, { width, height }: RenderEnv, svg: SVGSVGEle
     vert = s.vertical,
     geometry = new Float64Array(n * 4);
   let ticks = "";
-  const slot = (vert ? width : height) / n,
-    band = Math.min(40, slot * 0.6);
+  // Horizontal numerals hang 14 px under their band, plus a 3 px descent and a 1 px gap. That row is reserved in
+  // the layout, or it lands on the next measure's ranges and reads as part of it. Measures on one scale print
+  // it once, under the last (Few's stacked bullets); separate scales print a row each where an 8 px band still
+  // fits beside it, and otherwise none, since one scale's numerals under another measure would mislead.
+  // `from` is the first measure that prints numerals.
+  const row = 18;
+  let from = vert ? n : s.items.every((p) => p.max === s.items[0]!.max) ? n - 1 : 0;
+  const slot = (vert ? width : height - (from ? row : 0)) / n;
+  let band = Math.min(40, slot * 0.6);
+  if (!from && band > slot - row) slot - row < 8 ? (from = n) : (band = slot - row);
   const gutter = vert
     ? 0
     : Math.min(
@@ -126,7 +134,7 @@ function bulletDraw(s: BulletState, { width, height }: RenderEnv, svg: SVGSVGEle
         clamp(s.items.reduce((max, p) => Math.max(max, p.label.length), 0) * 7 + 16, 64, 120),
       );
   for (let i = 0; i < n; i++) {
-    const p = s.items[i]!, off = i * slot + (slot - band) / 2;
+    const p = s.items[i]!, off = i * slot + (slot - band - (from ? 0 : row)) / 2;
     const x = vert ? off : gutter, y = vert ? 8 : off, w = vert ? band : width - gutter - 12, h = vert ? height - 32 : band;
     if (!(w > 0 && h > 0)) continue;
     s.plot ??= { left: x, top: y, width: vert ? width - 2 * x : w, height: vert ? h : height - 2 * y };
@@ -155,7 +163,7 @@ function bulletDraw(s: BulletState, { width, height }: RenderEnv, svg: SVGSVGEle
     for (let t = 0; t <= 4; t++) {
       const val = (p.max * t) / 4, pos = along(val), ty = y + h - pos, tx = x + pos;
       ticks += vert ? `M${x - 4},${ty}H${x}` : `M${tx},${y + h}V${y + h + 4}`;
-      if (vert ? !i && x >= 24 : y + h + 14 <= height)
+      if (vert ? !i && x >= 24 : i >= from)
         put("text", vert
           ? { x: x - 6, y: ty, "text-anchor": "end", "dominant-baseline": "middle", class: "axylo-tick" }
           : { x: tx, y: y + h + 14, "text-anchor": t ? (t === 4 ? "end" : "middle") : "start", class: "axylo-tick" }, s.values.format(val));

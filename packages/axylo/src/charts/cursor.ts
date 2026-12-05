@@ -1,4 +1,4 @@
-import { setAttr } from "../shell/runtime.js";
+import { SVG_NS, setAttr, setText } from "../shell/dom.js";
 
 type Attrs = Record<string, string | number | null>;
 type Slot = [node: Element, keys: string[], text: boolean];
@@ -40,7 +40,7 @@ export function beginCursor(parent: Element, before: Element | null = null) {
     write(tag: string, attrs: Attrs, text?: string): Element {
       let slot = slots[at++];
       if (!slot || (slot[0].localName ?? slot[0].tagName.toLowerCase()) !== tag) {
-        const node = parent.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
+        const node = parent.ownerDocument.createElementNS(SVG_NS, tag);
         parent.insertBefore(node, slot?.[0] ?? (tail?.parentNode === parent ? tail : null));
         slot?.[0].remove();
         slots[at - 1] = slot = [node, [], false];
@@ -61,11 +61,8 @@ export function beginCursor(parent: Element, before: Element | null = null) {
         if (keys.length < count) keys.push(key);
       }
       if (text !== undefined || slot[2]) {
-        const want = text ?? "",
-          first = node.firstChild;
-        if (want && first && first === node.lastChild && first.nodeType === 3) {
-          if ((first as Text).data !== want) (first as Text).data = want;
-        } else if (node.textContent !== want) node.textContent = want;
+        if (text) setText(node, text);
+        else if (node.textContent) node.textContent = "";
         slot[2] = text !== undefined;
       }
       return node;

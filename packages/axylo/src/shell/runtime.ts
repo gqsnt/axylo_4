@@ -19,8 +19,20 @@ import type {
   ThemeTokens,
 } from "./contracts.js";
 import { readNativeTheme, servicesFor, type FrameJob } from "./services.js";
-import { createSkeleton, isSsrChild, rejectionDetail, type Skeleton } from "./dom.js";
+import {
+  SVG_NS,
+  createSkeleton,
+  isSsrChild,
+  rejectionDetail,
+  setAttr,
+  setText,
+  svgNode,
+  updateSvg,
+  type Skeleton,
+} from "./dom.js";
 import { clampPage, openTable, TABLE_PAGE_SIZE, type OpenTable } from "./table.js";
+
+export { setAttr, setAttrs, svgNode, updateSvg } from "./dom.js";
 
 export const DIRTY_DATA = 1,
   DIRTY_SIZE = 2,
@@ -28,7 +40,6 @@ export const DIRTY_DATA = 1,
   DIRTY_FOCUS = 8,
   DIRTY_TABLE = 16,
   DIRTY_ALL = 31;
-const SVG_NS = "http://www.w3.org/2000/svg";
 const FOCUS_PAINT = "var(--axylo-focus, var(--axylo-default-focus, #1f5fcc))";
 const SKELETON_CHILDREN = 3;
 const SUMMARY_INTERVAL = 1000;
@@ -163,33 +174,6 @@ export interface HoverPayload extends KeyboardReading<unknown> {
   readonly reading: KeyboardReading<unknown>;
 }
 
-/** Presentation attributes are shared by the shell ring and the pointer features. */
-export function setAttrs<T extends Element>(
-  node: T,
-  attrs: Record<string, string | number | null>,
-): T {
-  for (const key in attrs) setAttr(node, key, attrs[key]!);
-  return node;
-}
-
-/** Retain both the element and its leaf text across cartesian and polar redraws. */
-export function updateSvg<T extends Element>(
-  node: T,
-  attrs: Record<string, string | number | null>,
-  text?: string,
-): T {
-  setAttrs(node, attrs);
-  if (text !== undefined) setText(node, text);
-  return node;
-}
-
-function setText(node: Element, text: string) {
-  const child = node.firstChild as Text | null;
-  if (child?.nodeType === 3 && !child.nextSibling) {
-    if (child.data !== text) child.data = text;
-  } else if (node.textContent !== text) node.textContent = text;
-}
-
 function retainedGroup(parent: Element, offset: number, nodes = new Map<number, SVGElement>()) {
   let next = new Map<number, SVGElement>();
   const marks = {
@@ -230,24 +214,6 @@ export function retainSvg(parent: Element, offset = 0, seed?: Map<number, SVGEle
   if (seed || !paint) retained.set(parent, (paint = retainedGroup(parent, offset, seed)));
   paint.begin();
   return paint;
-}
-
-export function svgNode<K extends keyof SVGElementTagNameMap>(
-  doc: Document,
-  tag: K,
-  attrs: Record<string, string | number>,
-): SVGElementTagNameMap[K] {
-  const el = doc.createElementNS(SVG_NS, tag);
-  // A new node has no attributes to compare.
-  for (const name in attrs) el.setAttribute(name, "" + attrs[name]);
-  return el;
-}
-
-export function setAttr(el: Element, name: string, raw: string | number | null): void {
-  const value = raw === null ? null : "" + raw;
-  if (el.getAttribute(name) === value) return;
-  if (value === null) el.removeAttribute(name);
-  else el.setAttribute(name, value);
 }
 
 /** Local and synced hovers publish the same reading and the same datum coordinates. */
@@ -644,13 +610,15 @@ export function mountRuntime<Options, State, Point, Delta>(
   };
   // Format only the requested page. Drivers built on pageOf clamp it themselves; one that returns the page
   // unclamped is fetched once more at the clamped page.
+  const tablePage = (page: number) => driver.table(state, page, TABLE_PAGE_SIZE);
   const showTable = (page = 0): void => {
-    const rows = driver.table(state, page, TABLE_PAGE_SIZE);
+    if (destroyed) return;
+    const rows = tablePage(page);
     const at = clampPage(page, rows.total, TABLE_PAGE_SIZE);
     table = openTable(
       stage,
       `${driver.kind} data`,
-      at === rows.page ? rows : driver.table(state, at, TABLE_PAGE_SIZE),
+      at === rows.page ? rows : tablePage(at),
       showTable,
       chart.closeTable,
       table,
@@ -815,9 +783,7 @@ export function mountRuntime<Options, State, Point, Delta>(
         if (!destroyed && index !== undefined) moveFocus(index);
       }
     },
-    openTable(page) {
-      if (!destroyed) showTable(page);
-    },
+    openTable: showTable,
     closeTable() {
       table?.close(svg);
       table = null;

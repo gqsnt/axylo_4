@@ -1,12 +1,74 @@
 import type { Diagnostic } from "./contracts.js";
 
 // The frame-1 skeleton: exactly five shell elements, so screen readers get the summary and live region before any paint.
-const SVG = 'http://www.w3.org/2000/svg';
+export const SVG_NS = 'http://www.w3.org/2000/svg';
 const SENTINEL = 'axylo-shell-sentinel';
 const SSR = 'data-axylo-ssr';
+// A module counter keeps summary ids unique without scanning the document.
 let counter = 0;
-// A module counter instead of getElementById scans: ids only need to be unique within the page.
-const nextId = (): string => `axylo-s-${++counter}`;
+export const hiddenClass = 'axylo-sr axylo-visually-hidden';
+
+/** Reuse the leaf text node when its value changes. */
+export function setText(node: Element, text: string) {
+  const child = node.firstChild as Text | null;
+  if (child?.nodeType === 3 && !child.nextSibling) {
+    if (child.data !== text) child.data = text;
+  } else if (node.textContent !== text) node.textContent = text;
+}
+
+export function htmlEl<K extends keyof HTMLElementTagNameMap>(
+  doc: Document, tag: K, cls: string, text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = doc.createElement(tag);
+  node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/** New elements have no attributes to compare. */
+export function initialAttrs<T extends Element>(node: T, attrs: Record<string, string | number>): T {
+  for (const name in attrs) node.setAttribute(name, "" + attrs[name]);
+  return node;
+}
+
+export function trimChildren(parent: Element, count: number): void {
+  for (let i = parent.children.length; i > count; ) parent.children[--i]!.remove();
+}
+
+/** Presentation attributes are shared by the shell ring and the pointer features. */
+export function setAttrs<T extends Element>(
+  node: T,
+  attrs?: Record<string, string | number | null>,
+): T {
+  for (const key in attrs) setAttr(node, key, attrs[key]!);
+  return node;
+}
+
+/** Retain both the element and its leaf text across cartesian and polar redraws. */
+export function updateSvg<T extends Element>(
+  node: T,
+  attrs?: Record<string, string | number | null>,
+  text?: string,
+): T {
+  setAttrs(node, attrs);
+  if (text !== undefined) setText(node, text);
+  return node;
+}
+
+export function svgNode<K extends keyof SVGElementTagNameMap>(
+  doc: Document,
+  tag: K,
+  attrs: Record<string, string | number>,
+): SVGElementTagNameMap[K] {
+  return initialAttrs(doc.createElementNS(SVG_NS, tag), attrs);
+}
+
+export function setAttr(el: Element, name: string, raw: string | number | null): void {
+  const value = raw === null ? null : "" + raw;
+  if (el.getAttribute(name) === value) return;
+  if (value === null) el.removeAttribute(name);
+  else el.setAttribute(name, value);
+}
 
 export interface Skeleton {
   readonly figure: HTMLElement;
@@ -51,27 +113,16 @@ export function rejectionDetail(diagnostics: readonly Diagnostic[] | undefined):
 }
 
 export function createSkeleton(doc: Document, label: string, summaryText: string, focusable = true): Skeleton {
-  const html = <K extends keyof HTMLElementTagNameMap>(tag: K, classes: string) => {
-    const node = doc.createElement(tag);
-    node.className = classes;
-    return node;
-  };
-  const hidden = 'axylo-sr axylo-visually-hidden';
-  const figure = html('figure', 'axylo axylo-figure');
-  const summary = html('p', hidden);
-  const stage = html('div', 'axylo-stage');
-  const svg = doc.createElementNS(SVG, 'svg');
-  const live = html('div', hidden);
-  summary.id = nextId();
-  summary.textContent = summaryText;
-  const attributes = (node: Element, attrs: Record<string, string>) => {
-    for (const name in attrs) node.setAttribute(name, attrs[name]!);
-  };
-  attributes(figure, { role: 'figure', 'aria-label': label, 'aria-describedby': summary.id });
-  attributes(svg, { class: 'axylo-svg', 'aria-label': focusable ? label || 'Interactive chart' : label,
+  const figure = htmlEl(doc, 'figure', 'axylo axylo-figure');
+  const summary = htmlEl(doc, 'p', hiddenClass, summaryText);
+  const stage = htmlEl(doc, 'div', 'axylo-stage');
+  const live = htmlEl(doc, 'div', hiddenClass);
+  summary.id = `axylo-s-${++counter}`;
+  initialAttrs(figure, { role: 'figure', 'aria-label': label, 'aria-describedby': summary.id });
+  const svg = svgNode(doc, 'svg', { class: 'axylo-svg', 'aria-label': focusable ? label || 'Interactive chart' : label,
     role: focusable ? 'application' : 'img' });
-  if (focusable) attributes(svg, { tabindex: '0', 'aria-roledescription': 'chart' });
-  attributes(live, { 'aria-live': 'polite', 'aria-atomic': 'true' });
+  if (focusable) initialAttrs(svg, { tabindex: '0', 'aria-roledescription': 'chart' });
+  initialAttrs(live, { 'aria-live': 'polite', 'aria-atomic': 'true' });
   stage.append(svg);
   figure.append(summary, stage, live);
   return { figure, summary, stage, svg, live };

@@ -8,9 +8,19 @@ import type {
   ShellChartBase,
   ShellEvent,
 } from "../shell/contracts.js";
-import { attachDetachSentinel, pageLocale, rejectionDetail } from "../shell/dom.js";
+import {
+  SVG_NS,
+  attachDetachSentinel,
+  hiddenClass,
+  htmlEl,
+  pageLocale,
+  rejectionDetail,
+  setAttr,
+  trimChildren,
+  updateSvg,
+} from "../shell/dom.js";
 
-import { openTable, TABLE_PAGE_SIZE, type OpenTable } from "../shell/table.js";
+import { clampPage, openTable, TABLE_PAGE_SIZE, type OpenTable } from "../shell/table.js";
 import { report } from "./basic-core.js";
 import { linearTicks, lowerBound, fitTick, niceDomain, type Domain } from "./cartesian-core.js";
 import type { RegularX } from "../features/regular-x.js";
@@ -197,10 +207,7 @@ function prepare(options: LineOptions, sink: DiagnosticSink, locale: string) {
     return p && { index: at, point: p, text: `${p.seriesName}, ${formatX(p.x)}: ${formatY(p.y)}` };
   };
   const page = (requested: number) => {
-    const page = Math.max(
-      0,
-      Math.min(Math.floor(requested) || 0, Math.ceil(n / TABLE_PAGE_SIZE) - 1),
-    );
+    const page = clampPage(requested, n, TABLE_PAGE_SIZE);
     const first = page * TABLE_PAGE_SIZE;
     const rows = Array.from({ length: Math.min(TABLE_PAGE_SIZE, n - first) }, (_, i) => {
       const rank = first + i,
@@ -300,25 +307,6 @@ let nextId = 0;
 let hinted = false;
 const noop = () => {};
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-function setAttr(node: Element, name: string, raw: string | number | null) {
-  const value = raw === null ? null : String(raw);
-  if (node.getAttribute(name) === value) return;
-  if (value === null) node.removeAttribute(name);
-  else node.setAttribute(name, value);
-}
-
-function updateSvg(node: Element, attrs?: Record<string, string | number | null>, text?: string) {
-  for (const name in attrs) setAttr(node, name, attrs[name]!);
-  if (text !== undefined && node.textContent !== text) {
-    // Retain the text node across tick changes.
-    const child = node.firstChild as Text | null;
-    if (child?.nodeType === 3 && !child.nextSibling) child.data = text;
-    else node.textContent = text;
-  }
-}
-
 function child(
   parent: Element,
   tag: string,
@@ -332,9 +320,6 @@ function child(
   return node;
 }
 
-function trim(parent: Element, count: number) {
-  while (parent.children.length > count) parent.lastElementChild!.remove();
-}
 
 const ink = (token: string, hex: string) =>
   `var(--axylo-${token}, var(--axylo-default-${token}, #${hex}))`;
@@ -447,7 +432,7 @@ function renderer(
           label,
         );
       }
-      trim(group, count);
+      trimChildren(group, count);
     }
     child(grid, "path", 0, {
       d: gridPath,
@@ -462,7 +447,7 @@ function renderer(
         y2: zero,
         stroke: ink("axis", "5f6470"),
       });
-    trim(grid, zero ? 2 : 1);
+    trimChildren(grid, zero ? 2 : 1);
     const marks = child(svg, "g", 4, {
       class: "axylo-series",
       "clip-path": `url(#${id})`,
@@ -488,7 +473,7 @@ function renderer(
         "data-axylo-dense": dense ? "" : null,
       });
     });
-    trim(marks, options.data.series.length);
+    trimChildren(marks, options.data.series.length);
     return { x: toX, y: toY };
   };
 }
@@ -520,16 +505,10 @@ export function line(element: HTMLElement, options: LineOptions, extra?: BaseOpt
   let model = create(options);
   if (!model) throw new Error("axylo/shell: options rejected" + (__DEV__ ? rejectionDetail(diagnostics) : ""));
   const focusable = extra?.focusable !== false;
-  const html = <K extends keyof HTMLElementTagNameMap>(tag: K, classes: string) => {
-    const node = doc.createElement(tag);
-    node.className = classes;
-    return node;
-  };
-  const hidden = "axylo-sr axylo-visually-hidden";
-  let figure = html("figure", "axylo axylo-figure"),
-    stage = html("div", "axylo-stage");
-  let summary = html("p", hidden),
-    live = html("div", hidden);
+  let figure = htmlEl(doc, "figure", "axylo axylo-figure"),
+    stage = htmlEl(doc, "div", "axylo-stage");
+  let summary = htmlEl(doc, "p", hiddenClass),
+    live = htmlEl(doc, "div", hiddenClass);
   let svg = doc.createElementNS(SVG_NS, "svg");
   summary.id = `axylo-base-summary-${++nextId}`;
   updateSvg(figure, { role: "figure", "aria-describedby": summary.id });

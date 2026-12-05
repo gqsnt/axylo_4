@@ -1151,30 +1151,35 @@ function tableRow(state: CartesianState, index: number, raw?: NumberText): reado
 }
 
 function createLookup(state: CartesianState): LookupIndex {
-  const plot = state.plot,
-    read = (i: number): string | null => readPoint(state, i)?.text ?? null;
-  return Object.assign(
-    plot
-      ? pointGridLookup(
-          plot,
-          state.n,
-          null,
-          (add) => {
-            for (const l of state.layers) {
-              if (!l.u || !l.op) continue;
-              const axis = axisOf(state, l),
-                floor = floorOf(axis.s);
-              for (let r = 0; r < l.b - l.a; r++) {
-                const i = rankAt(l, r);
-                add(l.a + r, pxOf(state, plot, l.x[i]!), yPixel(axis, plot, yAt(l, i, floor)));
-              }
-            }
-          },
-          32,
-        )
-      : { hit: noHit },
-    { read },
-  );
+  const { plot, layers, n } = state;
+  const lookup = {
+    hit: noHit as LookupIndex["hit"],
+    read: (i: number): string | null => readPoint(state, i)?.text ?? null,
+  };
+  if (plot) {
+    const end = (i: number) => layers[i]!.b;
+    let layer = layers.at(-1);
+    lookup.hit = pointGridLookup(
+      plot,
+      n,
+      null,
+      (index, xy) => {
+        if (!layer || index < layer.a || index >= layer.b)
+          layer = layers[lowerBound(layers.length, index + 1, end)];
+        const current = layer;
+        if (!current?.u || !current.op) return false;
+        const axis = axisOf(state, current),
+          i = rankAt(current, index - current.a),
+          x = pxOf(state, plot, current.x[i]!),
+          y = yPixel(axis, plot, yAt(current, i, floorOf(axis.s)));
+        xy[0] = x;
+        xy[1] = y;
+        return true;
+      },
+      32,
+    ).hit;
+  }
+  return lookup;
 }
 
 export const cartesianDriver: TableDriver<CartesianOptions, CartesianState, CartesianPoint> = {

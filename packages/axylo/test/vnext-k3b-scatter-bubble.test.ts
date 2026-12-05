@@ -748,6 +748,16 @@ it("includes radius ties across a rounded cell boundary", () => {
   expect(lookup.hit(58, 15.9999)).toBeNull();
 });
 
+it.each([65_535, 65_536])("picks the last source row at %i coincident points", (count) => {
+  const { svg } = stage();
+  const x = new Float64Array(count).fill(10),
+    y = new Float64Array(count).fill(100);
+  const state = prepare(scatterDriver, { ...domains, series: [{ x, y, color: "#369" }] });
+  scatterDriver.measureAndRender(state, env, svg, 31);
+  const hit = scatterDriver.createLookup!(state).hit(58, 172);
+  expect(hit).toEqual({ index: count - 1, distance: 0 });
+});
+
 it("matches a brute-force 24 px pick after sorting, clipping, and skipping ineligible bubbles", () => {
   const coordinate = fc.oneof(fc.integer({ min: -2, max: 12 }), fc.constant(NaN));
   const points = fc.array(fc.tuple(coordinate, coordinate, fc.integer({ min: -1, max: 3 })), {

@@ -5,7 +5,7 @@ import type {
   LookupIndex,
   RenderEnv,
 } from "../shell/contracts.js";
-import { setAttr, updateSvg } from "../shell/runtime.js";
+import { SVG_NS, setAttr, trimChildren, updateSvg } from "../shell/dom.js";
 import {
   diskPath,
   dotFocus,
@@ -51,7 +51,7 @@ export function beginMarks(parent: Element) {
       let node = parent.children[at++];
       const series = attrs["data-series"];
       if (node?.tagName !== tag) {
-        const fresh = parent.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
+        const fresh = parent.ownerDocument.createElementNS(SVG_NS, tag);
         parent.insertBefore(fresh, node ?? null);
         node?.remove();
         node = fresh;
@@ -62,7 +62,7 @@ export function beginMarks(parent: Element) {
       return updateSvg(node, attrs, text);
     },
     finish() {
-      while (parent.children.length > at) parent.children[at]!.remove();
+      trimChildren(parent, at);
     },
   };
 }

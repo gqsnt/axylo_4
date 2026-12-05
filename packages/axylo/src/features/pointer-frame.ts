@@ -25,17 +25,7 @@ export interface PointerReadout {
 }
 export const readouts = new WeakMap<object, PointerReadout>();
 
-export function htmlEl<K extends keyof HTMLElementTagNameMap>(
-  doc: Document,
-  tag: K,
-  cls: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const el = doc.createElement(tag);
-  el.className = cls;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
+export { htmlEl } from "../shell/dom.js";
 
 type Handlers = { [K in keyof HTMLElementEventMap]?: (event: HTMLElementEventMap[K]) => void };
 /** Listeners sit on the chart's own nodes, so teardown releases them with the figure. */

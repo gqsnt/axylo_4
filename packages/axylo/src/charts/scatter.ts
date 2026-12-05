@@ -292,11 +292,18 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
     for (let series = 0; series < s.series.length; series++) {
       const { x: xs, y: ys, color: fill, radius: r, opacity } = s.series[series]!;
       if (!opacity) continue;
-      const attrs = { class: "axylo-point", "data-series": series, fill, "fill-opacity": opacity };
+      const attrs = {
+        class: "axylo-point",
+        "data-series": series,
+        fill,
+        "fill-opacity": opacity,
+        d: "",
+      };
       const writePath = (d: string) => {
         if (!d) return;
         heavy ||= d.length >= 65_536;
-        marks.write("path", { ...attrs, d });
+        attrs.d = d;
+        marks.write("path", attrs);
       };
       const hex = hexPaint(fill),
         alpha = hex && hexAlpha(hex) * opacity,
