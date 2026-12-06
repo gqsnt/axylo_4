@@ -82,7 +82,7 @@ export function polarPoint(c: Centre, radius: number, angle: number): [number, n
 
 export const polarXY = (c: Centre, r: number, a: number): string => polarPoint(c, r, a).join();
 
-export const arcTo = (r: number, xy: string, large: boolean, sweep = 1): string =>
+export const arcTo = (r: number | string, xy: string, large: boolean, sweep = 1): string =>
   `A${r},${r} 0 ${+large} ${sweep} ${xy}`;
 
 /**
@@ -182,13 +182,18 @@ export const DARK_LABEL = "#111827";
  * The slot-ink tests derive these choices from both palettes.
  */
 const DARK_INK_SLOTS = 0b011001110_100000110;
+const ink = (bit: number) => ((DARK_INK_SLOTS >> bit) & 1) ? DARK_LABEL : "#ffffff";
+
+export function slotInk(slot: number): string {
+  return `light-dark(${ink(slot)},${ink(slot + 9)})`;
+}
+
 /** Prefer white wherever it reaches 4.5:1. Pure black covers the gap before dark ink reaches 4.5:1. */
 export function inkOn(paint: string): string | null {
   const hex = hexOf(paint);
   if (!hex) return null;
   const slot = +(/var\(\s*--axylo-default-series-([1-8])\s*,/.exec(paint)?.[1] ?? 0);
-  if (slot)
-    return `light-dark(${(DARK_INK_SLOTS >> slot) & 1 ? DARK_LABEL : "#ffffff"},${(DARK_INK_SLOTS >> (slot + 9)) & 1 ? DARK_LABEL : "#ffffff"})`;
+  if (slot) return slotInk(slot);
   const l = luminance(hex);
   // WCAG contrast is (lighter + .05) / (darker + .05). White is never the darker; the dark ink is asked only
   // once white has failed, which puts the paint above it.

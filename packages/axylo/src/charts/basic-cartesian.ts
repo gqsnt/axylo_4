@@ -31,7 +31,7 @@ import {
   linearTicks,
   lowerBound,
   project,
-  renderCartesianFrame,
+  renderLineFrame,
   resolveNumericX,
 } from "./cartesian-core.js";
 
@@ -138,7 +138,7 @@ export function axes(
   zero?: "x" | "y",
   yDescending?: boolean,
   retainMarks = false,
-  gridLines = false,
+  renderFrame = renderLineFrame,
 ): Element {
   const axis = (
     domain: Domain,
@@ -170,18 +170,14 @@ export function axes(
     env.width,
     axis(yDomain, plot.height, 36, options.yAxis, "yAxis", yCategories),
   );
-  const group = renderCartesianFrame(
-    svg,
-    {
-      plot,
-      xDomain,
-      yDomain,
-      x: axis(xDomain, plot.width, 75, options.xAxis, "xAxis", xCategories),
-      y,
-      yDescending,
-    },
-    gridLines,
-  );
+  const group = renderFrame(svg, {
+    plot,
+    xDomain,
+    yDomain,
+    x: axis(xDomain, plot.width, 75, options.xAxis, "xAxis", xCategories),
+    y,
+    yDescending,
+  });
   if (!retainMarks) clearSvg(group);
   return group;
 }
@@ -197,7 +193,7 @@ export function categoryAxes(
   categories: readonly string[] | undefined,
   horizontal: boolean,
   retainMarks = false,
-  gridLines = false,
+  renderFrame = renderLineFrame,
 ): Element {
   return axes(
     svg,
@@ -212,7 +208,7 @@ export function categoryAxes(
     horizontal ? "x" : "y",
     horizontal,
     retainMarks,
-    gridLines,
+    renderFrame,
   );
 }
 

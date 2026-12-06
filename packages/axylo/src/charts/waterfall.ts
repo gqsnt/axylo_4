@@ -126,7 +126,8 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
         rawKind = isSteps ? st!.kind : data.kinds?.[i],
         checkpoint = rawKind === "total" || rawKind === "subtotal",
         rawVal = isSteps ? st!.value : data.values[i];
-      labels[i] = String(isSteps ? st!.label : data.categories[i]!);
+      // A step with no label (a SQL NULL group is JSON null) is blank in the axis, the reading and the table.
+      labels[i] = String((isSteps ? st!.label : data.categories[i]) ?? "");
       if (st?.color !== undefined) colors[i] = st.color;
       const start = checkpoint ? 0 : running;
       if (checkpoint) {

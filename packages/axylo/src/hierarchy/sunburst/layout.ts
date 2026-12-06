@@ -4,11 +4,11 @@
  * o'clock (the donut convention: x = cx + sin(a)·r, y = cy − cos(a)·r). Every depth gets a ring of the same
  * thickness, so radii grow with depth. The last child of a parent ends exactly where the parent ends. Pure.
  */
+import { arcTo, TURN } from '../../charts/polar-core';
 import { pathNumber } from '../draw';
-import { childAt, childCount, ratio, subtreeEnd, type HierarchyModel } from '../tree';
+import { ratio, subtreeEnd, type HierarchyModel } from '../tree';
 
-/** 2π as a literal: an expression over `Math` would be kept by a bundler that ignores purity annotations. */
-export const TURN = 6.283185307179586;
+export { TURN };
 
 export interface SunburstGeometry {
   readonly root: number;
@@ -42,27 +42,28 @@ export function layoutRings(
   for (let i = root; i < end; i++) levels = Math.max(levels, m.depth[i]! - base);
   const ring = Math.max(0, radius) / (levels + 1);
   a0[first] = 0; a1[first] = TURN; r0[first] = 0; r1[first] = ring;
+  const { childStart, childList } = m;
   for (let p = root; p < end; p++) {
-    const k = childCount(m, p);
-    if (k === 0) continue;
+    const from = childStart[p]!, to = childStart[p + 1]!;
+    if (from === to) continue;
     // Hold each cumulative share in its endpoint slot until the total is known.
     let total = 0;
     let last = -1;
-    for (let c = 0; c < k; c++) {
-      const child = childAt(m, p, c);
+    for (let c = from; c < to; c++) {
+      const child = childList[c]!;
       const share = ratio(m, child, p) ?? 0;
       total += share;
       a1[child - offset] = total;
       if (share > 0) last = c;
     }
-    const start = a0[p - offset]!, stop = a1[p - offset]!, span = stop - start;
+    const start = a0[p - offset]!, stop = last < 0 ? start : a1[p - offset]!, span = stop - start;
     let angle = start;
-    for (let c = 0; c < k; c++) {
-      const child = childAt(m, p, c);
+    for (let c = from; c < to; c++) {
+      const child = childList[c]!;
       const slot = child - offset;
       a0[slot] = angle;
-      angle = total > 0 ? start + span * (a1[slot]! / total) : start;
-      a1[slot] = c === last ? stop : angle;
+      // Trailing empty sectors share the exact end of the last positive sector, even when the sum rounds.
+      a1[slot] = angle = c < last ? start + span * (a1[slot]! / total) : stop;
       const d = m.depth[child]! - base;
       r0[slot] = d * ring; r1[slot] = (d + 1) * ring;
     }
@@ -76,26 +77,30 @@ export const polar = (cx: number, cy: number, a: number, r: number): readonly [n
 
 /** The node under a point, or -1: the deepest arc whose ring and span contain it. Follows child links from the drilled root only (one ring per step), never scanning the subtree. */
 export function pickSunburst(m: HierarchyModel, g: SunburstGeometry, px: number, py: number): number {
-  const { offset = 0 } = g;
+  const { offset = 0, ring, a1, r1 } = g;
   const dx = px - g.cx, dy = py - g.cy;
   const r = Math.hypot(dx, dy);
-  if (!(g.ring > 0) || r > g.radius) return -1;
+  if (!(ring > 0) || r > g.radius) return -1;
+  let node = g.root;
+  if (r <= ring) return node;
   // atan2 measured clockwise from 12 o'clock, in [0, 2π).
   let a = Math.atan2(dx, -dy);
   if (a < 0) a += TURN;
-  let node = g.root;
-  if (r <= g.ring) return node;
-  // Walk down from the root: at each ring the child whose span holds the angle.
+  const { childStart, childList } = m;
+  // Within the parent's span, the first end strictly beyond the angle owns it.
+  // An empty sector repeats the previous end and is skipped at shared boundaries.
   for (;;) {
-    let next = -1;
-    const k = childCount(m, node);
-    for (let c = 0; c < k; c++) {
-      const child = childAt(m, node, c), slot = child - offset;
-      if (g.a1[slot]! > g.a0[slot]! && a >= g.a0[slot]! && a < g.a1[slot]!) { next = child; break; }
+    const end = childStart[node + 1]!;
+    let lo = childStart[node]!, hi = end;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (a < a1[childList[mid]! - offset]!) hi = mid;
+      else lo = mid + 1;
     }
-    if (next < 0) return -1;
-    if (r < g.r1[next - offset]!) return r >= g.r0[next - offset]! ? next : -1;
-    node = next;
+    if (lo === end) return -1;
+    node = childList[lo]!;
+    // The previous ring already checked this sector's inner edge.
+    if (r < r1[node - offset]!) return node;
   }
 }
 
@@ -110,19 +115,16 @@ export function sectorPath(cx: number, cy: number, r0: number, r1: number, a0: n
   const full = span >= TURN - 1e-9;
   const to = full ? a0 + Math.PI : a1;
   const sin0 = Math.sin(a0), cos0 = Math.cos(a0), sin1 = Math.sin(to), cos1 = Math.cos(to);
-  const outer = pathNumber(r1), inner = pathNumber(r0);
-  const large = span > Math.PI ? 1 : 0;
-  const outArc = `A${outer},${outer} 0 ${large} 1 `;
-  const inArc = `A${inner},${inner} 0 ${large} 0 `;
+  const large = span > Math.PI;
+  const outArc = arcTo(pathNumber(r1), '', large);
   const out0 = pathPoint(cx, cy, r1, sin0, cos0), out1 = pathPoint(cx, cy, r1, sin1, cos1);
-  if (!full && r0 <= 0) return `M${pathNumber(cx)},${pathNumber(cy)}L${out0}${outArc}${out1}Z`;
-  const d = 'M' + out0 + outArc + out1;
-  if (full && r0 <= 0) return d + outArc + out0 + 'Z';
+  let d = (full || r0 > 0 ? 'M' : `M${pathNumber(cx)},${pathNumber(cy)}L`) + out0 + outArc + out1;
+  if (full) d += outArc + out0;
+  if (r0 <= 0) return d + 'Z';
+  const inArc = arcTo(pathNumber(r0), '', large, 0);
   const in0 = pathPoint(cx, cy, r0, sin0, cos0), in1 = pathPoint(cx, cy, r0, sin1, cos1);
   // Opposite winding keeps the hole in a full ring, including within a compound path.
-  return full
-    ? d + outArc + out0 + 'ZM' + in0 + inArc + in1 + inArc + in0 + 'Z'
-    : d + 'L' + in1 + inArc + in0 + 'Z';
+  return d + (full ? 'ZM' + in0 + inArc : 'L') + in1 + inArc + in0 + 'Z';
 }
 
 /** Whether a point lies in the annular sector [r0, r1] × [a0, a1]. */

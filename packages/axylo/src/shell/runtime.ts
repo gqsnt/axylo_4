@@ -180,9 +180,6 @@ function retainedGroup(parent: Element, offset: number, nodes = new Map<number, 
   let next = new Map<number, SVGElement>();
   const marks = {
     revision: undefined as object | undefined,
-    begin() {
-      next.clear();
-    },
     child(
       key: number,
       tag: string,
@@ -193,10 +190,10 @@ function retainedGroup(parent: Element, offset: number, nodes = new Map<number, 
       next.set(key, node);
       return updateSvg(node, attrs, text);
     },
-    finish(revision?: object) {
+    finish(revision?: object, start?: (parent: Element, previous: Map<number, SVGElement>) => number) {
+      let i = start?.(parent, nodes) ?? offset;
       // Remove obsolete siblings before comparing order so the surviving nodes can stay put.
       for (const [key, node] of nodes) if (!next.has(key)) node.remove();
-      let i = offset;
       for (const node of next.values()) {
         const before = parent.children[i++];
         if (node !== before) parent.insertBefore(node, before ?? null);
@@ -206,7 +203,10 @@ function retainedGroup(parent: Element, offset: number, nodes = new Map<number, 
       marks.revision = revision;
     },
   };
-  return marks;
+  return () => {
+    next.clear();
+    return marks;
+  };
 }
 
 const retained = new WeakMap<Element, ReturnType<typeof retainedGroup>>();
@@ -214,8 +214,7 @@ const retained = new WeakMap<Element, ReturnType<typeof retainedGroup>>();
 export function retainSvg(parent: Element, offset = 0, seed?: Map<number, SVGElement>) {
   let paint = retained.get(parent);
   if (seed || !paint) retained.set(parent, (paint = retainedGroup(parent, offset, seed)));
-  paint.begin();
-  return paint;
+  return paint();
 }
 
 /** Local and synced hovers publish the same reading and the same datum coordinates. */

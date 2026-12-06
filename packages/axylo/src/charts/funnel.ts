@@ -210,7 +210,8 @@ function funnelDraw(
     labelMode === "none"
       ? null
       : stages.map(({ name, value }) => {
-          const label = `${name} · ${s.values.format(value)}${topValue > 0 ? ` (${s.percents.format(value / topValue)})` : ""}`;
+          // A stage with no name (a SQL NULL group is JSON null) is labelled by its value, not by the word "null".
+          const label = `${name ?? ""} · ${s.values.format(value)}${topValue > 0 ? ` (${s.percents.format(value / topValue)})` : ""}`;
           labelCol = Math.max(labelCol, label.length * CHAR_WIDTH + 16);
           return label;
         });
@@ -256,7 +257,7 @@ function funnelDraw(
       let label = labels[i]!;
       if (label.length > limit) {
         label = label.replace(/ \([^)]*\)$/, "");
-        if (label.length > limit) label = gutterText(stage.name, limit);
+        if (label.length > limit) label = gutterText(stage.name ?? "", limit);
       }
       if (!label) return;
       if (side) {

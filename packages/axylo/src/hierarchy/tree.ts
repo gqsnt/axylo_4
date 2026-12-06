@@ -86,6 +86,13 @@ export function isFlat(data: unknown): data is readonly unknown[] {
   return false;
 }
 
+interface HierarchyIssues {
+  /** Returns true when later rows in source order cannot change the sample. */
+  sampleRow(index: number): boolean;
+  /** Reports the sampled rows and starts a fresh sample for the next issue. */
+  report(code: HierarchyDiagnosticCode, field?: string, count?: number, change?: { readonly detail: string }): void;
+}
+
 export function createHierarchyDiagnostic(
   code: HierarchyDiagnosticCode,
   effect: DiagnosticEffect,
@@ -200,7 +207,38 @@ class Columns {
  * when nothing positive is left to draw.
  */
 export function buildHierarchy(data: unknown, rootLabel: string, sink: DiagnosticSink): HierarchyModel {
-  return isFlat(data) ? readFlat(data, rootLabel, sink) : readNested(data, rootLabel, sink);
+  return readHierarchy(data, rootLabel, sampledHierarchyIssues(sink));
+}
+
+/** The detailed diagnostic includes the first ten distinct source rows in source order. */
+export function sampledHierarchyIssues(sink: DiagnosticSink): HierarchyIssues {
+  const rows: number[] = [];
+  return {
+    sampleRow(index) {
+      // Invalid leaves are found in reverse preorder, which need not match flat source order.
+      if (rows.length === 10 && index >= rows[9]!) return true;
+      let at = Math.min(rows.length, 9);
+      while (at > 0 && rows[at - 1]! > index) {
+        rows[at] = rows[at - 1]!;
+        at--;
+      }
+      rows[at] = index;
+      return rows.length === 10;
+    },
+    report(code, field, count, change) {
+      // Only a capped total changes a value. AX192 describes the empty view; all other sampled rows were omitted.
+      const effect = code === 'AX192' ? 'none' : change ? 'changed' : 'omitted';
+      sink.add(createHierarchyDiagnostic(code, effect, {
+        field, count, rows: rows.length ? rows : undefined, detail: change?.detail,
+      }));
+      rows.length = 0;
+    },
+  };
+}
+
+/** The consumer retains only the source rows its diagnostics can display. */
+export function readHierarchy(data: unknown, rootLabel: string, issues: HierarchyIssues): HierarchyModel {
+  return isFlat(data) ? readFlat(data, rootLabel, issues) : readNested(data, rootLabel, issues);
 }
 
 /** One path component, or an explicit id: `\`, `/` and `#` are escaped, so `/` only joins and `#` only numbers. */
@@ -219,9 +257,8 @@ const escapeId = (s: string): string => s.replace(/[\\/#]/g, c => '\\' + c);
  *   generated one. Among siblings the repeated explicit ids claim their paths first, in the caller's order.
  * - A made-up root is ''.
  */
-function readNested(data: unknown, rootLabel: string, sink: DiagnosticSink): HierarchyModel {
+function readNested(data: unknown, rootLabel: string, issues: HierarchyIssues): HierarchyModel {
   const cols = new Columns();
-  const cyclic: number[] = [];
   const synthetic = Array.isArray(data) || !isObject(data);
   const tops: readonly unknown[] = Array.isArray(data) ? data : [];
   // A reserved id stores its next suffix (starting at 2). A repeated or empty explicit id
@@ -248,7 +285,7 @@ function readNested(data: unknown, rootLabel: string, sink: DiagnosticSink): Hie
     const row = source++;
     if (isObject(node) && active.has(node)) {
       cycles++;
-      if (cyclic.length < 10) cyclic.push(row);
+      issues.sampleRow(row);
       continue;
     }
     const n = isObject(node) ? node : {};
@@ -267,10 +304,10 @@ function readNested(data: unknown, rootLabel: string, sink: DiagnosticSink): Hie
       for (let k = kids.length - 1; k >= 0; k--) pending.push(kids[k]);
     }
   }
-  if (cycles) sink.add(createHierarchyDiagnostic('AX191', 'omitted', { rows: cyclic, count: cycles, field: 'children' }));
+  if (cycles) issues.report('AX191', 'children', cycles);
 
   const ids = cols.ids;
-  const model = finish(cols, synthetic, sink);
+  const model = finish(cols, synthetic, issues);
   const { count, idKind: kind, childStart, childList, labels, row } = model;
   const first = synthetic ? 1 : 0;
   // Escaping is injective. Nothing needs a path when all real ids are unique and nonempty.
@@ -315,14 +352,17 @@ function readNested(data: unknown, rootLabel: string, sink: DiagnosticSink): Hie
   return model;
 }
 
-function readFlat(rows: readonly unknown[], rootLabel: string, sink: DiagnosticSink): HierarchyModel {
+function readFlat(rows: readonly unknown[], rootLabel: string, issues: HierarchyIssues): HierarchyModel {
   const byId = new Map<string, number>();
-  const sample: number[] = [];
+  let invalidId = false;
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r];
     const id = isObject(row) ? idText(row.id) : null;
     if (id !== null && !byId.has(id)) byId.set(id, r);
-    else if (sample.length < 10) sample.push(r);
+    else {
+      invalidId = true;
+      issues.sampleRow(r);
+    }
   }
 
   // Each row has at most one parent. Only the forest reachable from the top-level rows can be placed:
@@ -364,15 +404,13 @@ function readFlat(rows: readonly unknown[], rootLabel: string, sink: DiagnosticS
     // The popped stack link can now record its permanent preorder successor.
     link[r] = pending;
   }
-  if (sample.length) sink.add(createHierarchyDiagnostic('AX191', 'omitted', { rows: sample, count: rows.length - byId.size, field: 'id' }));
+  if (invalidId) issues.report('AX191', 'id', rows.length - byId.size);
   const omitted = byId.size + Number(synthetic) - count;
   if (omitted) {
-    sample.length = 0;
     for (const r of byId.values()) {
-      if (modelParent[r] === -2) sample.push(r);
-      if (sample.length === 10) break;
+      if (modelParent[r] === -2 && issues.sampleRow(r)) break;
     }
-    sink.add(createHierarchyDiagnostic('AX191', 'omitted', { rows: sample, count: omitted, field: 'parent' }));
+    issues.report('AX191', 'parent', omitted);
   }
   const cols = new Columns(count);
   if (synthetic) { cols.add(-1, rootLabel, '', -1, undefined); cols.idKind[0] = ID_SYNTHETIC; }
@@ -381,7 +419,7 @@ function readFlat(rows: readonly unknown[], rootLabel: string, sink: DiagnosticS
     const id = idText(row.id)!;
     cols.add(modelParent[r]!, typeof row.label === 'string' ? row.label : id, id, r, lastChild[r]! < 0 ? row.value : undefined);
   }
-  return finish(cols, synthetic, sink);
+  return finish(cols, synthetic, issues);
 }
 
 /** Keep exact-size columns, and release unused capacity from a nested walk. */
@@ -389,7 +427,7 @@ function trim<T extends Int32Array | Uint32Array | Uint8Array | Float64Array>(co
   return column.length === count ? column : column.slice(0, count) as T;
 }
 
-function finish(cols: Columns, syntheticRoot: boolean, sink: DiagnosticSink): HierarchyModel {
+function finish(cols: Columns, syntheticRoot: boolean, issues: HierarchyIssues): HierarchyModel {
   const count = cols.count;
   const parent = trim(cols.parent, count);
   const depth = trim(cols.depth, count);
@@ -412,7 +450,6 @@ function finish(cols: Columns, syntheticRoot: boolean, sink: DiagnosticSink): Hi
     const p = parent[i]!;
     if (p >= 0) childList[--childStart[p]!] = i;
   }
-  const bad: number[] = [];
   let badCount = 0;
   let overflow = 0;
   // Bottom-up: in pre-order every descendant comes after its node, so a reverse pass sees children first.
@@ -439,25 +476,16 @@ function finish(cols: Columns, syntheticRoot: boolean, sink: DiagnosticSink): Hi
       if (v > 0) setScaled(mant, expo, i, v);
     } else {
       badCount++;
-      if (row[i]! >= 0) {
-        bad.push(row[i]!);
-        // Only the first ten rows are reported: keep a small buffer, not one entry per invalid leaf.
-        if (bad.length > 64) { bad.sort((x, y) => x - y); bad.length = 10; }
-      }
+      if (row[i]! >= 0) issues.sampleRow(row[i]!);
     }
   }
-  if (badCount) {
-    bad.sort((a, b) => a - b);
-    sink.add(createHierarchyDiagnostic('AX190', 'omitted', { rows: bad.slice(0, 10), count: badCount, field: 'value' }));
-  }
+  if (badCount) issues.report('AX190', 'value', badCount);
   if (overflow) {
-    sink.add(createHierarchyDiagnostic('AX190', 'changed', {
-      count: overflow,
-      field: 'value',
+    issues.report('AX190', 'value', overflow, {
       detail: `The hierarchy has ${overflow} branch total${overflow === 1 ? '' : 's'} above the largest double (about 1.8e308). Proportions are drawn exactly from scaled values; those totals read "more than" the largest double.`,
-    }));
+    });
   }
-  if (count === 0 || !(mant[0]! > 0)) sink.add(createHierarchyDiagnostic('AX192', 'none'));
+  if (count === 0 || !(mant[0]! > 0)) issues.report('AX192');
   return {
     count, parent, depth, childStart, childList, sibling, value, mant, expo, state, row,
     labels: cols.labels, ids: cols.ids, idKind: trim(cols.idKind, count), maxDepth, syntheticRoot,

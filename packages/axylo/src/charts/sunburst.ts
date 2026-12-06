@@ -1,4 +1,3 @@
-import { adoptRootCursor } from "./cursor.js";
 // axylo/charts/sunburst: the vNext sunburst driver on axylo/shell; shares the typed-array hierarchy engine.
 import type {
   AnyFeature,
@@ -13,6 +12,7 @@ import type { TableDriver } from "../shell/runtime.js";
 import {
   SEPARATOR,
   addLabel,
+  adoptHierarchy,
   fillForSlot,
   fitLabel,
   hierarchyFocusCoords,
@@ -38,7 +38,7 @@ export type SunburstState = HierarchyState<SunburstOptions>;
 
 export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, SunburstPoint> = {
   cssTheme: true,
-  adoptSvg: adoptRootCursor,
+  adoptSvg: adoptHierarchy,
   kind: "sunburst",
   defaultLookupMode: "nearest",
   prepare: prepareHierarchy,
@@ -61,7 +61,7 @@ export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, Sunburs
           colorSlot = slots[slot]!;
         if (paths) paths[colorSlot] += d;
         else
-          out.write("path", {
+          out.child(2 * i, "path", {
             d,
             fill: fillForSlot(colorSlot),
             stroke: SEPARATOR,
@@ -78,7 +78,7 @@ export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, Sunburs
           text = m.labels[i]!,
           ink = inks[colorSlot]!;
         if (i === root) {
-          if (!r0 && r1 >= 22) addLabel(out, "arc", fitLabel(text, r1 * 1.7, 6.2), cx, cy, ink);
+          if (!r0 && r1 >= 22) addLabel(out, i, "arc", fitLabel(text, r1 * 1.7), cx, cy, ink);
           continue;
         }
         // An 11 px line must stay inside the sector: straight text drifts off the arc toward its ends, so the
@@ -96,7 +96,7 @@ export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, Sunburs
           room = Math.min(dr - 8, 2 * (rm - 5.5 / half));
           turn = am - Math.PI / 2;
         } else continue;
-        const fitted = fitLabel(text, room, 6.2);
+        const fitted = fitLabel(text, room);
         if (!fitted) continue;
         // Upright: fold the rotation into (-90°, 90°] so no label reads upside down. Round to the written
         // precision first: folding -89.999° and then writing it as -90 would leave the interval.
@@ -104,9 +104,7 @@ export const sunburstDriver: TableDriver<SunburstOptions, SunburstState, Sunburs
         deg -= 180 * Math.ceil((deg - 90) / 180);
         const x = cx + Math.sin(am) * rm,
           y = cy - Math.cos(am) * rm;
-        addLabel(out, "arc", fitted, x, y, ink, {
-          transform: `rotate(${+deg.toFixed(2)} ${+x.toFixed(2)} ${+y.toFixed(2)})`,
-        });
+        addLabel(out, i, "arc", fitted, x, y, ink, deg);
       }
       if (drawn[0]) s.plot = { left: cx - rad, top: cy - rad, width: rad * 2, height: rad * 2 };
       s.focusAt = (i) => {

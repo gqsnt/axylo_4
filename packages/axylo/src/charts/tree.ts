@@ -98,7 +98,7 @@ function drawTree(state: TreeState, env: { readonly width: number; readonly heig
   b.fill(NaN);
   state.plot = null;
   const w = env.width - 2 * PAD, h = env.height - 2 * PAD;
-  if (!n || (layout === "icicle" && isEmptyView(m, 0))) return renderEmpty(out, env.width, env.height);
+  if (!n || (layout === "icicle" && isEmptyView(m, 0))) return renderEmpty(out.write, env.width, env.height);
   if (!(w > 0 && h > 0 && finite(env.width + env.height)))
     return report(state.sink, { code: "AX142", severity: "hint" }, __DEV__ ? "The plot is too small to draw the tree." : "");
   state.plot = { left: PAD, top: PAD, width: w, height: h };

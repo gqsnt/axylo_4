@@ -14,10 +14,12 @@ const VOID_HTML = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|sourc
 const SWAP: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '\v': ' ', '\f': ' ' };
 
 // A table cell is the driver's data: a series named 2024 arrives as a number, which the DOM would print.
+// A null cell (a category that is a SQL NULL) is no text, as the mounted table's textContent = null is:
+// the server must not print the word "null" where the browser leaves the cell empty.
 const escaper =
   (unsafe: RegExp) =>
   (value: string): string =>
-    ('' + value).replace(unsafe, (c) => SWAP[c] ?? '');
+    ('' + (value ?? '')).replace(unsafe, (c) => SWAP[c] ?? '');
 
 export const escapeText = escaper(/[&<>\0-\x08\v\f\x0E-\x1F\uFFFE\uFFFF]/g);
 
@@ -193,7 +195,7 @@ export class VirtualElement {
   set textContent(value: string | null) {
     for (const c of this.children) c.parentNode = null;
     this.children.length = 0;
-    this._text = value == null ? '' : String(value);
+    this._text = '' + (value ?? '');
   }
 
   setAttribute(name: string, value: string): void {

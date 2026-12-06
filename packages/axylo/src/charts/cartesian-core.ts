@@ -861,12 +861,9 @@ export function groupGridRules(svg: Element, resizeMarks?: ResizeMarks): void {
   groupedGrids.set(svg, resizeMarks);
 }
 
-export function renderCartesianFrame(
-  svg: SVGSVGElement,
-  spec: FrameSpec,
-  separateLines = false,
-): Element {
-  if (!separateLines || groupedGrids.has(svg)) return renderLineFrame(svg, spec);
+/** Bar and area expose individual grid lines until their rules are grouped. */
+export function renderGridFrame(svg: SVGSVGElement, spec: FrameSpec): Element {
+  if (groupedGrids.has(svg)) return renderLineFrame(svg, spec);
   return renderLineFrame(svg, spec, drawGridLines, (clip) => {
     let id = clip.getAttribute("id");
     if (!id) clip.setAttribute("id", (id = nextClipId()));

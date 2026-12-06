@@ -90,44 +90,43 @@ function graphTexts(svg: SVGSVGElement) {
 }
 
 export interface KeyedMarks {
-  child(key: number, tag: string, attrs: Record<string, string | number>): unknown;
-  finish(): void;
+  child(key: number, tag: string, attrs: Record<string, string | number | null>, text?: string): unknown;
+  finish(revision?: object, start?: (parent: Element, previous: Map<number, SVGElement>) => number): void;
 }
 
 /** The first client pass assigns semantic keys to the parsed marks it can reuse. */
 function seedKeyed(
   svg: SVGSVGElement,
-  firstPass: WeakMap<Element, KeyedMarks>,
   retain: (parent: Element, offset: number, nodes: Map<number, SVGElement>) => KeyedMarks,
+  parent: Element | undefined = svg.children[4],
 ) {
-  const parent = svg.children[4];
   if (!parent) return;
   const parsed = Array.from(parent.children).values();
   const nodes = new Map<number, SVGElement>();
   const marks = retain(parent, 0, nodes);
-  firstPass.set(parent, {
-    child(key, tag, attrs) {
-      const node = parsed.next().value;
-      const names = node?.getAttributeNames();
-      const expected = Object.keys(attrs);
-      if (
-        node?.localName === tag &&
-        node.namespaceURI === svg.namespaceURI &&
-        names?.length === expected.length &&
-        names.every((name, i) => name === expected[i]) &&
-        !node.firstChild &&
-        !node.textContent
-      )
-        nodes.set(key, node as SVGElement);
-      else node?.remove();
-      return marks.child(key, tag, attrs);
-    },
-    finish() {
-      for (const node of parsed) node.remove();
-      marks.finish();
-      firstPass.delete(parent);
-    },
-  });
+  // Decorate just the adoption pass. Subsequent frames use the same retained map directly.
+  const { child, finish } = marks;
+  marks.child = (key, tag, attrs, text) => {
+    const node = parsed.next().value;
+    const names = node?.getAttributeNames();
+    const expected = Object.keys(attrs).filter((key) => attrs[key] != null);
+    if (
+      node?.localName === tag &&
+      node.namespaceURI === svg.namespaceURI &&
+      names?.length === expected.length &&
+      names.every((name, i) => name === expected[i]) &&
+      (text === undefined ? !node.firstChild && !node.textContent : !node.children.length)
+    )
+      nodes.set(key, node as SVGElement);
+    else node?.remove();
+    return child(key, tag, attrs, text);
+  };
+  marks.finish = (...args) => {
+    for (const node of parsed) node.remove();
+    marks.child = child;
+    marks.finish = finish;
+    finish(...args);
+  };
 }
 
 export interface SsrSeeds {

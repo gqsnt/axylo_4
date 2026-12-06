@@ -105,7 +105,8 @@ export function prepareRadar(options: RadarOptions, sink: DiagnosticSink): Radar
     firstClipped = -1;
   for (let a = 0; a < n; a++) {
     // A bare axis is its own name: a string, or a year or an id that arrived as a number from JSON.
-    const spec = options.axes[a] as RadarAxis;
+    // A null axis (a SQL NULL in the page's own column of names) keeps its spoke and has no name to draw.
+    const spec = (options.axes[a] ?? "") as RadarAxis;
     names.push("" + (spec.name ?? spec));
     const angle = (a * TURN) / n;
     spokes[a * 2] = Math.sin(angle);

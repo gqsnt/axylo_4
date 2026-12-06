@@ -156,7 +156,7 @@ export function bindReadout(
   setAttr(stage, "data-axylo-coord", "");
   let tip: HTMLDivElement | null = null,
     rect: DOMRect | undefined,
-    gone = false,
+    gone: boolean | undefined,
     // The datum Escape dismissed; the tip stays hidden until the pointer reaches another one.
     dismissed = -1,
     current = -1,
@@ -174,9 +174,9 @@ export function bindReadout(
     lastY = 0,
     lastSide = -1,
     lastPlaceMs = 0,
-    keyboard = false,
+    keyboard: boolean | undefined,
     // The last pointer was a finger, so the readout goes above it.
-    touch = false,
+    touch: boolean | undefined,
     visibleRows = 0,
     // The class this module last wrote, so steady hover moves skip reading the attribute back.
     tipClass = TIP;

@@ -100,7 +100,9 @@ const sliceCount = (s: PolarState<PolarOptions>): number => s.slices.length + (s
 function sliceOf(s: PolarState<PolarOptions>, i: number): DonutSlice {
   if (i === s.slices.length) return s.other!;
   const { label, value } = s.slices[i]!;
-  return { index: i, label, value: finite(value) ? value : null, share: s.shares[i]! };
+  // The one place a slice's name is read for text: a year given as a number is its digits, and a missing name
+  // (a SQL NULL group is JSON null) is blank, as textContent = null is. Neither has a .length or a .slice.
+  return { index: i, label: "" + (label ?? ""), value: finite(value) ? value : null, share: s.shares[i]! };
 }
 function row(
   s: PolarState<PolarOptions>,
@@ -436,7 +438,7 @@ export function polarRender(
       const chord = 2 * at * Math.sin(Math.min(to - from, Math.PI) / 2);
       // Seven estimated pixels per code point and at most two code units per point make
       // the chord a conservative prefix limit, even if it cuts a surrogate pair.
-      const label = ("" + (s.slices[i]?.label ?? s.other!.label)).slice(0, chord);
+      const label = sliceOf(s, i).label.slice(0, chord);
       const text = fitSlice(label, (w) => w <= chord && inRing(g, from, to, lx, ly, w));
       if (!text) return;
       const color = paintOf(s, i),

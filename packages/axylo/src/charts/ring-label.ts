@@ -10,7 +10,9 @@ import { put, type Centre } from "./polar-core.js";
  */
 export function ringRadius(c: Centre, names: readonly string[], margin: number): number {
   let longest = 0;
-  for (const name of names) longest = Math.max(longest, name.length);
+  // Measured as text: a number by its digits (its own .length is undefined and made the radius NaN). A null
+  // name has no .length to read at all; it reserves the four characters of its spelling and is drawn blank.
+  for (const name of names) longest = Math.max(longest, ("" + name).length);
   return Math.min(
     c.y - margin,
     c.x - Math.min(Math.max(margin, longest * 7 + margin / 2 + 5), c.x * 0.4),
@@ -30,7 +32,7 @@ export function ringLabel(
   wrap?: boolean,
 ): void {
   const mid = Math.abs(x - c.x) < 1,
-    room = mid ? width - 4 : x > c.x ? width - x - 4 : x - 4,
+    room = (mid ? width : x > c.x ? width - x : x) - 4,
     lines = wrap && name.length * 7 > room ? name.split(/ (?=\S+$)/) : [name];
   let ty = y - 7 * (lines.length + 1);
   for (const line of lines)
@@ -43,6 +45,7 @@ export function ringLabel(
         "dominant-baseline": "middle",
         class: "axylo-axis-label axylo-text-halo",
       },
-      fitTick(line, room),
+      // A missing name (a SQL NULL group is JSON null) is blank, as textContent = null is: not the word "null".
+      fitTick(line ?? "", room),
     );
 }

@@ -33,7 +33,7 @@ import {
   type AlignedState,
 } from "./aligned-core.js";
 import { bandWindow, encodeBand, indexBand } from "./band-path.js";
-import { alignedColumn, createAlignedLookup, groupedGrids, project } from "./cartesian-core.js";
+import { alignedColumn, createAlignedLookup, groupedGrids, project, renderGridFrame } from "./cartesian-core.js";
 
 export interface AreaOptions extends CartesianOptions {
   readonly data: { readonly x: ArrayLike<number>; readonly series: readonly AlignedSeries[] };
@@ -91,7 +91,7 @@ export const areaDriver: TableDriver<AreaOptions, AreaState, AreaPoint> = {
       "y",
       undefined,
       true,
-      true,
+      renderGridFrame,
     );
     const ratio = env.dpr ?? (svg.ownerDocument.defaultView?.devicePixelRatio || 1);
     // Sparse unstacked areas fade toward the baseline under a crisp top line; stacked, dense and forced-colors

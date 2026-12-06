@@ -1,4 +1,3 @@
-import { adoptRootCursor } from "./cursor.js";
 // axylo/charts/treemap: the vNext treemap driver on axylo/shell; shares the typed-array hierarchy engine.
 import type {
   AnyFeature,
@@ -14,6 +13,7 @@ import { boxPath } from "./basic-core.js";
 import {
   SEPARATOR,
   addLabel,
+  adoptHierarchy,
   fillForSlot,
   fitLabel,
   hierarchyFocusCoords,
@@ -31,6 +31,7 @@ import {
   type HierarchyPoint,
   type HierarchyState,
 } from "./hierarchy-core.js";
+import { isBranch } from "../hierarchy/tree.js";
 import { layoutTiles, pickTreemap } from "../hierarchy/treemap/layout.js";
 
 export type TreemapOptions = HierarchyOptions;
@@ -39,7 +40,7 @@ export type TreemapState = HierarchyState<TreemapOptions>;
 
 export const treemapDriver: TableDriver<TreemapOptions, TreemapState, TreemapPoint> = {
   cssTheme: true,
-  adoptSvg: adoptRootCursor,
+  adoptSvg: adoptHierarchy,
   kind: "treemap",
   defaultLookupMode: "nearest",
   prepare: prepareHierarchy,
@@ -76,7 +77,7 @@ export const treemapDriver: TableDriver<TreemapOptions, TreemapState, TreemapPoi
             continue;
           paths[colorSlot] += boxPath(x, y, w, h);
         } else {
-          out.write("rect", {
+          out.child(2 * i, "rect", {
             x,
             y,
             width: w,
@@ -89,16 +90,12 @@ export const treemapDriver: TableDriver<TreemapOptions, TreemapState, TreemapPoi
           });
           // A branch names itself in its 16 px header strip; without the strip its children cover it.
           if (!inks || i === root) continue;
-          const branch = m.childStart[i + 1]! > m.childStart[i]!;
           const text = m.labels[i]!,
             cx = x + w / 2,
             cy = y + h / 2;
-          if (branch) {
+          if (isBranch(m, i)) {
             if (g.header[slot]! >= 16 && w >= 38 && h >= 16)
-              addLabel(out, "tile", fitLabel(text, w - 8, 6.2), x + 4, y + 8.5, inks[colorSlot]!, {
-                "text-anchor": "start",
-                "font-weight": 600,
-              });
+              addLabel(out, i, "tile", fitLabel(text, w - 8), x + 4, y + 8.5, inks[colorSlot]!, undefined, true);
             continue;
           }
           // Squarified slivers run tall and thin, where a line across is cut to "Ge…" or
@@ -107,10 +104,8 @@ export const treemapDriver: TableDriver<TreemapOptions, TreemapState, TreemapPoi
           const turned =
             across !== text && h > w && w >= 18 && h >= 34 ? fitLabel(text, h - 8, 6.5) : "";
           if (turned.length > across.length)
-            addLabel(out, "tile", turned, cx, cy, inks[colorSlot]!, {
-              transform: `rotate(-90 ${+cx.toFixed(2)} ${+cy.toFixed(2)})`,
-            });
-          else addLabel(out, "tile", across, cx, cy, inks[colorSlot]!);
+            addLabel(out, i, "tile", turned, cx, cy, inks[colorSlot]!, -90);
+          else addLabel(out, i, "tile", across, cx, cy, inks[colorSlot]!);
         }
       }
       if (drawn[0]) s.plot = { left: 0, top: 0, width: e.width, height: e.height };

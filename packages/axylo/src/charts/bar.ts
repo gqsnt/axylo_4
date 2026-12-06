@@ -36,7 +36,7 @@ import {
   type AlignedSeries,
   type AlignedState,
 } from "./aligned-core.js";
-import { alignedColumn, lowerBound, project, xAt, type Domain } from "./cartesian-core.js";
+import { alignedColumn, lowerBound, project, renderGridFrame, xAt, type Domain } from "./cartesian-core.js";
 
 type Positions =
   | { readonly categories: readonly string[]; readonly x?: never }
@@ -118,7 +118,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
       categories,
       horizontal,
       true,
-      true,
+      renderGridFrame,
     );
     const along = horizontal ? plot.height : plot.width;
     const catStart = horizontal ? plot.top : plot.left;
