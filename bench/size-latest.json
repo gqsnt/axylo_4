@@ -1,13 +1,13 @@
 {
- "commit": "830ecf34f2a0da74fa71e411b8e9ac0c3647e651",
+ "commit": "ed12bf71462f2a0593a3d6ceb4b03b84b500bac1",
  "dirty": true,
- "measuredAt": "2026-12-06T00:38:50.556Z",
- "date": "2026-12-06T00:38:50.556Z",
+ "measuredAt": "2026-12-06T00:40:30.549Z",
+ "date": "2026-12-06T00:40:30.549Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T00:38:48.338Z",
+  "at": "2026-12-06T00:40:28.302Z",
   "axylo": "sha512-k2VnQeC6IBFbcg+cQk6xsHhAELt2f6TH8ZJ3+HoW79YPFMmX3ngKIKtVyhDChQ24JiISxuo1Kebvd1kgsOG0pQ==",
-  "commit": "830ecf34f2a0da74fa71e411b8e9ac0c3647e651",
+  "commit": "ed12bf71462f2a0593a3d6ceb4b03b84b500bac1",
   "dirty": true
  },
  "cssFileBytes": 10362,
@@ -631,10 +631,10 @@
   },
   {
    "entry": "@axylo/ssr (export * from '@axylo/ssr')",
-   "minBytes": 8649,
-   "jsGzipBytes": 3570,
+   "minBytes": 8553,
+   "jsGzipBytes": 3572,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 3570,
+   "totalGzipBytes": 3572,
    "totalKiB": 3.49,
    "targetKiB": 3.5,
    "targetBytes": 3584,

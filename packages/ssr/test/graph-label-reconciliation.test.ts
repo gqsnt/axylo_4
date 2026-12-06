@@ -23,11 +23,12 @@ const changed = {
 
 afterEach(() => vi.restoreAllMocks());
 
-function positionedGlyphs() {
+// The server estimates 7 px per character. A browser measures its own font, which is what `advance` stands for.
+function positionedGlyphs(advance = 7) {
   return vi.spyOn(VirtualElement.prototype, "getBBox").mockImplementation(function (
     this: VirtualElement,
   ) {
-    const width = this.textContent.length * 7;
+    const width = this.textContent.length * advance;
     return {
       x: Number(this.getAttribute("x")) - (this.getAttribute("text-anchor") === "end" ? width : 0),
       y: Number(this.getAttribute("y")) - 10,
@@ -140,7 +141,8 @@ it("keeps the server geometry while reconciling labels with the client font", as
     ),
   );
   const marks = [...svg.children];
-  positionedGlyphs();
+  // Narrower than the server's estimate, so the browser finds room for labels the server had to leave out.
+  positionedGlyphs(5);
   const chart = hydrate(host as unknown as HTMLElement, graphDriver, { options, size });
   await chart.ready;
   expect(host.firstElementChild).toBe(figure);

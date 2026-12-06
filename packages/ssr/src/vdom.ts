@@ -74,15 +74,10 @@ class ClassListImpl implements VirtualClassList {
   }
 
   toggle(token: string, force?: boolean): boolean {
-    const list = this._read();
-    const has = list.includes(token);
+    const has = this.contains(token);
     const want = force === undefined ? !has : force;
-    if (want && !has && token) {
-      list.push(token);
-      this._write(list);
-    } else if (!want && has) {
-      this._write(list.filter((c) => c !== token));
-    }
+    // add() and remove() rewrite the attribute, so a toggle that changes nothing must not reach them.
+    if (token && !!want !== has) want ? this.add(token) : this.remove(token);
     return want;
   }
 
@@ -273,38 +268,39 @@ export class VirtualElement {
   }
 
   getBoundingClientRect(): VirtualRect {
-    let width = Number(this._attrs.get('width'));
-    let height = Number(this._attrs.get('height'));
-    if (!(width > 0) || !(height > 0)) {
-      const vb = this._attrs.get('viewBox');
-      if (vb) {
-        const parts = vb.trim().split(/[\s,]+/);
-        if (!(width > 0)) width = Number(parts[2]);
-        if (!(height > 0)) height = Number(parts[3]);
-      }
-    }
-    const w = Number.isFinite(width) && width > 0 ? width : this.clientWidth;
-    const h = Number.isFinite(height) && height > 0 ? height : this.clientHeight;
+    const box = (this._attrs.get('viewBox') ?? '').trim().split(/[\s,]+/);
+    const size = (name: string, at: number, fallback: number): number => {
+      let n = Number(this._attrs.get(name));
+      if (!(n > 0)) n = Number(box[at]);
+      return n > 0 && n < Infinity ? n : fallback;
+    };
+    const w = size('width', 2, this.clientWidth);
+    const h = size('height', 3, this.clientHeight);
     return { left: 0, top: 0, x: 0, y: 0, width: w, height: h, right: w, bottom: h };
   }
 
   getBBox(): VirtualBBox {
+    let x = Number(this._attrs.get('x')) || 0;
+    let y = Number(this._attrs.get('y')) || 0;
+    let width = Number(this._attrs.get('width')) || this.clientWidth;
+    let height = Number(this._attrs.get('height')) || this.clientHeight;
     if (this.localName === 'text' || this._text.length > 0) {
-      return { x: 0, y: 0, width: this.textContent.length * 7, height: 12 };
+      // The size is an estimate, the place is not: a driver that asks whether two labels collide compares these
+      // boxes, and with every one at the origin each label after the first collided and was dropped (graph).
+      width = this.textContent.length * 7;
+      height = 12;
+      // Start and end are the anchors the drivers write; a middle anchor is still read as start.
+      if (this._attrs.get('text-anchor') === 'end') x -= width;
+      // Glyphs rise from the baseline at y; text that was never placed keeps its box at the origin.
+      if (y) y -= 10;
     }
-    return {
-      x: Number(this._attrs.get('x')) || 0,
-      y: Number(this._attrs.get('y')) || 0,
-      width: Number(this._attrs.get('width')) || this.clientWidth,
-      height: Number(this._attrs.get('height')) || this.clientHeight,
-    };
+    return { x, y, width, height };
   }
 
   toHTML(): string {
     const tag = this.localName;
     let out = `<${tag}`;
     for (const [key, value] of this._attrs) {
-      if (key.toLowerCase() === 'style') continue;
       out += ` ${key}="${escapeAttr(value)}"`;
     }
     const isSvg = this.namespaceURI === SVG_NS;
