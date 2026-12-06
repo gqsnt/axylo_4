@@ -1,13 +1,13 @@
 {
- "commit": "170374a526441c09f0735aa44df0d66c668cb0c2",
+ "commit": "ceb13ef95094ae59a11f1f65f7dc5c4e0131da83",
  "dirty": true,
- "measuredAt": "2026-12-06T00:48:47.999Z",
- "date": "2026-12-06T00:48:47.999Z",
+ "measuredAt": "2026-12-06T00:51:03.133Z",
+ "date": "2026-12-06T00:51:03.133Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T00:48:44.893Z",
-  "axylo": "sha512-iuVugJ+3yzmsqm4jrXloQgepKnV8ZRb0gNJKr7Qr1d97R68iaTu3n+sQPpnFtA+ufzQSYnU3LjwZCHGjJGY3zA==",
-  "commit": "170374a526441c09f0735aa44df0d66c668cb0c2",
+  "at": "2026-12-06T00:51:00.787Z",
+  "axylo": "sha512-vlzTc2pVMPTp4FMG4gQRv7sCe9rLkUsecdHcjVhfTxa0JqlqRA6fZUPBLxNUp4DK7rmx5asKrD0xiclP7+x2Zg==",
+  "commit": "ceb13ef95094ae59a11f1f65f7dc5c4e0131da83",
   "dirty": true
  },
  "cssFileBytes": 10362,
@@ -48,11 +48,11 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 297942,
-   "jsGzipBytes": 119299,
+   "minBytes": 297995,
+   "jsGzipBytes": 119310,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 119299,
-   "totalKiB": 116.5,
+   "totalGzipBytes": 119310,
+   "totalKiB": 116.51,
    "targetKiB": 116.8125,
    "targetBytes": 119616,
    "over": false
@@ -290,11 +290,11 @@
   },
   {
    "entry": "gauge (export * from 'axylo/charts/gauge')",
-   "minBytes": 22224,
-   "jsGzipBytes": 10384,
+   "minBytes": 22277,
+   "jsGzipBytes": 10412,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 10384,
-   "totalKiB": 10.14,
+   "totalGzipBytes": 10412,
+   "totalKiB": 10.17,
    "targetKiB": 14,
    "targetBytes": 14336,
    "over": false
@@ -521,11 +521,11 @@
   },
   {
    "entry": "polar (export * from 'axylo/polar')",
-   "minBytes": 37089,
-   "jsGzipBytes": 15473,
+   "minBytes": 37142,
+   "jsGzipBytes": 15497,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 15473,
-   "totalKiB": 15.11,
+   "totalGzipBytes": 15497,
+   "totalKiB": 15.13,
    "targetKiB": 15.1875,
    "targetBytes": 15552,
    "over": false
@@ -763,11 +763,11 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 298574,
-   "jsGzipBytes": 119828,
+   "minBytes": 298627,
+   "jsGzipBytes": 119837,
    "cssFileGzipBytes": 2754,
-   "totalGzipBytes": 122582,
-   "totalKiB": 119.71,
+   "totalGzipBytes": 122591,
+   "totalKiB": 119.72,
    "targetKiB": 120.1875,
    "targetBytes": 123072,
    "over": false
@@ -807,15 +807,15 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 298010,
-  "splitRebuiltMinBytes": 297942,
+  "rebuiltMinBytes": 298063,
+  "splitRebuiltMinBytes": 297995,
   "driftBytes": 0,
-  "packedMinBytes": 297942,
+  "packedMinBytes": 297995,
   "directories": [
    {
     "directory": "charts",
-    "min B": 212603,
-    "share": "71.6%"
+    "min B": 212656,
+    "share": "71.7%"
    },
    {
     "directory": "features",
@@ -938,7 +938,7 @@
    },
    {
     "file": "charts/gauge.ts",
-    "bytes": 5330
+    "bytes": 5383
    },
    {
     "file": "charts/scatter.ts",

@@ -272,6 +272,10 @@ function gaugeDraw(
   );
   if (at > 0)
     stroke(arcPath(c, mid, s.start, a), "axylo-arc", color(0), thickness, { "data-index": 0 });
+  const fs = clamp(Math.round(radius * 0.22), 14, 28),
+    y = c.y + radius * 0.46,
+    sub = radius >= 75 && (o.unit ?? o.label),
+    value = sub ? plain(s, s.value) : show(s, s.value);
   // Ticks are batched into two paths so a dashboard of gauges does not grow the DOM per tick.
   if (innerR >= 38) {
     const n = radius >= 110 ? 25 : radius >= 70 ? 20 : 10,
@@ -298,11 +302,18 @@ function gaugeDraw(
       if (Math.hypot(x - lx, y - ly) < 22) continue;
       // The band below the hub is the readout's. Inner labels there are dropped; the range ends are
       // kept, and below R ≈ 80 they sit on the readout's row, so they rise above it, clear of the hub.
-      if (y > c.y + radius * 0.25 && Math.abs(x - c.x) < radius * 0.45) {
+      // The band is as wide as the readout's text at 0.6em a character plus this label's half, never
+      // narrower than 0.45R: a seven-digit readout reaches past 0.45R, and the ends printed across it.
+      const tick = plain(s, s.min + ((s.max - s.min) * k) / n);
+      if (
+        y > c.y + radius * 0.25 &&
+        Math.abs(x - c.x) <
+          Math.max(radius * 0.45, (value.length * fs + tick.length * tickSize) * 0.3)
+      ) {
         if (k % n) continue;
         y = c.y + radius * 0.22;
       }
-      text(x, y, "axylo-tick", tickSize, MUTED_INK, plain(s, s.min + ((s.max - s.min) * k) / n));
+      text(x, y, "axylo-tick", tickSize, MUTED_INK, tick);
       lx = x;
       ly = y;
     }
@@ -335,10 +346,7 @@ function gaugeDraw(
       "data-index": 1,
     });
   }
-  const fs = clamp(Math.round(radius * 0.22), 14, 28),
-    y = c.y + radius * 0.46,
-    sub = radius >= 75 && (o.unit ?? o.label);
-  text(c.x, y, "axylo-value", fs, INK, sub ? plain(s, s.value) : show(s, s.value), 700);
+  text(c.x, y, "axylo-value", fs, INK, value, 700);
   if (sub) text(c.x, y + fs * 0.85, "", 11, MUTED_INK, sub);
 }
 
