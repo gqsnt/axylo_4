@@ -292,7 +292,7 @@ export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
   },
   navigate(s, index, key) {
     const m = s.data.columns.length;
-    if (index < 0) return navigateIndex(s.cx.length, index, key);
+    if (!inRange(index, s.cx.length)) return navigateIndex(s.cx.length, index, key);
     const k = (index / m) | 0;
     if (key === "ArrowUp") return k > 0 ? index - m : index;
     if (key === "ArrowDown") return k < s.data.series.length - 1 ? index + m : index;

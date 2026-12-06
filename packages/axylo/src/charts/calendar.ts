@@ -278,7 +278,8 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
   },
   navigate(s, index, key) {
     const count = s.values.length;
-    if (index < 0) return navigateIndex(count, index, key);
+    // An update may leave the shell's cursor past shorter data: restart from the clamped walk.
+    if (!inRange(index, count)) return navigateIndex(count, index, key);
     const d = key === "ArrowLeft" ? -7 : key === "ArrowRight" ? 7 : key === "ArrowUp" ? -1 : key === "ArrowDown" ? 1 : 0;
     if (d) {
       const to = index + d;

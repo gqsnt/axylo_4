@@ -306,14 +306,15 @@ export const radarRead = (s: RadarState, index: number): KeyboardReading<RadarPo
 export function radarNavigate(s: RadarState, index: number, key: NavigationKey): number {
   const n = s.names.length,
     m = s.options.series.length;
-  if (!m) return -1;
-  if (index < 0) return 0;
   const series = (index / n) | 0,
     axis = index % n;
-  if (key === "ArrowRight" || key === "ArrowLeft")
-    return series * n + ((axis + (key === "ArrowRight" ? 1 : n - 1)) % n);
-  if (key === "ArrowDown" || key === "ArrowUp")
-    return clamp(series + (key === "ArrowDown" ? 1 : -1), 0, m - 1) * n + axis;
+  // An update may leave the shell's cursor past fewer readings: only the clamped walk can recover it.
+  if (inRange(index, n * m)) {
+    if (key === "ArrowRight" || key === "ArrowLeft")
+      return series * n + ((axis + (key === "ArrowRight" ? 1 : n - 1)) % n);
+    if (key === "ArrowDown" || key === "ArrowUp")
+      return clamp(series + (key === "ArrowDown" ? 1 : -1), 0, m - 1) * n + axis;
+  }
   return navigateIndex(n * m, index, key);
 }
 export function radarTable(
