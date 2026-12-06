@@ -16,14 +16,11 @@ const SWAP: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>':
 // A table cell is the driver's data: a series named 2024 arrives as a number, which the DOM would print.
 // A null cell (a category that is a SQL NULL) is no text, as the mounted table's textContent = null is:
 // the server must not print the word "null" where the browser leaves the cell empty.
-const escaper =
-  (unsafe: RegExp) =>
-  (value: string): string =>
-    ('' + (value ?? '')).replace(unsafe, (c) => SWAP[c] ?? '');
+// Declarations, not calls, at module scope: a bundler that ignores pure annotations must still be able to drop
+// this module from a bare import.
+export const escapeText = (value: string): string => ('' + (value ?? '')).replace(/[&<>\0-\x08\v\f\x0E-\x1F￾￿]/g, (c) => SWAP[c] ?? '');
 
-export const escapeText = escaper(/[&<>\0-\x08\v\f\x0E-\x1F\uFFFE\uFFFF]/g);
-
-export const escapeAttr = escaper(/[&<>"'\0-\x08\v\f\x0E-\x1F\uFFFE\uFFFF]/g);
+export const escapeAttr = (value: string): string => ('' + (value ?? '')).replace(/[&<>"'\0-\x08\v\f\x0E-\x1F￾￿]/g, (c) => SWAP[c] ?? '');
 
 export interface VirtualStyle {
   [property: string]: unknown;
@@ -323,7 +320,9 @@ export class VirtualDocument {
   readonly defaultView: { readonly devicePixelRatio: number };
 
   constructor(options?: VirtualDocumentOptions) {
-    this.defaultView = { devicePixelRatio: options?.dpr ?? 1 };
+    const dpr = options?.dpr;
+    // A ratio that is not a finite positive number (NaN, 0, negative, infinite) is read as 1, as a browser would.
+    this.defaultView = { devicePixelRatio: dpr! > 0 && dpr! < Infinity ? dpr! : 1 };
     this.documentElement = this.createElement('html');
     this.documentElement.lang = options?.locale ?? 'en';
   }

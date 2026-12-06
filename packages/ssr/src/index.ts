@@ -116,8 +116,8 @@ function drawToString<O, S, P, D>(
   const height = Number.isFinite(ssrOpts?.height) ? ssrOpts!.height! : 360;
   // A ratio read from a client hint (`Number(headers['sec-ch-dpr'])`) is NaN when the header is absent and can be
   // any number a client chooses to send: a negative ratio sizes a typed array below zero and fails the render,
-  // and NaN is written into the hydration marker, which then never matches.
-  const dpr = Number.isFinite(ssrOpts?.dpr) && ssrOpts!.dpr! > 0 ? ssrOpts!.dpr! : 1;
+  // and NaN is written into the hydration marker, which then never matches. VirtualDocument reads it as 1, for
+  // renderCompactToString too.
   const given = ssrOpts?.locale ?? 'en';
   const locale = safeLocale(given);
   const forcedColors = ssrOpts?.forcedColors ?? false;
@@ -128,7 +128,8 @@ function drawToString<O, S, P, D>(
   const idPrefix = ssrOpts?.idPrefix?.replace(/[\s\x00-\x1f\x7f"'()\\]/g, '-');
   const summaryId = idPrefix !== undefined ? `${idPrefix}-summary` : `axylo-ssr-${++ssrIdCounter}`;
 
-  const doc = new VirtualDocument({ locale, dpr });
+  const doc = new VirtualDocument({ locale, dpr: ssrOpts?.dpr });
+  const dpr = doc.defaultView.devicePixelRatio;
   const label = resolveFigureLabel(options, driver.kind);
   const summaryText = driver.summary(state);
 
@@ -187,7 +188,7 @@ export function renderCompactToString(
   options: CompactOptions,
   ssrOpts?: { readonly dpr?: number },
 ): string {
-  const doc = new VirtualDocument({ dpr: ssrOpts?.dpr ?? 1 });
+  const doc = new VirtualDocument(ssrOpts);
   const host = doc.createElement('div');
   host.clientWidth = options.width ?? 120;
   host.clientHeight = options.height ?? 32;
