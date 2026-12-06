@@ -245,7 +245,8 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
   },
   navigate(s, index, key) {
     const { n, count, order } = s;
-    if (index < 0 || !n) return navigateIndex(count, index, key);
+    // An update may leave the shell's cursor past fewer readings: restart from the clamped walk.
+    if (!n || !inRange(index, count)) return navigateIndex(count, index, key);
     const si = (index / n) | 0,
       i = index - si * n,
       h = s.options.orientation === "horizontal";

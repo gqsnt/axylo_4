@@ -1,13 +1,13 @@
 {
- "commit": "7c1f1f194e67a94d9740640ed3eb173e917e6f37",
+ "commit": "c562cbdc81b422d60fa4e41a2dff913f65a60720",
  "dirty": true,
- "measuredAt": "2026-12-06T00:17:44.990Z",
- "date": "2026-12-06T00:17:44.990Z",
+ "measuredAt": "2026-12-06T00:20:45.783Z",
+ "date": "2026-12-06T00:20:45.783Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T00:17:42.521Z",
-  "axylo": "sha512-9+UCia584yVf2ljyiKrH/rUoMXkW05/bj2gHiNbKcCdOxtWU4MK59s/RtpLipbNyekY2VYtxzdxpxExBy20hFA==",
-  "commit": "7c1f1f194e67a94d9740640ed3eb173e917e6f37",
+  "at": "2026-12-06T00:20:43.501Z",
+  "axylo": "sha512-AgEEprZJvC+Q5e/9+FcvnTHkSVb+BQSvzNc5E0GcgDI2n9aCBX7lKPyglfJky7eOD+DUf3rOLlsocDdqFM/m+Q==",
+  "commit": "c562cbdc81b422d60fa4e41a2dff913f65a60720",
   "dirty": true
  },
  "cssFileBytes": 10404,
@@ -48,10 +48,10 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 298663,
-   "jsGzipBytes": 119143,
+   "minBytes": 298671,
+   "jsGzipBytes": 119141,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 119143,
+   "totalGzipBytes": 119141,
    "totalKiB": 116.35,
    "targetKiB": 116.8125,
    "targetBytes": 119616,
@@ -191,10 +191,10 @@
   },
   {
    "entry": "heatmap (export * from 'axylo/charts/heatmap')",
-   "minBytes": 23849,
-   "jsGzipBytes": 11145,
+   "minBytes": 23854,
+   "jsGzipBytes": 11144,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 11145,
+   "totalGzipBytes": 11144,
    "totalKiB": 10.88,
    "targetKiB": 11.0625,
    "targetBytes": 11328,
@@ -224,10 +224,10 @@
   },
   {
    "entry": "lollipop (export * from 'axylo/charts/lollipop')",
-   "minBytes": 28688,
-   "jsGzipBytes": 13034,
+   "minBytes": 28696,
+   "jsGzipBytes": 13033,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 13034,
+   "totalGzipBytes": 13033,
    "totalKiB": 12.73,
    "targetKiB": 13.1875,
    "targetBytes": 13504,
@@ -763,11 +763,11 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 299293,
-   "jsGzipBytes": 119721,
+   "minBytes": 299301,
+   "jsGzipBytes": 119716,
    "cssFileGzipBytes": 2766,
-   "totalGzipBytes": 122487,
-   "totalKiB": 119.62,
+   "totalGzipBytes": 122482,
+   "totalKiB": 119.61,
    "targetKiB": 120.1875,
    "targetBytes": 123072,
    "over": false
@@ -807,14 +807,14 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 298729,
-  "splitRebuiltMinBytes": 298663,
+  "rebuiltMinBytes": 298737,
+  "splitRebuiltMinBytes": 298671,
   "driftBytes": 0,
-  "packedMinBytes": 298663,
+  "packedMinBytes": 298671,
   "directories": [
    {
     "directory": "charts",
-    "min B": 213378,
+    "min B": 213386,
     "share": "71.7%"
    },
    {
@@ -914,7 +914,7 @@
    },
    {
     "file": "charts/heatmap.ts",
-    "bytes": 6426
+    "bytes": 6430
    },
    {
     "file": "charts/basic-cartesian.ts",
@@ -1002,7 +1002,7 @@
    },
    {
     "file": "charts/lollipop.ts",
-    "bytes": 3700
+    "bytes": 3704
    },
    {
     "file": "stats/kde.ts",
