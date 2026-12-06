@@ -1,13 +1,13 @@
 {
- "commit": "281e17109e7353aba6d4ad9e856407d9782a09e4",
+ "commit": "d0da38a0c6ca2ad2be5d0ba0e108b66dec401bcb",
  "dirty": true,
- "measuredAt": "2026-12-06T01:30:52.912Z",
- "date": "2026-12-06T01:30:52.912Z",
+ "measuredAt": "2026-12-06T01:31:49.683Z",
+ "date": "2026-12-06T01:31:49.683Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T01:30:50.547Z",
-  "axylo": "sha512-SxByhql/L+RHgI8mjFMVRvNNCVXRs/Kq/C6HQ6I+Ux1n9BIDGuOkoezsr+2GkV04H9gpU7DdV9tkC+8C64U0yw==",
-  "commit": "281e17109e7353aba6d4ad9e856407d9782a09e4",
+  "at": "2026-12-06T01:31:47.547Z",
+  "axylo": "sha512-MHa93OFQ0dCrOYoTZEZFEUBe076IqYOKPJh4f5lLES7vBv6JOIbKcnHiRIDSpL+/6EmBAnI3XeXjVCflrvP9WQ==",
+  "commit": "d0da38a0c6ca2ad2be5d0ba0e108b66dec401bcb",
   "dirty": true
  },
  "cssFileBytes": 10362,
@@ -37,11 +37,11 @@
   },
   {
    "entry": "line-base and linked base stylesheet",
-   "minBytes": 14467,
-   "jsGzipBytes": 7193,
+   "minBytes": 14571,
+   "jsGzipBytes": 7231,
    "cssFileGzipBytes": 1147,
-   "totalGzipBytes": 8340,
-   "totalKiB": 8.14,
+   "totalGzipBytes": 8378,
+   "totalKiB": 8.18,
    "targetKiB": 8.5,
    "targetBytes": 8704,
    "over": false
@@ -70,11 +70,11 @@
   },
   {
    "entry": "line-base (export * from 'axylo/charts/line-base')",
-   "minBytes": 14467,
-   "jsGzipBytes": 7191,
+   "minBytes": 14571,
+   "jsGzipBytes": 7231,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 7191,
-   "totalKiB": 7.02,
+   "totalGzipBytes": 7231,
+   "totalKiB": 7.06,
    "targetKiB": 7.375,
    "targetBytes": 7552,
    "over": false

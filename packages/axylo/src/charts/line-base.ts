@@ -823,6 +823,14 @@ export function line(element: HTMLElement, options: LineOptions, extra?: BaseOpt
     update(next) {
       const prepared = model && create(next);
       if (!prepared || !model) return;
+      // The flat index is series * n + rank; when n changes it would silently land on another series.
+      const { n, seriesCount } = prepared;
+      if (focusIndex >= 0)
+        focusIndex =
+          n && seriesCount
+            ? Math.min(seriesCount - 1, Math.floor(focusIndex / model.n)) * n +
+              Math.min(n - 1, focusIndex % model.n)
+            : -1;
       model = prepared;
       pendingData = true;
       schedule();
