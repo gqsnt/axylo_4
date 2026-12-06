@@ -154,6 +154,9 @@ export function createSyncGroup(
         }
       } else if (peerInner.readable(index)) {
         apply(peerInner, index);
+      } else if (isHover) {
+        // Index mode too: a shorter peer must not keep the datum it showed for the source's previous index.
+        peerInner.hover(-1);
       }
     });
   };
@@ -196,7 +199,8 @@ export function createSyncGroup(
     add(chart) {
       // A destroyed chart can never leave on its own (its destroy already ran), so it would stay a member for good.
       if (gone || retired(chart)) return () => {};
-      if (!members.has(chart)) {
+      let token = members.get(chart);
+      if (!token) {
         const offs: (() => void)[] = [];
         const inner = internalsOf(chart);
         if (options.focus !== false) {
@@ -233,9 +237,11 @@ export function createSyncGroup(
         }
         // A destroyed mount leaves the group by itself, so a dead peer is never driven or retained.
         if (inner) offs.push(inner.onDestroy(() => remove(chart)));
-        members.set(chart, () => { for (const off of offs) off(); });
+        members.set(chart, token = () => { for (const off of offs) off(); });
       }
-      return () => remove(chart);
+      // Tied to this membership: a remover kept from before a remove() and re-add() must not unlink the new one.
+      const held = token;
+      return () => { if (members.get(chart) === held) remove(chart); };
     },
     remove,
     has: (chart) => members.has(chart),

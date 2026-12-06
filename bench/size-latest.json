@@ -1,13 +1,13 @@
 {
- "commit": "d0da38a0c6ca2ad2be5d0ba0e108b66dec401bcb",
+ "commit": "4aca79a3a26ccf73e532b436aea24bba1f313367",
  "dirty": true,
- "measuredAt": "2026-12-06T01:31:49.683Z",
- "date": "2026-12-06T01:31:49.683Z",
+ "measuredAt": "2026-12-06T01:38:52.486Z",
+ "date": "2026-12-06T01:38:52.486Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T01:31:47.547Z",
-  "axylo": "sha512-MHa93OFQ0dCrOYoTZEZFEUBe076IqYOKPJh4f5lLES7vBv6JOIbKcnHiRIDSpL+/6EmBAnI3XeXjVCflrvP9WQ==",
-  "commit": "d0da38a0c6ca2ad2be5d0ba0e108b66dec401bcb",
+  "at": "2026-12-06T01:38:50.274Z",
+  "axylo": "sha512-HXC0yxyQGblKSPBoARW7Mqr6EenyIEvOGa0ZYIk1Oaovl/sQejNaeyxDEIp22VGjAocsGl55JpYZjcaB24BzoQ==",
+  "commit": "4aca79a3a26ccf73e532b436aea24bba1f313367",
   "dirty": true
  },
  "cssFileBytes": 10362,
@@ -598,11 +598,11 @@
   },
   {
    "entry": "sync (export * from 'axylo/sync')",
-   "minBytes": 7035,
-   "jsGzipBytes": 3176,
+   "minBytes": 7083,
+   "jsGzipBytes": 3183,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 3176,
-   "totalKiB": 3.1,
+   "totalGzipBytes": 3183,
+   "totalKiB": 3.11,
    "targetKiB": 3.5,
    "targetBytes": 3584,
    "over": false
