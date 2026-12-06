@@ -1,17 +1,43 @@
 # Axylo 1.0 status
 
-Campaign 24 is the `b73397a` baseline for Campaign 25 (5 December 2026). The workspace packages remain at version `0.0.0`.
+Campaign 99 at `f8e6035` is the current checkpoint (6 December 2026). The workspace packages remain at version `0.0.0`.
 
 ## Current checkpoint
 
 | Measure | Value | Source |
 |---|---:|---|
 | Documentation site | 45 pages, 82 examples | `npm run docs:build` |
-| `axylo/charts/line`, gzip -9 cap | 14,144 B | Size caps |
-| `axylo/charts/line-base`, gzip -9 cap | 7,552 B | Size caps |
-| `axylo/features/animate`, gzip -9 cap | 5,696 B | Size caps |
+| Unit and property tests | 238 files, 2,879 tests passed | `./tools/loupe verify`, `vitest list` |
+| Packed size rows within cap | 72 / 72 | Size receipt |
+| Packed distribution tests | 16 files, 567 tests | C100 brief figure from the Director gate |
+| Bare import of each package and measured entry | 0 B | Size receipt, packed subpath tests |
+| All root exports, gzip -9 | 119,591 B (cap 119,616 B) | Size receipt |
+| `export { line }` from `axylo`, gzip -9 | 25,251 B (cap 25,280 B) | Size receipt |
+| `axylo/charts/line`, gzip -9 | 14,139 B (cap 14,144 B) | Size receipt |
+| `axylo/charts/line-base`, gzip -9 | 7,237 B (cap 7,552 B) | Size receipt |
+| `axylo/features/animate`, gzip -9 | 5,659 B (cap 5,696 B) | Size receipt |
+| Script tag with `axylo.css`, gzip -9 | 122,932 B (cap 123,072 B) | Size receipt |
 
-The tracked size receipt records the C24 handoff. [Size caps](scripts/size-caps.json) · [Size receipt](bench/size-latest.json)
+The size receipt was taken on a dirty tree at `23947af` (C98). The packed distribution and Chrome suites belong to the Director gate and were not run for this page. [Size caps](scripts/size-caps.json) · [Size receipt](bench/size-latest.json)
+
+The size-cap registry has not changed since C38 (`f2d228e`). C37 and C38 each raised one cap by 64 B (all root exports, then the script tag). No cap was raised from C39 to C99.
+
+## C26–C99 delivered
+
+Ratios and byte deltas come from the campaign records named in the commit titles. The changelog lists each campaign. [Changelog](CHANGELOG.md)
+
+| Theme | Delivered |
+|---|---|
+| Architecture and speed | Retained DOM across legend, box plot, violin, graph, horizon, ridgeline and hierarchy charts. Visible-window hover grid for one-million-point Cartesian charts (C56). Opaque fast paths for scatter and bubble (C83, C94). Faster hierarchy, graph, chord, Sankey and parallel layout and lookup (C35–C42, C89). `resize-12x-mixed` with no Y passes (C97). |
+| Bundle minimalism | `axylo/features/animate` and `@axylo/ssr` run nothing at the top level, so every measured bare import bundles to 0 B (C91, C92). Diets across hierarchy, formatting, colour, the shared mount path and hover canvas (C55, C60, C71, C73, C93, C96). |
+| Visual craft and accessibility | Contrast fixes for WCAG 1.4.11, forced colours and dark schemes (C26–C44). Label dodging, wrapping and thinning across slope, radar, donut, funnel, gauge and polar bar. Time-axis and exponent tick fixes (C46, C50, C84). Stable keyboard cursor after shrinking updates (C67, C68, C86). |
+| DX, SSR, web components and export | Named `AX199` for driver throws and wider input validation (C39, C48, C57, C76, C81, C99). SSR ID namespacing, label measurement, document-order hydration and locale fixes (C39, C75, C88, C90). `<axylo-chart>` reconcile and adoption fixes (C64, C69, C88). `SvgOptions { background?: string }` on `toSvgString` and `exportSvg` with a dark backdrop, scoped IDs and RTL and marker baking (C85). |
+
+## Open items
+
+- The Director runs the packed distribution, Chrome and size suites for each candidate. This page records their last handoff figures.
+- No Chrome benchmark figures for C26–C99 are tracked in this repository. The ratios above are campaign records.
+- `bench/size-latest.json` predates the C99 commit and should be refreshed on a clean tree.
 
 ## C17–C25 delivered
 
@@ -26,11 +52,7 @@ The speed ratios come from the campaign records named in the commit titles.
 | C22 | `79ca979` | Pure-SVG `pixelCull` scatter ran 4.7× faster at one million points. `@axylo/ssr/client` adopts existing server figures through `axylo/shell/adopt` for 30 of 30 drivers. Zoom reads layout 23% less. |
 | C23 | `7baeb7a` | `animate()` covers bar, line and area, donut and pie, waterfall, gauge and Sankey. Keyed updates continue through interruptions. Tier 3 charts paint immediately. A default `chart.update()` reads no layout. |
 | C24 | `b73397a` | Batched dashboard measurements, zero-layout default line hover with a canvas overlay, and a faster dense SVG line. |
-| C25 | In review | Sparse resize reuse, zero-copy native stream appends, smaller core bundles, Tier 2 motion, and editorial line types and examples. |
-
-## Open items
-
-- The Director runs the packed distribution and Chrome suites, including the four new examples and the `resize-12x-mixed` and `stream-w600` probes.
+| C25 | `5f7f76a` | Sparse resize reuse, zero-copy native stream appends, smaller core bundles, Tier 2 motion, and editorial line types and examples. |
 
 ## C15 checkpoint
 

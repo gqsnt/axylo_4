@@ -78,6 +78,8 @@ The external CSS factories use the host's stylesheet and support a strict `style
 - **Dense scatter.** `pixelCull: true` merges the covered interiors of a dense cloud, still in SVG. [Scatter guide](apps/docs/pages/scatter.md)
 - **Motion policy.** `animate()` supplies chart-specific motion, including keyed bubble and hierarchy updates, lollipop stems, funnel stages, and bullet measures. [Updating guide](apps/docs/pages/updating.md)
 - **Server adoption.** `hydrate` from `@axylo/ssr/client` adopts a matching server figure without replacing its nodes. [Getting started](apps/docs/pages/getting-started.md)
+- **Export.** `axylo/export` provides `toSvgString`, `exportSvg`, `exportPng` and `toCsv`. Standalone SVG carries resolved paint and scoped fragment IDs, and a dark chart gets a backdrop unless `background` says otherwise. [Package guide](packages/axylo/README.md#export)
+- **No import-time work.** A bare import of `axylo`, any of its entries, `@axylo/ssr` or `@axylo/web-components` bundles to 0 B. The packed tests hold the `axylo` entries to that with pure annotations ignored as well. [Size caps](scripts/size-caps.json)
 
 ## Catalog
 

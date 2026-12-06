@@ -1,6 +1,6 @@
 # Stability and releases
 
-The workspace packages are version `0.0.0`. Campaign 25 builds on the C24 checkpoint at `b73397a`. `axylo/charts/line-base` is experimental and can change before 1.0. [Project status](../../../STATUS.md)
+The workspace packages are version `0.0.0`. The project status page records the current checkpoint and its evidence. `axylo/charts/line-base` is experimental and can change before 1.0. [Project status](../../../STATUS.md)
 
 ## Size and memory
 

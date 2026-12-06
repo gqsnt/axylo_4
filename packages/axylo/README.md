@@ -47,6 +47,25 @@ diagnostic messages). Styles ship as `axylo/style.css` (and alias `axylo/axylo.c
 Content Security Policies; pages that prefer zero-CSS-import adoption can opt into `styles()` from
 `axylo/features/styles`.
 
+## Export
+
+`axylo/export` is a separate entry, so charts that never export do not pay for it. Each function takes a chart
+handle or an element inside a chart.
+
+| Function | Returns |
+| --- | --- |
+| `toSvgString(target, options?)` | Standalone SVG markup with resolved paint. |
+| `exportSvg(target, options?)` | The same markup as a `Blob`. |
+| `exportPng(target, options?)` | A `Promise<Blob>`; `scale` defaults to 2 and `background` to transparent. |
+| `toCsv(target, options?)` | The chart's data table as CSV text. |
+
+The SVG functions accept `SvgOptions { background?: string }`. By default the export draws a backdrop in the
+chart's resolved surface colour unless that surface is white or transparent, so a dark-theme chart stays legible
+in a viewer with a white canvas and a light chart stays transparent. Pass a colour to set the backdrop, or
+`'none'` or `'transparent'` to leave it out. Fragment IDs (`clipPath`, gradients, markers) are scoped per chart
+and per session, so exports from different tabs can share one document without colliding. Right-to-left text
+direction and line markers are baked into the markup.
+
 ## License
 
 MIT

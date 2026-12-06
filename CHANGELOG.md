@@ -4,6 +4,40 @@
 
 ## [Unreleased]
 
+### C26–C99 (through `f8e6035`)
+
+The package versions stay at `0.0.0`. Ratios and byte deltas come from the campaign records named in each commit title and were not measured again for this entry. `scripts/size-caps.json` has not changed since C38 (`f2d228e`), so no size cap was raised from C39 to C99. The tracked receipt passes 72 of 72 rows.
+
+#### Architecture and speed
+
+- **Line and Cartesian.** `line-base` ranks 22× and draws 4.5× faster (C40). Hover on a one-million-point Cartesian chart uses a visible-window point grid, 469× faster (C56). `resize-12x-mixed` runs 1.42× faster with no Y passes (C97).
+- **Dense marks.** Scatter and bubble resolve numeric sync keys by binary search, 16.5× and 10.5× (C49). Scatter gains an opaque single-path fast path (C83). Bubble with the default palette paints 3.7–4.6× faster with 1 DOM node in place of 5,000 (C94).
+- **Hierarchy and relationships.** Treemap and sunburst lay out branches only, 6.2× and 2.5× (C36). Graph resizes 9.8× faster (C35), dense chord 59.4× (C38), Sankey at one million 3.23× (C42), parallel hover lookup 6.87× (C89).
+- **Retained DOM.** Updates reuse nodes in the legend (C44), box plot and violin (C47), graph labels (C51), horizon and ridgeline lanes (C59), and the hierarchy charts (C60).
+- **Memory.** Stream memory fell from 152 MB to 0 B in the C32 record. Scatter and Cartesian index memory fell 84.5% (C33). 1,000 charts share one observer (C39). Candlestick retains 28.1× less (C52) and flow sync 42× less (C58).
+- **Statistics and startup.** Binned KDE is 4.5–7.2× faster on outlier and bimodal data (C80). A shared `Intl.DateTimeFormat` cache starts 1.71× faster (C43). Cold mounts read less layout: candlestick −25% to −35%, treemap 754 attribute reads down to 4 (C77).
+
+#### Bundle minimalism and 0 B bare imports
+
+- **Bare imports.** `import 'axylo/features/animate'` bundles to 0 B where it left 115 B with annotations ignored (C91). `@axylo/ssr` has no top-level side effects (C92). The packed tests bundle every `axylo` entry with `ignoreAnnotations: true`, and the receipt records 0 B for a bare import of each package.
+- **Diets.** Hierarchy −610 B treemap and −608 B sunburst (C60), exponent-derived formatting −192 B (C55), packed-hex colours −130 B (C71), one typed mount path for 19 root constructors −100 B gzip (C73), a cross-chart pass of more than −450 B (C93), hover-canvas style cache −83 B (C96). Deltas are for all root exports unless a chart is named.
+- **Receipt.** All root exports measure 119,591 B against a 119,616 B cap, `export { line }` 25,251 B against 25,280 B, `axylo/charts/line` 14,139 B against 14,144 B, and `axylo/charts/line-base` 7,237 B against 7,552 B, at gzip -9. The receipt was taken on a dirty tree at `23947af` (C98). [Size receipt](bench/size-latest.json)
+
+#### Visual craft and accessibility
+
+- **Contrast and modes.** Five WCAG fixes (C26), forced-colours and touch tooltips (C30), `light-dark()` heatmap ink (C31), a WCAG cue on waterfall (C32), violin median contrast (C42), and exact stacked-alpha contrast on horizon for WCAG 1.4.11 (C44).
+- **Labels.** Slope labels dodge each other (C34), radar spokes wrap to two lines (C37), donut callouts and funnel labels stop overlapping (C38, C42), icicle labels truncate with an ellipsis (C45), crowded polar-bar labels thin out (C79), and gauge end labels keep clear of wide readouts (C78). Missing names no longer print `undefined` or `null` (C62, C65).
+- **Axes.** Exponent-range ticks across 10 drivers (C50), float-noise and time-zone tick fixes (C46), `createTimeAxis` keeps every date on 2–13 day, DST and multi-month ranges (C84), and the right Y axis of a dual-axis chart fits its ticks (C95).
+- **Legend and keyboard.** A side legend no longer crushes the plot on narrow viewports (C63). Legend visibility and focus isolation hold across polar bar and Cartesian (C95). The keyboard cursor stays valid when `update()` shrinks the data (C67, C68, C86). Zoom leaves horizontal wheel and trackpad scrolls to the page (C66).
+
+#### DX, SSR, web components and export
+
+- **Diagnostics.** A throw from draw, summary or table is reported as a named `AX199` (C39, C57). Mixed BigInt cells count as `AX103` gaps (C76). Line validates Date, string and BigInt x columns (C48), Sankey validates scalar options (C81), and `line-base` guards non-finite and BigInt `xAxis.ticks` (C99).
+- **SSR.** Server IDs are namespaced (C39). Graph adopts server marks (C51) and keeps its labels through a positioned text `getBBox()` (C75). `hydrate` handles every server figure in document order (C88). Multi-underscore POSIX locales and quoted `url(#id)` references are handled (C90).
+- **Web components.** `<axylo-chart>` validates the `size` property like its attributes (C64), runs a queued resize before an update (C69), and mounts again after document adoption (C88).
+- **Export.** `toSvgString` and `exportSvg` accept the new public `SvgOptions { background?: string }`. A dark chart gets a backdrop by default, fragment IDs are deterministic and safe across tabs, and RTL direction and markers are baked in (C85). CSV output is hardened against spreadsheet formulas (C36), handles missing cells (C58) and uses 203 MiB less memory in the C45 record. `exportPng` falls back to its default scale when given `Infinity` (C42).
+- **Features.** A brush drag in flight is cancelled by `chart.resize()` (C74). Sync unregister tokens follow membership (C87). `editorial()` no longer retains the caller's options or columns (C98).
+
 ### C24–C25
 
 - **C24 performance (`b73397a`).** Batch dashboard layout reads and writes across charts, paint the default line hover overlay without layout reads, and speed up the dense SVG path for a million-point line.
