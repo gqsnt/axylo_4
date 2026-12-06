@@ -8,7 +8,7 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mountCssChart as mount } from "./basic-core.js";
-import { navigateIndex, pageOf, report, SERIES_PAINT } from "./basic-core.js";
+import { navigateIndex, pageOf, report, color } from "./basic-core.js";
 import { validDomains, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, project, type Domain } from "./cartesian-core.js";
 import {
@@ -127,11 +127,11 @@ export const dumbbellDriver: TableDriver<DumbbellOptions, DumbbellState, Dumbbel
       stems = beginMarks(layers.write("g", { class: "axylo-series" })),
       startMarks = beginMarks(layers.write("g", { class: "axylo-series" })),
       endMarks = beginMarks(layers.write("g", { class: "axylo-series" })),
-      starts = pointMarks(startMarks, SERIES_PAINT[0], 5, s.dense),
-      ends = pointMarks(endMarks, SERIES_PAINT[1], 5, s.dense, "currentColor"),
+      starts = pointMarks(startMarks, color(0), 5, s.dense),
+      ends = pointMarks(endMarks, color(1), 5, s.dense, "currentColor"),
       // Within one diameter the end dot would bury the start dot, so an unchanged row reads as "end only"; a
       // smaller end dot keeps the start visible as a ring around it without moving either value.
-      tightEnds = pointMarks(endMarks, SERIES_PAINT[1], 3, s.dense, "currentColor");
+      tightEnds = pointMarks(endMarks, color(1), 3, s.dense, "currentColor");
     group.setAttribute("data-series", "0");
     let d = "";
     for (let i = 0; i < n; i++) {

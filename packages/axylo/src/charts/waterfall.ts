@@ -8,7 +8,7 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mountCssChart as mount } from "./basic-core.js";
-import { boxPath, navigateIndex, pageOf, report, SERIES_PAINT } from "./basic-core.js";
+import { boxPath, navigateIndex, pageOf, report, color } from "./basic-core.js";
 import { validDomains, type CartesianOptions } from "./basic-cartesian.js";
 import { domainOf, project, type Domain } from "./cartesian-core.js";
 import {
@@ -249,7 +249,7 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
       // inset by half the stroke, so it looks as wide as a solid bar. Bars too thin for an outline stay solid.
       const down = s.delta[i]! < 0,
         inset = down && band > 3 * DOWN_STROKE && size > 2 * DOWN_STROKE ? DOWN_STROKE / 2 : 0,
-        fill = s.colors[i] ?? SERIES_PAINT[s.kinds[i] ? 2 : down ? 1 : 0],
+        fill = s.colors[i] ?? color(s.kinds[i] ? 2 : down ? 1 : 0),
         x = round(horizontal ? rx : rx + inset),
         y = round(horizontal ? ry + inset : ry),
         width = round(horizontal ? rw : rw - 2 * inset),

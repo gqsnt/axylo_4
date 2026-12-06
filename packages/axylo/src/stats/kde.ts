@@ -253,8 +253,9 @@ function evaluateGrid(
   }
 
   // Half-differences keep trapezoid weights finite even when the full grid spans ±MAX_VALUE.
-  const divisor = rho.reduce((total, value, k) =>
-    peak ? Math.max(total, value) : total + value * ((halfGrid(k + 1) - halfGrid(k - 1)) / half), 0);
+  let divisor = 0;
+  for (let k = 0; k < points; k++)
+    divisor = peak ? Math.max(divisor, rho[k]!) : divisor + rho[k]! * ((halfGrid(k + 1) - halfGrid(k - 1)) / half);
   for (let k = 0; k < points; k++) rho[k] = rho[k]! / divisor / (peak ? 1 : half);
   return [grid, rho];
 }
@@ -262,13 +263,13 @@ function evaluateGrid(
 /** Filter before sorting so a clamp's discarded samples never enter the moments or quantiles. */
 export function extractSortedFinite(values: ArrayLike<number | null | undefined>, a = -Infinity, b = Infinity) {
   const all = doubles(values.length);
-  let k = 0, missing = 0, sum = 0;
+  let k = 0, missing = 0;
   for (let i = 0; i < all.length; i++) {
     const v = values[i];
     if (!finite(v)) missing++;
-    else if (v >= a && v <= b) sum += all[k++] = v;
+    else if (v >= a && v <= b) all[k++] = v;
   }
-  return [sortDoubles(all.subarray(0, k)), missing, sum, all.length - missing - k] as const;
+  return [sortDoubles(all.subarray(0, k)), missing, all.length - missing - k] as const;
 }
 
 export const probability = (p: number) => finite(p) && p >= 0 && p <= 1;
@@ -289,8 +290,8 @@ export function sampleQuantile(sorted: Float64Array, p: number): number {
 
 export function quartiles(sorted: Float64Array) {
   return {
-    min: sampleQuantile(sorted, 0), q1: sampleQuantile(sorted, 0.25), median: sampleQuantile(sorted, 0.5),
-    q3: sampleQuantile(sorted, 0.75), max: sampleQuantile(sorted, 1),
+    min: sorted[0] ?? NaN, q1: sampleQuantile(sorted, 0.25), median: sampleQuantile(sorted, 0.5),
+    q3: sampleQuantile(sorted, 0.75), max: sorted[sorted.length - 1] ?? NaN,
   };
 }
 
@@ -305,27 +306,33 @@ export function fail(detail = ''): never {
 const MAX = 1.7976931348623157e308;
 
 /**
- * [mean, Silverman bandwidth] of the sorted finite sample (n >= 1), with the bw.nrd0 fallbacks. Every sum runs at
- * scale p (a power of two, exact) so that n values near Number.MAX_VALUE cannot overflow it.
+ * [mean, scaled mean, scale p, scaled largest magnitude or 1] of the sorted finite sample. Every sum runs at scale p (a power of two, exact) so that
+ * n values near Number.MAX_VALUE cannot overflow it; NaN for an empty sample.
  */
-function moments(sorted: Float64Array, q1: number, q3: number, given: number | undefined): [mean: number, h: number] {
+export function meanScale(sorted: Float64Array): [mean: number, m: number, p: number, d: number] {
   const n = sorted.length;
   const top = Math.max(-sorted[0]!, sorted[n - 1]!), p = top > 2 ** 960 ? 2 ** -64 : 1;
-  // Deviations are taken relative to the largest magnitude, so their squares cannot overflow; the deviations that
-  // matter to the sd are not far below it, so they do not underflow either.
   // Values below 2^-900 would lose bits at scale p: they are summed unscaled in a bucket of their own (each bucket
   // compensated), so [-MAX, 1e-307, MAX] keeps its mean 1e-307 / 3.
   // [sum, compensation] of the scaled values, then of the small ones: one Neumaier step serves both buckets.
   const acc = doubles(4);
-  let e = 0, f = 0;
-  const d = top * p || 1;
   for (let i = 0; i < n; i++) {
     const x = sorted[i]!;
     const j = Math.abs(x) < 2 ** -900 ? 2 : 0, v = j ? x : x * p, s = acc[j]!, w = s + v;
     acc[j + 1]! += Math.abs(s) >= Math.abs(v) ? s - w + v : v - w + s;
     acc[j] = w;
   }
-  const big = (acc[0]! + acc[1]!) / n, small = (acc[2]! + acc[3]!) / n, m = big + small * p;
+  const big = (acc[0]! + acc[1]!) / n, small = (acc[2]! + acc[3]!) / n;
+  return [big / p + small, big + small * p, p, top * p || 1];
+}
+
+/** [mean, Silverman bandwidth] of the sorted finite sample (n >= 1), with the bw.nrd0 fallbacks. */
+function moments(sorted: Float64Array, q1: number, q3: number, given: number | undefined): [mean: number, h: number] {
+  const n = sorted.length;
+  // Deviations are taken relative to the largest magnitude d, so their squares cannot overflow; the deviations that
+  // matter to the sd are not far below it, so they do not underflow either.
+  const [mean, m, p, d] = meanScale(sorted);
+  let e = 0, f = 0;
   // Deviations from the rounded mean, with the correction term for its rounding (corrected two-pass).
   for (let i = 0; i < n; i++) {
     const r = (sorted[i]! * p - m) / d;
@@ -335,7 +342,7 @@ function moments(sorted: Float64Array, q1: number, q3: number, given: number | u
   // NaN for one value, which the fallback below reads as no spread.
   const sd = d * Math.sqrt(Math.max(0, f - (e * e) / n) / (n - 1));
   const scale = Math.min(sd, (q3 * p - q1 * p) / 1.34) || sd || d;
-  return [big / p + small, given ?? Math.min(MAX, (0.9 * scale * n ** -0.2) / p || 5e-324)];
+  return [mean, given ?? Math.min(MAX, (0.9 * scale * n ** -0.2) / p || 5e-324)];
 }
 
 /** Charts have open support and never need the finite-interval cosine series. */
@@ -345,7 +352,7 @@ export function chartDensity(values: ArrayLike<number>, bandwidth?: number, poin
 
 export function estimate(values: ArrayLike<number | null | undefined>, settings: KdeSettings | GridSettings): KdeResult {
   const [given, normalize, a, b, points, reflect] = settings;
-  const [sample, missing, , outside] = extractSortedFinite(values, a, b);
+  const [sample, missing, outside] = extractSortedFinite(values, a, b);
   const n = sample.length, stats = quartiles(sample);
   const [mean, h] = n ? moments(sample, stats.q1, stats.q3, given) : [NaN, given ?? NaN];
   const summary: KdeSummary = { n, missing, outside, ...stats, mean };

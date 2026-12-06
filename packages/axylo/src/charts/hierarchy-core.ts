@@ -28,7 +28,7 @@ import {
 } from "../hierarchy/tree.js";
 import { navigate as navigateTree, type HierarchyKey } from "../hierarchy/nav.js";
 import { fastNumberFormatter, formatExact, formatPercent1 } from "../format/fast.js";
-import { SERIES_PAINT, clearSvg, inRange, pageOf, plotOf } from "./basic-core.js";
+import { color, clearSvg, inRange, pageOf, plotOf } from "./basic-core.js";
 import type { KeyedMarks, SsrSeeds } from "../shell/adopt.js";
 import { beginCursor, type SvgCursor } from "./cursor.js";
 import { INK, MUTED_INK, slotInk } from "./polar-core.js";
@@ -335,7 +335,7 @@ export function colorSlots(m: HierarchyModel, root: number, end: number): Uint8A
   return slots;
 }
 
-export const fillForSlot = (slot: number): string => (slot ? SERIES_PAINT[slot - 1]! : ROOT_FILL);
+export const fillForSlot = (slot: number): string => (slot ? color(slot - 1) : ROOT_FILL);
 
 function sizeSvg(svg: SVGSVGElement, width: number, height: number) {
   // SVG rejects a NaN, infinite or negative length, and no caller draws for one, so the frame is published as 0.
@@ -363,11 +363,11 @@ const inksBySupport: string[][] = [];
  * Slot 0 sits on the root surface and takes the theme ink.
  */
 export function labelInks(): readonly string[] {
-  const live = globalThis.CSS?.supports("color", `contrast-color(${SERIES_PAINT[0]})`);
+  const live = globalThis.CSS?.supports("color", `contrast-color(${color(0)})`);
   return inksBySupport[live ? 1 : 0] ??= [
     INK,
     ...Array.from({ length: COLOR_SLOTS }, (_, i) =>
-      live ? `contrast-color(${SERIES_PAINT[i]})` : slotInk(i + 1),
+      live ? `contrast-color(${color(i)})` : slotInk(i + 1),
     ),
   ];
 }

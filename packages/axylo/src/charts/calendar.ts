@@ -10,7 +10,7 @@ import type {
 } from "../shell/contracts.js";
 import type { NumberText, TableDriver } from "../shell/runtime.js";
 import { mountCssChart as mount } from "./basic-core.js";
-import { navigateIndex, noHit, pageOf, report, SERIES_PAINT, type BasicOptions } from "./basic-core.js";
+import { navigateIndex, noHit, pageOf, report, color, type BasicOptions } from "./basic-core.js";
 import { inRange, numberText, plotFor, plotGeometry, round } from "./basic-cartesian.js";
 import type { Plot } from "./cartesian-core.js";
 import { cursorSlots, beginCursor, gridLayer } from "./cursor.js";
@@ -257,7 +257,7 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
       cells.write(
         "path",
         step
-          ? { class: "axylo-cell", d, fill: SERIES_PAINT[0], "fill-opacity": (step - 1) / 100 }
+          ? { class: "axylo-cell", d, fill: color(0), "fill-opacity": (step - 1) / 100 }
           : { class: "axylo-cell", d, fill: "none", stroke: "currentColor", "stroke-opacity": 0.2 },
       );
     }

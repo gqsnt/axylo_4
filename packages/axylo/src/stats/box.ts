@@ -1,10 +1,10 @@
 import type { BoxSummary } from "../stats";
-import { clamp, extractSortedFinite, finite, quartiles } from "./kde";
+import { extractSortedFinite, finite, meanScale, quartiles } from "./kde";
 
 export const DEFAULT_WHISKER_FACTOR = 1.5;
 
 export function boxSummary(values: ArrayLike<number | null | undefined>, k: number): BoxSummary {
-  const [sorted, missing, sum] = extractSortedFinite(values);
+  const [sorted, missing] = extractSortedFinite(values);
   const n = sorted.length;
   const stats = quartiles(sorted);
   const { q1, q3 } = stats;
@@ -29,12 +29,8 @@ export function boxSummary(values: ArrayLike<number | null | undefined>, k: numb
     return false;
   });
 
-  // If the sum overflowed, half-differences keep the running mean inside the finite sample range.
-  const mean = finite(sum)
-    ? sum / n
-    : sorted.reduce((m, value, i) =>
-        clamp(m + ((value / 2 - m / 2) / (i + 1)) * 2, stats.min, stats.max),
-      );
+  // The KDE's scaled, compensated mean: stays finite where a plain sum of near-MAX values would overflow.
+  const [mean] = meanScale(sorted);
 
   return {
     count: n,

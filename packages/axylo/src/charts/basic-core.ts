@@ -44,6 +44,7 @@ export function report(sink: DiagnosticSink, diagnostic: Diagnostic, message: st
 export const enum SeriesPaint {
   First = "var(--axylo-series-1, var(--axylo-default-series-1, #1f77b4))",
 }
+// The same eight paints spelled out; charts call `color()`, so only importers of this table pay for it.
 export const SERIES_PAINT = [
   SeriesPaint.First,
   "var(--axylo-series-2, var(--axylo-default-series-2, #d62728))",
@@ -55,8 +56,10 @@ export const SERIES_PAINT = [
   "var(--axylo-series-8, var(--axylo-default-series-8, #56602d))",
 ] as const;
 
+// Packed hex keeps the eight fallbacks out of every chart bundle as one short string, as `legendColor` does.
 export function color(index: number): string {
-  return SERIES_PAINT[index % SERIES_PAINT.length]!;
+  const k = index % 8;
+  return `var(--axylo-series-${k + 1}, var(--axylo-default-series-${k + 1}, #${"1f77b4d627282ca02c9467bdb65308087e8ba1518656602d".slice(k * 6, k * 6 + 6)}))`;
 }
 
 export const nameOf = (name: string | undefined, index: number): string =>

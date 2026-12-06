@@ -300,14 +300,14 @@ export interface KdeResult {
 function kdeSettings(options: KdeOptions): KdeSettings {
   if (!options || typeof options !== 'object') fail();
   const { bandwidth: h, normalize = 'area', clamp = [-Infinity, Infinity], points = 128 } = options;
+  // A non-array clamp reads as [undefined, undefined], so it fails the number checks before `length` is read.
+  const [a, b]: readonly unknown[] = Array.isArray(clamp) ? clamp : [];
   if (
     (h !== undefined && !(finite(h) && h > 0))
     || (normalize !== 'area' && normalize !== 'width')
     || !Number.isInteger(points) || points < 2 || points > 4096
+    || typeof a !== 'number' || typeof b !== 'number' || !(a < b) || clamp.length !== 2
   ) fail();
-  if (!Array.isArray(clamp) || clamp.length !== 2) fail();
-  const [a, b] = clamp;
-  if (typeof a !== 'number' || typeof b !== 'number' || !(a < b)) fail();
   return [h, normalize, a, b, points, reflectedDensity];
 }
 
