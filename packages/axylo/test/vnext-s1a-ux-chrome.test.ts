@@ -937,7 +937,7 @@ describe("S1-A composable chrome: legend, title, exportable annotations", () => 
     expect(css).toContain('[data-align="end"] { justify-content: flex-end; }');
     expect(css).toContain("&[data-legend-side] { flex-direction: row; flex-wrap: wrap; }");
     expect(css).toContain("&[data-legend-side] > .axylo-title-bar { flex: 0 0 100%; order: -1; }");
-    expect(css).toContain("&[data-legend-side] > .axylo-stage { flex: 1 1 0; min-width: 0; }");
+    expect(css).toContain("&[data-legend-side] > .axylo-stage { flex: 1 1 50%; min-width: 0; }");
     expect(css).toContain("&[data-legend-side] > .axylo-legend { flex-direction: column; align-items: flex-start; justify-content: center; padding: 4px 8px; }");
     expect(AXYLO_CSS.replace(/\s+/g, " ")).toMatch(/\.axylo-figure \{[^}]*font-variant-numeric: tabular-nums;/);
 

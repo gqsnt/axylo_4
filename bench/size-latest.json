@@ -1,16 +1,16 @@
 {
- "commit": "0db64aa9a760a656422cec0ad35bb7bd54f2b9f2",
+ "commit": "ab137236560e244030ae639c8650ed06e47dd9c5",
  "dirty": true,
- "measuredAt": "2026-12-06T00:06:19.208Z",
- "date": "2026-12-06T00:06:19.208Z",
+ "measuredAt": "2026-12-06T00:08:52.816Z",
+ "date": "2026-12-06T00:08:52.816Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T00:06:17.130Z",
-  "axylo": "sha512-VKWJELGaNVDsGXYcuoxzYXm+PQksjM0se74omG0DjjmoQPOs+dqa8LrUKqZ1sNU8GDN8Tm435SUAmLxtaoN/xA==",
-  "commit": "0db64aa9a760a656422cec0ad35bb7bd54f2b9f2",
+  "at": "2026-12-06T00:08:50.476Z",
+  "axylo": "sha512-6XHgJD+2uKsZX/LU4d0vjm1KtpbI7hhuWItPyIqHCa2Mi5BcJEzEvKDhSHgX1XmlaA4/C4Gf+sMBQeGEqblgNQ==",
+  "commit": "ab137236560e244030ae639c8650ed06e47dd9c5",
   "dirty": true
  },
- "cssFileBytes": 10402,
+ "cssFileBytes": 10404,
  "cssFileGzipBytes": 2766,
  "rows": [
   {
@@ -48,11 +48,11 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 298414,
-   "jsGzipBytes": 119033,
+   "minBytes": 298416,
+   "jsGzipBytes": 119035,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 119033,
-   "totalKiB": 116.24,
+   "totalGzipBytes": 119035,
+   "totalKiB": 116.25,
    "targetKiB": 116.8125,
    "targetBytes": 119616,
    "over": false
@@ -499,10 +499,10 @@
   },
   {
    "entry": "features/chrome (export * from 'axylo/features/chrome')",
-   "minBytes": 12575,
-   "jsGzipBytes": 5756,
+   "minBytes": 12577,
+   "jsGzipBytes": 5758,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 5756,
+   "totalGzipBytes": 5758,
    "totalKiB": 5.62,
    "targetKiB": 5.625,
    "targetBytes": 5760,
@@ -763,10 +763,10 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 299050,
-   "jsGzipBytes": 119597,
+   "minBytes": 299052,
+   "jsGzipBytes": 119599,
    "cssFileGzipBytes": 2766,
-   "totalGzipBytes": 122363,
+   "totalGzipBytes": 122365,
    "totalKiB": 119.5,
    "targetKiB": 120.1875,
    "targetBytes": 123072,
@@ -807,10 +807,10 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 298486,
-  "splitRebuiltMinBytes": 298414,
+  "rebuiltMinBytes": 298488,
+  "splitRebuiltMinBytes": 298416,
   "driftBytes": 0,
-  "packedMinBytes": 298414,
+  "packedMinBytes": 298416,
   "directories": [
    {
     "directory": "charts",
@@ -829,7 +829,7 @@
    },
    {
     "directory": "theme",
-    "min B": 12142,
+    "min B": 12144,
     "share": "4.1%"
    },
    {
@@ -898,7 +898,7 @@
    },
    {
     "file": "theme/feel-css.ts",
-    "bytes": 6804
+    "bytes": 6806
    },
    {
     "file": "features/stream.ts",
