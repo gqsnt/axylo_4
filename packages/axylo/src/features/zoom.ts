@@ -191,7 +191,14 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
       const wheel = (e: WheelEvent): void => {
         // Ctrl/Meta+wheel is the browser's page zoom; it is taken only when requireModifier opts into it.
         const pageZoom = e.ctrlKey || e.metaKey;
-        if (!svg || (opts.requireModifier ? !pageZoom && focused() !== svg : pageZoom)) return;
+        // A sideways wheel (Shift+wheel, a trackpad swipe) is a horizontal scroll: it has no zoom direction.
+        // Squares, not Math.abs: a synthetic event without deltaX compares as NaN and still zooms.
+        if (
+          !svg ||
+          e.deltaX * e.deltaX >= e.deltaY * e.deltaY ||
+          (opts.requireModifier ? !pageZoom && focused() !== svg : pageZoom)
+        )
+          return;
         const d = base();
         if (!d) return;
         e.preventDefault();

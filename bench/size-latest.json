@@ -1,13 +1,13 @@
 {
- "commit": "ee0648be14ef82280cff29f3d272557e107d5962",
+ "commit": "0135562c5c822f8180fff17dbfc8747796359b79",
  "dirty": true,
- "measuredAt": "2026-12-06T00:13:27.616Z",
- "date": "2026-12-06T00:13:27.616Z",
+ "measuredAt": "2026-12-06T00:16:01.456Z",
+ "date": "2026-12-06T00:16:01.456Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T00:13:25.205Z",
-  "axylo": "sha512-XoNg7AbAgwmElHDecNn5kGXc+5oFGQSMoapAvw9nEkxX3b7duBr+qb4n7woW5of0DO6fUI4IaMv6mXZerE+yeg==",
-  "commit": "ee0648be14ef82280cff29f3d272557e107d5962",
+  "at": "2026-12-06T00:15:59.168Z",
+  "axylo": "sha512-pGsnVhwG/I67BUMHRnQVOqFlYBkMG1MUd+FM81ev7AC/r2XusdwqmbwVJmzFWoe7WWc7txfqIUayDEz2wzwDdA==",
+  "commit": "0135562c5c822f8180fff17dbfc8747796359b79",
   "dirty": true
  },
  "cssFileBytes": 10404,
@@ -48,11 +48,11 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 298609,
-   "jsGzipBytes": 119133,
+   "minBytes": 298647,
+   "jsGzipBytes": 119143,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 119133,
-   "totalKiB": 116.34,
+   "totalGzipBytes": 119143,
+   "totalKiB": 116.35,
    "targetKiB": 116.8125,
    "targetBytes": 119616,
    "over": false
@@ -477,11 +477,11 @@
   },
   {
    "entry": "features/zoom (export * from 'axylo/features/zoom')",
-   "minBytes": 4598,
-   "jsGzipBytes": 2305,
+   "minBytes": 4636,
+   "jsGzipBytes": 2317,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 2305,
-   "totalKiB": 2.25,
+   "totalGzipBytes": 2317,
+   "totalKiB": 2.26,
    "targetKiB": 2.5,
    "targetBytes": 2560,
    "over": false
@@ -763,11 +763,11 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 299239,
-   "jsGzipBytes": 119708,
+   "minBytes": 299277,
+   "jsGzipBytes": 119722,
    "cssFileGzipBytes": 2766,
-   "totalGzipBytes": 122474,
-   "totalKiB": 119.6,
+   "totalGzipBytes": 122488,
+   "totalKiB": 119.62,
    "targetKiB": 120.1875,
    "targetBytes": 123072,
    "over": false
@@ -807,10 +807,10 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 298675,
-  "splitRebuiltMinBytes": 298609,
+  "rebuiltMinBytes": 298713,
+  "splitRebuiltMinBytes": 298647,
   "driftBytes": 0,
-  "packedMinBytes": 298609,
+  "packedMinBytes": 298647,
   "directories": [
    {
     "directory": "charts",
@@ -819,7 +819,7 @@
    },
    {
     "directory": "features",
-    "min B": 32998,
+    "min B": 33036,
     "share": "11.1%"
    },
    {
@@ -1026,7 +1026,7 @@
    },
    {
     "file": "features/zoom.ts",
-    "bytes": 3508
+    "bytes": 3546
    },
    {
     "file": "charts/area.ts",
