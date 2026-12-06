@@ -5,7 +5,7 @@
  * thickness, so radii grow with depth. The last child of a parent ends exactly where the parent ends. Pure.
  */
 import { arcTo, TURN } from '../../charts/polar-core';
-import { pathNumber } from '../draw';
+import { round } from '../../charts/basic-core';
 import { ratio, subtreeEnd, type HierarchyModel } from '../tree';
 
 export { TURN };
@@ -105,7 +105,7 @@ export function pickSunburst(m: HierarchyModel, g: SunburstGeometry, px: number,
 }
 
 function pathPoint(cx: number, cy: number, r: number, sin: number, cos: number): string {
-  return pathNumber(cx + sin * r) + ',' + pathNumber(cy - cos * r);
+  return round(cx + sin * r) + ',' + round(cy - cos * r);
 }
 
 /** SVG path of an annular sector; a full turn is drawn as two halves (an arc command cannot close on itself). */
@@ -116,12 +116,12 @@ export function sectorPath(cx: number, cy: number, r0: number, r1: number, a0: n
   const to = full ? a0 + Math.PI : a1;
   const sin0 = Math.sin(a0), cos0 = Math.cos(a0), sin1 = Math.sin(to), cos1 = Math.cos(to);
   const large = span > Math.PI;
-  const outArc = arcTo(pathNumber(r1), '', large);
+  const outArc = arcTo(round(r1), '', large);
   const out0 = pathPoint(cx, cy, r1, sin0, cos0), out1 = pathPoint(cx, cy, r1, sin1, cos1);
-  let d = (full || r0 > 0 ? 'M' : `M${pathNumber(cx)},${pathNumber(cy)}L`) + out0 + outArc + out1;
+  let d = (full || r0 > 0 ? 'M' : `M${round(cx)},${round(cy)}L`) + out0 + outArc + out1;
   if (full) d += outArc + out0;
   if (r0 <= 0) return d + 'Z';
-  const inArc = arcTo(pathNumber(r0), '', large, 0);
+  const inArc = arcTo(round(r0), '', large, 0);
   const in0 = pathPoint(cx, cy, r0, sin0, cos0), in1 = pathPoint(cx, cy, r0, sin1, cos1);
   // Opposite winding keeps the hole in a full ring, including within a compound path.
   return d + (full ? 'ZM' + in0 + inArc : 'L') + in1 + inArc + in0 + 'Z';

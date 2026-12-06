@@ -36,6 +36,30 @@ import type { Domain, Plot } from "./cartesian-core.js";
 import { retainCircles } from "./cloud-retain.js";
 import { beginMarks } from "./extension-core.js";
 
+/**
+ * A palette variable is only known opaque once read where the marks inherit it, since any host ancestor may
+ * override it. An unread or empty value (SSR, fake DOM, no stylesheet) stays unknown and keeps alpha stacking.
+ */
+function paintAlpha(fill: string, group: Element, slot: number | false) {
+  if (!slot) return alphaOf(fill);
+  const style = group.ownerDocument.defaultView?.getComputedStyle?.(group),
+    paint =
+      style?.getPropertyValue(`--axylo-series-${slot}`).trim() ||
+      style?.getPropertyValue(`--axylo-default-series-${slot}`).trim() ||
+      "";
+  // The stock sheet pairs a light and a dark hex; both must be opaque.
+  const pair = /^light-dark\(([^,()]+),([^,()]+)\)$/i.exec(paint);
+  return pair
+    ? Math.min(alphaOf(pair[1]!), alphaOf(pair[2]!))
+    : /^rgb\(\s*[\d.]+%?(\s*,?\s*[\d.]+%?){2}\s*\)$/i.test(paint)
+      ? 1
+      : alphaOf(paint);
+}
+function alphaOf(paint: string) {
+  const hex = hexPaint(paint);
+  return hex ? hexAlpha(hex) : 0;
+}
+
 export interface ScatterSeries {
   readonly name?: string;
   readonly x: ArrayLike<number>;
@@ -64,6 +88,7 @@ interface Series extends ScatterSeries {
   readonly color: string;
   readonly radius: number;
   readonly opacity: number;
+  readonly slot: number | false;
 }
 interface ScatterState {
   readonly options: ScatterOptions;
@@ -243,6 +268,7 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
           ...entry,
           name: nameOf(entry.name, index),
           color: entry.color ?? color(index),
+          slot: entry.color == null && (index % 8) + 1,
           opacity,
           radius,
         }),
@@ -290,7 +316,7 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
       fin = Number.isFinite;
     let heavy = false;
     for (let series = 0; series < s.series.length; series++) {
-      const { x: xs, y: ys, color: fill, radius: r, opacity } = s.series[series]!;
+      const { x: xs, y: ys, color: fill, radius: r, opacity, slot } = s.series[series]!;
       if (!opacity) continue;
       const attrs = {
         class: "axylo-point",
@@ -305,8 +331,7 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
         attrs.d = d;
         marks.write("path", attrs);
       };
-      const hex = hexPaint(fill),
-        alpha = hex && hexAlpha(hex) * opacity,
+      const alpha = paintAlpha(fill, group, slot) * opacity,
         opaque = alpha === 1,
         radius = Math.max(0.01, round(r)),
         diameter = 2 * radius,

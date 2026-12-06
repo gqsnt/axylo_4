@@ -25,6 +25,8 @@ export function hoverCanvas(inner: MountRecord): ColumnOverlay | undefined {
     top = 0,
     bottom = 0;
   let colors: Map<string, string> | undefined;
+  let card: HTMLCanvasElement | undefined;
+  let cardKey = "";
 
   function readStyle() {
     const probe = doc.createElement("div");
@@ -138,6 +140,27 @@ export function hoverCanvas(inner: MountRecord): ColumnOverlay | undefined {
       }
       const widthNeeded = Math.ceil(22 + Math.max(needed, ctx.measureText(more).width));
       if (widthNeeded > Math.min(320, width)) return false;
+      // The card's Gaussian shadow is the costliest part of a move, so it is drawn once per size and theme and
+      // blitted. Without an offscreen context the native readout takes over, as without roundRect.
+      const key = [widthNeeded, heightNeeded, ratio, backgroundColor, borderTopColor] + "";
+      if (key !== cardKey) {
+        const c = (card ??= doc.createElement("canvas")).getContext?.("2d");
+        if (!c?.roundRect) return false;
+        // Margins hold the blur (sigma 6) and its 5px downward offset.
+        card.width = Math.ceil((widthNeeded + 36) * ratio);
+        card.height = Math.ceil((heightNeeded + 38) * ratio);
+        c.setTransform(ratio, 0, 0, ratio, 0, 0);
+        c.roundRect(18, 14, widthNeeded, heightNeeded, 10);
+        c.fillStyle = backgroundColor;
+        c.shadowColor = "#0003";
+        c.shadowBlur = 12;
+        c.shadowOffsetY = 5;
+        c.fill();
+        c.shadowColor = "transparent";
+        c.strokeStyle = borderTopColor;
+        c.stroke();
+        cardKey = key;
+      }
 
       erase();
       if (!active || width !== w || height !== h || ratio !== dpr) {
@@ -184,16 +207,7 @@ export function hoverCanvas(inner: MountRecord): ColumnOverlay | undefined {
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
-      ctx.beginPath();
-      ctx.roundRect(x, y, boxWidth, boxHeight, 10);
-      ctx.fillStyle = backgroundColor;
-      ctx.shadowColor = "#0003";
-      ctx.shadowBlur = 12;
-      ctx.shadowOffsetY = 5;
-      ctx.fill();
-      ctx.shadowColor = "transparent";
-      ctx.strokeStyle = borderTopColor;
-      ctx.stroke();
+      ctx.drawImage(card!, x - 18, y - 14, card!.width / ratio, card!.height / ratio);
       let textY = y + 9 + line / 2;
       ctx.fillStyle = color;
       ctx.textAlign = "left";
