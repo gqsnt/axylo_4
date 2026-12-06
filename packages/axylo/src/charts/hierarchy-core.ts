@@ -355,7 +355,8 @@ export function prepareSvg(svg: SVGSVGElement, width: number, height: number): S
 export const isEmptyView = (m: HierarchyModel, root: number): boolean =>
   !m.count || !isPositive(m, root);
 
-const inksBySupport: string[][] = [];
+let labelCss: typeof CSS | undefined;
+let inks: readonly string[] | undefined;
 
 /**
  * Label ink per color slot. Where CSS can resolve `contrast-color()` the ink follows the live palette token, so
@@ -363,13 +364,19 @@ const inksBySupport: string[][] = [];
  * Slot 0 sits on the root surface and takes the theme ink.
  */
 export function labelInks(): readonly string[] {
-  const live = globalThis.CSS?.supports("color", `contrast-color(${color(0)})`);
-  return inksBySupport[live ? 1 : 0] ??= [
-    INK,
-    ...Array.from({ length: COLOR_SLOTS }, (_, i) =>
-      live ? `contrast-color(${color(i)})` : slotInk(i + 1),
-    ),
-  ];
+  const css = globalThis.CSS;
+  // A process can start in a DOM-free environment and install its CSS provider later.
+  if (!inks || labelCss !== css) {
+    labelCss = css;
+    const live = css?.supports("color", `contrast-color(${color(0)})`);
+    inks = [
+      INK,
+      ...Array.from({ length: COLOR_SLOTS }, (_, i) =>
+        live ? `contrast-color(${color(i)})` : slotInk(i + 1),
+      ),
+    ];
+  }
+  return inks;
 }
 
 /** The label cut to `room` pixels at `perChar` px per glyph with an ellipsis; "" when fewer than 2 glyphs fit. */

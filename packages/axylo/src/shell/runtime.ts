@@ -26,9 +26,9 @@ import {
   prepareNamed,
   rejectionDetail,
   setAttr,
+  setAttrs,
   setText,
   svgNode,
-  updateSvg,
   type Skeleton,
 } from "./dom.js";
 import { clampPage, openTable, TABLE_PAGE_SIZE, type OpenTable } from "./table.js";
@@ -186,18 +186,28 @@ function retainedGroup(parent: Element, offset: number, nodes = new Map<number, 
       attrs: Record<string, string | number | null>,
       text?: string,
     ): Element {
-      const node = nodes.get(key) ?? parent.ownerDocument.createElementNS(SVG_NS, tag);
+      const old = nodes.get(key);
+      const node = old ?? parent.ownerDocument.createElementNS(SVG_NS, tag);
       next.set(key, node);
-      return updateSvg(node, attrs, text);
+      setAttrs(node, attrs, !old);
+      if (text !== undefined) {
+        if (old) setText(node, text);
+        else if (text) node.textContent = text;
+      }
+      return node;
     },
     finish(revision?: object, start?: (parent: Element, previous: Map<number, SVGElement>) => number) {
       let i = start?.(parent, nodes) ?? offset;
       // Remove obsolete siblings before comparing order so the surviving nodes can stay put.
       for (const [key, node] of nodes) if (!next.has(key)) node.remove();
-      for (const node of next.values()) {
-        const before = parent.children[i++];
-        if (node !== before) parent.insertBefore(node, before ?? null);
-      }
+      // A fresh run at the tail can append in paint order without indexing the live collection.
+      if (!nodes.size && i === parent.children.length && parent.appendChild) {
+        for (const node of next.values()) parent.appendChild(node);
+      } else
+        for (const node of next.values()) {
+          const before = parent.children[i++];
+          if (node !== before) parent.insertBefore(node, before ?? null);
+        }
       nodes.clear();
       [nodes, next] = [next, nodes];
       marks.revision = revision;

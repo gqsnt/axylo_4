@@ -21,26 +21,29 @@ export function htmlEl<K extends keyof HTMLElementTagNameMap>(
 ): HTMLElementTagNameMap[K] {
   const node = doc.createElement(tag);
   node.className = cls;
-  if (text !== undefined) node.textContent = text;
+  if (text) node.textContent = text;
   return node;
 }
 
 /** New elements have no attributes to compare. */
-export function initialAttrs<T extends Element>(node: T, attrs: Record<string, string | number>): T {
-  for (const name in attrs) node.setAttribute(name, "" + attrs[name]);
-  return node;
+export function initialAttrs<T extends Element>(
+  node: T,
+  attrs: Record<string, string | number | null>,
+): T {
+  return setAttrs(node, attrs, true);
 }
 
 export function trimChildren(parent: Element, count: number): void {
   for (let i = parent.children.length; i > count; ) parent.children[--i]!.remove();
 }
 
-/** Presentation attributes are shared by the shell ring and the pointer features. */
+/** Skip comparisons only when the caller has just created the node. */
 export function setAttrs<T extends Element>(
   node: T,
   attrs?: Record<string, string | number | null>,
+  fresh?: boolean,
 ): T {
-  for (const key in attrs) setAttr(node, key, attrs[key]!);
+  for (const key in attrs) setAttr(node, key, attrs[key]!, fresh);
   return node;
 }
 
@@ -63,9 +66,14 @@ export function svgNode<K extends keyof SVGElementTagNameMap>(
   return initialAttrs(doc.createElementNS(SVG_NS, tag), attrs);
 }
 
-export function setAttr(el: Element, name: string, raw: string | number | null): void {
+export function setAttr(
+  el: Element,
+  name: string,
+  raw: string | number | null,
+  fresh?: boolean,
+): void {
   const value = raw === null ? null : "" + raw;
-  if (el.getAttribute(name) === value) return;
+  if ((fresh ? null : el.getAttribute(name)) === value) return;
   if (value === null) el.removeAttribute(name);
   else el.setAttribute(name, value);
 }
