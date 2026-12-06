@@ -1,13 +1,13 @@
 {
- "commit": "450383a44a40b07a0601d6855488fdc00c14b46f",
+ "commit": "ad50b12b539a77212d1c27d4238d5b35c8b08c29",
  "dirty": true,
- "measuredAt": "2026-12-06T01:42:13.668Z",
- "date": "2026-12-06T01:42:13.668Z",
+ "measuredAt": "2026-12-06T01:43:36.554Z",
+ "date": "2026-12-06T01:43:36.554Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T01:42:11.411Z",
-  "axylo": "sha512-HXC0yxyQGblKSPBoARW7Mqr6EenyIEvOGa0ZYIk1Oaovl/sQejNaeyxDEIp22VGjAocsGl55JpYZjcaB24BzoQ==",
-  "commit": "450383a44a40b07a0601d6855488fdc00c14b46f",
+  "at": "2026-12-06T01:43:34.364Z",
+  "axylo": "sha512-ZKiFHHgRRzTbYbjp3S32Vn0iMAkJPbMvhuGPIcK6dQ4aSHepm/eRlQg/oHBdAOpkdRO0wubdHOWkElJ84lM68Q==",
+  "commit": "ad50b12b539a77212d1c27d4238d5b35c8b08c29",
   "dirty": true
  },
  "cssFileBytes": 10362,
@@ -48,10 +48,10 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 298563,
-   "jsGzipBytes": 119588,
+   "minBytes": 298415,
+   "jsGzipBytes": 119597,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 119588,
+   "totalGzipBytes": 119597,
    "totalKiB": 116.79,
    "targetKiB": 116.8125,
    "targetBytes": 119616,
@@ -367,11 +367,11 @@
   },
   {
    "entry": "parallel (export * from 'axylo/charts/parallel')",
-   "minBytes": 28035,
-   "jsGzipBytes": 13047,
+   "minBytes": 27892,
+   "jsGzipBytes": 13074,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 13047,
-   "totalKiB": 12.74,
+   "totalGzipBytes": 13074,
+   "totalKiB": 12.77,
    "targetKiB": 16,
    "targetBytes": 16384,
    "over": false
@@ -565,11 +565,11 @@
   },
   {
    "entry": "parallel (export * from 'axylo/parallel')",
-   "minBytes": 27993,
-   "jsGzipBytes": 13018,
+   "minBytes": 27850,
+   "jsGzipBytes": 13044,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 13018,
-   "totalKiB": 12.71,
+   "totalGzipBytes": 13044,
+   "totalKiB": 12.74,
    "targetKiB": 16,
    "targetBytes": 16384,
    "over": false
@@ -763,11 +763,11 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 299190,
-   "jsGzipBytes": 120154,
+   "minBytes": 299045,
+   "jsGzipBytes": 120141,
    "cssFileGzipBytes": 2754,
-   "totalGzipBytes": 122908,
-   "totalKiB": 120.03,
+   "totalGzipBytes": 122895,
+   "totalKiB": 120.01,
    "targetKiB": 120.1875,
    "targetBytes": 123072,
    "over": false
@@ -807,14 +807,14 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 298626,
-  "splitRebuiltMinBytes": 298563,
+  "rebuiltMinBytes": 298481,
+  "splitRebuiltMinBytes": 298415,
   "driftBytes": 0,
-  "packedMinBytes": 298563,
+  "packedMinBytes": 298415,
   "directories": [
    {
     "directory": "charts",
-    "min B": 213028,
+    "min B": 212881,
     "share": "71.6%"
    },
    {
@@ -835,11 +835,11 @@
    {
     "directory": "hierarchy",
     "min B": 9660,
-    "share": "3.2%"
+    "share": "3.3%"
    },
    {
     "directory": "defaults",
-    "min B": 7332,
+    "min B": 7334,
     "share": "2.5%"
    },
    {
@@ -870,7 +870,7 @@
    },
    {
     "file": "charts/parallel.ts",
-    "bytes": 11430
+    "bytes": 11281
    },
    {
     "file": "charts/graph.ts",
@@ -918,7 +918,7 @@
    },
    {
     "file": "charts/basic-cartesian.ts",
-    "bytes": 6419
+    "bytes": 6421
    },
    {
     "file": "charts/heatmap.ts",
@@ -930,7 +930,7 @@
    },
    {
     "file": "charts/scatter.ts",
-    "bytes": 5745
+    "bytes": 5743
    },
    {
     "file": "hierarchy/tree.ts",
@@ -1066,11 +1066,11 @@
    },
    {
     "file": "charts/boxplot.ts",
-    "bytes": 1905
+    "bytes": 1907
    },
    {
     "file": "defaults/cloud-hover.ts",
-    "bytes": 1815
+    "bytes": 1817
    },
    {
     "file": "hierarchy/treemap/layout.ts",
