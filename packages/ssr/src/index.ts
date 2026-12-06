@@ -9,7 +9,8 @@ export type { TableHtmlOptions };
 export type { VirtualBBox, VirtualClassList, VirtualDocumentOptions, VirtualRect, VirtualStyle } from './vdom.js';
 
 const DIRTY_ALL = 31;
-const SVG_URL = /url\(#([^)]+)\)/g;
+// A url() may be quoted: `url("#id")` names the same fragment as `url(#id)`, and must follow the renamed id too.
+const SVG_URL = /url\(["']?#([^)"']+)["']?\)/g;
 let ssrIdCounter = 0;
 
 export interface SsrOptions {
@@ -73,10 +74,7 @@ function normalizeSvgIds(root: VirtualElement, prefix: string): void {
       if ((key === 'href' || key === 'xlink:href') && value.startsWith('#')) {
         const mapped = idMap.get(value.slice(1));
         if (mapped) el.setAttribute(key, `#${mapped}`);
-      } else if (value.includes('url(#')) {
-        const replaced = value.replace(SVG_URL, rewrite);
-        if (replaced !== value) el.setAttribute(key, replaced);
-      }
+      } else if (value.includes('url(')) el.setAttribute(key, value.replace(SVG_URL, rewrite));
     }
   });
 }
@@ -84,10 +82,11 @@ function normalizeSvgIds(root: VirtualElement, prefix: string): void {
 /**
  * Server locales arrive as `en_US`, a raw Accept-Language value or an empty string; Intl throws a RangeError on
  * each, which would turn one malformed request header into a failed page. Falls back to English.
+ * Every underscore is a separator: `zh_Hans_CN` and `sr_Latn_RS` carry two.
  */
 function safeLocale(locale: string): string {
   try {
-    return Intl.getCanonicalLocales(locale.trim().replace('_', '-'))[0]!;
+    return Intl.getCanonicalLocales(locale.trim().replace(/_/g, '-'))[0]!;
   } catch {
     return 'en';
   }
