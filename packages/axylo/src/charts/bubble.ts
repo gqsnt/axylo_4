@@ -30,6 +30,8 @@ import {
   prepareCloud,
   hexPaint,
   hexAlpha,
+  paintAlpha,
+  cellIndex,
   round,
   type CartesianOptions,
 } from "./basic-cartesian.js";
@@ -110,7 +112,8 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
     const item = s.series[series]!;
     const { paint, alpha, literal } = item;
     if (!alpha) continue;
-    const opaque = literal && alpha === 1,
+    // Both factors are at most 1, so the product is 1 only when each is.
+    const opaque = alpha * paintAlpha(paint, group, item.color == null && (series % 8) + 1) === 1,
       emit = (d: string, eff = alpha): void => {
         heavy ||= d.length >= 65_536;
         marks.write("path", {
@@ -124,6 +127,7 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
         });
       };
     let used = 0,
+      table: Float64Array | undefined,
       wide: Map<string, number> | undefined;
     const pixels = opaque && bytes <= 1 << 18;
     if (pixels) {
@@ -171,8 +175,23 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
         row = Math.round(y * 100) + 524288;
       // Two signed 20-bit coordinates and an unsigned 13-bit radius fit exactly in a double.
       if (col >= 0 && col < 1048576 && row >= 0 && row < 1048576 && radius < 81.92) {
+        const key = (row * 1048576 + col) * 8192 + Math.round(radius * 100);
+        if (opaque) {
+          // Hashing the packed key dedups in O(n) when radii outnumber the pixel planes.
+          if (!table) {
+            const size = 8 << (31 - Math.clz32(item.x.length));
+            if ((s.keys?.length ?? 0) < size) s.keys = new Float64Array(size);
+            table = s.keys!.subarray(0, size).fill(0);
+          }
+          // A full probe run returns -1, whose typed-array slot reads undefined, so the disk is drawn.
+          const at = cellIndex(table, key);
+          if (table[at]) continue;
+          table[at] = 1;
+          parts[0] = (parts[0] ?? "") + diskPath(left, y, radius);
+          continue;
+        }
         if (!s.keys || s.keys.length < item.x.length) s.keys = new Float64Array(item.x.length);
-        s.keys[used++] = (row * 1048576 + col) * 8192 + Math.round(radius * 100);
+        s.keys[used++] = key;
       } else {
         wide ??= new Map();
         const d = diskPath(left, y, radius);
@@ -182,13 +201,16 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
 
     let row: number | undefined;
     const layers: number[] = [],
-      blend = literal && !opaque;
+      blend = literal && !opaque,
+      // An unknown 8-bit paint alpha is at least 1/255; past this depth the stack is within half a step.
+      cap = Math.ceil(-6.24 / Math.log1p(-alpha / 255));
     const add = (d: string, count: number, layer: number): void => {
       if (blend) {
         if (count > 1 || layer < 0) emit(d.repeat(count), -Math.expm1(count * Math.log1p(-alpha)));
         else parts[layer] = (parts[layer] ?? "") + d;
       } else {
-        for (let i = 0; i < (opaque ? 1 : count); i++) parts[i] = (parts[i] ?? "") + d;
+        for (let i = 0; i < (opaque ? 1 : Math.min(count, cap)); i++)
+          parts[i] = (parts[i] ?? "") + d;
       }
     };
     if (used) {

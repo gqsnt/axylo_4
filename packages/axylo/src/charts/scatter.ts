@@ -27,38 +27,14 @@ import {
   plotFor,
   pointFocusCoords,
   prepareCloud,
-  hexPaint,
-  hexAlpha,
+  paintAlpha,
+  cellIndex,
   round,
   type CartesianOptions,
 } from "./basic-cartesian.js";
 import type { Domain, Plot } from "./cartesian-core.js";
 import { retainCircles } from "./cloud-retain.js";
 import { beginMarks } from "./extension-core.js";
-
-/**
- * A palette variable is only known opaque once read where the marks inherit it, since any host ancestor may
- * override it. An unread or empty value (SSR, fake DOM, no stylesheet) stays unknown and keeps alpha stacking.
- */
-function paintAlpha(fill: string, group: Element, slot: number | false) {
-  if (!slot) return alphaOf(fill);
-  const style = group.ownerDocument.defaultView?.getComputedStyle?.(group),
-    paint =
-      style?.getPropertyValue(`--axylo-series-${slot}`).trim() ||
-      style?.getPropertyValue(`--axylo-default-series-${slot}`).trim() ||
-      "";
-  // The stock sheet pairs a light and a dark hex; both must be opaque.
-  const pair = /^light-dark\(([^,()]+),([^,()]+)\)$/i.exec(paint);
-  return pair
-    ? Math.min(alphaOf(pair[1]!), alphaOf(pair[2]!))
-    : /^rgb\(\s*[\d.]+%?(\s*,?\s*[\d.]+%?){2}\s*\)$/i.test(paint)
-      ? 1
-      : alphaOf(paint);
-}
-function alphaOf(paint: string) {
-  const hex = hexPaint(paint);
-  return hex ? hexAlpha(hex) : 0;
-}
 
 export interface ScatterSeries {
   readonly name?: string;
@@ -114,22 +90,6 @@ function pointOf(s: ScatterState, rank: number): ScatterPoint {
 // Within these bounds the packed coordinates are exact, including negative clip neighbors.
 function cellKey(x: number, y: number): number {
   return Math.abs(x) < 1 << 25 && Math.abs(y) < 1 << 25 ? x * 67108864 + y : NaN;
-}
-
-function cellIndex(cells: Float64Array, key: number): number {
-  if (Number.isNaN(key)) return -1;
-  const mask = cells.length - 2,
-    x = Math.round(key / 67108864),
-    hash = Math.imul(x, 2654435761) ^ Math.imul(key, 2246822519);
-  let i = (hash << 1) & mask;
-  for (let n = 0; n < 64; n++, i = (i + 2) & mask) {
-    if (cells[i] === key) return i + 1;
-    if (!cells[i + 1]) {
-      cells[i] = key;
-      return i + 1;
-    }
-  }
-  return -1;
 }
 
 const skipPoint = -1,
@@ -331,7 +291,7 @@ export const scatterDriver: TableDriver<ScatterOptions, ScatterState, ScatterPoi
         attrs.d = d;
         marks.write("path", attrs);
       };
-      const alpha = paintAlpha(fill, group, slot) * opacity,
+      const alpha = paintAlpha(fill, group, slot, true) * opacity,
         opaque = alpha === 1,
         radius = Math.max(0.01, round(r)),
         diameter = 2 * radius,

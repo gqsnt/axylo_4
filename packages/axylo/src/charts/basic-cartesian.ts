@@ -504,6 +504,48 @@ export function hexAlpha(hex: string) {
       ? parseInt(hex.slice(-2), 16) / 255
       : 1;
 }
+
+/**
+ * A palette variable is only known opaque once read where the marks inherit it, since any host ancestor may
+ * override it. An unread or empty value (SSR, fake DOM, no stylesheet) stays unknown and keeps alpha stacking.
+ * Scatter also trusts an alpha-free rgb(); bubble keeps that form unknown.
+ */
+export function paintAlpha(fill: string, group: Element, slot: number | false, rgb?: boolean) {
+  if (!slot) return alphaOf(fill);
+  const style = group.ownerDocument.defaultView?.getComputedStyle?.(group),
+    paint =
+      style?.getPropertyValue(`--axylo-series-${slot}`).trim() ||
+      style?.getPropertyValue(`--axylo-default-series-${slot}`).trim() ||
+      "";
+  // The stock sheet pairs a light and a dark hex; both must be opaque.
+  const pair = /^light-dark\(([^,()]+),([^,()]+)\)$/i.exec(paint);
+  return pair
+    ? Math.min(alphaOf(pair[1]!), alphaOf(pair[2]!))
+    : rgb && /^rgb\(\s*[\d.]+%?(\s*,?\s*[\d.]+%?){2}\s*\)$/i.test(paint)
+      ? 1
+      : alphaOf(paint);
+}
+/** Open-addressed (key, count) pairs; -1 once 64 probes miss, which callers treat as "not deduplicated". */
+export function cellIndex(cells: Float64Array, key: number): number {
+  if (Number.isNaN(key)) return -1;
+  const mask = cells.length - 2,
+    x = Math.round(key / 67108864),
+    hash = Math.imul(x, 2654435761) ^ Math.imul(key, 2246822519);
+  let i = (hash << 1) & mask;
+  for (let n = 0; n < 64; n++, i = (i + 2) & mask) {
+    if (cells[i] === key) return i + 1;
+    if (!cells[i + 1]) {
+      cells[i] = key;
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
+function alphaOf(paint: string) {
+  const hex = hexPaint(paint);
+  return hex ? hexAlpha(hex) : 0;
+}
 export function prepareCloud<
   O extends CartesianOptions & { readonly series: readonly CloudInputSeries[] },
   T extends CloudInputSeries,
