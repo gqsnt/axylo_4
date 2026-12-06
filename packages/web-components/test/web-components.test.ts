@@ -1326,3 +1326,87 @@ describe('@axylo/web-components: an unusable size dimension, as a property or as
     expect(metrics.lastEnv).toEqual({ width: 600, height: 300 });
   });
 });
+
+// One microtask applies everything assigned in a tick. chart.update() throws on options the driver cannot read
+// (shell/dom.ts prepareNamed: "it still throws, on mount and on update alike"), and the shell keeps the last
+// paint. A size assigned in that same tick is a separate setting: the element already reports it from `size`,
+// so the chart must be drawn at it, whatever became of the options.
+describe('@axylo/web-components: a size change queued with options the driver throws on', () => {
+  const REJECTED = 'cannot read these options';
+
+  const mountedAt400 = async (): Promise<{ el: AxyloChartElement & FakeHTMLElement; metrics: SpyMetrics; thrown: () => Promise<unknown[]> }> => {
+    const doc = new FakeDocument();
+    const el = createRegisteredElement(doc);
+    const { driver: spy, metrics } = makeSpyDriver('line');
+    el.driver = {
+      ...spy,
+      prepare(options, sink) {
+        if (!options.values) throw new Error(REJECTED);
+        return spy.prepare(options, sink);
+      },
+    };
+    el.options = { values: [1, 2, 3] };
+    el.size = { width: 400, height: 200 };
+    doc.body.append(el);
+    await el.ready;
+    await flushMacrotask();
+    expect(metrics.lastEnv).toEqual({ width: 400, height: 200 });
+    // The element has no reader to hand an update failure to, so it surfaces as the microtask's own error.
+    const thrown = async (): Promise<unknown[]> => {
+      const errors: unknown[] = [];
+      const onError = (error: unknown): void => void errors.push(error);
+      process.on('uncaughtException', onError);
+      try {
+        await flushMacrotask();
+      } finally {
+        process.off('uncaughtException', onError);
+      }
+      return errors;
+    };
+    return { el, metrics, thrown };
+  };
+
+  const unreadable = { values: null } as unknown as SpyOptions;
+
+  for (const order of ['size then options', 'options then size'] as const) {
+    it(`${order}: the last paint stays, drawn at the new size`, async () => {
+      const { el, metrics, thrown } = await mountedAt400();
+      const handle = el.chart;
+      if (order === 'size then options') el.size = { width: 820, height: 410 };
+      el.options = unreadable;
+      if (order === 'options then size') el.size = { width: 820, height: 410 };
+
+      const errors = await thrown();
+      expect(errors).toHaveLength(1);
+      expect(String((errors[0] as Error).message)).toContain('options rejected');
+
+      expect(el.chart).toBe(handle);
+      expect(metrics.lastValues).toEqual([1, 2, 3]);
+      expect(el.size).toEqual({ width: 820, height: 410 });
+      expect(metrics.lastEnv).toEqual({ width: 820, height: 410 });
+    });
+  }
+
+  it('width and height attributes changed in that tick resize the chart too', async () => {
+    const { el, metrics, thrown } = await mountedAt400();
+    el.options = unreadable;
+    el.setAttribute('width', '640');
+    el.setAttribute('height', '320');
+
+    expect(await thrown()).toHaveLength(1);
+    expect(metrics.lastValues).toEqual([1, 2, 3]);
+    expect(metrics.lastEnv).toEqual({ width: 640, height: 320 });
+  });
+
+  it('accepted options and a size in one tick still draw once, with both', async () => {
+    const { el, metrics, thrown } = await mountedAt400();
+    const renders = metrics.renderCalls;
+    el.options = { values: [4, 5, 6, 7] };
+    el.size = { width: 820, height: 410 };
+
+    expect(await thrown()).toHaveLength(0);
+    expect(metrics.lastValues).toEqual([4, 5, 6, 7]);
+    expect(metrics.lastEnv).toEqual({ width: 820, height: 410 });
+    expect(metrics.renderCalls).toBe(renders + 1);
+  });
+});

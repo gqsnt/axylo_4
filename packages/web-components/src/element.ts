@@ -256,11 +256,14 @@ function reconcile(el: HTMLElement, s: State): void {
   }
 
   if (s.c && !(flags & F_REMOUNT)) {
-    if (flags & F_OPTIONS) s.c.update(s.o);
+    // Size first: update() throws on options the driver cannot read, and the flags are already cleared, so a
+    // size applied after it would be lost for good while `size` goes on reporting it. Both only invalidate, so
+    // the order costs no frame.
     if (flags & F_SIZE) {
       const [w, h] = dimsOf(el, s);
       s.c.resize(w, h);
     }
+    if (flags & F_OPTIONS) s.c.update(s.o);
     settleReady(s, s.c.ready);
     return;
   }
