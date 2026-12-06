@@ -1,13 +1,13 @@
 {
- "commit": "f3549f8159278a273ad3f9c7e8ee7740c0294057",
+ "commit": "a9c90ad5d8fcd5f203ba5aa549e27edddcf4a704",
  "dirty": true,
- "measuredAt": "2026-12-06T00:33:17.493Z",
- "date": "2026-12-06T00:33:17.493Z",
+ "measuredAt": "2026-12-06T00:37:03.444Z",
+ "date": "2026-12-06T00:37:03.444Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T00:33:15.332Z",
-  "axylo": "sha512-hb5eiY1JIVh8YIiBv8CsHJdg2SVlOBoWch1qkgJtoAr3oa4yu/DD0B0Q/6DrhN40BLc3omqrsf5CEN4SkPHCfw==",
-  "commit": "f3549f8159278a273ad3f9c7e8ee7740c0294057",
+  "at": "2026-12-06T00:37:00.966Z",
+  "axylo": "sha512-VWFSXKjIaMmz6Bbb/YD/8ndzKYw8zVVcAW+yXiHcS+zZe/pp213lMWOqpQXYuXfLpfztkrlOTVXjRHYH7g3lpw==",
+  "commit": "a9c90ad5d8fcd5f203ba5aa549e27edddcf4a704",
   "dirty": true
  },
  "cssFileBytes": 10362,
@@ -16,9 +16,9 @@
   {
    "entry": "line only (export { line } from 'axylo')",
    "minBytes": 57827,
-   "jsGzipBytes": 25142,
+   "jsGzipBytes": 25141,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 25142,
+   "totalGzipBytes": 25141,
    "totalKiB": 24.55,
    "targetKiB": 24.6875,
    "targetBytes": 25280,
@@ -48,11 +48,11 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 298196,
-   "jsGzipBytes": 118986,
+   "minBytes": 297230,
+   "jsGzipBytes": 118893,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 118986,
-   "totalKiB": 116.2,
+   "totalGzipBytes": 118893,
+   "totalKiB": 116.11,
    "targetKiB": 116.8125,
    "targetBytes": 119616,
    "over": false
@@ -763,11 +763,11 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 298830,
-   "jsGzipBytes": 119588,
+   "minBytes": 297864,
+   "jsGzipBytes": 119444,
    "cssFileGzipBytes": 2754,
-   "totalGzipBytes": 122342,
-   "totalKiB": 119.47,
+   "totalGzipBytes": 122198,
+   "totalKiB": 119.33,
    "targetKiB": 120.1875,
    "targetBytes": 123072,
    "over": false
@@ -807,19 +807,19 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 298266,
-  "splitRebuiltMinBytes": 298196,
+  "rebuiltMinBytes": 297300,
+  "splitRebuiltMinBytes": 297230,
   "driftBytes": 0,
-  "packedMinBytes": 298196,
+  "packedMinBytes": 297230,
   "directories": [
    {
     "directory": "charts",
-    "min B": 213000,
-    "share": "71.7%"
+    "min B": 212012,
+    "share": "71.6%"
    },
    {
     "directory": "features",
-    "min B": 32985,
+    "min B": 32881,
     "share": "11.1%"
    },
    {
@@ -854,8 +854,8 @@
    },
    {
     "directory": "(root)",
-    "min B": 1325,
-    "share": "0.4%"
+    "min B": 1451,
+    "share": "0.5%"
    },
    {
     "directory": "inspection",
@@ -882,19 +882,19 @@
    },
    {
     "file": "charts/sankey.ts",
-    "bytes": 8046
-   },
-   {
-    "file": "charts/donut.ts",
-    "bytes": 7491
+    "bytes": 7994
    },
    {
     "file": "shell/runtime.ts",
     "bytes": 7489
    },
    {
+    "file": "charts/donut.ts",
+    "bytes": 7439
+   },
+   {
     "file": "features/readout.ts",
-    "bytes": 7025
+    "bytes": 6952
    },
    {
     "file": "theme/feel-css.ts",
@@ -910,15 +910,15 @@
    },
    {
     "file": "charts/chord.ts",
-    "bytes": 6618
-   },
-   {
-    "file": "charts/heatmap.ts",
-    "bytes": 6430
+    "bytes": 6566
    },
    {
     "file": "charts/basic-cartesian.ts",
     "bytes": 6421
+   },
+   {
+    "file": "charts/heatmap.ts",
+    "bytes": 6378
    },
    {
     "file": "charts/tree.ts",
@@ -926,7 +926,7 @@
    },
    {
     "file": "charts/candlestick.ts",
-    "bytes": 6001
+    "bytes": 5949
    },
    {
     "file": "hierarchy/tree.ts",
@@ -934,15 +934,15 @@
    },
    {
     "file": "charts/calendar.ts",
-    "bytes": 5443
+    "bytes": 5391
    },
    {
     "file": "charts/gauge.ts",
-    "bytes": 5382
+    "bytes": 5330
    },
    {
     "file": "charts/scatter.ts",
-    "bytes": 5367
+    "bytes": 5315
    },
    {
     "file": "theme/css.ts",
@@ -954,23 +954,23 @@
    },
    {
     "file": "charts/funnel.ts",
-    "bytes": 4967
+    "bytes": 4915
    },
    {
     "file": "charts/bullet.ts",
-    "bytes": 4859
+    "bytes": 4807
    },
    {
     "file": "charts/radar.ts",
-    "bytes": 4815
+    "bytes": 4763
    },
    {
     "file": "charts/bubble.ts",
-    "bytes": 4796
+    "bytes": 4744
    },
    {
     "file": "charts/bar.ts",
-    "bytes": 4619
+    "bytes": 4567
    },
    {
     "file": "charts/aligned-core.ts",
@@ -989,16 +989,16 @@
     "bytes": 4135
    },
    {
-    "file": "charts/histogram.ts",
-    "bytes": 4026
-   },
-   {
     "file": "features/legend.ts",
     "bytes": 4024
    },
    {
+    "file": "charts/histogram.ts",
+    "bytes": 3974
+   },
+   {
     "file": "charts/polar-bar.ts",
-    "bytes": 3978
+    "bytes": 3926
    },
    {
     "file": "stats/kde.ts",
@@ -1006,7 +1006,7 @@
    },
    {
     "file": "charts/lollipop.ts",
-    "bytes": 3704
+    "bytes": 3652
    },
    {
     "file": "shell/services.ts",
@@ -1017,16 +1017,16 @@
     "bytes": 3584
    },
    {
-    "file": "charts/waterfall.ts",
-    "bytes": 3569
-   },
-   {
     "file": "defaults/hover-canvas.ts",
     "bytes": 3548
    },
    {
     "file": "features/zoom.ts",
     "bytes": 3546
+   },
+   {
+    "file": "charts/waterfall.ts",
+    "bytes": 3517
    },
    {
     "file": "charts/area.ts",
@@ -1037,12 +1037,12 @@
     "bytes": 2973
    },
    {
-    "file": "charts/dumbbell.ts",
-    "bytes": 2861
-   },
-   {
     "file": "charts/horizon.ts",
     "bytes": 2855
+   },
+   {
+    "file": "charts/dumbbell.ts",
+    "bytes": 2809
    },
    {
     "file": "features/editorial.ts",
@@ -1093,6 +1093,10 @@
     "bytes": 1527
    },
    {
+    "file": "index.ts",
+    "bytes": 1451
+   },
+   {
     "file": "shell/table.ts",
     "bytes": 1416
    },
@@ -1111,10 +1115,6 @@
    {
     "file": "features/crosshair.ts",
     "bytes": 1365
-   },
-   {
-    "file": "index.ts",
-    "bytes": 1325
    },
    {
     "file": "features/time.ts",
@@ -1173,12 +1173,12 @@
     "bytes": 306
    },
    {
-    "file": "charts/pie.ts",
-    "bytes": 303
-   },
-   {
     "file": "charts/line-bridge.ts",
     "bytes": 257
+   },
+   {
+    "file": "charts/pie.ts",
+    "bytes": 251
    },
    {
     "file": "stats/numeric.ts",
@@ -1219,10 +1219,6 @@
    {
     "file": "shell/index.ts",
     "bytes": 36
-   },
-   {
-    "file": "features/interactive.ts",
-    "bytes": 31
    },
    {
     "file": "features/tooltip.ts",

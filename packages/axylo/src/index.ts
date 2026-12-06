@@ -8,35 +8,37 @@ import {
 import { sunburst as leanSunburst } from "./charts/sunburst.js";
 import { treemap as leanTreemap } from "./charts/treemap.js";
 import { parallel as leanParallel } from "./charts/parallel.js";
-import { chord as leanChord } from "./charts/chord.js";
-import { sankey as leanSankey } from "./charts/sankey.js";
-import { funnel as leanFunnel, pyramid as leanPyramid } from "./charts/funnel.js";
-import { donut as leanDonut } from "./charts/donut.js";
-import { pie as leanPie } from "./charts/pie.js";
-import { gauge as leanGauge } from "./charts/gauge.js";
-import { bullet as leanBullet } from "./charts/bullet.js";
-import { radar as leanRadar } from "./charts/radar.js";
-import { polarBar as leanPolarBar, rose as leanRose } from "./charts/polar-bar.js";
-import { calendar as leanCalendar } from "./charts/calendar.js";
-import { heatmap as leanHeatmap } from "./charts/heatmap.js";
+import { chordDriver, chord as leanChord } from "./charts/chord.js";
+import { sankeyDriver, sankey as leanSankey } from "./charts/sankey.js";
+import { funnelDriver, funnel as leanFunnel, pyramid as leanPyramid } from "./charts/funnel.js";
+import { donutDriver, donut as leanDonut } from "./charts/donut.js";
+import { pieDriver, pie as leanPie } from "./charts/pie.js";
+import { gaugeDriver, gauge as leanGauge } from "./charts/gauge.js";
+import { bulletDriver, bullet as leanBullet } from "./charts/bullet.js";
+import { radarDriver, radar as leanRadar } from "./charts/radar.js";
+import { polarBarDriver, polarBar as leanPolarBar, rose as leanRose } from "./charts/polar-bar.js";
+import { calendarDriver, calendar as leanCalendar } from "./charts/calendar.js";
+import { heatmapDriver, heatmap as leanHeatmap } from "./charts/heatmap.js";
 import { cartesian as leanCartesian } from "./charts/cartesian.js";
-import { scatter as leanScatter } from "./charts/scatter.js";
-import { bubble as leanBubble } from "./charts/bubble.js";
-import { histogram as leanHistogram } from "./charts/histogram.js";
-import { candlestick as leanCandlestick } from "./charts/candlestick.js";
-import { bar as leanBar } from "./charts/bar.js";
+import { scatterDriver, scatter as leanScatter } from "./charts/scatter.js";
+import { bubbleDriver, bubble as leanBubble } from "./charts/bubble.js";
+import { histogramDriver, histogram as leanHistogram } from "./charts/histogram.js";
+import { candlestickDriver, candlestick as leanCandlestick } from "./charts/candlestick.js";
+import { barDriver, bar as leanBar } from "./charts/bar.js";
 import { area as leanArea, themeRiver as leanThemeRiver } from "./charts/area.js";
 import { slope as leanSlope } from "./charts/slope.js";
-import { dumbbell as leanDumbbell } from "./charts/dumbbell.js";
-import { lollipop as leanLollipop } from "./charts/lollipop.js";
-import { waterfall as leanWaterfall } from "./charts/waterfall.js";
+import { dumbbellDriver, dumbbell as leanDumbbell } from "./charts/dumbbell.js";
+import { lollipopDriver, lollipop as leanLollipop } from "./charts/lollipop.js";
+import { waterfallDriver, waterfall as leanWaterfall } from "./charts/waterfall.js";
 import { cloudHover } from "./defaults/cloud-hover.js";
 import { groupGridRules } from "./charts/cartesian-core.js";
 import { resizeCurves } from "./defaults/curves.js";
 import { styledLegend, type LegendOptions } from "./features/chrome-core.js";
-import { color, explainPreset } from "./charts/basic-core.js";
-import { interactive } from "./features/interactive.js";
+import { color, explainPreset, mountCssChart } from "./charts/basic-core.js";
+import { tooltip } from "./features/tooltip.js";
+import { crosshair } from "./features/crosshair.js";
 import { line as defaultLine } from './defaults/line.js';
+import type { ChartDriver } from "./shell/contracts.js";
 import type { EditorialLine } from './charts/line-bridge.js';
 export type { EditorialLineOptions } from './charts/line-bridge.js';
 export { mount } from './shell/index.js';
@@ -106,23 +108,43 @@ type ChartCall<Chart extends (...args: never[]) => unknown> = (
   ...args: Parameters<Chart>
 ) => ReturnType<Chart>;
 
+// Root stacks share the same tooltip factory as an explicitly requested tooltip.
+const pointerDefaults = () => [tooltip(), crosshair({ snap: true })] as const;
+
+type Defaults = () => readonly (
+  | ReturnType<typeof pointerDefaults>[number]
+  | ReturnType<typeof legend>
+  | typeof grid
+  | typeof areaGrid
+  | typeof cloudHover
+)[];
+
 function withDefaults<Extras extends { readonly features?: unknown }>(
   extras: Extras | undefined,
-  defaults: () => readonly (
-    | ReturnType<typeof interactive>[number]
-    | ReturnType<typeof legend>
-    | typeof grid
-    | typeof areaGrid
-    | typeof cloudHover
-  )[] = interactive,
+  defaults: Defaults = pointerDefaults,
 ) {
   return extras?.features !== undefined ? extras : { ...extras, features: defaults() };
 }
 
+// A plain CSS driver can mount with its defaults in one call. Constructors that configure
+// the driver or chart handle keep that setup in their chart module.
+function mountDefault<O, S, P>(
+  element: HTMLElement,
+  driver: ChartDriver<O, S, P>,
+  options: NoInfer<O>,
+  extras: Omit<Parameters<typeof mountCssChart<O, S, P>>[2], "options"> | undefined,
+  defaults: Defaults = pointerDefaults,
+) {
+  const mountOptions = extras?.features !== undefined
+    ? { ...extras, options }
+    : { ...extras, features: defaults(), options };
+  return mountCssChart(element, driver, mountOptions);
+}
+
 const legend = (options?: LegendOptions) => styledLegend(color, options);
-const legendDefaults = () => [...interactive(), legend()];
-const multiLegendDefaults = () => [...interactive(), legend({ minItems: 2 })];
-const cloudDefaults = () => [...interactive(), cloudHover, legend({ minItems: 2 })];
+const legendDefaults = () => [...pointerDefaults(), legend()];
+const multiLegendDefaults = () => [...pointerDefaults(), legend({ minItems: 2 })];
+const cloudDefaults = () => [...pointerDefaults(), cloudHover, legend({ minItems: 2 })];
 
 const grid = {
   id: "grid",
@@ -150,19 +172,19 @@ export const themeRiver = ((element, options, extras) =>
   typeof leanThemeRiver
 > as typeof leanThemeRiver;
 export const bar = ((element, options, extras) =>
-  leanBar(element, options, withDefaults(extras, barDefaults))) satisfies ChartCall<
+  mountDefault(element, barDriver, options, extras, barDefaults)) satisfies ChartCall<
   typeof leanBar
 > as typeof leanBar;
 export const histogram = ((element, options, extras) =>
-  leanHistogram(element, options, withDefaults(extras))) satisfies ChartCall<
+  mountDefault(element, histogramDriver, options, extras)) satisfies ChartCall<
   typeof leanHistogram
 > as typeof leanHistogram;
 export const donut = ((element, options, extras) =>
-  leanDonut(element, options, withDefaults(extras, legendDefaults))) satisfies ChartCall<
+  mountDefault(element, donutDriver, options, extras, legendDefaults)) satisfies ChartCall<
   typeof leanDonut
 > as typeof leanDonut;
 export const pie = ((element, options, extras) =>
-  leanPie(element, options, withDefaults(extras, legendDefaults))) satisfies ChartCall<
+  mountDefault(element, pieDriver, options, extras, legendDefaults)) satisfies ChartCall<
   typeof leanPie
 > as typeof leanPie;
 export const treemap = ((element, options, extras) =>
@@ -178,23 +200,23 @@ export const cartesian = ((element, options, extras) =>
   typeof leanCartesian
 > as typeof leanCartesian;
 export const candlestick = ((element, options, extras) =>
-  leanCandlestick(element, options, withDefaults(extras))) satisfies ChartCall<
+  mountDefault(element, candlestickDriver, options, extras)) satisfies ChartCall<
   typeof leanCandlestick
 > as typeof leanCandlestick;
 export const heatmap = ((element, options, extras) =>
-  leanHeatmap(element, options, withDefaults(extras))) satisfies ChartCall<
+  mountDefault(element, heatmapDriver, options, extras)) satisfies ChartCall<
   typeof leanHeatmap
 > as typeof leanHeatmap;
 export const waterfall = ((element, options, extras) =>
-  leanWaterfall(element, options, withDefaults(extras))) satisfies ChartCall<
+  mountDefault(element, waterfallDriver, options, extras)) satisfies ChartCall<
   typeof leanWaterfall
 > as typeof leanWaterfall;
 export const lollipop = ((element, options, extras) =>
-  leanLollipop(element, options, withDefaults(extras, multiLegendDefaults))) satisfies ChartCall<
+  mountDefault(element, lollipopDriver, options, extras, multiLegendDefaults)) satisfies ChartCall<
   typeof leanLollipop
 > as typeof leanLollipop;
 export const dumbbell = ((element, options, extras) =>
-  leanDumbbell(element, options, withDefaults(extras))) satisfies ChartCall<
+  mountDefault(element, dumbbellDriver, options, extras)) satisfies ChartCall<
   typeof leanDumbbell
 > as typeof leanDumbbell;
 export const slope = ((element, options, extras) =>
@@ -202,15 +224,15 @@ export const slope = ((element, options, extras) =>
   typeof leanSlope
 > as typeof leanSlope;
 export const calendar = ((element, options, extras) =>
-  leanCalendar(element, options, withDefaults(extras))) satisfies ChartCall<
+  mountDefault(element, calendarDriver, options, extras)) satisfies ChartCall<
   typeof leanCalendar
 > as typeof leanCalendar;
 export const radar = ((element, options, extras) =>
-  leanRadar(element, options, withDefaults(extras, legendDefaults))) satisfies ChartCall<
+  mountDefault(element, radarDriver, options, extras, legendDefaults)) satisfies ChartCall<
   typeof leanRadar
 > as typeof leanRadar;
 export const polarBar = ((element, options, extras) =>
-  leanPolarBar(element, options, withDefaults(extras))) satisfies ChartCall<
+  mountDefault(element, polarBarDriver, options, extras)) satisfies ChartCall<
   typeof leanPolarBar
 > as typeof leanPolarBar;
 export const rose = ((element, options, extras) => {
@@ -221,15 +243,15 @@ export const rose = ((element, options, extras) => {
   typeof leanRose
 > as typeof leanRose;
 export const gauge = ((element, options, extras) =>
-  leanGauge(element, options, withDefaults(extras))) satisfies ChartCall<
+  mountDefault(element, gaugeDriver, options, extras)) satisfies ChartCall<
   typeof leanGauge
 > as typeof leanGauge;
 export const bullet = ((element, options, extras) =>
-  leanBullet(element, options, withDefaults(extras))) satisfies ChartCall<
+  mountDefault(element, bulletDriver, options, extras)) satisfies ChartCall<
   typeof leanBullet
 > as typeof leanBullet;
 export const funnel = ((element, options, extras) =>
-  leanFunnel(element, options, withDefaults(extras, legendDefaults))) satisfies ChartCall<
+  mountDefault(element, funnelDriver, options, extras, legendDefaults)) satisfies ChartCall<
   typeof leanFunnel
 > as typeof leanFunnel;
 export const pyramid = ((element, options, extras) => {
@@ -240,11 +262,11 @@ export const pyramid = ((element, options, extras) => {
   typeof leanPyramid
 > as typeof leanPyramid;
 export const sankey = ((element, options, extras) =>
-  leanSankey(element, options, withDefaults(extras))) satisfies ChartCall<
+  mountDefault(element, sankeyDriver, options, extras)) satisfies ChartCall<
   typeof leanSankey
 > as typeof leanSankey;
 export const chord = ((element, options, extras) =>
-  leanChord(element, options, withDefaults(extras))) satisfies ChartCall<
+  mountDefault(element, chordDriver, options, extras)) satisfies ChartCall<
   typeof leanChord
 > as typeof leanChord;
 export const tree = ((element, options, extras) =>
@@ -274,10 +296,10 @@ export const parallel = ((element, options, extras) =>
   typeof leanParallel
 > as typeof leanParallel;
 export const scatter = ((element, options, extras) =>
-  leanScatter(element, options, withDefaults(extras, cloudDefaults))) satisfies ChartCall<
+  mountDefault(element, scatterDriver, options, extras, cloudDefaults)) satisfies ChartCall<
   typeof leanScatter
 > as typeof leanScatter;
 export const bubble = ((element, options, extras) =>
-  leanBubble(element, options, withDefaults(extras, cloudDefaults))) satisfies ChartCall<
+  mountDefault(element, bubbleDriver, options, extras, cloudDefaults)) satisfies ChartCall<
   typeof leanBubble
 > as typeof leanBubble;
