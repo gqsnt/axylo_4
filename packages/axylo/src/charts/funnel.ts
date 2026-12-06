@@ -211,7 +211,7 @@ function funnelDraw(
       ? null
       : stages.map(({ name, value }) => {
           // A stage with no name (a SQL NULL group is JSON null) is labelled by its value, not by the word "null".
-          const label = `${name ?? ""} · ${s.values.format(value)}${topValue > 0 ? ` (${s.percents.format(value / topValue)})` : ""}`;
+          const label = `${name ? name + " · " : ""}${s.values.format(value)}${topValue > 0 ? ` (${s.percents.format(value / topValue)})` : ""}`;
           labelCol = Math.max(labelCol, label.length * CHAR_WIDTH + 16);
           return label;
         });

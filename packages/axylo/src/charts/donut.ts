@@ -546,7 +546,8 @@ function calloutLabels(
             Math.max(side * Math.sin(angle), (1 - ((y - g.y) / reach) ** 2) ** 0.5 || 0);
       const tx = x1 + side * 13,
         p = sliceOf(s, i),
-        share = ` · ${s.percents.format(p.share)}`;
+        // A slice with no name reads as its share alone, never as a separator with nothing before it.
+        share = (p.label ? " · " : "") + s.percents.format(p.share);
       const key = sliceKey(s, i);
       paint(key + 3, "path", {
         d: `M${x0},${y0}L${x1},${y}L${x1 + side * 10},${y}`,

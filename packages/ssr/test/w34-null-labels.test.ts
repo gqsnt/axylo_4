@@ -41,12 +41,12 @@ const CASES: readonly Case[] = [
     options: { label: "L", labels: "inside", data: SLICES },
     drawn: ["Beta"],
   },
-  // A callout row is the name, then " · " and the share: 40 of 100 and 60 of 100.
+  // A callout row is the name, then " · " and the share: 40 of 100 and 60 of 100. A nameless row is the share alone.
   {
     name: "donut, callout labels",
     driver: driver("donutDriver"),
     options: { label: "L", labels: "callout", data: SLICES },
-    drawn: [" · 40%", "Beta · 60%"],
+    drawn: ["40%", "Beta · 60%"],
   },
   {
     name: "donut, a slice with no label key",
@@ -81,7 +81,8 @@ const CASES: readonly Case[] = [
     options: { label: "L", categories: ["North", null, "South", "West"], values: [14, 22, 18, 27] },
     drawn: ["North", "South", "West"],
   },
-  // A stage label is the name, " · ", the value and its share of the top stage: 420 of 1,000 is 42%.
+  // A stage label is the name, " · ", the value and its share of the top stage: 420 of 1,000 is 42%. A nameless
+  // stage is labelled by its value and share alone.
   {
     name: "funnel stage",
     driver: driver("funnelDriver"),
@@ -92,7 +93,7 @@ const CASES: readonly Case[] = [
         { name: "Paid", value: 420 },
       ],
     },
-    drawn: [" · 1,000 (100%)", "Paid · 420 (42%)"],
+    drawn: ["1,000 (100%)", "Paid · 420 (42%)"],
   },
   {
     name: "waterfall step",
