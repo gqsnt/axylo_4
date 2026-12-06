@@ -1,13 +1,13 @@
 {
- "commit": "b119e5c46a197d422552c0e8714c69acef850a1f",
+ "commit": "a7470ba6f2593a1af9955dc8a763a8696d927432",
  "dirty": true,
- "measuredAt": "2026-12-06T02:16:58.986Z",
- "date": "2026-12-06T02:16:58.986Z",
+ "measuredAt": "2026-12-06T02:19:30.865Z",
+ "date": "2026-12-06T02:19:30.865Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T02:16:56.767Z",
-  "axylo": "sha512-hou+lOSn7+68cckV3/5lHzIiJ8pUqWY4ctio48AaWXoYD1opfTNArodmfebvi18BY0YdYylpuidXDO3oB7FaVQ==",
-  "commit": "b119e5c46a197d422552c0e8714c69acef850a1f",
+  "at": "2026-12-06T02:19:28.591Z",
+  "axylo": "sha512-S8tV7s6eOCusiy6JJKDkZylP/kQxbWLWzuOJNWOeKoS3vE8OlzHogYWBi1bHx2j03eBPlet9mSxN3dEv0uXcuQ==",
+  "commit": "a7470ba6f2593a1af9955dc8a763a8696d927432",
   "dirty": true
  },
  "cssFileBytes": 10341,
@@ -15,11 +15,11 @@
  "rows": [
   {
    "entry": "line only (export { line } from 'axylo')",
-   "minBytes": 58051,
-   "jsGzipBytes": 25245,
+   "minBytes": 57803,
+   "jsGzipBytes": 25169,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 25245,
-   "totalKiB": 24.65,
+   "totalGzipBytes": 25169,
+   "totalKiB": 24.58,
    "targetKiB": 24.6875,
    "targetBytes": 25280,
    "over": false
@@ -48,11 +48,11 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 297682,
-   "jsGzipBytes": 119421,
+   "minBytes": 297434,
+   "jsGzipBytes": 119335,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 119421,
-   "totalKiB": 116.62,
+   "totalGzipBytes": 119335,
+   "totalKiB": 116.54,
    "targetKiB": 116.8125,
    "targetBytes": 119616,
    "over": false
@@ -763,11 +763,11 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 298309,
-   "jsGzipBytes": 120003,
+   "minBytes": 298061,
+   "jsGzipBytes": 119916,
    "cssFileGzipBytes": 2751,
-   "totalGzipBytes": 122754,
-   "totalKiB": 119.88,
+   "totalGzipBytes": 122667,
+   "totalKiB": 119.79,
    "targetKiB": 120.1875,
    "targetBytes": 123072,
    "over": false
@@ -807,19 +807,19 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 297745,
-  "splitRebuiltMinBytes": 297682,
+  "rebuiltMinBytes": 297497,
+  "splitRebuiltMinBytes": 297434,
   "driftBytes": 0,
-  "packedMinBytes": 297682,
+  "packedMinBytes": 297434,
   "directories": [
    {
     "directory": "charts",
     "min B": 213446,
-    "share": "72.0%"
+    "share": "72.1%"
    },
    {
     "directory": "features",
-    "min B": 32936,
+    "min B": 32882,
     "share": "11.1%"
    },
    {
@@ -839,8 +839,8 @@
    },
    {
     "directory": "defaults",
-    "min B": 7332,
-    "share": "2.5%"
+    "min B": 7138,
+    "share": "2.4%"
    },
    {
     "directory": "stats",
@@ -1001,16 +1001,16 @@
     "bytes": 3974
    },
    {
-    "file": "defaults/hover-canvas.ts",
-    "bytes": 3799
-   },
-   {
     "file": "charts/lollipop.ts",
     "bytes": 3652
    },
    {
     "file": "shell/services.ts",
     "bytes": 3647
+   },
+   {
+    "file": "defaults/hover-canvas.ts",
+    "bytes": 3605
    },
    {
     "file": "stats/kde.ts",
@@ -1046,7 +1046,7 @@
    },
    {
     "file": "features/editorial.ts",
-    "bytes": 2723
+    "bytes": 2669
    },
    {
     "file": "charts/extension-core.ts",

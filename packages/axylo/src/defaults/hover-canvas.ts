@@ -36,32 +36,22 @@ export function hoverCanvas(inner: MountRecord): ColumnOverlay | undefined {
       "fill:var(--axylo-background,var(--axylo-backdrop,var(--axylo-default-background,#fff)))";
     stage!.append(probe);
     const css = view!.getComputedStyle(probe);
-    const {
-      color,
-      backgroundColor,
-      backgroundImage,
-      borderTopColor,
-      stroke,
-      fill,
-      fontFamily,
-      fontSize,
-      direction,
-    } = css;
-    const line = parseFloat(css.lineHeight);
-    probe.remove();
-    colors?.clear();
-    return {
+    const font = css.fontSize + " " + css.fontFamily;
+    // Keep a snapshot because computed styles can change after the probe leaves the stage.
+    const snapshot = [
       probe,
-      color,
-      backgroundColor,
-      borderTopColor,
-      stroke,
-      fill,
-      line: backgroundImage === "none" ? line : 0,
-      rtl: direction === "rtl",
-      regular: fontSize + " " + fontFamily,
-      bold: "600 " + fontSize + " " + fontFamily,
-    };
+      parseFloat(css.lineHeight),
+      css.backgroundImage === "none" && css.direction !== "rtl",
+      font,
+      "600 " + font,
+      css.color,
+      css.backgroundColor,
+      css.borderTopColor,
+      css.stroke,
+      css.fill,
+    ] as const;
+    probe.remove();
+    return snapshot;
   }
 
   function resolve(paint: string): string {
@@ -69,7 +59,7 @@ export function hoverCanvas(inner: MountRecord): ColumnOverlay | undefined {
     const cache = (colors ??= new Map());
     let resolved = cache.get(paint);
     if (resolved === undefined) {
-      const probe = style!.probe;
+      const [probe] = style!;
       probe.style.color = paint;
       stage!.append(probe);
       resolved = view!.getComputedStyle(probe).color;
@@ -94,8 +84,7 @@ export function hoverCanvas(inner: MountRecord): ColumnOverlay | undefined {
         canvas!.remove();
         canvas!.width = canvas!.height = 0;
         active = false;
-        style = undefined;
-        colors?.clear();
+        style = colors = undefined;
       }
     },
     contains(px, py) {
@@ -125,11 +114,21 @@ export function hoverCanvas(inner: MountRecord): ColumnOverlay | undefined {
       if (!marks) return false;
       const count = Math.min(rows.length, MAX_ROWS);
       const more = rows.length > count ? `+${rows.length - count} more` : "";
-      if (w !== width || h !== height || dpr !== ratio) style = undefined;
-      const { line, rtl, regular, bold, color, backgroundColor, borderTopColor, stroke, fill } =
-        (style ??= readStyle());
+      if (w !== width || h !== height || dpr !== ratio) style = colors = undefined;
+      const [
+        ,
+        line,
+        supported,
+        regular,
+        bold,
+        color,
+        backgroundColor,
+        borderTopColor,
+        stroke,
+        fill,
+      ] = (style ??= readStyle());
       const heightNeeded = Math.ceil(18 + line * (1 + count + Number(!!more)));
-      if (!line || rtl || heightNeeded > height || /[\r\n]/.test(header)) return false;
+      if (!line || !supported || heightNeeded > height || /[\r\n]/.test(header)) return false;
       ctx.font = bold;
       let needed = ctx.measureText(header).width;
       ctx.font = regular;

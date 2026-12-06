@@ -6,6 +6,7 @@ import { dateFormatter } from "../format/date.js";
 import { emphasizeSeries, htmlEl, listen } from "./pointer-frame.js";
 import { color, nameOf } from "../charts/basic-core.js";
 import { foregrounds, mountOf, setAttr, svgNode, updateSvg } from "../shell/runtime.js";
+import { trimChildren } from "../shell/dom.js";
 import { resizeCurves } from "../defaults/curves.js";
 import { AXYLO_EDITORIAL_CHART_CSS } from "../theme/feel-css.js";
 
@@ -220,7 +221,7 @@ export function editorial(text: EditorialText) {
           );
           if (!t.parentNode) g.append(t);
         }
-        for (let j = g.children.length - 1; j >= shown.length; j--) g.children[j]!.remove();
+        trimChildren(g, shown.length);
         if (g !== svg.lastElementChild) svg.append(g);
       };
       const offRender = host.chart.on("render", draw);
