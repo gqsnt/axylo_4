@@ -501,7 +501,8 @@ function renderer(
           y = vertical ? top + plotHeight / 2 : bottom + 25;
         } else {
           const t = ticks[i]!;
-          if (!(t >= domain[0] && t <= domain[1])) continue;
+          // Callback ticks may be BigInt or NaN; only finite numbers can be projected.
+          if (!(finite(t) && t >= domain[0] && t <= domain[1])) continue;
           label = fitTick(vertical ? yLabels[i]! : formatX(t), available);
           let pos = project(t);
           if (vertical) {
