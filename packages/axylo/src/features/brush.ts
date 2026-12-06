@@ -328,7 +328,12 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
         announceView(svg, "Selection cleared");
       };
 
-      const offResize = host.chart.on?.("resize", invalidateBox);
+      // A drag's pixels belong to the plot it started on; once the plot resizes they no longer invert to what
+      // the reader saw, so the gesture ends like a menu interruption and the earlier selection stays.
+      const offResize = host.chart.on?.("resize", () => {
+        invalidateBox();
+        menu();
+      });
       // Box stays cached across renders: only layout movement (resize/scroll) can shift it.
       const offRender = host.chart.on?.("render", () => {
         if (current && !drag && mode === "select") paintRange(current);

@@ -1,13 +1,13 @@
 {
- "commit": "a9c90ad5d8fcd5f203ba5aa549e27edddcf4a704",
+ "commit": "830ecf34f2a0da74fa71e411b8e9ac0c3647e651",
  "dirty": true,
- "measuredAt": "2026-12-06T00:37:03.444Z",
- "date": "2026-12-06T00:37:03.444Z",
+ "measuredAt": "2026-12-06T00:38:50.556Z",
+ "date": "2026-12-06T00:38:50.556Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T00:37:00.966Z",
-  "axylo": "sha512-VWFSXKjIaMmz6Bbb/YD/8ndzKYw8zVVcAW+yXiHcS+zZe/pp213lMWOqpQXYuXfLpfztkrlOTVXjRHYH7g3lpw==",
-  "commit": "a9c90ad5d8fcd5f203ba5aa549e27edddcf4a704",
+  "at": "2026-12-06T00:38:48.338Z",
+  "axylo": "sha512-k2VnQeC6IBFbcg+cQk6xsHhAELt2f6TH8ZJ3+HoW79YPFMmX3ngKIKtVyhDChQ24JiISxuo1Kebvd1kgsOG0pQ==",
+  "commit": "830ecf34f2a0da74fa71e411b8e9ac0c3647e651",
   "dirty": true
  },
  "cssFileBytes": 10362,
@@ -488,10 +488,10 @@
   },
   {
    "entry": "features/brush (export * from 'axylo/features/brush')",
-   "minBytes": 5179,
-   "jsGzipBytes": 2528,
+   "minBytes": 5191,
+   "jsGzipBytes": 2532,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 2528,
+   "totalGzipBytes": 2532,
    "totalKiB": 2.47,
    "targetKiB": 3,
    "targetBytes": 3072,
