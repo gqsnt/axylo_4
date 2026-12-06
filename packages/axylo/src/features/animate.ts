@@ -103,6 +103,15 @@ function boxes(d: string, horizontal: boolean, zero: number): Box[] | null {
   return out;
 }
 const flat = ([lo, hi]: Box, zero: number): Box => [lo!, hi!, zero, zero, 0];
+// Where no zero rule is painted (the cartesian composite), the baseline is the value-axis edge every box touches;
+// a lone or all-equal set keeps the positive side, the one case the path cannot tell apart.
+const edgeOf = (d: string, horizontal: boolean) => {
+  // A NaN zero leaves each box as [lo, hi, far, near]: bottom then top, or right then left.
+  const list = boxes(d, horizontal, NaN) ?? [];
+  return (horizontal ? [3, 2] : [2, 3])
+    .map((j) => list[0]?.[j])
+    .find((c) => list.every((b) => b.slice(2, 4).some((v) => Math.abs(v - c!) < 1)));
+};
 const pathOf = (list: Box[], horizontal: boolean): string =>
   `path("${list
     .map(([lo, hi, a, b, r]) => {
@@ -733,12 +742,13 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             spacing = step;
             // Bars grow out of the zero line in user space, so negative bars extend downward from it.
             const axis = horizontal ? "X" : "Y";
+            const base = Number.isFinite(zero) ? zero : edgeOf(m.getAttribute("d") ?? "", horizontal);
             frames = /\baxylo-(area|line)\b/.test(cls)
               ? reveal()
-              : (role === "bar" || role === "bin") && Number.isFinite(zero)
+              : (role === "bar" || role === "bin") && Number.isFinite(base)
                 ? grow(
                     scale(0, axis),
-                    horizontal ? `${zero}px 0px` : `0px ${zero}px`,
+                    horizontal ? `${base}px 0px` : `0px ${base}px`,
                     scale(1, axis),
                     "view-box",
                   )

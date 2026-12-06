@@ -1,13 +1,13 @@
 {
- "commit": "9c6e12922e228e9c01d6250883fd7c9918753ada",
+ "commit": "25fb2f492f9a74adcbc4ce8ab8355e489b039ee7",
  "dirty": true,
- "measuredAt": "2026-12-06T00:21:56.603Z",
- "date": "2026-12-06T00:21:56.603Z",
+ "measuredAt": "2026-12-06T00:27:47.288Z",
+ "date": "2026-12-06T00:27:47.288Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T00:21:54.414Z",
-  "axylo": "sha512-AgEEprZJvC+Q5e/9+FcvnTHkSVb+BQSvzNc5E0GcgDI2n9aCBX7lKPyglfJky7eOD+DUf3rOLlsocDdqFM/m+Q==",
-  "commit": "9c6e12922e228e9c01d6250883fd7c9918753ada",
+  "at": "2026-12-06T00:27:44.648Z",
+  "axylo": "sha512-Rvz0PL/4ExwQWSnOzX+Nou8xCbSWIE+8uEXkanIPAcxoSPOPaSU3r+nBVqVHogclOuta8z+RPRHYPKbmNk7D+w==",
+  "commit": "25fb2f492f9a74adcbc4ce8ab8355e489b039ee7",
   "dirty": true
  },
  "cssFileBytes": 10404,
@@ -455,11 +455,11 @@
   },
   {
    "entry": "features/animate (export * from 'axylo/features/animate')",
-   "minBytes": 11840,
-   "jsGzipBytes": 5552,
+   "minBytes": 12026,
+   "jsGzipBytes": 5639,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 5552,
-   "totalKiB": 5.42,
+   "totalGzipBytes": 5639,
+   "totalKiB": 5.51,
    "targetKiB": 5.5625,
    "targetBytes": 5696,
    "over": false
