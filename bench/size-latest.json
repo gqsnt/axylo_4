@@ -1,13 +1,13 @@
 {
- "commit": "d6413a3d200626d33d87be0cd040a0d46cee4d87",
+ "commit": "0db64aa9a760a656422cec0ad35bb7bd54f2b9f2",
  "dirty": true,
- "measuredAt": "2026-12-06T00:03:30.415Z",
- "date": "2026-12-06T00:03:30.415Z",
+ "measuredAt": "2026-12-06T00:06:19.208Z",
+ "date": "2026-12-06T00:06:19.208Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T00:03:28.162Z",
-  "axylo": "sha512-eck6aZnO4F9Ny544/6jQ+teB/uhwO2oZ74vuD8s3+KYgvKQWA+XskA/zo4KKQsfMVLyPoj74BormXtmjfAPrZQ==",
-  "commit": "d6413a3d200626d33d87be0cd040a0d46cee4d87",
+  "at": "2026-12-06T00:06:17.130Z",
+  "axylo": "sha512-VKWJELGaNVDsGXYcuoxzYXm+PQksjM0se74omG0DjjmoQPOs+dqa8LrUKqZ1sNU8GDN8Tm435SUAmLxtaoN/xA==",
+  "commit": "0db64aa9a760a656422cec0ad35bb7bd54f2b9f2",
   "dirty": true
  },
  "cssFileBytes": 10402,
@@ -48,10 +48,10 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 298406,
-   "jsGzipBytes": 119031,
+   "minBytes": 298414,
+   "jsGzipBytes": 119033,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 119031,
+   "totalGzipBytes": 119033,
    "totalKiB": 116.24,
    "targetKiB": 116.8125,
    "targetBytes": 119616,
@@ -191,10 +191,10 @@
   },
   {
    "entry": "heatmap (export * from 'axylo/charts/heatmap')",
-   "minBytes": 23839,
-   "jsGzipBytes": 11139,
+   "minBytes": 23849,
+   "jsGzipBytes": 11145,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 11139,
+   "totalGzipBytes": 11145,
    "totalKiB": 10.88,
    "targetKiB": 11.0625,
    "targetBytes": 11328,
@@ -224,10 +224,10 @@
   },
   {
    "entry": "lollipop (export * from 'axylo/charts/lollipop')",
-   "minBytes": 28684,
-   "jsGzipBytes": 13032,
+   "minBytes": 28688,
+   "jsGzipBytes": 13034,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 13032,
+   "totalGzipBytes": 13034,
    "totalKiB": 12.73,
    "targetKiB": 13.1875,
    "targetBytes": 13504,
@@ -235,10 +235,10 @@
   },
   {
    "entry": "dumbbell (export * from 'axylo/charts/dumbbell')",
-   "minBytes": 26416,
-   "jsGzipBytes": 11971,
+   "minBytes": 26420,
+   "jsGzipBytes": 11973,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 11971,
+   "totalGzipBytes": 11973,
    "totalKiB": 11.69,
    "targetKiB": 12.1875,
    "targetBytes": 12480,
@@ -246,11 +246,11 @@
   },
   {
    "entry": "slope (export * from 'axylo/charts/slope')",
-   "minBytes": 28047,
-   "jsGzipBytes": 12719,
+   "minBytes": 28037,
+   "jsGzipBytes": 12726,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 12719,
-   "totalKiB": 12.42,
+   "totalGzipBytes": 12726,
+   "totalKiB": 12.43,
    "targetKiB": 12.75,
    "targetBytes": 13056,
    "over": false
@@ -763,11 +763,11 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 299042,
-   "jsGzipBytes": 119587,
+   "minBytes": 299050,
+   "jsGzipBytes": 119597,
    "cssFileGzipBytes": 2766,
-   "totalGzipBytes": 122353,
-   "totalKiB": 119.49,
+   "totalGzipBytes": 122363,
+   "totalKiB": 119.5,
    "targetKiB": 120.1875,
    "targetBytes": 123072,
    "over": false
@@ -807,14 +807,14 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 298478,
-  "splitRebuiltMinBytes": 298406,
+  "rebuiltMinBytes": 298486,
+  "splitRebuiltMinBytes": 298414,
   "driftBytes": 0,
-  "packedMinBytes": 298406,
+  "packedMinBytes": 298414,
   "directories": [
    {
     "directory": "charts",
-    "min B": 213167,
+    "min B": 213175,
     "share": "71.7%"
    },
    {
@@ -913,12 +913,12 @@
     "bytes": 6618
    },
    {
-    "file": "charts/basic-cartesian.ts",
-    "bytes": 6421
+    "file": "charts/heatmap.ts",
+    "bytes": 6426
    },
    {
-    "file": "charts/heatmap.ts",
-    "bytes": 6416
+    "file": "charts/basic-cartesian.ts",
+    "bytes": 6421
    },
    {
     "file": "charts/tree.ts",
@@ -978,7 +978,7 @@
    },
    {
     "file": "charts/slope.ts",
-    "bytes": 4323
+    "bytes": 4313
    },
    {
     "file": "charts/ridgeline.ts",
@@ -1002,7 +1002,7 @@
    },
    {
     "file": "charts/lollipop.ts",
-    "bytes": 3696
+    "bytes": 3700
    },
    {
     "file": "stats/kde.ts",
@@ -1038,7 +1038,7 @@
    },
    {
     "file": "charts/dumbbell.ts",
-    "bytes": 2857
+    "bytes": 2861
    },
    {
     "file": "charts/horizon.ts",

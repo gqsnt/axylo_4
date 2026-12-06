@@ -369,7 +369,8 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
         labels.write(
           "text",
           { x: column ? at : plot.left - 6, y: column ? plot.top + plot.height + 12 : at },
-          fitTick(names[r]!, column ? step * w - 6 : plot.left - 12),
+          // A missing name falls back to the 1-based position, as the readout and the table name the cell.
+          fitTick(names[r] ?? "" + (r + 1), column ? step * w - 6 : plot.left - 12),
         );
       }
       labels.finish();

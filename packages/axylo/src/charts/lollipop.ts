@@ -260,7 +260,8 @@ export const lollipopDriver: TableDriver<LollipopOptions, LollipopState, Lollipo
   },
   table: (s, page, size, raw: NumberText = numberText) =>
     pageOf([s.categories ? "Category" : "X", ...s.series.map((one, i) => nameOf(one.name, i))], s.n, page, size, (i) => [
-      s.categories ? s.categories[i]! : raw(s.x![i]!),
+      // A missing category is empty text, as the category axis draws it.
+      s.categories ? (s.categories[i] ?? "") : raw(s.x![i]!),
       ...s.series.map((one) => raw(one.values[i]!)),
     ]),
   createLookup(s) {

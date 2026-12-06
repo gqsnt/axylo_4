@@ -67,7 +67,7 @@ const pointOf = (s: SlopeState, index: number): SlopePoint => {
     seriesIndex,
     columnIndex,
     series: nameOf(s.data.series[seriesIndex]!.name, seriesIndex),
-    column: s.data.columns[columnIndex]!,
+    column: s.data.columns[columnIndex] ?? "",
     value: Number.isFinite(v) ? v : null,
   };
 };
@@ -276,7 +276,7 @@ export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
     const name = (k: number): string => nameOf(s.data.series[k]!.name, k),
       cols = s.data.columns;
     return (
-      `${s.options.label ?? "Slope chart"}: ${s.data.series.length} series from ${cols[0]} to ${cols[cols.length - 1]}. ` +
+      `${s.options.label ?? "Slope chart"}: ${s.data.series.length} series from ${cols[0] ?? ""} to ${cols.at(-1) ?? ""}. ` +
       `Largest increase: ${up < 0 ? "none" : `${name(up)} +${numberText(s.change[up]!)}`}. ` +
       `Largest decrease: ${down < 0 ? "none" : `${name(down)} ${numberText(s.change[down]!)}`}.`
     );
@@ -299,13 +299,15 @@ export const slopeDriver: TableDriver<SlopeOptions, SlopeState, SlopePoint> = {
     return k * m + navigateIndex(m, index - k * m, key);
   },
   table: (s, page, size, raw?: NumberText) =>
-    pageOf(["Series", ...s.data.columns, "Change"], s.data.series.length, page, size, (k) => {
+    // A missing column name is empty text here, in the summary and in the readout, as the axis draws it.
+    pageOf(["Series", ...s.data.columns.map((c) => c ?? ""), "Change"], s.data.series.length, page, size, (k) => {
       const one = s.data.series[k]!,
-        text = raw ?? numberText,
-        cells = [nameOf(one.name, k)];
-      for (let i = 0; i < s.data.columns.length; i++) cells.push(text(one.values[i]!));
-      cells.push(raw ? raw(s.change[k]!) : signedText(s.change[k]!));
-      return cells;
+        text = raw ?? numberText;
+      return [
+        nameOf(one.name, k),
+        ...s.data.columns.map((_, i) => text(one.values[i]!)),
+        raw ? raw(s.change[k]!) : signedText(s.change[k]!),
+      ];
     }),
   createLookup: (s) => nearestLookup(s),
   geometry: (s) =>

@@ -65,7 +65,7 @@ const finite = (v: number): number | null => (Number.isFinite(v) ? v : null);
 const pointOf = (s: DumbbellState, index: number): DumbbellPoint => {
   const start = finite(s.data.start[index]!),
     end = finite(s.data.end[index]!);
-  return { index, category: s.data.categories[index]!, start, end, change: start === null || end === null ? null : end - start };
+  return { index, category: s.data.categories[index] ?? "", start, end, change: start === null || end === null ? null : end - start };
 };
 
 export const dumbbellDriver: TableDriver<DumbbellOptions, DumbbellState, DumbbellPoint> = {
