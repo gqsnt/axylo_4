@@ -149,7 +149,9 @@ function polarBarDraw(s: PolarBarState, { width, height }: RenderEnv, svg: SVGSV
     }
   });
   if (!n || (radial && !m)) return;
-  for (let cat = 0; cat < n; cat++) {
+  // Radial labels share one column, a category band (0.75R / n) apart: twelve months on a 320×240 tile set
+  // 12px text 6px apart. Every step-th category keeps its label so each keeps a 14px box, as ring labels do.
+  for (let cat = 0, step = radial ? Math.ceil((14 * n) / (R * 0.75)) : 1; cat < n; cat += step) {
     // Ring labels grow away from the dial, as radar's do: start-anchored on the right, end-anchored on the left,
     // centred only on the vertical axis. A centred label at 3 o'clock spilled half its width back over the bars;
     // a 14px box anchored at R + 12 clears the rim at any angle. Radial-mode labels end at the centre. The dial

@@ -268,19 +268,14 @@ export function stream(
       const receiver = (mount?.state() as LineState | undefined)?.streamPatch;
       const borrow = !!receiver && receiver === mount?.driver.patchFast;
       const submitDelta = host.submit.bind(host);
-      let keep = 600;
-      if (opts.keep !== undefined) {
-        if (!Number.isInteger(opts.keep) || opts.keep < 2) {
-          report(
-            host.sink,
-            { code: "AX199", severity: "error", field: "keep" },
-            __DEV__ ? `stream keep must be an integer >= 2; received ${String(opts.keep)}.` : "",
-          );
-          keep = Number.isFinite(opts.keep) ? Math.max(2, Math.floor(opts.keep)) : 600;
-        } else {
-          keep = opts.keep;
-        }
-      }
+      if (opts.keep !== undefined && (!Number.isInteger(opts.keep) || opts.keep < 2))
+        report(
+          host.sink,
+          { code: "AX199", severity: "error", field: "keep" },
+          __DEV__ ? `stream keep must be an integer >= 2; received ${String(opts.keep)}.` : "",
+        );
+      // One expression for both cases: an integer >= 2 is its own floor, and undefined is not finite.
+      const keep = Number.isFinite(opts.keep) ? Math.max(2, Math.floor(opts.keep!)) : 600;
 
       let width = host.options().data.series.length;
       if (opts.series !== undefined) {
@@ -443,9 +438,13 @@ export function stream(
           }
         };
         write(ringX, xs);
-        for (let s = 0; s < width; s++) write(ringYs[s]!, columns[s] ?? NaN);
+        for (let s = 0; s < width; s++) write(ringYs[s]!, columns[s]!);
         submit(length);
       };
+
+      // A bigint y from an untyped caller is a gap like any other non-number, but neither unary plus nor a
+      // Float64Array store accepts one: both throw out of the caller's tick handler. Read it as NaN first.
+      const gapBig = (value: number): number => (typeof value === "bigint" ? NaN : value);
 
       const finiteX = (value: number, index: number): boolean => {
         if (Number.isFinite(value)) return true;
@@ -574,8 +573,8 @@ export function stream(
             const strict = !!options.strict;
             let bad = 0;
             for (let s = 0; s < width; s++) {
-              const value = values[s] ?? NaN;
-              if (!(strict ? Number.isFinite(value) : Number.isFinite(+value))) bad++;
+              const value = (values[s] = gapBig(values[s] ?? NaN));
+              if (!Number.isFinite(strict ? value : +value)) bad++;
             }
             if (!gone) commit(xv, values, 0, strict, bad);
           },
@@ -620,7 +619,7 @@ export function stream(
               if (at >= 0) batchX[at] = xv;
               if (at >= 0 || strict)
                 for (let s = 0; s < width; s++) {
-                  const y = columns[s]![i]!;
+                  const y = gapBig(columns[s]![i]!);
                   if (at >= 0) batchYs[s]![at] = y;
                   if (!Number.isFinite(strict ? y : batchYs[s]![at])) badY++;
                 }
