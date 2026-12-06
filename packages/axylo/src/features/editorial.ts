@@ -123,7 +123,8 @@ interface EditorialText {
 }
 
 /** End-of-line labels, hover focus-dimming, size bucket and the title/subtitle/source frame. */
-export function editorial(text: EditorialText) {
+export function editorial({ title, subtitle, source }: EditorialText) {
+  // Destructured so only the strings are kept and the caller's options and borrowed columns can be released.
   return {
     id: "editorial",
     setup(host: LineHost) {
@@ -134,12 +135,15 @@ export function editorial(text: EditorialText) {
       const stop = resizeCurves(svg, true);
       let frame: Element[] | undefined;
       const figure = host.figure;
-      if (figure && (text.title || text.subtitle || text.source)) {
+      if (figure && (title || subtitle || source)) {
         frame = [];
-        for (const key of ["subtitle", "title", "source"] as const) {
-          const value = text[key];
+        for (const [key, value] of [
+          ["sub", subtitle],
+          ["title", title],
+          ["source", source],
+        ]) {
           if (!value) continue;
-          const p = htmlEl(doc, "p", "axylo-ed-" + (key === "subtitle" ? "sub" : key), value);
+          const p = htmlEl(doc, "p", "axylo-ed-" + key, value);
           figure.insertBefore(p, key === "source" ? null : figure.firstChild);
           frame.push(p);
         }

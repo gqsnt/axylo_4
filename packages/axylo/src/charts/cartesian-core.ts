@@ -438,9 +438,11 @@ function encodePath(
   // The factor is Infinity for a span below about 1e-306 and 0 for one across both ends of the double range
   // (-1e308 to 1e308): either writes NaN or Infinity into every y, so those domains take the exact division.
   // 1 / ky is 0 for the infinite factor, and a zero or NaN factor is falsy itself.
+  // Decided once: the hot loop then pays no per-vertex check.
+  const fast = ky && 1 / ky;
   const pointAt = (rank: number, v: number, prefix?: string) =>
     (prefix ?? lineX(Math.round(projectedX(rank) * 10))) +
-    coordinate(ky && 1 / ky ? bottom - (v - y0) * ky : project(v, [y0, y1], bottom, -plot.height));
+    coordinate(fast ? bottom - (v - y0) * ky : project(v, [y0, y1], bottom, -plot.height));
   let d = "";
   const readY = (k: number) => y[order?.[k] ?? k]!;
   noGaps = noGaps && !order;
