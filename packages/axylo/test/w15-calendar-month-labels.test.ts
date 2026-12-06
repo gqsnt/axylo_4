@@ -69,6 +69,16 @@ describe("calendar month labels name the weeks under them", () => {
     ]);
   });
 
+  it("pinned: [10678, 379, 348, 64, 0] keeps month labels 28 px apart at the emitted hundredth-pixel precision", () => {
+    // fast-check counterexample: the emitted x values differ by exactly 28.00 px, but IEEE-754 subtraction of the
+    // decimals gave 27.99999999999997. The spec's 28 px is judged at the precision that is drawn (hundredths).
+    const first = 10678,
+      { labels } = monthLabels(civilText(first), civilText(first + 378), 348, 64, 0);
+    expect(labels.length).toBeGreaterThan(1);
+    for (let i = 1; i < labels.length; i++)
+      expect(Math.round((labels[i]!.x - labels[i - 1]!.x) * 100)).toBeGreaterThanOrEqual(2800);
+  });
+
   it("for any range, the first whole month is named and every label covers days of its month", () => {
     fc.assert(
       fc.property(
@@ -89,7 +99,8 @@ describe("calendar month labels name the weeks under them", () => {
             size = plot.height / 7,
             lead = (((first + 4) % 7) + 7 - weekStart) % 7;
           for (let i = 1; i < labels.length; i++)
-            expect(labels[i]!.x - labels[i - 1]!.x).toBeGreaterThanOrEqual(28);
+            // Judged in whole hundredths, the precision the x attributes are emitted at.
+            expect(Math.round((labels[i]!.x - labels[i - 1]!.x) * 100)).toBeGreaterThanOrEqual(2800);
           for (const label of labels) {
             const col = Math.round((label.x - plot.left) / size),
               month = MONTHS.indexOf(label.text) + 1;

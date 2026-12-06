@@ -74,7 +74,14 @@ describe("heatmap default ramps follow the colour scheme (dark mode)", () => {
   it("value text reaches 4.5:1 on its own cell in each scheme, for any values", () => {
     fc.assert(
       fc.property(
-        fc.array(fc.double({ min: -1e3, max: 1e3, noNaN: true }), { minLength: 4, maxLength: 4 }),
+        // Magnitudes below 1e-6 print as 20+ digit decimals that cannot fit a cell, so no label is drawn for
+        // them (pinned below); collapse them to 0 so every generated grid has labels whose contrast is checked.
+        fc.array(
+          fc
+            .double({ min: -1e3, max: 1e3, noNaN: true })
+            .map((v) => (Math.abs(v) < 1e-6 ? 0 : v)),
+          { minLength: 4, maxLength: 4 },
+        ),
         fc.constantFrom("sequential" as const, "diverging" as const),
         (vals, scheme) => {
           const values = Float64Array.from(vals),
@@ -105,6 +112,23 @@ describe("heatmap default ramps follow the colour scheme (dark mode)", () => {
       ),
       { numRuns: 60 },
     );
+  });
+
+  it("pinned: ±1e-97 prints as a 99-character decimal that cannot fit a cell, so no value label is drawn", () => {
+    for (const scheme of ["sequential", "diverging"] as const) {
+      const s = prep({
+          cols: 2,
+          rows: 2,
+          values: Float64Array.of(-1e-97, 1e-97, 1e-97, 1e-97),
+          showValues: true,
+          color: { scheme },
+        }),
+        el = svgOf();
+      heatmapDriver.measureAndRender(s, env, el as unknown as SVGSVGElement, 31);
+      // Cells (270 px wide here) are still drawn; only the labels, at 7 px a character, are omitted.
+      expect(byClass(el, "axylo-cell").length).toBe(4);
+      expect(byClass(el, "axylo-cell-value").length).toBe(0);
+    }
   });
 
   it("author stops are used as given in every scheme, and cell fills come from the bucket palette", () => {

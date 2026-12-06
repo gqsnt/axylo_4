@@ -21,6 +21,7 @@ export class FakeElement {
   constructor(readonly ownerDocument: FakeDocument, readonly tagName: string, readonly namespaceURI: string | null = null) {}
 
   get id(): string { return this.attributes.get('id') ?? ''; }
+  set id(v: string) { this.attributes.set('id', String(v)); }
   get hidden(): boolean { return this.attributes.has('hidden'); }
   set hidden(v: boolean) { if (v) this.attributes.set('hidden', ''); else this.attributes.delete('hidden'); }
   get firstChild(): FakeElement | null { return this.children[0] ?? null; }

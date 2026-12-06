@@ -425,6 +425,22 @@ describe("animate() entrance", () => {
     chart.destroy();
   });
 
+  // The first paint is the entrance whether or not it moved: a reader who leaves reduced motion or forced colors
+  // and then resizes must not see every chart on the page replay its entrance.
+  for (const q of ["(prefers-reduced-motion: reduce)", "(forced-colors: active)"]) {
+    it(`a resize after a quiet first paint under ${q} never replays the entrance`, async () => {
+      for (const m of [mountBar, mountLine, mountDonut]) {
+        const { doc, chart } = await run(m, animate(), (d) => d.media.add(q));
+        expect(doc.animations.length).toBe(0);
+        doc.media.delete(q);
+        chart.resize(500, 260);
+        await Promise.resolve();
+        expect(doc.animations.length).toBe(0);
+        chart.destroy();
+      }
+    });
+  }
+
   it("destroy cancels every active animation", async () => {
     const { doc, chart } = await run(mountDonut);
     expect(doc.animations.length).toBeGreaterThan(0);

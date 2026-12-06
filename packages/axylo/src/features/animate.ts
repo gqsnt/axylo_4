@@ -274,6 +274,9 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
               )
             : [];
         const update = played;
+        // The first paint is the entrance even when it stayed still, so leaving reduced motion or forced colors
+        // never replays it on a later resize.
+        played = true;
         // Freeze where every bar is on screen before any running motion is cancelled.
         const now = new Map<string, Snapshot>();
         for (const [key, snap] of snapshots)
@@ -626,8 +629,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
             owned.set(m, snap);
           }
         }
-        if (played || quiet) return;
-        played = true;
+        if (update || quiet) return;
         // Waterfall, gauge and sankey own their whole entrance above; the track, zones and ticks appear at once.
         // Bubbles and hierarchies have no entrance (motion policy): they paint at once and only move on update.
         if (wf || sk || /^(gauge|bubble|treemap|sunburst|tree)$/.test(kind)) return;
