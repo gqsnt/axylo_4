@@ -51,6 +51,7 @@ import {
   project,
   renderLineFrame,
   zeroGridPath,
+  fitTick,
   fitYAxis,
   validDomain,
   type Domain,
@@ -959,7 +960,15 @@ function measureAndRender(
     right = axisW(state.r),
     plot: Plot = { left, top: 16, width: w - left - right, height: h - 72 - (state.nt ? 18 : 0) },
     tickCount = Math.max(2, Math.floor(plot.height / 36)),
-    y = fitYAxis(plot, w, frameAxis(state.l, tickCount, env.locale, state.sk, "Left Y"));
+    y = fitYAxis(plot, w, frameAxis(state.l, tickCount, env.locale, state.sk, "Left Y")),
+    rightAxis = state.r && frameAxis(state.r, tickCount, env.locale, state.sk, "Right Y"),
+    // Long right ticks widen their margin like the left axis, or they print over the title and past the edge.
+    rightTitle = rightAxis?.label ? 26 : 12,
+    rightWidth = Math.max(
+      right,
+      Math.min(w * 0.35, Math.max(0, ...(rightAxis?.ticks.map((t) => rightAxis.format(t).length) ?? [])) * 7 + rightTitle),
+    );
+  plot.width -= rightWidth - right;
   state.plot = null;
   initialAttrs(svg, {
     viewBox: `0 0 ${Math.max(1, w)} ${h}`,
@@ -1040,8 +1049,7 @@ function measureAndRender(
     });
   };
   axisLine(tail, plot.left);
-  if (state.r) {
-    const rightAxis = frameAxis(state.r, tickCount, env.locale, state.sk, "Right Y");
+  if (state.r && rightAxis) {
     const edge = plot.left + plot.width,
       center = plot.top + plot.height / 2;
     const g = tail.write("g", { class: "axylo-axis axylo-y-right", "data-axis": "right" });
@@ -1051,7 +1059,7 @@ function measureAndRender(
       right.write(
         "text",
         { x: edge + 6, y: project(t, state.r.d, plot.top + plot.height, -plot.height) + 4 },
-        rightAxis.format(t),
+        fitTick(rightAxis.format(t), rightWidth - rightTitle),
       );
     if (rightAxis.label)
       right.write(
@@ -1212,6 +1220,7 @@ export const cartesianDriver: TableDriver<CartesianOptions, CartesianState, Cart
     adoptCursors(svg, seeds, framed ? 5 : 0);
   },
   defaultLookupMode: "nearest",
+  seriesIndex: (s, i) => layerAt(s.layers, i, false)?.i ?? -1,
   prepare,
   measureAndRender,
   summary(s) {

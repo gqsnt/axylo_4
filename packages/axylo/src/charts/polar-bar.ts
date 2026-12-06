@@ -144,7 +144,7 @@ function polarBarDraw(s: PolarBarState, { width, height }: RenderEnv, svg: SVGSV
       const k = i % m;
       put("path", {
         d: sectorPath(c, inner, outer, s.start + from, s.start + to), class: "axylo-slice axylo-arc",
-        "data-index": i, fill: s.series[k]!.color ?? color(!radial && m === 1 ? (i / m) | 0 : k), "fill-rule": "evenodd",
+        "data-index": i, "data-series": k, fill: s.series[k]!.color ?? color(!radial && m === 1 ? (i / m) | 0 : k), "fill-rule": "evenodd",
       });
     }
   });
@@ -203,6 +203,7 @@ export function polarBarLookup(s: PolarBarState): LookupIndex {
 export const polarBarDriver: TableDriver<PolarBarOptions, PolarBarState, PolarBarPoint> = {
   cssTheme: true,
   adoptSvg: adoptRootCursor,
+  seriesIndex: (s, index) => index % s.series.length,
   kind: "polarBar",
   defaultLookupMode: "nearest",
   prepare: (options, sink) => wrapPrepared(preparePolarBar(options, sink)),

@@ -1,13 +1,13 @@
 {
- "commit": "8cfdb4dab2166fbdd4df22c61416c93bfbc148cd",
+ "commit": "b119e5c46a197d422552c0e8714c69acef850a1f",
  "dirty": true,
- "measuredAt": "2026-12-06T02:16:07.203Z",
- "date": "2026-12-06T02:16:07.203Z",
+ "measuredAt": "2026-12-06T02:16:58.986Z",
+ "date": "2026-12-06T02:16:58.986Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T02:16:05.021Z",
-  "axylo": "sha512-tPpau/avfWW4XrNZ8hbHBtjAJKoa6UJO+YHVLI1H8k8bLefCWT9ow6mGE8Qa1d51VHElJxD5rt1at4JfELhh7A==",
-  "commit": "8cfdb4dab2166fbdd4df22c61416c93bfbc148cd",
+  "at": "2026-12-06T02:16:56.767Z",
+  "axylo": "sha512-hou+lOSn7+68cckV3/5lHzIiJ8pUqWY4ctio48AaWXoYD1opfTNArodmfebvi18BY0YdYylpuidXDO3oB7FaVQ==",
+  "commit": "b119e5c46a197d422552c0e8714c69acef850a1f",
   "dirty": true
  },
  "cssFileBytes": 10341,
@@ -48,11 +48,11 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 297450,
-   "jsGzipBytes": 119320,
+   "minBytes": 297682,
+   "jsGzipBytes": 119421,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 119320,
-   "totalKiB": 116.52,
+   "totalGzipBytes": 119421,
+   "totalKiB": 116.62,
    "targetKiB": 116.8125,
    "targetBytes": 119616,
    "over": false
@@ -169,11 +169,11 @@
   },
   {
    "entry": "cartesian (export * from 'axylo/charts/cartesian')",
-   "minBytes": 41638,
-   "jsGzipBytes": 19414,
+   "minBytes": 41813,
+   "jsGzipBytes": 19494,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 19414,
-   "totalKiB": 18.96,
+   "totalGzipBytes": 19494,
+   "totalKiB": 19.04,
    "targetKiB": 19.3125,
    "targetBytes": 19776,
    "over": false
@@ -279,11 +279,11 @@
   },
   {
    "entry": "polar-bar (export * from 'axylo/charts/polar-bar')",
-   "minBytes": 21780,
-   "jsGzipBytes": 10108,
+   "minBytes": 21833,
+   "jsGzipBytes": 10125,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 10108,
-   "totalKiB": 9.87,
+   "totalGzipBytes": 10125,
+   "totalKiB": 9.89,
    "targetKiB": 14,
    "targetBytes": 14336,
    "over": false
@@ -521,11 +521,11 @@
   },
   {
    "entry": "polar (export * from 'axylo/polar')",
-   "minBytes": 37186,
-   "jsGzipBytes": 15531,
+   "minBytes": 37239,
+   "jsGzipBytes": 15543,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 15531,
-   "totalKiB": 15.17,
+   "totalGzipBytes": 15543,
+   "totalKiB": 15.18,
    "targetKiB": 15.1875,
    "targetBytes": 15552,
    "over": false
@@ -763,11 +763,11 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 298077,
-   "jsGzipBytes": 119917,
+   "minBytes": 298309,
+   "jsGzipBytes": 120003,
    "cssFileGzipBytes": 2751,
-   "totalGzipBytes": 122668,
-   "totalKiB": 119.79,
+   "totalGzipBytes": 122754,
+   "totalKiB": 119.88,
    "targetKiB": 120.1875,
    "targetBytes": 123072,
    "over": false
@@ -807,14 +807,14 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 297513,
-  "splitRebuiltMinBytes": 297450,
+  "rebuiltMinBytes": 297745,
+  "splitRebuiltMinBytes": 297682,
   "driftBytes": 0,
-  "packedMinBytes": 297450,
+  "packedMinBytes": 297682,
   "directories": [
    {
     "directory": "charts",
-    "min B": 213214,
+    "min B": 213446,
     "share": "72.0%"
    },
    {
@@ -866,7 +866,7 @@
   "modules": [
    {
     "file": "charts/cartesian.ts",
-    "bytes": 16421
+    "bytes": 16600
    },
    {
     "file": "charts/parallel.ts",
@@ -993,12 +993,12 @@
     "bytes": 4024
    },
    {
-    "file": "charts/histogram.ts",
-    "bytes": 3974
+    "file": "charts/polar-bar.ts",
+    "bytes": 4010
    },
    {
-    "file": "charts/polar-bar.ts",
-    "bytes": 3957
+    "file": "charts/histogram.ts",
+    "bytes": 3974
    },
    {
     "file": "defaults/hover-canvas.ts",
