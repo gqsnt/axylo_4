@@ -74,8 +74,8 @@ function connectors(path: string, stagger: boolean): Keyframe[] {
  * `ShellHost<unknown, unknown>` would reject every typed chart: its `chart.update` takes the chart's own options.
  */
 // Reading exact colors, prices, quartiles or a point cloud while marks move misleads, so these paint instantly.
-const still =
-  "heatmap calendar horizon parallel candlestick scatter boxplot violin ridgeline".split(" ");
+// A regex literal, not a split string: module scope must stay free of calls so a bare import drops to nothing.
+const still = /^(?:heatmap|calendar|horizon|parallel|candlestick|scatter|boxplot|violin|ridgeline)$/;
 
 // A bar subpath as [lo, hi, base, end, radius]: category span, value-axis pixels and corner radius.
 type Box = number[];
@@ -156,7 +156,8 @@ function keysOf(state: unknown, series: number, count: number): string[] {
 }
 
 type Ring = { x: number; y: number; inner: number; outer: number };
-const TURN = 2 * Math.PI;
+// 2π as a literal: a Math.PI read at module scope is a property access bundlers keep without annotations.
+const TURN = 6.283185307179586;
 // Same convention as the polar drivers (12 o'clock, clockwise), inlined so this feature pulls in no polar chunk.
 const polarXY = (g: Ring, r: number, a: number) =>
   `${g.x + Math.sin(a) * r},${g.y - Math.cos(a) * r}`;
@@ -262,7 +263,7 @@ export function animate(options: AnimateOptions = {}): AnyFeature<AnimateHost> {
         const quiet =
           !svg ||
           duration <= 0 ||
-          still.includes(kind) ||
+          still.test(kind) ||
           media(svg, "(prefers-reduced-motion: reduce)") ||
           media(svg, "(forced-colors: active)");
         const orientation = (next as { orientation?: string } | null)?.orientation;
