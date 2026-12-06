@@ -118,9 +118,10 @@ export function prepareRadar(options: RadarOptions, sink: DiagnosticSink): Radar
       if (finite(v)) high = Math.max(high, v);
       else if (a < vals.length && !bad++) first = s;
     }
-    const lo = (min[a] = spec.min ?? 0),
-      hi = (max[a] = spec.max ?? (high > lo ? high : lo + 1));
-    if (!(finite(lo) && finite(hi) && hi > lo))
+    // A BigInt bound throws when added to or stored in the Float64Array, so both are checked before either.
+    const lo = spec.min ?? 0,
+      hi = finite(lo) ? (spec.max ?? (high > lo ? high : lo + 1)) : lo;
+    if (!(finite(hi) && hi > lo))
       return (
         report(
           sink,
@@ -129,6 +130,8 @@ export function prepareRadar(options: RadarOptions, sink: DiagnosticSink): Radar
         ),
         null
       );
+    min[a] = lo;
+    max[a] = hi;
     for (let s = 0; s < series.length; s++) {
       const v = series[s]!.values[a];
       if (finite(v) && (v < lo || v > hi) && !clipped++) firstClipped = s;
@@ -156,7 +159,7 @@ export function prepareRadar(options: RadarOptions, sink: DiagnosticSink): Radar
     min,
     max,
     spokes,
-    levels: clamp(Math.floor(options.levels ?? 4) || 4, 1, 10),
+    levels: clamp(Math.floor(Number(options.levels ?? 4)) || 4, 1, 10),
     values: numberFormat(options.locale),
     geometry: null,
   };

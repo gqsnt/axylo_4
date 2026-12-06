@@ -74,7 +74,8 @@ describe("line: increasing finite numbers are still certified in the one scan, w
   it("accepts any increasing finite column, plain or typed, with plain or typed values", () => {
     fc.assert(
       fc.property(
-        fc.uniqueArray(fc.double({ noNaN: true, noDefaultInfinity: true }), { maxLength: 40 }),
+        // SameValueZero: the default (Object.is) treats 0 and -0 as distinct, and AX108 rightly refuses [0, -0] as a repeat.
+        fc.uniqueArray(fc.double({ noNaN: true, noDefaultInfinity: true }), { maxLength: 40, comparator: "SameValueZero" }),
         fc.boolean(),
         fc.boolean(),
         (numbers, typedX, typedY) => {

@@ -69,6 +69,9 @@ interface SankeyState {
   readonly mass: Float64Array;
   readonly sums: Float64Array;
   readonly peak: number;
+  readonly nodeWidth: number;
+  readonly nodePadding: number;
+  readonly iterations: number;
   vertical?: VerticalLayout;
   previous?: VerticalLayout;
   readonly total: number;
@@ -152,8 +155,18 @@ export function prepareSankey(options: SankeyOptions, sink: DiagnosticSink): San
     sums[c]! += Math.max(inflow[v]!, outflow[v]!);
     peak = Math.max(peak, sums[c]!);
   }
+  // Layout arithmetic carries a NaN into every node and ribbon x, and a BigInt throws in the middle of a draw.
+  // Negative sizes and counts have always meant zero.
+  const scalars = { nodeWidth: 12, nodePadding: 8, iterations: 16 };
+  let field: keyof typeof scalars;
+  for (field in scalars) {
+    const v = options[field] ?? scalars[field];
+    if (finite(v)) scalars[field] = Math.max(0, v);
+    else flowError(sink, "AX150", field, -1, __DEV__ ? "This Sankey option must be a finite number; its default is used." : "", "warning");
+  }
   return {
     byColumn, degrees, sums, peak, mass,
+    ...scalars,
     options, sink, ids, labels, colors, source, target, weight, inflow, outflow, column,
     columns: maxDepth + 1, total, values: numberFormat(options.locale), percents: percentFormat(options.locale),
     nodeBox: null, ribbon: null, plot: null,
@@ -174,7 +187,7 @@ export function sankeyLayout(s: SankeyState, x0: number, y0: number, W: number, 
     s.vertical = layout;
   }
   const { box, ribbon } = layout, C = s.columns;
-  const nw = Math.min(Math.max(0, s.options.nodeWidth ?? 12), C > 1 ? (W / C) * 0.5 : W);
+  const nw = Math.min(s.nodeWidth, C > 1 ? (W / C) * 0.5 : W);
   const step = C > 1 ? (W - nw) / (C - 1) : 0;
   for (let v = 0; v < s.labels.length; v++) {
     const b = v * 4;
@@ -194,7 +207,7 @@ export function sankeyLayout(s: SankeyState, x0: number, y0: number, W: number, 
 function verticalLayout(s: SankeyState, y0: number, H: number): VerticalLayout | undefined {
   const { peak, sums, byColumn, degrees, mass, source, target } = s;
   const n = s.labels.length, m = s.weight.length, C = s.columns;
-  const pad = Math.max(0, s.options.nodePadding ?? 8);
+  const pad = s.nodePadding;
   let ky = Infinity;
   for (let c = 0; c < C; c++)
     if (sums[c]! > 0) {
@@ -222,7 +235,7 @@ function verticalLayout(s: SankeyState, y0: number, H: number): VerticalLayout |
       bottom = (y[v] = clamp(y[v]!, 0, bottom - tall[v]!)) - pad;
     }
   };
-  const iterations = clamp(Math.floor(s.options.iterations ?? 16), 0, 64);
+  const iterations = Math.min(Math.floor(s.iterations), 64);
   // Node boxes have no screen coordinates until the bands settle.
   const centre = box.subarray(n, n * 2), middle = box.subarray(n * 2, n * 3);
   let remaining = iterations;
