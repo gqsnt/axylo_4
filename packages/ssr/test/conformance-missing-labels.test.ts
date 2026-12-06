@@ -11,7 +11,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { ChartDriver } from "axylo/shell";
-import { barDriver, dumbbellDriver, heatmapDriver, lollipopDriver, slopeDriver } from "axylo";
+import { barDriver, dumbbellDriver, heatmapDriver, lollipopDriver, parallelDriver, slopeDriver } from "axylo";
 import { renderTableHtml, renderToString } from "../src/index.js";
 
 type Label = string | undefined | null;
@@ -84,6 +84,15 @@ const DRIVERS: readonly LabelledDriver[] = [
       xLabels: ["First", "Second"],
       yLabels,
       values: [1, 4, 2, 5, 3, 6],
+    }),
+  },
+  {
+    name: "parallel dimension labels",
+    driver: parallelDriver,
+    options: (labels) => ({
+      label: "Ranking",
+      names: ["Alpha", "Beta"],
+      dimensions: labels.map((label, i) => ({ label, values: [1 + i, 4 - i] })),
     }),
   },
 ];
@@ -173,5 +182,4 @@ describe("a missing label is never printed as `undefined` or `null`, on any surf
 
   // Same contract, fixes queued in other clones; move each into DRIVERS when its patch lands.
   it.todo("polarBar, funnel, waterfall, radar, donut (queued: lab-w34-axis-dx-sre)");
-  it.todo("parallel dimension labels (charts/parallel.ts is held by lab-w24-axis-arch-speed-3)");
 });

@@ -122,14 +122,18 @@ function stateOf(el: object): State {
   return s;
 }
 
-function parseDim(raw: string | null): number | undefined {
+function parseDim(raw: string | number | null): number | undefined {
   // A missing or empty attribute reads as 0, which the positive check below rejects with the rest.
   const n = Number(raw);
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
 function dimsOf(el: HTMLElement, s: State): readonly [number | undefined, number | undefined] {
-  return s.z ? [s.z.width, s.z.height] : [parseDim(el.getAttribute('width')), parseDim(el.getAttribute('height'))];
+  // The `size` property is the same setting as the attributes, so it passes the same check: a page that computes
+  // NaN, 0 or a negative size (a hidden container measured too early) gets a chart that follows its box, as the
+  // attribute gives, rather than a driver handed that number as a fixed dimension.
+  const z = s.z;
+  return [parseDim(z ? z.width : el.getAttribute('width')), parseDim(z ? z.height : el.getAttribute('height'))];
 }
 
 function emitEvent(el: HTMLElement, name: string, detail: unknown): void {

@@ -1259,3 +1259,70 @@ describe('@axylo/web-components bundle hygiene & gzip-9 budget', () => {
     expect(gzBytes).toBeLessThanOrEqual(2048);
   });
 });
+
+// README: the `size` property and the `width`/`height` attributes are one setting, "Fixed CSS pixel dimensions".
+// A dimension that is not a positive finite number fixes nothing, so the chart follows its box: the fake
+// element's client box is 640 x 360 (FakeHTMLElement.clientWidth / clientHeight above).
+describe('@axylo/web-components: an unusable size dimension, as a property or as an attribute', () => {
+  const BOX = { width: 640, height: 360 };
+  const UNUSABLE: readonly (readonly [string, number])[] = [
+    ['NaN', Number.NaN],
+    ['0', 0],
+    ['a negative number', -300],
+    ['Infinity', Number.POSITIVE_INFINITY],
+    ['-Infinity', Number.NEGATIVE_INFINITY],
+  ];
+
+  const mounted = async (prepare: (el: AxyloChartElement & FakeHTMLElement) => void): Promise<{ el: AxyloChartElement & FakeHTMLElement; metrics: SpyMetrics }> => {
+    const doc = new FakeDocument();
+    const el = createRegisteredElement(doc);
+    const { driver, metrics } = makeSpyDriver('line');
+    el.driver = driver;
+    el.options = { values: [1, 2, 3] };
+    prepare(el);
+    doc.body.append(el);
+    await el.ready;
+    await flushMacrotask();
+    return { el, metrics };
+  };
+
+  for (const [name, value] of UNUSABLE) {
+    it(`${name}: the chart is mounted at its box, never at ${name}`, async () => {
+      const viaAttribute = await mounted((el) => {
+        el.setAttribute('width', String(value));
+        el.setAttribute('height', String(value));
+      });
+      expect(viaAttribute.metrics.lastEnv).toEqual(BOX);
+
+      const viaProperty = await mounted((el) => {
+        el.size = { width: value, height: value };
+      });
+      expect(viaProperty.metrics.lastEnv).toEqual(BOX);
+    });
+
+    it(`${name}: assigned to a chart drawn at a fixed size, the chart returns to its box`, async () => {
+      const { el, metrics } = await mounted((element) => {
+        element.size = { width: 400, height: 200 };
+      });
+      expect(metrics.lastEnv).toEqual({ width: 400, height: 200 });
+
+      el.size = { width: value, height: value };
+      await flushMacrotask();
+      expect(metrics.lastEnv).toEqual(BOX);
+    });
+
+    it(`${name} for one dimension keeps the usable one and measures the other`, async () => {
+      const { metrics } = await mounted((el) => {
+        el.size = { width: 500, height: value };
+      });
+      expect(metrics.lastEnv).toEqual({ width: 500, height: BOX.height });
+    });
+  }
+
+  it('a numeric string from an untyped page is the number it spells, as the attribute reads it', async () => {
+    const { metrics } = await mounted((el) => {
+      el.size = { width: '600', height: '300' } as unknown as { width: number; height: number };
+    });
+    expect(metrics.lastEnv).toEqual({ width: 600, height: 300 });
+  });
+});

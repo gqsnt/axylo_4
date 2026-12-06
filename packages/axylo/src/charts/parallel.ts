@@ -72,7 +72,7 @@ interface ScreenAxis {
   y(value: number): number;
 }
 
-interface ParallelState {
+export interface ParallelState {
   readonly options: ParallelOptions;
   readonly sink: DiagnosticSink;
   readonly dims: readonly ParallelDimension[];
@@ -100,6 +100,8 @@ interface ParallelState {
 const DEFAULT_MAX = 1500;
 const midOf = (a: number, b: number): number => (Number.isFinite(a + b) ? (a + b) / 2 : a / 2 + b / 2);
 const mapOrder = <T>(s: ParallelState, f: (d: number) => T): T[] => Array.from(s.order, f);
+// A missing label falls back to the 1-based position, as the sibling drivers do.
+const dimLabel = (s: ParallelState, d: number): string => "" + (s.dims[d]!.label ?? d + 1);
 const rowName = (s: ParallelState, r: number): string => s.options.names?.[r] ?? `Row ${r + 1}`;
 const valueText = (s: ParallelState, d: ParallelDimension, v: number, tick?: string): string => {
   if (!Number.isFinite(v)) return "No data";
@@ -174,32 +176,44 @@ const statsOf = (out: Float64Array, at: number, values: Float64Array, count: num
   out[at + 2] = count & 1 ? upper : midOf(lower, upper);
 };
 
-function pairStats(s: ParallelState): Float64Array {
+// One scratch column, kept only until the microtask after the render so a 1M-row chart does not pin it.
+let pairScratch: Float64Array | undefined;
+
+export function pairStats(s: ParallelState): Float64Array {
   const { active, order, dims } = s,
     m = dims.length,
-    out = new Float64Array(6 * (m - 1)).fill(NaN);
-  const left = new Float64Array(active.length),
-    right = new Float64Array(active.length),
-    indices = active instanceof Uint32Array ? active : undefined;
+    rows = active.length,
+    out = new Float64Array(6 * (m - 1)).fill(NaN),
+    indices = active instanceof Uint32Array ? active : undefined,
+    cached = pairScratch;
+  pairScratch = undefined;
+  if (!cached) queueMicrotask(() => (pairScratch = undefined));
+  const scratch = cached && cached.length >= rows ? cached : new Float64Array(rows + (cached ? rows >>> 3 : 0));
   let previousFull = false;
   for (let p = 0; p + 1 < m; p++) {
     const a = dims[order[p]!]!.values, b = dims[order[p + 1]!]!.values;
     let n = 0;
-    for (let i = 0; i < active.length; i++) {
-      const r = indices?.[i] ?? i,
-        u = a[r]!,
-        v = b[r]!;
-      if (Number.isFinite(u) && Number.isFinite(v)) ((left[n] = u), (right[n++] = v));
+    for (let i = 0; i < rows; i++) {
+      const r = indices?.[i] ?? i, v = b[r]!;
+      if (Number.isFinite(a[r]!) && Number.isFinite(v)) scratch[n++] = v;
     }
-    const full = n === active.length, at = p * 6;
+    const full = n === rows, at = p * 6;
     if (n) {
+      statsOf(out, at + 3, scratch, n);
       // Neighbouring full pairs use exactly the same rows for their shared dimension.
       if (previousFull && full) out.copyWithin(at, at - 3, at);
-      else statsOf(out, at, left, n);
-      statsOf(out, at + 3, right, n);
+      else {
+        let k = 0;
+        for (let i = 0; i < rows; i++) {
+          const r = indices?.[i] ?? i;
+          if (full || (Number.isFinite(a[r]!) && Number.isFinite(b[r]!))) scratch[k++] = a[r]!;
+        }
+        statsOf(out, at, scratch, k);
+      }
     }
     previousFull = full;
   }
+  pairScratch = scratch;
   return out;
 }
 
@@ -321,7 +335,7 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       };
       // A header centres on its axis and slides inward only as far as the viewBox edge needs; past 20% condensed
       // it is cut with an ellipsis, so "Displacement" never runs over "Horsepower" on a narrow tile.
-      const label = "" + one.label;
+      const label = dimLabel(s, d);
       fit("axylo-label axylo-header", label.length * 5.6 > available ? label.slice(0, Math.max(1, available / 5.6 - 1)).trimEnd() + "\u2026" : label, plot.top - 18, x, 0.5);
       const magnitude = Math.max(Math.abs(lo), Math.abs(hi));
       const notation = magnitude >= 1e15 || (magnitude > 0 && magnitude < 1e-3) ? "scientific"
@@ -402,7 +416,7 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
   },
   summary(s) {
     const brushed: string[] = [];
-    for (const k in s.options.brushes) brushed.push(s.dims[+k]!.label);
+    for (const k in s.options.brushes) brushed.push(dimLabel(s, +k));
     return `${s.options.label ?? "Parallel coordinates"}: ${s.active.length} of ${s.rows} rows across ${s.dims.length} dimensions${brushed.length ? `, filtered by ${brushed.join(", ")}.` : "."}`;
   },
   readPoint(s, index) {
@@ -417,10 +431,10 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       row,
       name: rowName(s, row),
       dimensionIndex: d,
-      dimension: one.label,
+      dimension: dimLabel(s, d),
       value: Number.isFinite(v) ? v : null,
     };
-    return { index, point, text: `${point.name}, ${one.label}: ${valueText(s, one, v)}` };
+    return { index, point, text: `${point.name}, ${point.dimension}: ${valueText(s, one, v)}` };
   },
   navigate(s, index, key: NavigationKey) {
     const m = s.dims.length, n = s.active.length;
@@ -432,7 +446,7 @@ export const parallelDriver: TableDriver<ParallelOptions, ParallelState, Paralle
       : navigateIndex(n, i, key) * m + p;
   },
   table: (s, page, size, raw?: NumberText) =>
-    pageOf(["Row", ...mapOrder(s, (d) => s.dims[d]!.label)], s.active.length, page, size, (i) => {
+    pageOf(["Row", ...mapOrder(s, (d) => dimLabel(s, d))], s.active.length, page, size, (i) => {
       const r = s.active.at(i)!;
       return [rowName(s, r), ...mapOrder(s, (d) => (raw ? raw(s.dims[d]!.values[r]!) : valueText(s, s.dims[d]!, s.dims[d]!.values[r]!)))];
     }),
