@@ -100,15 +100,17 @@ type VisitImages = (visit: (origin: number, displacement: number) => void) => vo
  * kernel's relative error below 3e-5. Integrating the pointwise bound gives the same bound on cell mass.
  * The reach cutoff is discontinuous, so cells where its absolute error matters use the direct evaluator.
  */
-function binned(n: number, h: number, lo: number, hi: number, rho: Float64Array, images: VisitImages): boolean {
+function binned(
+  n: number, h: number, lo: number, hi: number, rho: Float64Array, images: VisitImages, done: Uint8Array,
+): void {
   const last = rho.length - 1, step = (hi - lo) / last, width = step / h;
   const stride = Math.ceil(128 * width), pitch = width / stride;
   const reach = Math.ceil(REACH / pitch + stride / 2);
   const length = last * stride + 2 * reach + 1;
-  // One cell spans at most h. At its coordinate magnitude, a step must also exceed 2^28 ulps
-  // (2^(52−24)), so midpoint rounding is negligible in bandwidth units. Cap scratch independently of n.
-  if (!(width <= 1 && length <= 65536 &&
-    step > Math.max(-lo, hi, 2 ** -900) * 2 ** -24)) return false;
+  // The stride keeps the pitch at most 1/128 of h even for cells wider than h. At its coordinate magnitude, a step
+  // must also exceed 2^28 ulps (2^(52−24)), so midpoint rounding is negligible in bandwidth units. Cap scratch.
+  if (!(length <= 65536 &&
+    step > Math.max(-lo, hi, 2 ** -900) * 2 ** -24)) return;
 
   const bins = doubles(length), kernel = doubles(2 * reach + 1);
   images((origin, displacement) => {
@@ -129,14 +131,10 @@ function binned(n: number, h: number, lo: number, hi: number, rho: Float64Array,
     for (let j = 0; j < kernel.length; j++) sum += bins[start + j]! * kernel[j]!;
     sum /= lower + upper;
     // A reach crossing can change a whole cell contribution at ~5e-16 per image. In a sparse tail this
-    // absolute error need not be small relative to the density. Re-evaluate such grids with exact cutoffs.
-    if (!(sum > n * 1e-9)) {
-      rho.fill(0);
-      return false;
-    }
-    rho[k] = sum;
+    // absolute error need not be small relative to the density: only such cells are re-evaluated exactly.
+    // Values take the direct evaluator's units (mass · half / cell width), so the two kinds of cell mix.
+    if ((done[k] = +(sum > n * 1e-9))) rho[k] = sum * last * width / 2;
   }
-  return true;
 }
 
 export function reflectedDensity(
@@ -228,7 +226,10 @@ function evaluateGrid(
       if (b < Infinity) visit(b, gap(x, b, h));
     }
   };
-  if (!reflect?.(sample, h, a, b, edge, rho) && (!useBins || !binned(sample.length, h, lo, hi, rho, images))) {
+  // Cells the binned pass covered; the direct evaluator fills the rest.
+  const done = new Uint8Array(points);
+  if (!reflect?.(sample, h, a, b, edge, rho) &&
+    (useBins && binned(sample.length, h, lo, hi, rho, images, done), done.includes(0))) {
     // Cell values are mean densities in units of half the grid width: a cell's mass times half / its width. The
     // grid here is at least 3 · h wide (L > 2 · REACH · h), so no cell's width underflows in standard units.
     // Adds one kernel to every cell within reach. `z` maps an edge to its standard score, increasing in the edge.
@@ -246,7 +247,7 @@ function evaluateGrid(
         // clamp a few ulps wide with h far below its step, half / h would overflow before the normalization removes
         // the common scale: the floor half · 1e-289 (~2^-960) keeps that cell's value at most ~2^960 times the others
         // and their sum finite, while the peak stays there.
-        rho[c] = rho[c]! + between(zu, zv) * (half / (edge[c + 1]! - edge[c]! || h + half * 1e-289));
+        if (!done[c]) rho[c] = rho[c]! + between(zu, zv) * (half / (edge[c + 1]! - edge[c]! || h + half * 1e-289));
         zu = zv;
       }
     });
