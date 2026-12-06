@@ -49,7 +49,7 @@ export function crosshair(
       const place = (x: number, y: number, snap: boolean) => {
         const plot = host.geometry?.()?.plot;
         const box = plot ?? (svg && bounds());
-        if (!box || !(box.width > 0 && box.height > 0)) {
+        if (!(box && box.width > 0 && box.height > 0)) {
           hide();
           return;
         }

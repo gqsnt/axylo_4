@@ -18,6 +18,8 @@ import {
   BRANCH,
   LEAF_INVALID,
   LEAF_MISSING,
+  childAt,
+  childCount,
   isBranch,
   isPositive,
   ratio,
@@ -26,9 +28,8 @@ import {
   sampledHierarchyIssues,
   subtreeEnd,
 } from "../hierarchy/tree.js";
-import { navigate as navigateTree, type HierarchyKey } from "../hierarchy/nav.js";
 import { fastNumberFormatter, formatExact, formatPercent1 } from "../format/fast.js";
-import { color, clearSvg, inRange, pageOf, plotOf } from "./basic-core.js";
+import { color, clearSvg, inRange, navigateIndex, pageOf, plotOf } from "./basic-core.js";
 import type { KeyedMarks, SsrSeeds } from "../shell/adopt.js";
 import { beginCursor, type SvgCursor } from "./cursor.js";
 import { INK, MUTED_INK, slotInk } from "./polar-core.js";
@@ -248,17 +249,22 @@ export function hierarchyNavigate(
     const p = m.parent[root]!;
     return p < 0 ? (focus === root ? root : { focus: root, select: false }) : drill(p, root, false);
   }
-  const activate = key === "Enter" || key === " ";
-  const next = navigateTree(m, { root, focus }, key as HierarchyKey, mode);
-  if (next.root !== root)
-    return drill(
-      next.root,
-      next.focus,
-      activate && m.depth[next.root]! > m.depth[root]!,
-    );
-  return activate || next.select
-    ? { focus: next.focus, select: next.select }
-    : next.focus;
+  const parent = m.parent[focus]!;
+  if (key === "ArrowUp")
+    return parent < 0 ? focus : focus === root ? drill(parent, parent, false) : parent;
+
+  const child = childCount(m, focus) ? childAt(m, focus, 0) : focus;
+  if (key === "ArrowDown") return child;
+  if (key === "Enter" || key === " ") {
+    if (child === focus && mode === "treemap") return { focus, select: true };
+    if (focus !== root) return drill(focus, child, true);
+    // Activating a centred sunburst leaf returns to its parent, with focus on the former centre.
+    if (child === focus && parent >= 0) return drill(parent, focus, false);
+    return { focus: child, select: false };
+  }
+  if (focus === root || parent < 0) return focus;
+  const place = navigateIndex(childCount(m, parent), m.sibling[focus]!, key);
+  return childAt(m, parent, place);
 }
 
 export function hierarchyTable(

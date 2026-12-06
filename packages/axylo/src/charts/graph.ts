@@ -135,8 +135,7 @@ const LEAF_MAX = 4;
 function extent(values: Float64Array): [number, number] {
   let lo = Infinity,
     hi = -Infinity;
-  for (let i = 0; i < values.length; i++) {
-    const v = values[i]!;
+  for (const v of values) {
     if (v < lo) lo = v;
     if (v > hi) hi = v;
   }
@@ -334,21 +333,23 @@ function norm(x: number, y: number): number {
 
 function graphAdjacency(start: Int32Array, source: Int32Array, target: Int32Array): Int32Array {
   const n = start.length - 1,
-    next = start.slice(0, n),
     adj = new Int32Array(start[n]!);
   for (let e = 0; e < source.length; e++) {
     const s = source[e]!,
       t = target[e]!;
-    if (s !== t) ((adj[next[s]!++] = t), (adj[next[t]!++] = s));
+    if (s !== t) {
+      adj[start[s]!++] = t;
+      adj[start[t]!++] = s;
+    }
   }
-  let write = 0;
-  // The unvisited ranges still use their original offsets while this prefix compacts.
+  let write = 0, from = 0;
+  // Filling advances every offset to its exclusive end. Compact those ranges in order.
   for (let i = 0; i < n; i++) {
-    const from = start[i]!,
-      to = next[i]!;
+    const to = start[i]!;
     start[i] = write;
     if (to - from > 1) adj.subarray(from, to).sort();
     for (let k = from, prev = -1; k < to; k++) if (adj[k]! !== prev) adj[write++] = prev = adj[k]!;
+    from = to;
   }
   start[n] = write;
   return adj.subarray(0, write);

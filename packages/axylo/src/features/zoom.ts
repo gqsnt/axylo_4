@@ -156,7 +156,7 @@ export function zoom(opts: ZoomOptions = {}): FeaturePlugin<ZoomHost, ZoomCapabi
         if (gone || (d && !validDomain(d))) return;
         current = d ?? null;
         // Fast path: viewFast updates the x view in-place without re-running prepare() and emits 'view' itself.
-        const fast = !!d && !!host.viewFast?.(d);
+        const fast = d && host.viewFast?.(d);
         if (gone) return;
         if (!fast) {
           const o = host.options();

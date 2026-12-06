@@ -155,41 +155,39 @@ function leafState(raw: unknown): number {
 /** Nested input grows as it is discovered; flat input already knows its reachable node count. */
 class Columns {
   count = 0;
-  parent: Int32Array;
-  depth: Uint32Array;
-  row: Int32Array;
-  state: Uint8Array;
-  value: Float64Array;
-  idKind: Uint8Array;
+  declare parent: Int32Array;
+  declare row: Int32Array;
+  declare state: Uint8Array;
+  declare value: Float64Array;
+  declare idKind: Uint8Array;
   readonly labels: string[];
   readonly ids: string[];
 
   constructor(count?: number) {
     this.labels = new Array<string>(count ?? 0);
     this.ids = new Array<string>(count ?? 0);
-    const size = count ?? 16;
-    this.parent = new Int32Array(size);
-    this.depth = new Uint32Array(size);
-    this.row = new Int32Array(size);
-    this.state = new Uint8Array(size);
-    this.value = new Float64Array(size);
-    this.idKind = new Uint8Array(size);
+    this.resize(count ?? 16);
+  }
+
+  resize(size: number): void {
+    const resize = <T extends Int32Array | Uint8Array | Float64Array>(
+      ctor: new (length: number) => T, old?: T,
+    ): T => {
+      const column = new ctor(size);
+      if (old) column.set(old.subarray(0, size));
+      return column;
+    };
+    this.parent = resize(Int32Array, this.parent);
+    this.row = resize(Int32Array, this.row);
+    this.state = resize(Uint8Array, this.state);
+    this.value = resize(Float64Array, this.value);
+    this.idKind = resize(Uint8Array, this.idKind);
   }
 
   add(parent: number, label: string, id: string, row: number, value: unknown): number {
     const i = this.count;
-    if (i === this.parent.length) {
-      const grow = <T extends Int32Array | Uint32Array | Uint8Array | Float64Array>(a: T): T => {
-        const b = new (a.constructor as new (n: number) => T)(a.length * 2);
-        b.set(a);
-        return b;
-      };
-      this.parent = grow(this.parent); this.depth = grow(this.depth); this.row = grow(this.row);
-      this.state = grow(this.state); this.value = grow(this.value);
-      this.idKind = grow(this.idKind);
-    }
+    if (i === this.parent.length) this.resize(i * 2);
     this.parent[i] = parent;
-    this.depth[i] = parent < 0 ? 0 : this.depth[parent]! + 1;
     this.row[i] = row;
     const s = leafState(value);
     this.state[i] = s;
@@ -354,15 +352,11 @@ function readNested(data: unknown, rootLabel: string, issues: HierarchyIssues): 
 
 function readFlat(rows: readonly unknown[], rootLabel: string, issues: HierarchyIssues): HierarchyModel {
   const byId = new Map<string, number>();
-  let invalidId = false;
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r];
     const id = isObject(row) ? idText(row.id) : null;
     if (id !== null && !byId.has(id)) byId.set(id, r);
-    else {
-      invalidId = true;
-      issues.sampleRow(r);
-    }
+    else issues.sampleRow(r);
   }
 
   // Each row has at most one parent. Only the forest reachable from the top-level rows can be placed:
@@ -404,7 +398,8 @@ function readFlat(rows: readonly unknown[], rootLabel: string, issues: Hierarchy
     // The popped stack link can now record its permanent preorder successor.
     link[r] = pending;
   }
-  if (invalidId) issues.report('AX191', 'id', rows.length - byId.size);
+  const invalid = rows.length - byId.size;
+  if (invalid) issues.report('AX191', 'id', invalid);
   const omitted = byId.size + Number(synthetic) - count;
   if (omitted) {
     for (const r of byId.values()) {
@@ -422,26 +417,24 @@ function readFlat(rows: readonly unknown[], rootLabel: string, issues: Hierarchy
   return finish(cols, synthetic, issues);
 }
 
-/** Keep exact-size columns, and release unused capacity from a nested walk. */
-function trim<T extends Int32Array | Uint32Array | Uint8Array | Float64Array>(column: T, count: number): T {
-  return column.length === count ? column : column.slice(0, count) as T;
-}
-
 function finish(cols: Columns, syntheticRoot: boolean, issues: HierarchyIssues): HierarchyModel {
   const count = cols.count;
-  const parent = trim(cols.parent, count);
-  const depth = trim(cols.depth, count);
-  const row = trim(cols.row, count);
+  // Flat input already has exact-size columns. Release spare capacity after a nested walk.
+  if (cols.parent.length !== count) cols.resize(count);
+  const { parent, row, value, state, idKind } = cols;
+  const depth = new Uint32Array(count);
   const childStart = new Int32Array(count + 1);
   const sibling = new Int32Array(count);
-  const value = trim(cols.value, count);
   const mant = new Float64Array(count);
   const expo = new Int32Array(count);
-  const state = trim(cols.state, count);
   let maxDepth = 0;
+  // Preorder guarantees that the parent's depth is known before visiting a child.
   for (let i = 0; i < count; i++) {
-    if (depth[i]! > maxDepth) maxDepth = depth[i]!;
-    if (parent[i]! >= 0) sibling[i] = childStart[parent[i]!]!++;
+    const p = parent[i]!;
+    if (p < 0) continue;
+    depth[i] = depth[p]! + 1;
+    maxDepth = Math.max(maxDepth, depth[i]!);
+    sibling[i] = childStart[p]!++;
   }
   // Start with exclusive ends. Filling backwards turns the same offsets into starts.
   for (let i = 1; i <= count; i++) childStart[i]! += childStart[i - 1]!;
@@ -488,7 +481,7 @@ function finish(cols: Columns, syntheticRoot: boolean, issues: HierarchyIssues):
   if (count === 0 || !(mant[0]! > 0)) issues.report('AX192');
   return {
     count, parent, depth, childStart, childList, sibling, value, mant, expo, state, row,
-    labels: cols.labels, ids: cols.ids, idKind: trim(cols.idKind, count), maxDepth, syntheticRoot,
+    labels: cols.labels, ids: cols.ids, idKind, maxDepth, syntheticRoot,
   };
 }
 
@@ -517,8 +510,8 @@ export function within(m: HierarchyModel, root: number, node: number): boolean {
 }
 
 export function indexOfId(m: HierarchyModel, id: string): number {
-  for (let i = 0; i < m.count; i++) if (m.ids[i] === id) return i;
-  return -1;
+  const i = m.ids.indexOf(id);
+  return i < m.count ? i : -1;
 }
 
 /**

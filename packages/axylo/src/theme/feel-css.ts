@@ -33,7 +33,7 @@ const enum Feel {
   // line()'s adopted copy: the grid rule plus the editorial rules, folded into one literal at compile time so a
   // bare import keeps nothing (a top-level `+` of two imports is an expression a bundler may not drop).
   EditorialChart = ".axylo-grid line{vector-effect:non-scaling-stroke;shape-rendering:crispEdges}" + Editorial,
-  Solid = `@layer axylo{.axylo .axylo-legend [data-axylo-swatch]::before{content:"";box-sizing:border-box;width:18px;height:2px;flex:none;margin-block:4px;border:1px solid var(--axylo-swatch);border-radius:1px}.axylo [aria-pressed=false][data-axylo-swatch]::before{opacity:.45}@media(forced-colors:active){.axylo [aria-pressed=false][data-axylo-swatch]::before{opacity:1}}}`,
+  Solid = `@layer axylo{.axylo{.axylo-legend [data-axylo-swatch]::before{content:"";box-sizing:border-box;width:18px;height:2px;flex:none;margin-block:4px;border:1px solid var(--axylo-swatch);border-radius:1px}[aria-pressed=false][data-axylo-swatch]::before{opacity:.45}@media(forced-colors:active){[aria-pressed=false][data-axylo-swatch]::before{opacity:1}}}}`,
   LineLegend = Legend + Solid,
   FullLegend = Legend + Layout,
   Chrome = FullLegend + Title + Solid,

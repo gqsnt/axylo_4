@@ -142,7 +142,7 @@ function paintChunks(
     const tails = colors.map((_, s): Tail => {
       const group = node("g");
       group.setAttribute("data-series", String(s));
-      parent.insertBefore(group, null);
+      parent.append(group);
       return { group, path: paths[s], d: "", point: "" };
     });
     chunks = { tails, ends: [], origin: x0, kx, lastMin: x0, used: CHUNK, transform: "" };
@@ -210,7 +210,7 @@ function paintChunks(
         }
         tail.path = path;
         path.setAttribute("d", d);
-        tail.group.insertBefore(path, null);
+        tail.group.append(path);
       } else if (d !== tail.d) tail.path!.setAttribute("d", d);
       tail.d = d;
       tail.point = point;
@@ -233,7 +233,7 @@ function paintChunks(
   ) {
     const expired = xGroup.children[0]!;
     expired.remove();
-    xGroup.insertBefore(expired, null);
+    xGroup.append(expired);
   }
   chunks.lastMin = x0;
   return true;

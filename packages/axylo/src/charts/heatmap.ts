@@ -423,14 +423,13 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
     const count = s.options.values.length;
     // An update may leave the shell's cursor past fewer cells: restart from the clamped walk.
     if (!inRange(index, count)) return navigateIndex(count, index, key);
-    const row = (index / s.cols) | 0,
-      col = index - row * s.cols;
-    if (key === "ArrowLeft") return col ? index - 1 : index;
-    if (key === "ArrowRight") return col < s.cols - 1 ? index + 1 : index;
-    if (key === "ArrowUp") return row ? index - s.cols : index;
-    if (key === "ArrowDown") return row < s.rows - 1 ? index + s.cols : index;
-    if (key === "Home") return row * s.cols;
-    if (key === "End") return row * s.cols + s.cols - 1;
+    const cols = s.cols;
+    if (key === "ArrowUp") return index < cols ? index : index - cols;
+    if (key === "ArrowDown") return index + cols < count ? index + cols : index;
+    if (key === "ArrowLeft" || key === "ArrowRight" || key === "Home" || key === "End") {
+      const col = index % cols;
+      return index - col + navigateIndex(cols, col, key);
+    }
     return navigateIndex(count, index, key);
   },
   table: (s, page, size, raw?: NumberText) =>

@@ -237,16 +237,21 @@ function readTree(state: TreeState, i: number): KeyboardReading<TreePoint> | nul
 function navigateTreeNodes(state: TreeState, current: number, key: NavigationKey): NavigationResult {
   const m = state.model, n = m.count;
   if (!n) return -1;
-  const i = inRange(current, n) ? current : 0, p = m.parent[i]!, s = m.sibling[i]!, kids = childCount(m, i);
-  const next = p >= 0 && s + 1 < childCount(m, p) ? childAt(m, p, s + 1) : -1;
-  const prev = p >= 0 && s > 0 ? childAt(m, p, s - 1) : -1;
+  const i = inRange(current, n) ? current : 0, p = m.parent[i]!, place = m.sibling[i]!;
   switch (key) {
     case "Home": return 0;
     case "End": return n - 1;
-    case "ArrowRight": return kids ? childAt(m, i, 0) : next >= 0 ? next : i;
-    case "ArrowDown": return next >= 0 ? next : kids ? childAt(m, i, 0) : i;
+    case "ArrowRight":
+    case "ArrowDown": {
+      const child = childCount(m, i) ? childAt(m, i, 0) : i;
+      // Right prefers the child; down prefers the next sibling.
+      if (key === "ArrowRight" && child !== i) return child;
+      return p >= 0 && place + 1 < childCount(m, p) ? childAt(m, p, place + 1) : child;
+    }
+    case "ArrowUp":
+      if (p >= 0 && place > 0) return childAt(m, p, place - 1);
+      return p >= 0 ? p : i;
     case "ArrowLeft": return p >= 0 ? p : i;
-    case "ArrowUp": return prev >= 0 ? prev : p >= 0 ? p : i;
     case "Enter":
     case " ": return { focus: i, select: true };
     default: return i;

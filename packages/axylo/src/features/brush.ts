@@ -207,7 +207,7 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
         const x = wantX ? normalizePair(next.x) : undefined;
         const y = wantY ? normalizePair(next.y) : undefined;
         if ((wantX && !x) || (wantY && !y)) return;
-        const normalized: BrushRange = { ...(x ? { x } : {}), ...(y ? { y } : {}) };
+        const normalized: BrushRange = { ...(x && { x }), ...(y && { y }) };
         paintRange(normalized);
         notify(normalized);
       };
@@ -282,7 +282,7 @@ export function brush(opts: BrushOptions = {}): FeaturePlugin<BrushHost, BrushCa
           hideRect();
           return;
         }
-        const next: BrushRange = { ...(x ? { x } : {}), ...(y ? { y } : {}) };
+        const next: BrushRange = { ...(x && { x }), ...(y && { y }) };
         if (mode === "zoom") {
           hideRect();
           notify(next);

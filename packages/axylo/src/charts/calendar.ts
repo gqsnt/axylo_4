@@ -75,9 +75,11 @@ export function parseCivilDate(text: string): number | null {
   if (!match) return null;
   const y = +match[1]!,
     m = +match[2]!,
-    d = +match[3]!,
-    len = m === 2 ? (y % 4 || (!(y % 100) && y % 400) ? 28 : 29) : (2640 >> m) & 1 ? 30 : 31;
-  return m >= 1 && m <= 12 && d >= 1 && d <= len ? daysFromCivil(y, m, d) : null;
+    d = +match[3]!;
+  if (m < 1 || m > 12 || d < 1) return null;
+  const day = daysFromCivil(y, m, d);
+  // Days 1–28 exist in every month. Later days must precede the next month's first day.
+  return d <= 28 || day < daysFromCivil(y, m + 1, 1) ? day : null;
 }
 /** 0 = Sunday; 1970-01-01 was a Thursday. */
 export const weekdayOf = (days: number): number => (((days + 4) % 7) + 7) % 7;
@@ -138,8 +140,8 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
     }
     if (!(lo <= hi) || hi - lo >= 36600)
       return fail("AX199", "dates", __DEV__ ? "The calendar needs a date range of 1 day to 100 years." : "");
-    const values = new Float64Array(hi - lo + 1).fill(NaN),
-      seen = new Uint8Array(values.length);
+    // Infinity marks an unwritten day; every supplied nonfinite value becomes NaN.
+    const values = new Float64Array(hi - lo + 1).fill(Infinity);
     let outside = 0,
       duplicate = -1,
       gaps = 0;
@@ -150,10 +152,12 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
         outside++;
         continue;
       }
-      if (seen[at] && duplicate < 0) duplicate = i;
-      seen[at] = 1;
-      if (!Number.isFinite(v)) gaps++;
-      values[at] = Number.isFinite(v) ? v : NaN;
+      if (values[at] !== Infinity && duplicate < 0) duplicate = i;
+      if (Number.isFinite(v)) values[at] = v;
+      else {
+        values[at] = NaN;
+        gaps++;
+      }
     }
     if (duplicate >= 0) return fail("AX108", "dates", __DEV__ ? "A date appears more than once." : "", duplicate);
     if (gaps)
@@ -165,7 +169,10 @@ export const calendarDriver: TableDriver<CalendarOptions, CalendarState, Calenda
       active = 0;
     for (let i = 0; i < values.length; i++) {
       const v = values[i]!;
-      if (Number.isNaN(v)) continue;
+      if (!Number.isFinite(v)) {
+        values[i] = NaN;
+        continue;
+      }
       active++;
       if (v < dataLow) dataLow = v;
       if (v > dataHigh) dataHigh = v;
