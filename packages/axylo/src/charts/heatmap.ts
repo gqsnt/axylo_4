@@ -170,8 +170,11 @@ export const heatmapDriver: TableDriver<HeatmapOptions, HeatmapState, HeatmapCel
       report(
         sink,
         { code: "AX100", severity: "error", field: "values" },
+        // An empty grid has matching counts (0 entries, 0 × 0), so the count message alone would not say what is wrong.
         __DEV__
-          ? `The values column has ${values.length} entries; the grid needs ${cols} × ${rows}.`
+          ? cols > 0 && rows > 0 && !(cols % 1) && !(rows % 1)
+            ? `The values column has ${values.length} entries; the grid needs ${cols} × ${rows}.`
+            : `The grid needs at least one whole column and row; it has ${cols} × ${rows}.`
           : "",
       );
       return { ok: false };

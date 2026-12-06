@@ -125,7 +125,9 @@ export const waterfallDriver: TableDriver<WaterfallOptions, WaterfallState, Wate
       const st = isSteps ? data.steps[i]! : null,
         rawKind = isSteps ? st!.kind : data.kinds?.[i],
         checkpoint = rawKind === "total" || rawKind === "subtotal",
-        rawVal = isSteps ? st!.value : data.values[i];
+        raw = isSteps ? st!.value : data.values[i],
+        // A bigint from an untyped caller throws in the float sums below; like any other non-number it is a gap.
+        rawVal = typeof raw === "bigint" ? NaN : raw;
       // A step with no label (a SQL NULL group is JSON null) is blank in the axis, the reading and the table.
       labels[i] = String((isSteps ? st!.label : data.categories[i]) ?? "");
       if (st?.color !== undefined) colors[i] = st.color;

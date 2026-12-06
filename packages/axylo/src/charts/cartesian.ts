@@ -586,8 +586,11 @@ function prepare(
 }
 
 const axisOf = (s: CartesianState, l: Layer): Axis => (l.s === "right" ? s.r : null) ?? s.l;
+// An untyped caller's bigint cell is already an AX103 gap, but float arithmetic on it throws mid-render and blanks
+// every layer. Reading it as NaN leaves it the one-cell gap the diagnostic promised.
+const num = (v: number): number => (finite(v) ? v : NaN);
 const pxOf = (s: CartesianState, plot: Plot, v: number): number =>
-  project(v, s.xd, plot.left, plot.width);
+  project(num(v), s.xd, plot.left, plot.width);
 const layerY = (s: CartesianState, l: Layer, plot: Plot, i: number): number => {
   const a = axisOf(s, l);
   return yPixel(a, plot, yAt(l, i, floorOf(a.s)));
@@ -636,9 +639,9 @@ function envelope(
     hiMax = -Infinity;
 
   const upper = (i: number): number =>
-    band ? Math.max(layer.lo![i]!, layer.hi![i]!) : layer.y![i]!;
+    band ? Math.max(num(layer.lo![i]!), num(layer.hi![i]!)) : layer.y![i]!;
   const lower = (i: number): number =>
-    band ? Math.min(layer.lo![i]!, layer.hi![i]!) : 0;
+    band ? Math.min(num(layer.lo![i]!), num(layer.hi![i]!)) : 0;
   const px = (i: number): number => pxOf(state, plot, layer.x[i]!);
   const py = (v: number): number => yPixel(axis, plot, v);
   const mark = (rank: number): void => {
