@@ -4,7 +4,8 @@
  * from this file. Every top-level statement is a declaration, so `import 'axylo/stats'` bundles to 0 raw bytes.
  */
 
-import { bell, deposit, doubles, finite, interpolate } from './numeric';
+import { bell, clamp, deposit, doubles, finite, interpolate, sampleQuantile } from './numeric';
+export { clamp, sampleQuantile };
 export { doubles, finite, interpolate } from './numeric';
 
 import type { KdeResult, KdeSummary } from '../stats';
@@ -47,9 +48,6 @@ export function sortDoubles(values: Float64Array): Float64Array {
   return values;
 }
 
-export function clamp(value: number, low: number, high: number): number {
-  return value < low ? low : value > high ? high : value;
-}
 
 /**
  * The direct evaluator includes whole cells intersecting this open window. Q(8.3) ≈ 5e-17,
@@ -277,16 +275,6 @@ export const probability = (p: number) => finite(p) && p >= 0 && p <= 1;
 
 export function sortedQuantileR7(sorted: Float64Array, p: number): number {
   return probability(p) ? sampleQuantile(sorted, p) : NaN;
-}
-
-/** The probability is fixed by the caller or has already passed public option validation. */
-export function sampleQuantile(sorted: Float64Array, p: number): number {
-  if (!sorted.length) return NaN;
-  const pos = p * (sorted.length - 1), i = Math.floor(pos), t = pos - i;
-  const a = sorted[i]!, b = sorted[i + 1] ?? a;
-  if (p === 0 || a === b) return a;
-  // Opposite signs can overflow the difference even though the interpolation is finite.
-  return clamp(interpolate(a, b, t), a, b);
 }
 
 export function quartiles(sorted: Float64Array) {

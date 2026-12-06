@@ -1,4 +1,4 @@
-import { bell, deposit, doubles, finite, interpolate } from "../stats/numeric.js";
+import { bell, deposit, doubles, finite, sampleQuantile } from "../stats/numeric.js";
 
 export interface Box {
   readonly q1: number;
@@ -9,24 +9,13 @@ export interface Box {
   readonly outliers: Float64Array;
 }
 
-export function boxOf(values: ArrayLike<number>, count: number, floor: number): Box {
-  const sorted = doubles(count);
-  for (let i = 0, j = 0; i < values.length; i++) {
-    const v = values[i]!;
-    if (finite(v) && v > floor) sorted[j++] = v;
-  }
-  sorted.sort();
-  const quantile = (p: number): number => {
-    const rank = p * (count - 1),
-      i = Math.floor(rank),
-      t = rank - i;
-    const a = sorted[i]!,
-      b = sorted[i + 1] ?? a;
-    return interpolate(a, b, t);
-  };
-  const q1 = quantile(0.25),
-    median = quantile(0.5),
-    q3 = quantile(0.75);
+/** `samples` holds only drawn (finite, above-floor) values and is sorted in place. */
+export function boxOf(samples: Float64Array): Box {
+  const sorted = samples.sort(),
+    count = sorted.length;
+  const q1 = sampleQuantile(sorted, 0.25),
+    median = sampleQuantile(sorted, 0.5),
+    q3 = sampleQuantile(sorted, 0.75);
   // Rescale only when needed so the fence also compares subnormal samples exactly.
   const factor = finite((q3 - q1) * 1.5) ? 1 : 2;
   const iqr = (q3 / factor - q1 / factor) * 1.5;
@@ -49,22 +38,16 @@ export interface Violin {
   readonly peak: number;
 }
 
-export function violinOf(
-  values: ArrayLike<number>,
-  count: number,
-  min: number,
-  max: number,
-  floor: number,
-): Violin {
+/** `samples` holds only drawn values, in input order so the Welford moments match a direct scan. */
+export function violinOf(samples: Float64Array, min: number, max: number, floor: number): Violin {
   const scale = Math.max(-min, max) || 1;
   const a = min / scale,
     b = max / scale;
   let seen = 0,
     mean = 0,
     m2 = 0;
-  for (let i = 0; i < values.length; i++) {
-    const v = values[i]!;
-    if (!finite(v) || v <= floor) continue;
+  const count = samples.length;
+  for (const v of samples) {
     const z = v / scale,
       delta = z - mean;
     mean += delta / ++seen;
@@ -88,10 +71,9 @@ export function violinOf(
   const stride = Math.min(4096, Math.max(1, Math.ceil((32 * step) / h)));
   const pitch = step / stride;
   const bins = doubles(intervals * stride + 3);
-  for (let i = 0; i < values.length; i++) {
-    const v = values[i]!;
-    if (!finite(v) || v <= floor) continue;
-    const pos = (v / scale - lo) / pitch + 1, j = Math.round(pos);
+  for (const v of samples) {
+    const pos = (v / scale - lo) / pitch + 1,
+      j = Math.round(pos);
     deposit(bins, j, pos - j);
   }
   const reach = Math.min(bins.length - 1, Math.ceil((8 * h) / pitch));

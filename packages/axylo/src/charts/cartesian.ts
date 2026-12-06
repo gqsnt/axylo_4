@@ -57,7 +57,7 @@ import {
   type FrameAxis,
   type Plot,
 } from "./cartesian-core.js";
-import { finite } from "../stats/numeric.js";
+import { doubles, finite } from "../stats/numeric.js";
 import { isRegularX } from "../features/regular-x.js";
 import { boxOf, violinOf, type Box, type Violin } from "./cartesian-density.js";
 
@@ -362,6 +362,8 @@ function prepare(
         if (pos === undefined) positions.set(group.label, (pos = labels.push(group.label) - 1));
         groupX[i] = pos;
         const { values } = group;
+        // The drawn samples are kept once here, in input order, so the box and violin skip a second filtering scan.
+        const kept = doubles(values.length);
         let count = 0,
           lo = Infinity,
           hi = -Infinity,
@@ -375,13 +377,14 @@ function prepare(
           else {
             if (v < lo) lo = v;
             if (v > hi) hi = v;
-            count++;
+            kept[count++] = v;
             const delta = v - mean;
             mean = finite(delta) ? mean + delta / count : mean * (1 - 1 / count) + v / count;
           }
         }
-        const b = count && kind === "boxplot" ? boxOf(values, count, floor) : undefined;
-        const violin = count && kind === "violin" ? violinOf(values, count, lo, hi, floor) : undefined;
+        const samples = kept.subarray(0, count);
+        const b = count && kind === "boxplot" ? boxOf(samples) : undefined;
+        const violin = count && kind === "violin" ? violinOf(samples, lo, hi, floor) : undefined;
         if (count) {
           include(lo);
           include(hi);
