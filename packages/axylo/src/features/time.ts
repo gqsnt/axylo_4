@@ -14,10 +14,7 @@ export interface TimeAxis {
 const M = 6e4,
   D = 864e5;
 const fixedSteps = [
-  1e3, 5e3, 15e3, 30e3,
-  6e4, 3e5, 9e5, 18e5,
-  36e5, 108e5, 216e5, 432e5,
-  864e5, 1728e5, 6048e5,
+  1e3, 5e3, 15e3, 30e3, 6e4, 3e5, 9e5, 18e5, 36e5, 108e5, 216e5, 432e5, 864e5, 1728e5, 6048e5,
 ];
 
 /** Fixed-length steps up to a week, then whole months and years in UTC, so ticks never drift across DST. */
@@ -51,7 +48,11 @@ export function timeTicks(min: number, max: number, count: number): number[] {
 }
 
 export function createTimeAxis(opts: TimeAxisOptions = {}): TimeAxis {
-  let span = D;
+  // Labels follow the step timeTicks snaps up to, read off the requested spacing at the bounds of its step
+  // table (anything above 12 hours becomes whole days, above 7 days whole months), not the spacing itself,
+  // which would print a day's ticks as identical midnights. A clock-time step over more than a day adds the date.
+  let span = D,
+    total = D;
   // Milliseconds east of UTC at `t`, read from the "GMT-8" or "GMT+5:30" the zone writes in English (plain
   // "GMT" is none). English whatever the axis locale: other locales write other digits and minus signs.
   const off = (t: number): number => {
@@ -62,7 +63,7 @@ export function createTimeAxis(opts: TimeAxisOptions = {}): TimeAxis {
   };
   return {
     ticks(min, max, count) {
-      span = (max - min) / Math.max(1, count);
+      span = (total = max - min) / Math.max(1, count);
       // Every zone is a multiple of 15 minutes from UTC, so steps that fine already stand on its clock, and
       // the hour a clock change repeats keeps its ticks (9e5 ms is 15 minutes). A formatter throws near the ends
       // of the Date range.
@@ -84,11 +85,13 @@ export function createTimeAxis(opts: TimeAxisOptions = {}): TimeAxis {
     format(v) {
       if (!Number.isFinite(v)) return "No data";
       const o: Intl.DateTimeFormatOptions =
-        span < M
+        span <= 3e4
           ? { hour: "2-digit", minute: "2-digit", second: "2-digit" }
-          : span < D
-            ? { hour: "2-digit", minute: "2-digit" }
-            : span < 28 * D
+          : span <= 432e5
+            ? total < D
+              ? { hour: "2-digit", minute: "2-digit" }
+              : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }
+            : span <= 6048e5
               ? { month: "short", day: "numeric" }
               : { month: "short", year: "numeric" };
       return dateFormatter(opts.locale, opts.timeZone, o)(v);

@@ -1,13 +1,13 @@
 {
- "commit": "1f4b93c757f843a4022065105f7b8a5d0f4cce01",
+ "commit": "e9df8f62ccc97e4c67652c72ddd04e82c2c05fed",
  "dirty": true,
- "measuredAt": "2026-12-06T01:14:21.182Z",
- "date": "2026-12-06T01:14:21.182Z",
+ "measuredAt": "2026-12-06T01:22:03.381Z",
+ "date": "2026-12-06T01:22:03.381Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T01:14:19.018Z",
-  "axylo": "sha512-/ATGc6OEPENqwZ7Z+4/yvPTYeX+aK9QBHAGYnAMTFt7tOQ2O+2Mi16zeBV1IHjS1IlE9bh54+0G7b4ihnXn/UA==",
-  "commit": "1f4b93c757f843a4022065105f7b8a5d0f4cce01",
+  "at": "2026-12-06T01:22:01.186Z",
+  "axylo": "sha512-ezIDW5eiLj9vuUaT0cj5zHFw4Rqw3hs71GO4n4ht0oTCuhtKdRsYdKR97p2UEBmSdIHaBlLXKZNhCrP2uUI8Xg==",
+  "commit": "e9df8f62ccc97e4c67652c72ddd04e82c2c05fed",
   "dirty": true
  },
  "cssFileBytes": 10362,
@@ -48,11 +48,11 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 298481,
-   "jsGzipBytes": 119578,
+   "minBytes": 298563,
+   "jsGzipBytes": 119588,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 119578,
-   "totalKiB": 116.78,
+   "totalGzipBytes": 119588,
+   "totalKiB": 116.79,
    "targetKiB": 116.8125,
    "targetBytes": 119616,
    "over": false
@@ -763,11 +763,11 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 299108,
-   "jsGzipBytes": 120148,
+   "minBytes": 299190,
+   "jsGzipBytes": 120154,
    "cssFileGzipBytes": 2754,
-   "totalGzipBytes": 122902,
-   "totalKiB": 120.02,
+   "totalGzipBytes": 122908,
+   "totalKiB": 120.03,
    "targetKiB": 120.1875,
    "targetBytes": 123072,
    "over": false
@@ -807,19 +807,19 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 298544,
-  "splitRebuiltMinBytes": 298481,
+  "rebuiltMinBytes": 298626,
+  "splitRebuiltMinBytes": 298563,
   "driftBytes": 0,
-  "packedMinBytes": 298481,
+  "packedMinBytes": 298563,
   "directories": [
    {
     "directory": "charts",
     "min B": 213028,
-    "share": "71.7%"
+    "share": "71.6%"
    },
    {
     "directory": "features",
-    "min B": 32892,
+    "min B": 32974,
     "share": "11.1%"
    },
    {
@@ -1114,7 +1114,7 @@
    },
    {
     "file": "features/time.ts",
-    "bytes": 1283
+    "bytes": 1365
    },
    {
     "file": "charts/cursor.ts",
