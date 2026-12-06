@@ -95,7 +95,8 @@ export interface PolarState<O extends PolarOptions> {
   geometry: Geometry | null;
 }
 
-const sliceCount = (s: PolarState<PolarOptions>): number => s.slices.length + (s.other ? 1 : 0);
+const emptyText = (count: number) => count ? "No positive values" : "No data";
+const sliceCount = (s: PolarState<PolarOptions>): number => s.slices.length + Number(!!s.other);
 
 function sliceOf(s: PolarState<PolarOptions>, i: number): DonutSlice {
   if (i === s.slices.length) return s.other!;
@@ -111,11 +112,7 @@ function row(
 ): [string, string, string] {
   const { label, value, share } = p;
   if (value === null) return [label, format ? "" : "No data", format ? "" : "—"];
-  return [
-    label,
-    format ? format(value) : s.values.format(value),
-    format ? format(share) : s.percents.format(share),
-  ];
+  return [label, (format ?? s.values.format)(value), (format ?? s.percents.format)(share)];
 }
 const sliceText = (s: PolarState<PolarOptions>, p: DonutSlice): string => {
   const [label, value, share] = row(s, p);
@@ -158,7 +155,8 @@ export function preparePolar<O extends PolarOptions>(
   // The shares buffer holds raw positives until the total is known.
   const shares = new Float64Array(slices.length),
     candidates: number[] = [];
-  let positive = 0,
+  let zero = false,
+    positive = 0,
     bad = 0,
     first = -1;
   for (let i = 0; i < slices.length; i++) {
@@ -198,7 +196,7 @@ export function preparePolar<O extends PolarOptions>(
         }
         candidates[slot] = i;
       }
-    }
+    } else zero = true;
   }
   if (bad)
     report(
@@ -215,19 +213,14 @@ export function preparePolar<O extends PolarOptions>(
         ? "Seven largest slices are retained. The remaining positive slices are grouped as Other."
         : "",
     );
-  if (
-    options.strict &&
-    (bad || grouped || (slices.length && !positive && slices.some((s) => s.value === 0)))
-  )
-    return null;
+  if (options.strict && (bad || grouped || (!positive && zero))) return null;
   const max = shares[candidates[0]!] ?? 0;
   if (grouped) candidates[7] = slices.length;
   const shown = Uint32Array.from(candidates).sort();
   let total = 0,
     correction = 0;
   // Keep the compensated sum in input order, including for slices that fall into Other.
-  for (let i = 0; i < shares.length; i++) {
-    const value = shares[i]!;
+  for (const value of shares) {
     if (!value) continue;
     const part = value / max - correction,
       sum = total + part;
@@ -283,51 +276,15 @@ function sectors(
   s: PolarState<PolarOptions>,
   visit: (index: number, from: number, to: number) => void,
 ): void {
-  for (let rank = 0, from = 0; rank < s.shown.length; rank++) {
-    const to = s.ends[rank]!;
+  let from = 0;
+  s.ends.forEach((to, rank) => {
     if (to > from) visit(s.shown[rank]!, from, to);
     from = to;
-  }
+  });
 }
 
-// Each series gets slots for its slice, label, swatch and leader. Other's slots stay fixed as its public index moves.
-const sliceKey = (s: PolarState<PolarOptions>, index: number): number =>
-  index === s.slices.length ? -4 : index * 4;
-
-type Paint = (
-  key: number,
-  tag: string,
-  attrs: Record<string, string | number | null>,
-  text?: string,
-) => void;
-
-function paintLabel(
-  paint: Paint,
-  key: number,
-  index: number,
-  x: number,
-  y: number,
-  text: string,
-  anchor: string | null,
-  fill: string | null = null,
-  halo = false,
-): void {
-  paint(
-    key + 1,
-    "text",
-    {
-      x,
-      y,
-      "text-anchor": anchor,
-      fill,
-      "dominant-baseline": anchor === "middle" ? anchor : "central",
-      "font-size": 12,
-      class: "axylo-slice-label" + (halo ? " axylo-text-halo" : ""),
-      "data-series": index,
-    },
-    text,
-  );
-}
+type MarkArgs = [tag: string, attrs: Record<string, string | number | null>, text?: string];
+type SlicePaint = (index: number, slot: number, ...args: MarkArgs) => void;
 
 export function adoptPolar(
   svg: SVGSVGElement,
@@ -344,71 +301,101 @@ export function polarRender(
   dirty: number,
 ): void {
   if (!(dirty & (DIRTY_DATA | DIRTY_SIZE)) && s.geometry) return;
-  s.geometry = null;
+  const previous = s.geometry;
   const { width, height } = env;
-  const marks = retainSvg(svg);
-  if (!(width > 0 && height > 0 && Number.isFinite(width + height))) {
+  const root: ReturnType<typeof retainSvg> & { layer?: Element } = retainSvg(svg);
+  let layer = root.layer;
+  let marks = layer ? retainSvg(layer) : root;
+  if (!(width > 0 && height > 0 && finite(width + height))) {
+    s.geometry = null;
     marks.finish();
     return;
   }
-  const paint = marks.child;
   setAttr(svg, "viewBox", `0 0 ${width} ${height}`);
   const n = sliceCount(s),
     y = height / 2;
-  const mode = s.options.labels ?? "auto";
+  const { labels: mode = "auto", centerLabel: centre } = s.options as DonutOptions;
   // The shell mounts the legend beside the stage before the first render.
-  const legend =
-    mode === "auto"
-      ? svg.parentNode?.parentNode?.querySelector?.<HTMLElement>(":scope > .axylo-legend")
-      : null;
+  const legend = mode === "auto" && svg.parentNode?.parentNode?.querySelector?.<HTMLElement>(":scope > .axylo-legend") || null;
   const legendHidden = legend?.hidden;
   const wide = width >= 320;
-  const calloutRadius = Math.min(width * 0.28, height * 0.42);
   const sides: CalloutRow[][] | null = wide && mode === "callout" ? [[], []] : null;
   if (sides) sectors(s, (i, from, to) => {
     const angle = (from + to) / 2;
-    sides[angle > Math.PI ? 0 : 1]!.push([i, angle, y - (calloutRadius + 14) * Math.cos(angle)]);
+    sides[angle > Math.PI ? 0 : 1]!.push([i, angle]);
   });
   const side = wide && mode === "side" && n * 18 <= height;
   const callout = sides && sides.every((rows) => rows.length * 15 <= height - 16);
-  const list = Math.min(width * 0.4, 200);
   // Circle and side list are centred together as one group, with a 16 px gutter between them.
-  const cx = (side ? width - list - 16 : width) / 2;
-  const radius = callout ? calloutRadius : Math.max(12, Math.min(cx, y) - 12);
-  const g = { x: cx, y, outer: radius, inner: radius * s.ratio };
+  const cx = (side ? width - Math.min(width * 0.4, 200) - 16 : width) / 2;
+  const radius = callout ? Math.min(width * 0.28, height * 0.42) : Math.max(12, Math.min(cx, y) - 12);
   const visible = s.shown.length;
+  let g = { x: cx, y, outer: radius, inner: radius * s.ratio };
+  s.geometry = visible ? g : null;
+  const local = dirty === DIRTY_SIZE && !side && !callout &&
+    previous?.y === y && previous.outer === radius;
+  // Both identities belong to this prepared batch. A legend toggle selects the other label layout.
+  const revision = legendHidden === false ? s : s.ends;
+  if (local) {
+    // Promote only the driver's retained marks. Pointer and keyboard overlays stay in stage coordinates.
+    if (!layer) {
+      layer = root.layer = root.child(-8, "g", {});
+      root.finish(undefined, (_, nodes) => {
+        marks = retainSvg(layer!, 0, new Map(nodes));
+        return 0;
+      });
+    }
+    setAttr(layer, "transform", `translate(${cx},0)`);
+    // Local endpoints use the same centre + offset arithmetic as a fresh absolute draw.
+    if (marks.revision === revision) return;
+    g = { ...g, x: 0 };
+  } else if (layer) setAttr(layer, "transform", null);
+  const paint = marks.child;
+  const slice: SlicePaint = (i, slot, tag, attrs, text) => {
+    attrs["data-series"] = i;
+    // Other keeps its four slots when an update changes the original slice count.
+    paint((i === s.slices.length ? -1 : i) * 4 + slot, tag, attrs, text);
+  };
+  const labelAt = (
+    index: number,
+    x: number,
+    y: number,
+    text: string,
+    anchor: string | null,
+    fill: string | null = null,
+    halo?: boolean,
+  ): void => {
+    slice(index, 1, "text", {
+      x, y, "text-anchor": anchor,
+      fill,
+      "dominant-baseline": anchor === "middle" ? anchor : "central",
+      "font-size": 12,
+      class: "axylo-slice-label" + (halo ? " axylo-text-halo" : ""),
+    }, text);
+  };
   if (visible) {
-    s.geometry = g;
     // An interior boundary means at least two slices occupy visible angles.
-    const seam = s.ends.some((end) => end > 0 && end < TURN);
+    const join = s.ends.some((end) => end > 0 && end < TURN) ? "round" : null;
     // Both paths touching a seam use the same serialized endpoints.
     const edge: string[] = [];
     sectors(s, (i, from, to) => {
       // data-series lets legend() toggle and emphasise a slice like any other series mark.
-      paint(sliceKey(s, i), "path", {
+      slice(i, 0, "path", {
         d: sectorPath(g, g.inner, g.outer, from, to, edge),
         class: "axylo-slice axylo-arc",
         "data-index": i,
-        "data-series": i,
         fill: paintOf(s, i),
         "fill-rule": "evenodd",
-        stroke: seam ? "var(--axylo-background, var(--axylo-default-background, #ffffff))" : null,
-        "stroke-width": seam ? 1.5 : null,
-        "stroke-linejoin": seam ? "round" : null,
+        stroke: join && "var(--axylo-background, var(--axylo-default-background, #ffffff))",
+        "stroke-width": join && 1.5,
+        "stroke-linejoin": join,
       });
     });
-  } else
-    paint(
-      -5,
-      "text",
-      { x: width / 2, y, "text-anchor": "middle" },
-      n ? "No positive values" : "No data",
-    );
+  } else paint(-5, "text", { x: width / 2, y, "text-anchor": "middle" }, emptyText(n));
   if (side) {
     const left = cx + radius + 16;
     for (let i = 0, ry = y + 9 - n * 9; i < n; i++, ry += 18) {
-      const key = sliceKey(s, i);
-      paint(key + 2, "rect", {
+      slice(i, 2, "rect", {
         x: left,
         y: ry - 4,
         width: 8,
@@ -416,12 +403,9 @@ export function polarRender(
         rx: 2,
         fill: paintOf(s, i),
         class: "axylo-swatch",
-        "data-series": i,
       });
       // Past the 8 px swatch and an 8 px gap, with a 6 px right margin, so a long row never clips at the edge.
-      paintLabel(
-        paint,
-        key,
+      labelAt(
         i,
         left + 16,
         ry,
@@ -429,8 +413,37 @@ export function polarRender(
         null,
       );
     }
-  } else if (callout && visible) calloutLabels(s, g, width, height, paint, sides);
-  else if (mode !== "none" && legendHidden !== false && visible && g.outer - g.inner >= 16) {
+  } else if (callout) {
+    const reach = g.outer + 14;
+    sides.forEach((rows, k) => {
+      const side = k ? 1 : -1;
+      const place = labelRows(rows.length, 15, 8, height - 8);
+      // Clockwise slices already descend on the right, and ascend on the left.
+      for (const [i, angle] of k ? rows : rows.reverse()) {
+        const y = place(g.y - reach * Math.cos(angle));
+        const [x0, y0] = polarPoint(g, g.outer + 3, angle),
+          // The farther of the slice's own point and the circle's edge at this height (NaN || 0 above or below it).
+          x1 =
+            g.x +
+            side *
+              reach *
+              Math.max(side * Math.sin(angle), (1 - ((y - g.y) / reach) ** 2) ** 0.5 || 0);
+        const tx = x1 + side * 13,
+          p = sliceOf(s, i),
+          // A slice with no name reads as its share alone, never as a separator with nothing before it.
+          share = (p.label ? " · " : "") + s.percents.format(p.share);
+        slice(i, 3, "path", {
+          d: `M${x0},${y0}L${x1},${y}L${x1 + side * 10},${y}`,
+          fill: "none",
+          stroke: MUTED_INK,
+          class: "axylo-leader",
+        });
+        // The name gives way first, so the share always stays readable at the end of the row.
+        const room = Math.max(7, (side > 0 ? width - tx : tx) - 4 - share.length * 7);
+        labelAt(i, tx, y, fitRow(p.label, room) + share, side > 0 ? "start" : "end");
+      }
+    });
+  } else if (mode !== "none" && legendHidden !== false && g.outer - g.inner >= 16) {
     // Mid-ring leaves the most room for a horizontal label in a ring; a pie has more width further out.
     const at = g.inner + (g.outer - g.inner) * (g.inner ? 0.5 : 0.65);
     sectors(s, (i, from, to) => {
@@ -439,7 +452,7 @@ export function polarRender(
       // Seven estimated pixels per code point and at most two code units per point make
       // the chord a conservative prefix limit, even if it cuts a surrogate pair.
       const label = sliceOf(s, i).label.slice(0, chord);
-      const text = fitSlice(label, (w) => w <= chord && inRing(g, from, to, lx, ly, w));
+      const text = fitSlice(label, chord, g, from, to, lx, ly);
       if (!text) return;
       const color = paintOf(s, i),
         fallback = inkOn(color);
@@ -449,9 +462,7 @@ export function polarRender(
         globalThis.CSS?.supports("color", `contrast-color(${color})`)
           ? `contrast-color(${color})`
           : fallback;
-      paintLabel(
-        paint,
-        sliceKey(s, i),
+      labelAt(
         i,
         lx,
         ly,
@@ -463,108 +474,40 @@ export function polarRender(
     });
   }
   // Not an axylo-slice-label, so the entrance animation keeps its slice-label timing to the slice names.
-  const centre = (s.options as DonutOptions).centerLabel;
   if (centre && visible && g.inner >= 32) {
-    const value = typeof centre === "string" ? centre : centre.value;
-    const subtitle = typeof centre !== "string" && centre.subtitle;
+    const { value, subtitle } = typeof centre === "string" ? { value: centre } : centre;
     // Sized to the hole and to its width at about 0.6 em per character, so the value never touches the ring.
-    paint(
-      -6,
-      "text",
-      {
-        x: cx,
-        y: subtitle ? y - 6 : y,
-        "text-anchor": "middle",
-        "dominant-baseline": "central",
-        "font-size": Math.round(
-          Math.max(12, Math.min(g.inner * 0.42, (g.inner * 2.6) / value.length)),
-        ),
-        "font-weight": 700,
-        "font-variant-numeric": "tabular-nums",
-        class: "axylo-value",
-      },
-      value,
-    );
+    const center = (key: number, y: number, text: string, attrs: Record<string, string | number>) =>
+      paint(key, "text", { x: g.x, y, "text-anchor": "middle", ...attrs }, text);
+    center(-6, subtitle ? y - 6 : y, value, {
+      "dominant-baseline": "central",
+      "font-size": Math.round(Math.max(12, Math.min(g.inner * 0.42, (g.inner * 2.6) / value.length))),
+      "font-weight": 700,
+      "font-variant-numeric": "tabular-nums",
+      class: "axylo-value",
+    });
     if (subtitle)
-      paint(
-        -7,
-        "text",
-        {
-          x: cx,
-          y: y + 12,
-          "text-anchor": "middle",
-          "dominant-baseline": "hanging",
-          "font-size": 11,
-          fill: MUTED_INK,
-          class: "axylo-tick",
-        },
-        fitRow(subtitle, g.inner * 1.6),
-      );
+      center(-7, y + 12, fitRow(subtitle, g.inner * 1.6), {
+        "dominant-baseline": "hanging",
+        "font-size": 11,
+        fill: MUTED_INK,
+        class: "axylo-tick",
+      });
   }
-  marks.finish(g);
+  marks.finish(local ? revision : g);
   // Legend items are refreshed by the shell's render event, after the driver has drawn. Auto labels
   // must follow a visibility change from that refresh without waiting for a later resize.
   if (legend && visible && dirty & DIRTY_DATA) {
     queueMicrotask(() => {
-      if (
-        marks.revision === g &&
-        legend.hidden !== legendHidden &&
-        svg.parentNode?.parentNode === legend.parentNode
-      )
+      if (marks.revision === g && legend.hidden !== legendHidden &&
+          svg.parentNode?.parentNode === legend.parentNode)
         polarRender(s, env, svg, DIRTY_SIZE);
     });
   }
 }
 
-type CalloutRow = [index: number, angle: number, desiredY: number];
+type CalloutRow = [index: number, angle: number];
 
-/**
- * Elbow leaders to `name · share` text beside the circle, relaxed per side so rows sit at least 15 px apart.
- * A row pushed level with the circle moves its elbow out to the circle's edge at that height, so neither the
- * text nor its shelf lies over the slices.
- */
-function calloutLabels(
-  s: PolarState<PolarOptions>,
-  g: Geometry,
-  width: number,
-  height: number,
-  paint: Paint,
-  sides: CalloutRow[][],
-): void {
-  const reach = g.outer + 14;
-  for (const [k, rows] of sides.entries()) {
-    const side = k ? 1 : -1;
-    const place = labelRows(rows.length, 15, 8, height - 8);
-    for (const [i, angle, desired] of rows.sort((a, b) => a[2] - b[2])) {
-      const y = place(desired);
-      const [x0, y0] = polarPoint(g, g.outer + 3, angle),
-        // The farther of the slice's own point and the circle's edge at this height (NaN || 0 above or below it).
-        x1 =
-          g.x +
-          side *
-            reach *
-            Math.max(side * Math.sin(angle), (1 - ((y - g.y) / reach) ** 2) ** 0.5 || 0);
-      const tx = x1 + side * 13,
-        p = sliceOf(s, i),
-        // A slice with no name reads as its share alone, never as a separator with nothing before it.
-        share = (p.label ? " · " : "") + s.percents.format(p.share);
-      const key = sliceKey(s, i);
-      paint(key + 3, "path", {
-        d: `M${x0},${y0}L${x1},${y}L${x1 + side * 10},${y}`,
-        fill: "none",
-        stroke: MUTED_INK,
-        class: "axylo-leader",
-        "data-series": i,
-      });
-      // The name gives way first, so the share always stays readable at the end of the row.
-      const room = Math.max(7, (side > 0 ? width - tx : tx) - 4 - share.length * 7);
-      paintLabel(paint, key, i, tx, y, fitRow(p.label, room) + share, side > 0 ? "start" : "end");
-    }
-  }
-}
-
-// 12 px text at about 7 px per character; a middle ellipsis keeps the value and share at the row's end.
-// 12 px text at about 7 px per character; a middle ellipsis keeps the value and share at the row's end.
 const fitRow = (text: string, pixels: number): string => {
   const n = Math.floor(pixels / 7),
     head = n >> 1;
@@ -578,17 +521,16 @@ const paintOf = (s: PolarState<PolarOptions>, i: number): string => s.slices[i]?
 // Slice labels are 12 px text: about 7 px per character, 4 px of padding each side, 7 px above and below centre.
 
 /** Whether a label box centred on (x, y) stays inside the slice's ring sector, so it never spills onto the page. */
-function inRing(g: Geometry, from: number, to: number, x: number, y: number, w: number): boolean {
-  for (let dx = -1; dx <= 1; dx++)
-    for (let dy = -1; dy <= 1; dy++) {
-      const [r, a] = toPolar(g, x + (dx * w) / 2, y + dy * 7, 0);
-      if (r < g.inner + 1 || r > g.outer - 1 || !angleWithin(a, from, to)) return false;
-    }
-  return true;
-}
-
-/** The label, or its longest ellipsized prefix that fits and is at least 28 px wide; null leaves the slice bare. */
-function fitSlice(label: string, fits: (width: number) => boolean): string | null {
+function fitSlice(label: string, chord: number, g: Geometry, from: number, to: number, x: number, y: number): string | null {
+  const fits = (width: number) => {
+    if (width > chord) return false;
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++) {
+        const [r, a] = toPolar(g, x + dx * width / 2, y + dy * 7, 0);
+        if (r < g.inner + 1 || r > g.outer - 1 || !angleWithin(a, from, to)) return false;
+      }
+    return true;
+  };
   const chars = Array.from(label);
   if (fits(chars.length * 7 + 8)) return label;
   // Once trailing whitespace is popped, test that prefix only once and join only the winner.
@@ -601,14 +543,11 @@ function fitSlice(label: string, fits: (width: number) => boolean): string | nul
 }
 export function polarSummary(s: PolarState<PolarOptions>): string {
   const label = s.options.label ?? (s.kind === "pie" ? "Pie chart" : "Donut chart");
-  const entries: string[] = [];
-  for (let i = 0, n = sliceCount(s); i < n; i++) entries.push(sliceText(s, sliceOf(s, i)));
-  const count = s.shown.length
-    ? `${s.shown.length} drawn slices`
-    : entries.length
-      ? "No positive values"
-      : "No data";
-  return `${label}: ${count}.${entries.length ? " " + entries.join(". ") + "." : ""}`;
+  const n = sliceCount(s);
+  const count = s.shown.length ? `${s.shown.length} drawn slices` : emptyText(n);
+  let summary = `${label}: ${count}.`;
+  for (let i = 0; i < n; ) summary += ` ${sliceText(s, sliceOf(s, i++))}.`;
+  return summary;
 }
 export const polarRead = (
   s: PolarState<PolarOptions>,
@@ -645,8 +584,7 @@ export function polarLookup(s: PolarState<PolarOptions>): LookupIndex {
     hit(x, y) {
       const [radius, angle] = toPolar(g, x, y, 0);
       if (radius < g.inner || radius > g.outer) return null;
-      let rank = 0;
-      while (rank < ends.length - 1 && ends[rank]! <= angle) rank++;
+      const rank = ends.findIndex(end => end > angle);
       return { index: s.shown[rank]!, distance: 0 };
     },
   };
@@ -657,12 +595,9 @@ function sliceGeometry<T>(
   index: number,
   draw: (g: Geometry, from: number, to: number) => T,
 ): T | null {
-  const g = s.geometry;
-  if (!g) return null;
   const rank = s.shown.indexOf(index);
-  const from = s.ends[rank - 1] ?? 0,
-    to = s.ends[rank]!;
-  return to > from ? draw(g, from, to) : null;
+  const from = s.ends[rank - 1] ?? 0, to = s.ends[rank]!;
+  return s.geometry && to > from ? draw(s.geometry, from, to) : null;
 }
 export function polarFocusCoords(s: PolarState<PolarOptions>, index: number): FocusCoords | null {
   return sliceGeometry(s, index, (g, from, to) =>

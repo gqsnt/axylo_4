@@ -434,18 +434,17 @@ export const lineDriver: TableDriver<LineOptions, LineState, LinePoint, LineStre
     const [, formatY] = formats(state, prev);
     const sameY =
       frame &&
-      frame.plot.left + frame.plot.width === w - 12 &&
       frame.plot.height === height &&
       sameDomain(frame.yDomain, yDomain) &&
       frame.y.format === formatY &&
       frame.y.label === options.yAxis?.label;
-    if (sameY) {
+    if (sameY && frame.plot.left + frame.plot.width === w - 12) {
       state.plot = frame.plot;
       return paintView(state, frame);
     }
     const plot = (state.plot = { left: 48, top: 12, width, height });
     const y = fitYAxis(plot, w, {
-      ticks: linearTicks(...yDomain, Math.max(2, Math.floor(height / 40))),
+      ticks: sameY ? frame.y.ticks : linearTicks(...yDomain, Math.max(2, Math.floor(height / 40))),
       format: formatY,
       label: options.yAxis?.label,
     });

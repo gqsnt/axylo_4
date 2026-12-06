@@ -680,6 +680,20 @@ export const renderXTicks = (
   { x, xDomain, plot, dpr }: Pick<FrameSpec, "plot" | "x" | "xDomain" | "dpr">,
 ): void => writeAxis(group, x, xDomain, plot, dpr);
 
+const yFrames = new WeakMap<Element, { key: string; rows: string[] }>();
+
+function yRows(group: Element, spec: FrameSpec): string[] {
+  const { y, yDomain, yDescending, plot } = spec;
+  // Width can change the fitted gutter. Compare the rendered strings since formatters may close over live state.
+  const key = JSON.stringify([plot.left, plot.top, plot.height, yDomain, yDescending, y.label, y.ticks, y.labels]);
+  const last = yFrames.get(group);
+  if (y.labels && last?.key === key) return last.rows;
+  const rows: string[] = [];
+  writeAxis(group, y, yDomain, plot, undefined, rows, yDescending);
+  yFrames.set(group, { key, rows });
+  return rows;
+}
+
 function writeAxis(
   group: Element,
   axis: FrameAxis,
@@ -897,9 +911,7 @@ export function renderLineFrame(
   const yg = frameChild(frame, "g", 3, "axylo-axis axylo-y");
   const sg = frameChild(frame, "g", 4, "axylo-series");
   setAttr(sg, "clip-path", `url(#${id})`);
-  const positions: string[] = [];
-  writeAxis(yg, spec.y, spec.yDomain, plot, undefined, positions, spec.yDescending);
-  drawGrid(grid, plot, positions, spec);
+  drawGrid(grid, plot, yRows(yg, spec), spec);
   renderXTicks(xg, spec);
   if (frame !== svg) svg.append(frame);
   else if (!ownsTail) trimFrame(svg, 5, "axylo-overlay", "axylo-volume", foregrounds.get(svg));

@@ -61,6 +61,16 @@ interface BarState extends AlignedState {
   hit?: LookupIndex["hit"];
 }
 
+// A rounded cap reuses each coordinate several times. Only the 99 possible fractional suffixes are retained.
+const fractions: string[] = [];
+function coordinate(value: number): string {
+  if (!(value >= 0 && value < 1e12)) return String(round(value));
+  const cents = Math.round(value * 100);
+  const fraction = cents % 100;
+  const whole = (cents - fraction) / 100;
+  return fraction ? whole + (fractions[fraction] ??= String(fraction / 100).slice(1)) : String(whole);
+}
+
 export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
   cssTheme: true,
   adoptSvg: adoptSeriesMarks,
@@ -147,7 +157,7 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
     s.dense = dense;
     const baseline = valuePixel(0);
     // Both sides of every grouped bar close against the same value-axis coordinate.
-    const roundedBaseline = round(baseline);
+    const roundedBaseline = coordinate(baseline);
     const axis = horizontal
       ? `M${baseline},${catStart}v${along}`
       : `M${catStart},${baseline}h${along}`;
@@ -178,14 +188,14 @@ export const barDriver: TableDriver<BarOptions, BarState, BarPoint> = {
         return horizontal
           ? boxPath(Math.min(a, b), lo, Math.abs(b - a), hi - lo)
           : boxPath(lo, Math.min(a, b), hi - lo, Math.abs(b - a));
-      const A = start ? round(a) : roundedBaseline,
-        B = round(b),
-        L = round(lo),
-        H = round(hi),
-        I = round(b + (b < a ? r : -r)),
+      const A = start ? coordinate(a) : roundedBaseline,
+        B = coordinate(b),
+        L = coordinate(lo),
+        H = coordinate(hi),
+        I = coordinate(b + (b < a ? r : -r)),
         R = round(r),
-        innerLo = round(lo + R),
-        innerHi = round(hi - R);
+        innerLo = coordinate(lo + R),
+        innerHi = coordinate(hi - R);
       return horizontal
         ? `M${A},${L}H${I}Q${B},${L} ${B},${innerLo}V${innerHi}Q${B},${H} ${I},${H}H${A}Z`
         : `M${L},${A}V${I}Q${L},${B} ${innerLo},${B}H${innerHi}Q${H},${B} ${H},${I}V${A}Z`;

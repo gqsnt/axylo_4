@@ -203,42 +203,38 @@ function create(doc: Document): DocumentServices {
     }, 100);
   };
 
-  const services: DocumentServices = {
+  return {
     observeSize(target, listener, stage) {
       const Observer = view?.ResizeObserver;
       if (!Observer) return noop;
       if (!resizeObserver || (!sizeTargets.size && resizeObserver.constructor !== Observer))
         resizeObserver = new Observer(onResize);
       const observer = resizeObserver;
-      const owned = stage && stage !== target ? [target, stage] : [target];
-      let count = 0;
+      const owned: Element[] = [];
       const stop = (): void => {
-        while (count) {
-          const node = owned[--count]!;
+        for (const node of owned) {
           const set = sizeTargets.get(node);
           if (set?.delete(listener) && !set.size) {
             sizeTargets.delete(node);
-            observer.unobserve(node);
-            if (!sizeTargets.size) observer.disconnect();
+            if (sizeTargets.size) observer.unobserve(node);
+            else observer.disconnect();
           }
         }
         owned.length = 0;
       };
       try {
-        for (const node of owned) {
-          let set = sizeTargets.get(node);
-          if (!set) {
+        for (const node of stage && stage !== target ? [target, stage] : [target]) {
+          owned.push(node);
+          const listeners = sizeTargets.get(node);
+          if (listeners) listeners.add(listener);
+          else {
+            // Release can also unwind observers that attach before throwing.
+            sizeTargets.set(node, new Set([listener]));
             observer.observe(node);
-            sizeTargets.set(node, (set = new Set()));
           }
-          set.add(listener);
-          count++;
         }
       } catch (error) {
-        if (sizeTargets.size) {
-          observer.unobserve(owned[count]!);
-          stop();
-        } else observer.disconnect();
+        stop();
         throw error;
       }
       return stop;
@@ -289,13 +285,9 @@ function create(doc: Document): DocumentServices {
       const shared: SharedTheme = {
         element,
         read(): ThemeTokens {
-          if (cached) return cached;
-          if (supplied) return (cached = supplied.read());
-          return (cached = readNative!(
-            element,
-            view,
-            !!(media ?? view?.matchMedia?.(forced))?.matches,
-          ));
+          return cached ??= supplied ? supplied.read() : readNative!(
+            element, view, !!(media ?? view?.matchMedia?.(forced))?.matches,
+          );
         },
         invalidate(): void {
           cached = null;
@@ -369,5 +361,4 @@ function create(doc: Document): DocumentServices {
       pending: firsts.size + laters.size + (frame === null ? 0 : 1),
     }),
   };
-  return services;
 }

@@ -87,13 +87,14 @@ interface BubbleState {
   keys?: Float64Array;
 }
 
-function pointOf(s: BubbleState, rank: number): BubblePoint {
-  const [seriesIndex, { name, x, y, size }, i] = cloudPoint(s, rank);
-  return { seriesIndex, seriesName: name, pointIndex: i, x: x[i]!, y: y[i]!, size: size[i]! };
-}
 /** Area-proportional: a bubble twice the size has twice the area, so r grows with √size. */
 export function bubbleRadius(size: number, maxSize: number, maxRadius: number): number {
   return maxSize > 0 ? maxRadius * Math.sqrt(size / maxSize) : 0;
+}
+
+function pointOf(s: BubbleState, rank: number): BubblePoint {
+  const [seriesIndex, { name, x, y, size }, i] = cloudPoint(s, rank);
+  return { seriesIndex, seriesName: name, pointIndex: i, x: x[i]!, y: y[i]!, size: size[i]! };
 }
 
 function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): boolean {
@@ -190,8 +191,8 @@ function dense(s: BubbleState, plot: Plot, group: Element, env: RenderEnv): bool
           parts[0] = (parts[0] ?? "") + diskPath(left, y, radius);
           continue;
         }
-        if (!s.keys || s.keys.length < item.x.length) s.keys = new Float64Array(item.x.length);
-        s.keys[used++] = key;
+        if ((s.keys?.length ?? 0) < item.x.length) s.keys = new Float64Array(item.x.length);
+        s.keys![used++] = key;
       } else {
         wide ??= new Map();
         const d = diskPath(left, y, radius);
@@ -246,10 +247,10 @@ function circles(s: BubbleState, plot: Plot, group: Element): void {
     projectY = cloudProjection(s.yDomain, plot.top + plot.height, -plot.height),
     ring = !maxSize,
     styles = s.series.map(({ paint, alpha }, i) => ({
-      "data-series": String(i),
+      "data-series": "" + i,
       fill: ring ? "none" : paint,
       stroke: ring ? paint : "none",
-      [ring ? "stroke-opacity" : "fill-opacity"]: String(alpha),
+      [ring ? "stroke-opacity" : "fill-opacity"]: "" + alpha,
     })),
     marks = retainCircles(group, styles, ring ? "fill-opacity" : "stroke-opacity"),
     sizeAt = (rank: number) => {
@@ -314,8 +315,7 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
   cssTheme: true,
   adoptSvg: true,
   dispose(_svg, state) {
-    state.bits = undefined;
-    state.keys = undefined;
+    state.bits = state.keys = undefined;
   },
   preservesOverlay: true,
   kind: "bubble",
@@ -329,8 +329,9 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
         const paint = entry.color ?? color(index);
         const hex = hexPaint(paint);
         let rgb = paint;
-        if (hex?.length === 5 || hex?.length === 9) {
-          rgb = hex.slice(0, hex.length === 5 ? 4 : 7);
+        // Only #rgba and #rrggbbaa (lengths 5 and 9) carry an alpha digit to split off.
+        if (hex && hex.length % 4 === 1) {
+          rgb = hex.slice(0, hex.length < 6 ? 4 : 7);
           opacity *= hexAlpha(hex);
         }
         return {
@@ -342,7 +343,7 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
         };
       },
     );
-    return wrapPrepared(base && { ...base, maxRadius: Math.max(0, options.maxRadius ?? 24) || 24 });
+    return wrapPrepared(base && { ...base, maxRadius: Math.max(0, options.maxRadius!) || 24 });
   },
   measureAndRender(s, env, svg, dirty) {
     if (!(dirty & 3) && s.plot) return;
@@ -361,11 +362,11 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
   readPoint(s, index) {
     if (!inRange(index, s.count)) return null;
     const point = pointOf(s, index),
-      label = s.series[point.seriesIndex]!.labels?.[point.pointIndex];
+      label = cloudPoint(s, index)[1].labels?.[point.pointIndex];
     return {
       index,
       point,
-      text: `${point.seriesName}: ${label ? `${label}, ` : ""}${s.formatX(point.x)}, ${numberText(point.y)}, size ${numberText(point.size)}${coincidentSuffix(s, point.x, point.y, index)}`,
+      text: `${point.seriesName}: ${label ? label + ", " : ""}${s.formatX(point.x)}, ${numberText(point.y)}, size ${numberText(point.size)}${coincidentSuffix(s, point.x, point.y, index)}`,
     };
   },
   navigate: (s, index, key) => navigateIndex(s.count, index, key),
@@ -388,14 +389,14 @@ export const bubbleDriver: TableDriver<BubbleOptions, BubbleState, BubblePoint> 
     cloudLookup(s, (item, row) => !item.alpha || (!item.size[row] && s.maxSize > 0)),
   focusCoords(s, i) {
     if (!inRange(i, s.count)) return null;
-    const [, { x, y, size }, row] = cloudPoint(s, i);
+    const { x, y, size } = pointOf(s, i);
     return pointFocusCoords(
       s.plot,
-      x[row]!,
-      y[row]!,
+      x,
+      y,
       s.xDomain,
       s.yDomain,
-      (bubbleRadius(size[row]!, s.maxSize, s.maxRadius) || 2) + 3,
+      (bubbleRadius(size, s.maxSize, s.maxRadius) || 2) + 3,
     );
   },
   keyOf: pointKeyOf,
