@@ -403,6 +403,12 @@ export function createAxyloChartElement(Base?: typeof HTMLElement): AxyloChartEl
 
     connectedMoveCallback(): void {}
 
+    // Adoption (an iframe, a popout window, adoptNode) runs disconnected then connected in one task, which
+    // reads as a move and keeps the chart. That chart is bound to the old document: its frame clock, its size
+    // and detach observers, and in shadow mode the constructed sheets the browser clears from the root on
+    // adoption. A remount binds all of them to the document the element now lives in.
+    adoptedCallback(): void { schedule(this, stateOf(this), F_REMOUNT); }
+
     attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
       if (oldValue === newValue) return;
       const s = stateOf(this);

@@ -49,54 +49,64 @@ export function hydrate(
   >,
 ): ShellChart<unknown, unknown> {
   const marker = "data-axylo-ssr";
-  const figure = Array.from(element.children ?? []).find(
+  // Every server figure is a candidate, in document order: a stale one ahead of the compatible one (a cached
+  // fragment, a frame rendered for another kind or size) must neither block its adoption nor hide where focus was.
+  const figures = Array.from(element.children ?? []).filter(
     (child) => child.getAttribute?.(marker) != null,
-  ) as HTMLElement | undefined;
-  if (!figure) return mount(element, driver, mountOptions);
+  ) as HTMLElement[];
+  if (!figures.length) return mount(element, driver, mountOptions);
   const doc = element.ownerDocument;
   const focusRoot = (element.getRootNode?.() ?? doc) as ShadowRoot | Document;
   const claimSsr = (label: string, text: string, state: unknown) => {
-    const [summary, stage, third, fourth] = figure.children as HTMLCollectionOf<HTMLElement>;
-    const live = fourth ?? third;
-    const svg = stage?.firstElementChild as SVGSVGElement | null;
-    const size = mountOptions.size;
-    if (!stage || !svg || !summary || !live) return;
-    const w = size?.width ?? (stage.clientWidth || element.clientWidth);
-    const h = size?.height ?? (stage.clientHeight || element.clientHeight);
-    if (
-      svg.getAttribute("viewBox") !== `0 0 ${w} ${h}` ||
-      svg.getAttribute("width") !== String(w) ||
-      svg.getAttribute("height") !== String(h)
-    )
-      return;
-    return adoptServerFrame(driver, state, label, text, mountOptions.focusable, {
-      figure,
-      summary: summary as HTMLParagraphElement,
-      stage: stage as HTMLDivElement,
-      svg,
-      live: live as HTMLDivElement,
-    });
+    for (const figure of figures) {
+      const [summary, stage, third, fourth] = figure.children as HTMLCollectionOf<HTMLElement>;
+      const live = fourth ?? third;
+      const svg = stage?.firstElementChild as SVGSVGElement | null;
+      const size = mountOptions.size;
+      if (!stage || !svg || !summary || !live) continue;
+      const w = size?.width ?? (stage.clientWidth || element.clientWidth);
+      const h = size?.height ?? (stage.clientHeight || element.clientHeight);
+      if (
+        svg.getAttribute("viewBox") !== `0 0 ${w} ${h}` ||
+        svg.getAttribute("width") !== String(w) ||
+        svg.getAttribute("height") !== String(h)
+      )
+        continue;
+      const frame = adoptServerFrame(driver, state, label, text, mountOptions.focusable, {
+        figure,
+        summary: summary as HTMLParagraphElement,
+        stage: stage as HTMLDivElement,
+        svg,
+        live: live as HTMLDivElement,
+      });
+      if (frame) return frame;
+    }
   };
-  const within = (active: Element | null) => {
-    for (; active; active = active.parentNode as Element | null) if (active === figure) return true;
-    return false;
+  /** The server figure that holds `active`, if one does. */
+  const holder = (active: Element | null) => {
+    for (; active; active = active.parentNode as Element | null)
+      if (figures.includes(active as HTMLElement)) return active as HTMLElement;
   };
   const options = { ...mountOptions, claimSsr };
   const chart = mount(element, driver, options);
-  let focused = within(focusRoot.activeElement);
-  const track = () => {
-    focused = true;
-  };
-  figure.addEventListener?.("focusin", track);
-  const stop = () => figure.removeEventListener?.("focusin", track);
+  let focused = holder(focusRoot.activeElement);
+  const stops = figures.map((figure) => {
+    const track = () => {
+      focused = figure;
+    };
+    figure.addEventListener?.("focusin", track);
+    return () => figure.removeEventListener?.("focusin", track);
+  });
+  const stop = () => stops.forEach((off) => off());
   chart.ready.then(() => {
     stop();
     const active = focusRoot.activeElement;
+    // An adopted figure stays in the document with its focus; only a figure that first paint removed hands it on.
     if (
-      !figure.parentNode &&
       focused &&
+      !focused.parentNode &&
       mountOptions.focusable !== false &&
-      (!active || active === doc.body || active === doc.documentElement || within(active))
+      (!active || active === doc.body || active === doc.documentElement || holder(active))
     )
       chart.focus();
   }, stop);
