@@ -458,7 +458,7 @@ export function bindReadout(
         tip = div(TIP);
         tip.setAttribute("role", "presentation");
         // Inside the stage, chrome above the plot (title, legend) cannot shift the tip off its datum.
-        tip.addEventListener?.("pointerleave", leave);
+        stop.push(listen(tip, { pointerleave: leave }));
         stage.append(tip);
         const Observer = doc.defaultView?.ResizeObserver;
         if (Observer) {
@@ -587,7 +587,6 @@ export function bindReadout(
     overlay?.clear();
     emphasizeSeries(svg, null);
     if (tip) {
-      tip.removeEventListener?.("pointerleave", leave);
       strip = false;
       pin();
       scrub?.remove();

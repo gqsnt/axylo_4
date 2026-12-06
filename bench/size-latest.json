@@ -1,25 +1,25 @@
 {
- "commit": "b7141e1c2b27543d73ff46da7c41b0b4ce0714f1",
+ "commit": "f3549f8159278a273ad3f9c7e8ee7740c0294057",
  "dirty": true,
- "measuredAt": "2026-12-06T00:28:50.009Z",
- "date": "2026-12-06T00:28:50.009Z",
+ "measuredAt": "2026-12-06T00:33:17.493Z",
+ "date": "2026-12-06T00:33:17.493Z",
  "method": "esbuild consumer bundles from tests/dist/fixtures (packed tarballs), minify, production condition; gzip level 9",
  "packed": {
-  "at": "2026-12-06T00:28:43.509Z",
-  "axylo": "sha512-G8VoupNLtWx3Tm6MhS0Jw4slBfOESkDIWqGGKk07iE0fUd/8KTqCzQ+Hx/jHrtEqEMsR7/s+wLbDARny8OctTA==",
-  "commit": "b7141e1c2b27543d73ff46da7c41b0b4ce0714f1",
+  "at": "2026-12-06T00:33:15.332Z",
+  "axylo": "sha512-hb5eiY1JIVh8YIiBv8CsHJdg2SVlOBoWch1qkgJtoAr3oa4yu/DD0B0Q/6DrhN40BLc3omqrsf5CEN4SkPHCfw==",
+  "commit": "f3549f8159278a273ad3f9c7e8ee7740c0294057",
   "dirty": true
  },
- "cssFileBytes": 10404,
- "cssFileGzipBytes": 2766,
+ "cssFileBytes": 10362,
+ "cssFileGzipBytes": 2754,
  "rows": [
   {
    "entry": "line only (export { line } from 'axylo')",
-   "minBytes": 57912,
-   "jsGzipBytes": 25157,
+   "minBytes": 57827,
+   "jsGzipBytes": 25142,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 25157,
-   "totalKiB": 24.57,
+   "totalGzipBytes": 25142,
+   "totalKiB": 24.55,
    "targetKiB": 24.6875,
    "targetBytes": 25280,
    "over": false
@@ -48,11 +48,11 @@
   },
   {
    "entry": "everything (export * from 'axylo')",
-   "minBytes": 298288,
-   "jsGzipBytes": 119011,
+   "minBytes": 298196,
+   "jsGzipBytes": 118986,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 119011,
-   "totalKiB": 116.22,
+   "totalGzipBytes": 118986,
+   "totalKiB": 116.2,
    "targetKiB": 116.8125,
    "targetBytes": 119616,
    "over": false
@@ -433,11 +433,11 @@
   },
   {
    "entry": "features/tooltip (export * from 'axylo/features/tooltip')",
-   "minBytes": 12819,
-   "jsGzipBytes": 5855,
+   "minBytes": 12742,
+   "jsGzipBytes": 5843,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 5855,
-   "totalKiB": 5.72,
+   "totalGzipBytes": 5843,
+   "totalKiB": 5.71,
    "targetKiB": 5.71875,
    "targetBytes": 5856,
    "over": false
@@ -466,11 +466,11 @@
   },
   {
    "entry": "features/interactive (export * from 'axylo/features/interactive')",
-   "minBytes": 14613,
-   "jsGzipBytes": 6642,
+   "minBytes": 14535,
+   "jsGzipBytes": 6635,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 6642,
-   "totalKiB": 6.49,
+   "totalGzipBytes": 6635,
+   "totalKiB": 6.48,
    "targetKiB": 6.5,
    "targetBytes": 6656,
    "over": false
@@ -499,10 +499,10 @@
   },
   {
    "entry": "features/chrome (export * from 'axylo/features/chrome')",
-   "minBytes": 12577,
-   "jsGzipBytes": 5758,
+   "minBytes": 12570,
+   "jsGzipBytes": 5757,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 5758,
+   "totalGzipBytes": 5757,
    "totalKiB": 5.62,
    "targetKiB": 5.625,
    "targetBytes": 5760,
@@ -598,11 +598,11 @@
   },
   {
    "entry": "sync (export * from 'axylo/sync')",
-   "minBytes": 7062,
-   "jsGzipBytes": 3180,
+   "minBytes": 7035,
+   "jsGzipBytes": 3178,
    "cssFileGzipBytes": 0,
-   "totalGzipBytes": 3180,
-   "totalKiB": 3.11,
+   "totalGzipBytes": 3178,
+   "totalKiB": 3.1,
    "targetKiB": 3.5,
    "targetBytes": 3584,
    "over": false
@@ -763,11 +763,11 @@
   },
   {
    "entry": "script tag (axylo.iife.min.js + axylo.css)",
-   "minBytes": 298922,
-   "jsGzipBytes": 119600,
-   "cssFileGzipBytes": 2766,
-   "totalGzipBytes": 122366,
-   "totalKiB": 119.5,
+   "minBytes": 298830,
+   "jsGzipBytes": 119588,
+   "cssFileGzipBytes": 2754,
+   "totalGzipBytes": 122342,
+   "totalKiB": 119.47,
    "targetKiB": 120.1875,
    "targetBytes": 123072,
    "over": false
@@ -776,9 +776,9 @@
    "entry": "combined stylesheet (axylo/axylo.css)",
    "minBytes": 0,
    "jsGzipBytes": 0,
-   "cssFileGzipBytes": 2766,
-   "totalGzipBytes": 2766,
-   "totalKiB": 2.7,
+   "cssFileGzipBytes": 2754,
+   "totalGzipBytes": 2754,
+   "totalKiB": 2.69,
    "targetKiB": 2.703125,
    "targetBytes": 2768,
    "over": false
@@ -787,9 +787,9 @@
    "entry": "combined stylesheet alias (axylo/style.css)",
    "minBytes": 0,
    "jsGzipBytes": 0,
-   "cssFileGzipBytes": 2766,
-   "totalGzipBytes": 2766,
-   "totalKiB": 2.7,
+   "cssFileGzipBytes": 2754,
+   "totalGzipBytes": 2754,
+   "totalKiB": 2.69,
    "targetKiB": 2.703125,
    "targetBytes": 2768,
    "over": false
@@ -807,10 +807,10 @@
   }
  ],
  "breakdown": {
-  "rebuiltMinBytes": 298358,
-  "splitRebuiltMinBytes": 298288,
+  "rebuiltMinBytes": 298266,
+  "splitRebuiltMinBytes": 298196,
   "driftBytes": 0,
-  "packedMinBytes": 298288,
+  "packedMinBytes": 298196,
   "directories": [
    {
     "directory": "charts",
@@ -819,7 +819,7 @@
    },
    {
     "directory": "features",
-    "min B": 33036,
+    "min B": 32985,
     "share": "11.1%"
    },
    {
@@ -829,7 +829,7 @@
    },
    {
     "directory": "theme",
-    "min B": 12144,
+    "min B": 12103,
     "share": "4.1%"
    },
    {
@@ -894,11 +894,11 @@
    },
    {
     "file": "features/readout.ts",
-    "bytes": 7076
+    "bytes": 7025
    },
    {
     "file": "theme/feel-css.ts",
-    "bytes": 6806
+    "bytes": 6765
    },
    {
     "file": "features/stream.ts",
