@@ -6,8 +6,8 @@
     "packages/*"
   ],
   "scripts": {
-    "typecheck": "tsc -p packages/axylo --noEmit && tsc -p packages/ssr --noEmit && tsc -p packages/web-components --noEmit && tsc -p docs/api && tsc -p tests/dist",
-    "test": "vitest run",
+    "typecheck": "tsc -p packages/axylo --noEmit && tsc -p packages/ssr --noEmit && tsc -p packages/web-components --noEmit --rootDir packages && tsc -p docs/api && tsc -p tests/dist && tsc -p packages/framework-core --noEmit && tsc -p packages/react --noEmit && tsc -p packages/vue --noEmit && tsc -p packages/svelte --noEmit && tsc -p packages/solid --noEmit && tsc -p packages/preact --noEmit",
+    "test": "vitest run --configLoader native",
     "build": "node scripts/build.mjs",
     "size": "node scripts/size.mjs",
     "docs:build": "node apps/docs/build.mjs",

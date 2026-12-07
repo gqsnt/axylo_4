@@ -1,0 +1,38 @@
+v = 1
+repo_docs = []
+allowed_bash_prefixes = ["npm run", "npx vitest", "npx tsc", "node scripts/"]
+cache_links = [["node_modules", "node_modules"]]
+
+[checks.typecheck]
+cmd = ["npm", "run", "typecheck"]
+tier = "fast"
+timeout_s = 180
+
+[checks.test-frameworks]
+# The bundled loader can follow a shared node_modules/.vite-temp link.
+cmd = ["npx", "vitest", "run", "--configLoader", "native", "packages/framework-core", "packages/react", "packages/vue", "packages/svelte", "packages/solid", "packages/preact", "packages/web-components"]
+tier = "fast"
+timeout_s = 180
+
+[checks.test-all]
+cmd = ["npm", "test"]
+tier = "global"
+timeout_s = 300
+
+[checks.build]
+cmd = ["npm", "run", "build"]
+tier = "global"
+timeout_s = 180
+
+[checks.size]
+cmd = ["npm", "run", "size", "--", "--check"]
+tier = "global"
+timeout_s = 180
+
+[[guard]]
+paths = ["packages/axylo/**", "scripts/**"]
+add_checks = ["test-all", "build", "size"]
+
+[[guard]]
+paths = ["packages/web-components/**", "packages/ssr/**"]
+add_checks = ["test-all", "build"]

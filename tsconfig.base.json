@@ -1,8 +1,21 @@
 {
+  "files": ["./packages/axylo/src/core/globals.d.ts"],
   "compilerOptions": {
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "paths": {
+      "axylo": ["./packages/axylo/dist/index.d.ts", "./packages/axylo/src/index.ts"],
+      "axylo/shell": ["./packages/axylo/dist/shell/index.d.ts", "./packages/axylo/src/shell/index.ts"],
+      "axylo/*": ["./packages/axylo/dist/*.d.ts", "./packages/axylo/src/*.ts"],
+      "@axylo/framework-core": ["./packages/framework-core/dist/index.d.ts", "./packages/framework-core/src/index.ts"],
+      "@axylo/react": ["./packages/react/dist/index.d.ts", "./packages/react/src/index.ts"],
+      "@axylo/vue": ["./packages/vue/dist/index.d.ts", "./packages/vue/src/index.ts"],
+      "@axylo/svelte": ["./packages/svelte/dist/index.d.ts", "./packages/svelte/src/index.ts"],
+      "@axylo/solid": ["./packages/solid/dist/index.d.ts", "./packages/solid/src/index.ts"],
+      "@axylo/preact": ["./packages/preact/dist/index.d.ts", "./packages/preact/src/index.ts"],
+      "@axylo/ssr/client": ["./packages/ssr/dist/client.d.ts", "./packages/ssr/src/client.ts"]
+    },
     "lib": [
       "ES2022",
       "DOM",

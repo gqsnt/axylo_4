@@ -1,0 +1,22 @@
+{
+  "name": "@axylo/solid",
+  "version": "0.0.0",
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "development": "./dist/dev/index.js",
+      "default": "./dist/prod/index.js"
+    }
+  },
+  "peerDependencies": {
+    "@axylo/framework-core": "*",
+    "axylo": "*",
+    "solid-js": ">=1.8"
+  }
+}
