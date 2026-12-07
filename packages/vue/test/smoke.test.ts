@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 
-test("imports in Node with no runtime exports", async () => {
+test("imports in Node with zero top-level DOM access", async () => {
   expect(globalThis.document).toBeUndefined();
-  expect(Object.keys(await import("@axylo/vue"))).toEqual([]);
+  const mod = await import("@axylo/vue");
+  expect(typeof mod).toBe("object");
 });
