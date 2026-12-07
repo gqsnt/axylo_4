@@ -197,6 +197,36 @@ const SATELLITES = [
     dir: 'packages/web-components',
     entries: { index: 'packages/web-components/src/index.ts' },
   },
+  {
+    dir: 'packages/framework-core',
+    entries: { index: 'packages/framework-core/src/index.ts' },
+    external: ['axylo', 'axylo/*', '@axylo/*'],
+  },
+  {
+    dir: 'packages/react',
+    entries: { index: 'packages/react/src/index.ts' },
+    external: ['axylo', 'axylo/*', '@axylo/*', 'react'],
+  },
+  {
+    dir: 'packages/vue',
+    entries: { index: 'packages/vue/src/index.ts' },
+    external: ['axylo', 'axylo/*', '@axylo/*', 'vue'],
+  },
+  {
+    dir: 'packages/svelte',
+    entries: { index: 'packages/svelte/src/index.ts' },
+    external: ['axylo', 'axylo/*', '@axylo/*', 'svelte'],
+  },
+  {
+    dir: 'packages/solid',
+    entries: { index: 'packages/solid/src/index.ts' },
+    external: ['axylo', 'axylo/*', '@axylo/*', 'solid-js'],
+  },
+  {
+    dir: 'packages/preact',
+    entries: { index: 'packages/preact/src/index.ts' },
+    external: ['axylo', 'axylo/*', '@axylo/*', 'preact', 'preact/hooks'],
+  },
 ];
 
 /** Retain public type entries and the declarations their consumers need to resolve them. */
@@ -254,7 +284,13 @@ async function main() {
       { outdir: path.join(satDist, 'prod'), minify: true, define: PRODUCTION },
       { outdir: path.join(satDist, 'dev'), define: DEVELOPMENT },
     ].map(flavour => build({
-      ...common, entryPoints: sat.entries, external: ['axylo', 'axylo/*'], splitting: true, format: 'esm', chunkNames: 'chunks/[name]-[hash]', ...flavour,
+      ...common,
+      entryPoints: sat.entries,
+      external: sat.external ?? ['axylo', 'axylo/*'],
+      splitting: true,
+      format: 'esm',
+      chunkNames: 'chunks/[name]-[hash]',
+      ...flavour,
     })));
     execFileSync('npx', ['tsc', '-p', path.join(satPkg, 'tsconfig.build.json')], { stdio: 'inherit', cwd: root });
   }

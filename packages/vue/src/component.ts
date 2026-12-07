@@ -11,7 +11,7 @@ import {
   createAxyloController,
   type AxyloController,
   type AxyloControllerConfig,
-} from "../../framework-core/src/controller.js";
+} from "@axylo/framework-core";
 
 // Each driver supplies its own option, state, point, and delta types at runtime.
 type ChartConfig = AxyloControllerConfig<any, any, any, any>;

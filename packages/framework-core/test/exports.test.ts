@@ -1,6 +1,7 @@
 import { lineDriver, type LineOptions, type LinePoint, type LineStreamDelta } from "axylo";
 import type { MountOptions, ShellChartBase, ShellEvent } from "axylo/shell";
 import {
+  bindDriverConfig,
   bindFrameworkEvents,
   createAxyloController,
   createDriverConfig,
@@ -16,10 +17,12 @@ import {
 import { expect, expectTypeOf, test } from "vitest";
 import * as controller from "../src/controller.js";
 import * as events from "../src/events.js";
+import * as presets from "../src/presets.js";
 import * as ssr from "../src/ssr.js";
 
 test("re-exports the framework primitives", () => {
   expect(createAxyloController).toBe(controller.createAxyloController);
+  expect(bindDriverConfig).toBe(presets.bindDriverConfig);
   expect(bindFrameworkEvents).toBe(events.bindFrameworkEvents);
   expect(SHELL_EVENTS).toBe(events.SHELL_EVENTS);
   expect(hasSsrFrame).toBe(ssr.hasSsrFrame);
@@ -29,8 +32,8 @@ test("re-exports the framework primitives", () => {
 test("exposes the public framework types", () => {
   expectTypeOf<AxyloChartHandle<LineOptions, LinePoint>>()
     .toEqualTypeOf<ShellChartBase<LineOptions, LinePoint>>();
-  expectTypeOf<AxyloController<LineOptions, LinePoint>["update"]>()
-    .toEqualTypeOf<(options: LineOptions) => void>();
+  expectTypeOf<AxyloController<LineOptions, LinePoint>>()
+    .toEqualTypeOf<controller.AxyloController<LineOptions, LinePoint>>();
   expectTypeOf<AxyloFrameworkEvents>()
     .toEqualTypeOf<Partial<Record<ShellEvent, (detail: unknown) => void>>>();
   expectTypeOf<AxyloFrameworkProps<LineOptions, unknown, LinePoint>>()

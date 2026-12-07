@@ -1,4 +1,10 @@
-import type { AxyloChartHandle, AxyloFrameworkEvents } from "@axylo/framework-core";
+import {
+  createAxyloController,
+  type AxyloChartHandle,
+  type AxyloController,
+  type AxyloControllerConfig,
+  type AxyloFrameworkEvents,
+} from "@axylo/framework-core";
 import {
   createElement,
   forwardRef,
@@ -10,11 +16,6 @@ import {
   type Ref,
   type RefAttributes,
 } from "react";
-import {
-  createAxyloController,
-  type AxyloController,
-  type AxyloControllerConfig,
-} from "../../framework-core/src/controller.js";
 
 export interface AxyloChartProps<Options, State, Point, Delta = never>
   extends Omit<AxyloControllerConfig<Options, State, Point, Delta>, "events"> {

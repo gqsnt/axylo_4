@@ -4,7 +4,7 @@ import {
   createAxyloController,
   type AxyloController,
   type AxyloControllerConfig,
-} from "../../framework-core/src/controller.js";
+} from "@axylo/framework-core";
 
 /** Mounts and updates a chart for the lifetime of the current Solid owner. */
 export function createAxyloChart<Options, State, Point, Delta = never>(

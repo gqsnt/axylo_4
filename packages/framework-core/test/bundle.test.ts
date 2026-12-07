@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { build, type BuildOptions } from "esbuild";
 import { describe, expect, test } from "vitest";
 
-const packages = ["framework-core", "react", "vue", "svelte", "preact"];
+const packages = ["framework-core", "react", "vue", "svelte", "solid", "preact"];
 const bundleOptions = {
   write: false,
   bundle: true,

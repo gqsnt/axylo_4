@@ -3,7 +3,7 @@ import {
   createAxyloController,
   type AxyloController,
   type AxyloControllerConfig,
-} from "../../framework-core/src/controller.js";
+} from "@axylo/framework-core";
 
 export function useAxyloChart<Options, State, Point, Delta = never>(
   containerRef: { readonly current: HTMLElement | null },

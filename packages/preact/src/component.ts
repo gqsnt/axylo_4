@@ -1,21 +1,11 @@
-import type { RefObject, VNode } from "preact";
-import type { AxyloFrameworkEvents } from "@axylo/framework-core";
 import {
   createAxyloController,
   type AxyloController,
   type AxyloControllerConfig,
-} from "../../framework-core/src/controller.js";
-
-function missingPeer(error: unknown): undefined {
-  if ((error as { code?: string } | null)?.code === "ERR_MODULE_NOT_FOUND") return undefined;
-  throw error;
-}
-
-// Keep the package entry importable in Node when the Preact peer is absent.
-const [preact, hooks] = await Promise.all([
-  import("preact").catch(missingPeer),
-  import("preact/hooks").catch(missingPeer),
-]);
+  type AxyloFrameworkEvents,
+} from "@axylo/framework-core";
+import { h, type RefObject, type VNode } from "preact";
+import { useEffect, useRef } from "preact/hooks";
 
 export interface AxyloChartProps<Options, State, Point, Delta = never>
   extends AxyloControllerConfig<Options, State, Point, Delta> {
@@ -34,8 +24,6 @@ export interface AxyloChartProps<Options, State, Point, Delta = never>
 export function useAxyloChart<Options, State, Point, Delta = never>(
   config: AxyloControllerConfig<Options, State, Point, Delta>,
 ): RefObject<HTMLDivElement> {
-  if (!hooks) throw new Error("useAxyloChart requires preact/hooks");
-  const { useEffect, useRef } = hooks;
   const host = useRef<HTMLDivElement>(null);
   const controller = useRef<AxyloController<Options, Point>>(null);
 
@@ -64,7 +52,6 @@ export function AxyloChart<Options, State, Point, Delta = never>({
   events, onFocus, onSelect, onHover, onView, onDiagnostic,
   ...config
 }: AxyloChartProps<Options, State, Point, Delta>): VNode {
-  if (!preact) throw new Error("AxyloChart requires preact");
   const ref = useAxyloChart({
     ...config,
     events: {
@@ -76,7 +63,7 @@ export function AxyloChart<Options, State, Point, Delta = never>({
       diagnostic: onDiagnostic ?? events?.diagnostic,
     },
   });
-  return preact.h("div", {
+  return h("div", {
     ref, class: className, style, "aria-label": ariaLabel, id, dangerouslySetInnerHTML: chartContent,
   });
 }

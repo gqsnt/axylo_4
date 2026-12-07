@@ -3,7 +3,7 @@ import {
   createAxyloController,
   type AxyloController,
   type AxyloControllerConfig,
-} from "../../framework-core/src/controller.js";
+} from "@axylo/framework-core";
 
 /** Mount a chart in a Vue component. Call sync after config changes and destroy on teardown. */
 export function useAxyloChart<Options, State, Point, Delta = never>(

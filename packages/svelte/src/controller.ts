@@ -1,11 +1,11 @@
-import type { AxyloChartHandle } from "@axylo/framework-core";
 import {
   createAxyloController,
+  type AxyloChartHandle,
   type AxyloController,
   type AxyloControllerConfig,
-} from "../../framework-core/src/controller.js";
+} from "@axylo/framework-core";
 
-export type { AxyloControllerConfig } from "../../framework-core/src/controller.js";
+export type { AxyloControllerConfig } from "@axylo/framework-core";
 
 export interface AxyloState<Options, State, Point, Delta = never> {
   readonly chart: AxyloChartHandle<Options, Point> | null;

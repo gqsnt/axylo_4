@@ -13,7 +13,7 @@ export function createPreactChart<Options, State, Point, Delta = never>(
   };
 }
 
-export const AxyloLine = createPreactChart(lineDriver);
-export const AxyloBar = createPreactChart(barDriver);
-export const AxyloScatter = createPreactChart(scatterDriver);
-export const AxyloDonut = createPreactChart(donutDriver);
+export const AxyloLine = /* @__PURE__ */ createPreactChart(lineDriver);
+export const AxyloBar = /* @__PURE__ */ createPreactChart(barDriver);
+export const AxyloScatter = /* @__PURE__ */ createPreactChart(scatterDriver);
+export const AxyloDonut = /* @__PURE__ */ createPreactChart(donutDriver);
